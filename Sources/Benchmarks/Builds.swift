@@ -10,8 +10,17 @@ private func executable(_ name: String) -> URL? {
     return nil
 }
 
-private func size(_ url: URL) throws -> Int {
-    try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+// URL can cache resource values across unlink/recreate on Darwin.
+func fileSize(_ url: URL) throws -> Int {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    guard let size = attributes[.size] as? NSNumber else { throw Failure("missing file size") }
+    return size.intValue
+}
+
+private func modificationDate(_ url: URL) throws -> Date {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    guard let date = attributes[.modificationDate] as? Date else { throw Failure("missing file date") }
+    return date
 }
 
 private func timeCommand(_ command: [String], platform: ARM64Platform, temp: URL) throws -> (Double, String) {
@@ -31,11 +40,11 @@ func measureCommand(_ workload: String, _ command: [String], output: URL,
     let temp = output.deletingLastPathComponent()
     let name = command[0]
     if let tool = executable(name) {
-        print("compiler=\(name) executable=\(tool.lastPathComponent) file_bytes=\(try size(tool))")
+        print("compiler=\(name) executable=\(tool.lastPathComponent) file_bytes=\(try fileSize(tool))")
     }
     for _ in 0..<runs {
         let (elapsed, peak) = try timeCommand(command, platform: platform, temp: temp)
-        print("\(workload) \(name) ms=\(elapsed) object_bytes=\(try size(output)) peak_kib=\(peak)")
+        print("\(workload) \(name) ms=\(elapsed) object_bytes=\(try fileSize(output)) peak_kib=\(peak)")
         try FileManager.default.removeItem(at: output)
     }
 }
@@ -111,7 +120,7 @@ private func incrementalSwift(_ temp: URL, files: [SourceFile], edits: [SourceFi
     let (elapsed, peak) = try timeCommand(command, platform: platform, temp: dir)
     print("ThreeCore.swiftc.incremental.initial ms=\(elapsed) peak_kib=\(peak)")
     for edited in edits {
-        let before = try objects.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        let before = try objects.map(modificationDate)
         let previous = try Data(contentsOf: objects[2])
         // Leave a full timestamp tick between edits on hosts and drivers
         // with second-resolution change detection, outside the timed run.
@@ -120,10 +129,10 @@ private func incrementalSwift(_ temp: URL, files: [SourceFile], edits: [SourceFi
         let (elapsed, peak) = try timeCommand(command, platform: platform, temp: dir)
         var touched: [String] = []
         for (i, object) in objects.enumerated() {
-            let time = try object.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            let time = try modificationDate(object)
             if time != before[i] { touched.append(object.lastPathComponent) }
         }
-        guard try Data(contentsOf: objects[2]) != previous else { throw Failure("swiftc ignored source edit") }
+        guard touched.contains(objects[2].lastPathComponent), try Data(contentsOf: objects[2]) != previous else { throw Failure("swiftc ignored source edit") }
         print("ThreeCore.swiftc.incremental.edit ms=\(elapsed) peak_kib=\(peak) touched=\(touched)")
     }
 }

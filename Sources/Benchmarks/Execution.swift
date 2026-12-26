@@ -151,7 +151,7 @@ func compareExecution(_ temp: URL, driver: String?, runs: Int, platform: ARM64Pl
             }
             if seed > 0 { times.append(ns / 1_000_000) }
         }
-        let size = try binary.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        let size = try fileSize(binary)
         print("runtime \(command.joined(separator: " ")) executable_bytes=\(size) ms=\(times)")
         try FileManager.default.removeItem(at: binary)
     }
