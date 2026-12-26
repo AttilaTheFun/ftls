@@ -27,6 +27,8 @@ final class ValueChecker {
     var scopes: [[String: Place]] = [[:]]
     var receiver: Place?
     var initialized: Set<Int> = []
+    var possiblyInitialized: Set<Int> = []
+    var activeWrites: [Range<Int>] = []
     var loopDepth = 0
     var inDefault = false
 
@@ -119,6 +121,12 @@ final class ValueChecker {
 
     func check() throws -> Body {
         let fn = info.function
+        // Check defaults even when no call site uses them. Discard the
+        // validation instructions before assigning the parameter slots.
+        for parameter in info.parameters where parameter.defaultValue != nil {
+            _ = try defaultArgument(info, parameter, at: fn.body)
+            body = Body()
+        }
         if let owner = info.receiver {
             receiver = Place(value: allocate(owner), mutable: info.mutates)
         }
@@ -187,19 +195,26 @@ final class ValueChecker {
                 push(try require(first!, .bool))
                 body.code.append(.branch)
                 let before = initialized
+                let possibleBefore = possiblyInitialized
                 let yes = try self.statements(parts[parts.startIndex + 1])
                 let afterYes = initialized
+                let possibleAfterYes = possiblyInitialized
                 initialized = before
+                possiblyInitialized = possibleBefore
                 var no = false
                 if parts.count == 3 {
                     body.code.append(.alternate)
                     no = try self.statements(parts.last!)
                 }
-                if !yes { initialized = no ? afterYes : initialized.intersection(afterYes) }
+                if !yes {
+                    initialized = no ? afterYes : initialized.intersection(afterYes)
+                    possiblyInitialized = no ? possibleAfterYes : possiblyInitialized.union(possibleAfterYes)
+                }
                 returned = returned || (yes && no)
                 body.code.append(.end)
             case .guardStmt:
                 let before = initialized
+                let possibleBefore = possiblyInitialized
                 let conditions = parts.dropLast()
                 for (i, condition) in conditions.enumerated() {
                     if i > 0 { body.code.append(.booleanBranch) }
@@ -212,6 +227,7 @@ final class ValueChecker {
                 guard try self.statements(parts.last!) else { throw error(id, "guard must exit") }
                 body.code.append(.end)
                 initialized = before
+                possiblyInitialized = possibleBefore
             case .loop:
                 body.code.append(.loop)
                 push(try require(first!, .bool))
@@ -247,9 +263,10 @@ final class ValueChecker {
         let initializing = info.initializer && root?.slots.contains(value.first) == true
             && initialized.isDisjoint(with: value.slots)
         if initializing {
-            let direct = value.first == root?.first && value.count == root?.count ||
-                index.layouts[root!.type]?.fields.contains { project(root!, $0).slots == value.slots } == true
-            guard direct, op == "=", loopDepth == 0 else {
+            let direct = tree[lhs].kind == .reference ||
+                tree.children(lhs).first.map { tree[$0].kind == .reference && tree.text($0) == "self" } == true
+            guard direct, op == "=", loopDepth == 0,
+                  target.mutable || possiblyInitialized.isDisjoint(with: value.slots) else {
                 throw error(lhs, "initialize the complete stored property before use")
             }
         } else {
@@ -265,6 +282,9 @@ final class ValueChecker {
             guard result.type == value.type else { throw error(lhs, "compound assignment type mismatch") }
         }
         copy(result, to: value.first)
-        if initializing { initialized.formUnion(value.slots) }
+        if initializing {
+            initialized.formUnion(value.slots)
+            possiblyInitialized.formUnion(value.slots)
+        }
     }
 }

@@ -71,10 +71,11 @@ extension ValueChecker {
                 return try invoke(name, type, nil, nil, args, at: id)
             }
             if name == "init", tree.text(base) == "self", info.initializer, let receiver {
-                guard initialized.isEmpty, loopDepth == 0 else { throw error(id, "self already initialized") }
+                guard possiblyInitialized.isEmpty, loopDepth == 0 else { throw error(id, "self already initialized") }
                 let value = try construct(receiver.value.type, args, at: id)
                 copy(value, to: receiver.value.first)
                 initialized.formUnion(receiver.value.slots)
+                possiblyInitialized.formUnion(receiver.value.slots)
                 return .void
             }
             let value = try expr(base)
@@ -180,6 +181,13 @@ extension ValueChecker {
         if fn.mutates && location?.mutable != true {
             throw error(id, "mutating method requires mutable storage")
         }
+        if fn.mutates, let slots = location?.value.slots {
+            guard !activeWrites.contains(where: { $0.overlaps(slots) }) else {
+                throw error(id, "overlapping mutations of the same value")
+            }
+            activeWrites.append(slots)
+        }
+        defer { if fn.mutates { activeWrites.removeLast() } }
         var inputs: [Value] = []
         for (parameter, node) in zip(fn.parameters, bindings) {
             if let node {
@@ -191,8 +199,18 @@ extension ValueChecker {
         return try emitCall(slot, base, inputs, writeback: location?.value, at: id)
     }
 
-    private func defaultArgument(_ callee: Callable, _ p: Parameter, at id: NodeID) throws -> Value {
-        guard !inDefault else { throw error(id, "nested default arguments are unsupported") }
+    func defaultArgument(_ callee: Callable, _ p: Parameter, at id: NodeID) throws -> Value {
+        func isLiteral(_ node: NodeID) -> Bool {
+            switch callee.tree[node].kind {
+            case .boolean, .floating, .integer: true
+            case .reference: callee.tree.text(node) == "nil"
+            case .array, .prefix: callee.tree.children(node).allSatisfy(isLiteral)
+            default: false
+            }
+        }
+        guard !inDefault, let node = p.defaultValue, isLiteral(node) else {
+            throw error(id, "expected a literal default argument")
+        }
         // Defaults are resolved in the declaring file without caller locals.
         let previous = (tree, scopes, receiver)
         defer { (tree, scopes, receiver) = previous; inDefault = false }
@@ -200,7 +218,7 @@ extension ValueChecker {
         tree = callee.tree
         scopes = [[:]]
         receiver = nil
-        return try require(p.defaultValue!, p.type)
+        return try require(node, p.type)
     }
 
     func emitCall(_ slot: Int, _ base: Value?, _ inputs: [Value], writeback: Value? = nil,

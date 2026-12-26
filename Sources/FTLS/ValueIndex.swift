@@ -192,8 +192,11 @@ final class ValueIndex {
     private func declare(_ tree: FileTree, _ fn: Function) throws {
         let owner = resolve(fn.owner)
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
-        if !fn.owner.isEmpty && owner == nil { throw error("unknown type '\(fn.owner)'") }
+        if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }
         if fn.kind == .free && resolve(fn.name) != nil { throw error("reserved function name '\(fn.name)'") }
+        if fn.kind == .initializer, let owner, layouts[owner] == nil {
+            throw error("only struct initializers are supported")
+        }
         if fn.kind == .getter, let owner, field(fn.name, in: owner) != nil {
             throw error("duplicate property '\(fn.name)'")
         }
