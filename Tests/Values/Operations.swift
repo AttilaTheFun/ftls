@@ -90,6 +90,10 @@ func semanticsProbe(_ test: Int32, _ n: Int32) -> Int32 {
         return v.amount + v.replace()
     }
     if test == 8 { return c.add(c.add(1)) }
+    if test == 10 { return localLoop(n) }
+    if test == 11 { return nestedLocals(n) }
+    if test == 12 { return delayedVector(n) }
+    if test == 13 { return delayedVector(-n) }
     if !optionalLoop() { return -1 }
     let uncomparable: State? = c
     return uncomparable == nil ? 1 : 0
@@ -127,4 +131,32 @@ func packedProbe(_ n: Float, _ i: Int) -> Float {
     let a = SIMD4(n, n * n, 1, 0.5)
     let b = SIMD4(3, 1, n, n * 0.5)
     return packedMath(a, b, b - a, n * 0.75)[i]
+}
+
+// A single static write inside a loop executes on every iteration.
+// Neither the local parameter nor its return slot may alias the next value.
+func localLoop(_ n: Int32) -> Int32 {
+    func preserve(_ input: Int32) -> Int32 { return input }
+    var current = n
+    var sum: Int32 = 0
+    var i: Int32 = 0
+    while i < 5 {
+        let before = preserve(current)
+        current += 3
+        sum += before
+        i += 1
+    }
+    return sum
+}
+
+func nestedLocals(_ n: Int32) -> Int32 {
+    func combine(_ x: Int32, _ y: Int32) -> Int32 { return 3 * x - y }
+    return combine(n, combine(n + 1, 2))
+}
+
+func delayedVector(_ n: Int32) -> Int32 {
+    let saved: SIMD4<Int32>
+    if n < 0 { return n } else { saved = [n, n + 1, n + 2, n + 3] }
+    let noise = localLoop(n)
+    return saved.z + noise - saved.w
 }

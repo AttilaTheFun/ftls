@@ -14,7 +14,7 @@ for test in 0..<13 {
     }
 }
 for i: Int32 in -64...64 { print(valueProbe(i)) }
-for test: Int32 in 0..<10 { print(semanticsProbe(test, 5)) }
+for test: Int32 in 0..<14 { print(semanticsProbe(test, 5)) }
 for seed in -15...15 {
     for i in 0..<4 { print(packedProbe(Float(seed) / 8, i)) }
 }
@@ -47,7 +47,7 @@ int main(void) {
                 for (int col = 0; col < 4; col++)
                     printf("%.9g\\n", threeProbe(test, seed / 4.0f, row, col));
     for (int i = -64; i <= 64; i++) printf("%d\\n", valueProbe(i));
-    for (int i = 0; i < 10; i++) printf("%d\\n", semanticsProbe(i, 5));
+    for (int i = 0; i < 14; i++) printf("%d\\n", semanticsProbe(i, 5));
     for (int seed = -15; seed <= 15; seed++)
         for (int i = 0; i < 4; i++) printf("%.9g\\n", packedProbe(seed / 8.0f, i));
     for (int p = 0; p < 6; p++)
@@ -71,7 +71,7 @@ for (let test = 0; test < 13; test++)
             for (let col = 0; col < 4; col++)
                 console.log(e.threeProbe(test, seed / 4, row, col));
 for (let i = -64; i <= 64; i++) console.log(e.valueProbe(i));
-for (let i = 0; i < 10; i++) console.log(e.semanticsProbe(i, 5));
+for (let i = 0; i < 14; i++) console.log(e.semanticsProbe(i, 5));
 for (let seed = -15; seed <= 15; seed++)
     for (let i = 0; i < 4; i++) console.log(e.packedProbe(seed / 8, i));
 for (let p = 0; p < 6; p++)
@@ -86,7 +86,7 @@ console.log(elapsed);
 
 private func compareThree(_ output: String, _ label: String, expected: [Float] = []) throws -> [Float] {
     var lines = output.split(separator: "\n")
-    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 10 + 124 + 6 * 17 * 15 + 1 else {
+    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 14 + 124 + 6 * 17 * 15 + 1 else {
         throw Failure("invalid ThreeCore output from \(label)")
     }
     var values: [Float] = []
