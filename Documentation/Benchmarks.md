@@ -1,3 +1,29 @@
+# Linux ARM64 · Conditional assignment and immediate arithmetic
+
+On the same recurrence as the paired mode trial below, FTLS now emits
+a shifted add for wrapping multiplication by 33 and selects the updated
+value with CSEL. In the one-million-iteration loop the median fell from
+3.204 ms with optimizations disabled to 2.278 ms with the default optimizer.
+Swift -O ran in 1.196 ms. The source-level assignment can execute early
+only when all operations are pure and nontrapping. This excludes checked
+addition even if it looks cheap. The two FTLS modes are measured together
+on the same revision. The older table below predates this optimization.
+
+Swift 6.4.2, release build on a shared Nimbus Linux ARM64 machine with
+six virtual CPUs and 8 GiB. Other verification work ran concurrently.
+Seven samples after a warm-up, in milliseconds, with each result verified.
+Use the full CLI path to distinguish FTLS from the host Swift compiler.
+
+```text
+$ .build/release/Benchmarks --native-only --driver .build/release/swiftc --functions 200 --runs 7 --compare
+runtime .build/release/swiftc --target arm64-linux --no-optimize executable_bytes=70696 ms=[3.668458, 3.161166, 3.228416, 3.203833, 3.1365, 3.359708, 3.054208]
+runtime .build/release/swiftc --target arm64-linux executable_bytes=70696 ms=[2.266917, 2.278459, 2.324625, 2.372291, 2.2675, 2.496542, 2.274042]
+runtime swiftc -parse-as-library -Onone -c executable_bytes=73152 ms=[5.482458, 5.778542, 5.555542, 5.663083, 5.366542, 6.576583, 5.647417]
+runtime swiftc -parse-as-library -O -c executable_bytes=73128 ms=[1.21425, 1.208583, 1.190875, 1.189709, 1.198667, 1.196417, 1.189584]
+runtime clang -O0 -c executable_bytes=70800 ms=[3.276917, 3.307666, 3.2645, 3.25675, 3.290166, 3.2875, 3.276167]
+runtime clang -O2 -c executable_bytes=70800 ms=[1.370625, 1.34675, 1.225667, 1.184417, 1.205375, 1.220708, 1.560625]
+```
+
 # Linux ARM64 · Incremental scalar index
 
 After caching the scalar index and Wasm header, a Nimbus ARM64 run
