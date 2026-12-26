@@ -33,6 +33,9 @@ public struct Metrics: Codable, Sendable {
     public internal(set) var indexingNS = 0
     public internal(set) var checkingAndIRNS = 0
     public internal(set) var encodingNS = 0
+    /// In parallel builds, checking and encoding sum the work on each
+    /// task. This counter is elapsed wall time for the concurrent body phase.
+    public internal(set) var parallelBodyWallNS = 0
     public internal(set) var filesParsed = 0
     public internal(set) var functions = 0
     public internal(set) var functionsReused = 0
@@ -43,7 +46,7 @@ public struct Artifact: Sendable {
     public let metrics: Metrics
 }
 
-private func elapsed(_ start: ContinuousClock.Instant) -> Int {
+func elapsed(_ start: ContinuousClock.Instant) -> Int {
     let d = start.duration(to: .now).components
     return Int(d.seconds * 1_000_000_000 + d.attoseconds / 1_000_000_000)
 }
@@ -193,8 +196,14 @@ public struct CompilationSession: ~Copyable {
             dirty = false
         }
         metrics.indexingNS = elapsed(start)
+        return try assemble(trees, index, metrics)
+    }
+
+    mutating func assemble(_ trees: [FileTree], _ index: Index, _ initial: Metrics) throws -> Artifact {
+        var metrics = initial
         metrics.functions = index.declarations.count
-        start = .now
+        let target = index.target
+        var start = ContinuousClock.now
         var encoder = ModuleEncoder(index)
         metrics.encodingNS = elapsed(start)
         var cursor = 0

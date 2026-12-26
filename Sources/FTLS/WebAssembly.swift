@@ -109,8 +109,8 @@ struct WebAssembly: ~Copyable {
     private var module = Buffer()
     private var code = Buffer()
 
-    init(_ index: Index) {
-        guard index.target == .wasm else { return }
+    init(_ index: Index, includeHeader: Bool) {
+        guard index.target == .wasm, includeHeader else { return }
         module.bytes = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
         var types = Buffer(), functions = Buffer(), exports = Buffer()
         var signatures: [Signature: Int] = [:]
@@ -254,6 +254,8 @@ struct WebAssembly: ~Copyable {
             if let i32, let i64, i32 > i64 { function.bytes += [3, 0x7f] }
         }
     }
+
+    consuming func finishChunk() -> [UInt8] { code.bytes }
 
     consuming func finish() -> [UInt8] {
         module.section(10, code)
