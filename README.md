@@ -1,10 +1,111 @@
 # FTLS · Faster Than Light Swift
 
-FTLS is an experimental Swift compiler written in Swift. The name and direct
-code generation approach pay homage to [Faster Than Light Compiler
-(FTLC)](https://github.com/rysana-os/ftlc). FTLS is a separate project.
+FTLS compiles a small, explicitly typed subset of Swift to WebAssembly.
+The compiler is written in Swift. It builds a complete module in memory,
+including its exports, without invoking LLVM, an assembler or a linker.
 
-The goal is fast feedback while developers and agents edit large Swift
-applications. Our first milestone is to compile a numeric subset of Swift
-to runnable WebAssembly in memory, with a library and a thin CLI sharing the
-same pipeline. See [Progress](Progress.md) for implementation status.
+The name and direct code generation approach pay homage to
+**[Faster Than Light Compiler (FTLC)](https://github.com/rysana-os/ftlc)**.
+FTLS is a separate project with an independent implementation.
+
+The goal is fast feedback when developers and agents edit large Swift
+applications. This first milestone covers numeric functions and control
+flow. It cannot yet compile itself, import the Swift standard library or
+replace Apple's toolchain for an application.
+
+## Try it
+
+The tested development environment uses Swift 6.4.2 on Linux arm64 and
+Node 18.19.1. Run from the repository root. The first build compiles
+SwiftSyntax, which can take several minutes in release mode.
+
+```sh
+swift build
+.build/debug/swiftc Examples/*.swift -o /tmp/Examples.wasm --timings
+node -e 'const b=require("fs").readFileSync("/tmp/Examples.wasm"); WebAssembly.instantiate(b).then(({instance})=>console.log(instance.exports.fibonacci(20)))'
+```
+
+This prints `6765`. The same module exports `primeCount(1000)` → 168,
+`factorial(10)` → 3628800 and `mandelbrot(64)` → 61156. See
+[Examples](Examples) for their source. Use `-` for stdin or `-o -` for raw
+Wasm on stdout. Diagnostics and optional timing JSON go to stderr.
+`--no-optimize` disables the IR simplifications.
+
+## Embed the library
+
+Add the FTLS package to an application, for example with a local checkout
+using `.package(path: "../ftls")` and the target dependency
+`.product(name: "FTLS", package: "ftls")`.
+
+```swift
+import FTLS
+
+let compiler = Compiler()
+let bytes = try compiler.compile("""
+    func twice(_ n: Int32) -> Int32 { n * 2 }
+    """, to: .wasm)
+```
+
+The result is a complete `[UInt8]` module. Instantiate it in a WebAssembly
+runtime and call the exported function. The compiler performs synchronous
+CPU work. Use a worker task off the UI thread. A compiler can be shared
+across tasks. Give each project a single owner for its mutable session.
+
+```swift
+var session = compiler.makeSession()
+session.update(SourceFile(name: "A.swift", source: "func answer() -> Int32 { f() }"))
+session.update(SourceFile(name: "B.swift", source: "func f() -> Int32 { 42 }"))
+let first = try session.compile()
+session.update(SourceFile(name: "B.swift", source: "func f() -> Int32 { 43 }"))
+let edited = try session.compile()
+print(edited.metrics.filesParsed, edited.metrics.functionsReused) // 1 1
+```
+
+An error throws a `CompilerDiagnostic` with file, zero-based UTF-8 byte
+offset, one-based line and UTF-8 column, and message. Cancellation is checked
+between files and functions. Source and tree data stay in the session until
+updated, removed or discarded.
+
+## Stream edits
+
+`swiftc --server` reads one JSON object per line. Each request applies a
+reset, removals and source replacements in that order, then compiles the
+result. New names in one request are added in sorted order. Edits survive
+errors so the next request can fix a single file.
+
+```json
+{"id":"1","sources":{"A.swift":"func f() -> Int32 { 4 }"}}
+{"id":"2","sources":{"A.swift":"func f() -> Int32 { 5 }"}}
+{"id":"3","remove":["A.swift"]}
+{"id":"4","reset":true,"sources":{"B.swift":"func g() -> Bool { true }"}}
+```
+
+Each response echoes the optional string ID. Success includes base64
+`wasm` and `metrics`. Source errors include `diagnostic`. Invalid requests
+include `error`. This is a sequential local protocol. Use separate processes
+or sessions for independent workspaces.
+
+## Build and test
+
+SwiftPM and Bazel share sources. Bazelisk reads the pinned Bazel version.
+The Bazel module uses rules_swift and rules_swift_package_manager with
+the root SwiftPM lockfile. Run the build systems sequentially because
+package resolution can wait on SwiftPM's workspace lock.
+
+```sh
+swift test
+bazel build //:FTLS //:swiftc //:Benchmarks
+bazel test //...
+swift Tools/CI.swift
+```
+
+The last command exercises both builds, including the CLI, server,
+official Swift reference programs and independent Wasm execution with
+Node. It also uses WABT's `wasm-validate` when installed. Keep the official
+`swiftc` on PATH and invoke FTLS by its explicit path. See
+[benchmarks](Documentation/Benchmarks.md), [language and design](Documentation/Architecture.md)
+and [progress](Progress.md).
+
+## License
+
+FTLS is licensed under [Apache-2.0](LICENSE).

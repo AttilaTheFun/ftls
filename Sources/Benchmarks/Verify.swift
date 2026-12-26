@@ -1,0 +1,151 @@
+import Foundation
+import FTLS
+
+/// Only the test oracle invokes swiftc. FTLS consumes the same files in memory.
+func verify(_ root: URL, _ temp: URL, driver: String?) throws {
+    let examples = root.appendingPathComponent("Examples")
+    let urls = try FileManager.default.contentsOfDirectory(at: examples, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "swift" }.sorted { $0.path < $1.path }
+    let files = try urls.map { SourceFile(name: $0.lastPathComponent, source: try String(contentsOf: $0, encoding: .utf8)) }
+    let probes = ["fibonacci(20)", "factorial(10)", "primeCount(1000)", "mandelbrot(64)",
+                  "combination(5)", "shortCircuit(0) ? 1 : 0", "Int32(blend(4, 8))", "rotateCounter(255)"]
+    let oracle = temp.appendingPathComponent("main.swift")
+    try probes.map { "print(\($0))" }.joined(separator: "\n").write(to: oracle, atomically: true, encoding: .utf8)
+    let reference = temp.appendingPathComponent("reference").path
+    try run(["swiftc"] + urls.map(\.path) + [oracle.path, "-o", reference])
+    let expected = try run([reference])
+    let wasm = temp.appendingPathComponent("Examples.wasm")
+    // Node supplies the independent WebAssembly validator, engine and timer.
+    let host = """
+    const bytes = require('fs').readFileSync(process.argv[1]);
+    if (!WebAssembly.validate(bytes)) throw Error('invalid module');
+    const {exports: e} = new WebAssembly.Instance(new WebAssembly.Module(bytes));
+    const results = () => [e.fibonacci(20), e.factorial(10), e.primeCount(1000),
+        e.mandelbrot(64), e.combination(5), e.shortCircuit(0), e.blend(4,8), e.rotateCounter(255)];
+    console.log(results().join('\\n'));
+    const start = performance.now();
+    for (let i=0; i<100; ++i) results();
+    console.log((performance.now()-start)/100);
+    """
+    for optimize in [false, true] {
+        let compiler = Compiler(configuration: .init(optimize: optimize))
+        let artifact = try compiler.compile(sources: files)
+        try Data(artifact.bytes).write(to: wasm)
+        if available("wasm-validate") { try run(["wasm-validate", wasm.path]) }
+        var output = try run(["node", "-e", host, wasm.path]).components(separatedBy: "\n")
+        let time = output.removeLast()
+        guard output.joined(separator: "\n") == expected else {
+            throw Failure("Swift \(expected), Wasm \(output)")
+        }
+        print("examples optimize=\(optimize) bytes=\(artifact.bytes.count) execution_ms=\(time) results=\(output)")
+        if optimize, let driver {
+            let cli = temp.appendingPathComponent("CLI.wasm")
+            try run([driver] + urls.map(\.path) + ["-o", cli.path])
+            guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("CLI output differs") }
+            try serverCheck(driver)
+        }
+    }
+    try arithmeticChecks(temp)
+}
+
+private func serverCheck(_ driver: String) throws {
+    let deep = Array(repeating: "1", count: 1500).joined(separator: " + ")
+    let requests = """
+    {"id":"a","sources":{"A":"func f() -> Int32 { g() }","B":"func g() -> Int32 { 1 }"}}
+    {"id":"b","sources":{"B":"func g() -> Int32 { 2 }"}}
+    {"id":"c","remove":["B"]}
+    broken
+    {"id":"deep","reset":true,"sources":{"A":"func f() -> Int32 { \(deep) }"}}
+    {"id":"d","reset":true,"sources":{"B":"func h() -> Int32 { 3 }"}}
+    """
+    struct Reply: Decodable {
+        let id: String?
+        let metrics: Metrics?
+        let wasm: Data?
+        let diagnostic: CompilerDiagnostic?
+        let error: String?
+    }
+    let replies = try run([driver, "--server"], input: requests + "\n").split(separator: "\n").map {
+        try JSONDecoder().decode(Reply.self, from: Data($0.utf8))
+    }
+    guard replies.count == 6, replies[0].metrics?.filesParsed == 2,
+          replies[1].metrics?.filesParsed == 1, replies[0].wasm != replies[1].wasm,
+          replies[2].diagnostic?.file == "A", replies[3].error != nil,
+          replies[4].diagnostic?.message.contains("64 levels") == true,
+          replies[5].id == "d", replies[5].metrics?.functions == 1 else {
+        throw Failure("server did not invalidate or recover")
+    }
+    print("CLI and streaming session passed")
+}
+
+/// BigInt supplies an exact oracle for integer wrapping and overflow, even for UInt64.
+private func arithmeticChecks(_ temp: URL) throws {
+    var source = """
+    func both(_ n: Int32) -> Bool { n != 0 && 1 / n > 0 }
+    func folded() -> Int8 { 127 &+ 1 }
+    func negate(_ n: Int64) -> Int64 { -n }
+    func minimum() -> Int64 { -9223372036854775808 }
+    func biggest() -> UInt64 { 18446744073709551615 }
+    func precedence() -> Int32 { 8 - 2 * 3 }
+    func choose(_ x: Bool) -> Int32 { if x { return 1 } else { return 2 } }
+    func empty() {}
+    func useVoid() { empty() }
+    func shadow(_ x: Int32) -> Int32 {
+        var result: Int32 = x
+        if x < 0 { let x: Int32 = 7; result = x }
+        return result
+    }
+
+    """
+    for width in [8,16,32,64] {
+        for prefix in ["Int", "UInt"] {
+            let type = "\(prefix)\(width)"
+            for (i, op) in ["+", "-", "*", "/", "%", "&+", "&-", "&*"].enumerated() {
+                source += "func op\(type)_\(i)(_ a: \(type), _ b: \(type)) -> \(type) { a \(op) b }\n"
+            }
+        }
+    }
+    let host = """
+    const bytes = require('fs').readFileSync(process.argv[1]);
+    const e = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+    const assert = require('assert').strict;
+    assert.equal(e.both(0),0);
+    assert.equal(e.folded(),-128);
+    assert.equal(e.minimum(),-(1n<<63n));
+    assert.equal(e.biggest(),-1n);
+    assert.equal(e.negate(12n),-12n);
+    assert.throws(()=>e.negate(e.minimum()),WebAssembly.RuntimeError);
+    assert.equal(e.precedence(),2);
+    assert.equal(e.choose(0),2);
+    assert.equal(e.choose(1),1);
+    assert.equal(e.shadow(-1),7);
+    assert.equal(e.shadow(2),2);
+    e.useVoid();
+    let cases = 0;
+    for (const width of [8,16,32,64]) for (const signed of [true,false]) {
+        const limit = 1n << BigInt(width - Number(signed));
+        const min = signed ? -limit : 0n, max = limit - 1n;
+        const values = [min,min+1n,0n,1n,2n,max/2n,max-1n,max];
+        if (signed) values.push(-2n,-1n);
+        const arg = width === 64 ? x=>x : Number;
+        const wrap = signed ? BigInt.asIntN : BigInt.asUintN;
+        for (const a of values) for (const b of values) for (let i=0;i<8;i++) {
+            const name = 'op'+(signed?'':'U')+'Int'+width+'_'+i;
+            const call = () => e[name](arg(a),arg(b));
+            const v = [a+b,a-b,a*b,b?a/b:0n,b?a%b:0n][i%5];
+            const invalid = (i===3||i===4) && (!b || (signed && a===min && b===-1n));
+            if (invalid || (i<5 && (v<min || v>max))) assert.throws(call,WebAssembly.RuntimeError,name);
+            else assert.equal(BigInt(call()),BigInt.asIntN(Math.max(width,32),wrap(width,v)),name);
+            cases++;
+        }
+    }
+    console.log(cases);
+    """
+    let file = temp.appendingPathComponent("Arithmetic.wasm")
+    for optimize in [true, false] {
+        let bytes = try Compiler(configuration: .init(optimize: optimize)).compile(source)
+        try Data(bytes).write(to: file)
+        let count = try run(["node", "-e", host, file.path])
+        print("integer cases=\(count) optimize=\(optimize)")
+    }
+}

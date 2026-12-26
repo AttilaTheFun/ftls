@@ -1,0 +1,142 @@
+import FTLS
+import Testing
+
+@Test func moduleHeaderAndDeterminism() throws {
+    let source = "func identity(_ n: Int32) -> Int32 { n }"
+    let first = try Compiler().compile(source)
+    #expect(first.starts(with: [0, 97, 115, 109, 1, 0, 0, 0]))
+    #expect(try Compiler().compile(source) == first)
+}
+
+@Test func optimizerRemovesIdentities() throws {
+    let source = "func f(_ x: Int32) -> Int32 { x + 0 }"
+    let plain = try Compiler(configuration: .init(optimize: false)).compile(source)
+    let optimized = try Compiler().compile(source)
+    #expect(optimized.count < plain.count)
+    #expect(try Compiler().compile("func f(_ x: Int32) -> Int32 { x }") == optimized)
+}
+
+@Test func sessionInvalidation() throws {
+    var session = Compiler().makeSession()
+    let caller = SourceFile(name: "A", source: "func g() -> Int32 { f() }")
+    session.update(caller)
+    session.update(SourceFile(name: "B", source: "func f() -> Int32 { 1 }"))
+    let first = try session.compile()
+    #expect(first.metrics.filesParsed == 2)
+    session.update(caller)
+    let second = try session.compile()
+    #expect(second.metrics.filesParsed == 0)
+    #expect(first.bytes == second.bytes)
+    #expect(second.metrics.functionsReused == 2)
+    session.update(SourceFile(name: "B", source: "func f() -> Int32 { 7 }"))
+    let edit = try session.compile()
+    #expect(edit.metrics.functionsReused == 1)
+    #expect(edit.bytes != first.bytes)
+    session.update(SourceFile(name: "B", source: "func f() -> Bool { true }"))
+    do {
+        _ = try session.compile()
+        Issue.record("stale caller was accepted")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.file == "A")
+    }
+    session.update(SourceFile(name: "B", source: "func f() -> Int32 { 2 }"))
+    let third = try session.compile()
+    #expect(third.metrics.filesParsed == 1)
+    #expect(third.bytes != first.bytes)
+    session.remove("B")
+    do {
+        _ = try session.compile()
+        Issue.record("removed callee was still visible")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.message.contains("unknown function"))
+    }
+}
+
+@Test func structuredLocation() throws {
+    let source = "func f() -> Int32 {\n    return missing\n}"
+    do {
+        _ = try Compiler().compile(source)
+        Issue.record("missing diagnostic")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.line == 2)
+        #expect(diagnostic.column == 12)
+        #expect(diagnostic.offset == source.utf8.count - 9)
+        #expect(diagnostic.message.contains("missing"))
+    }
+}
+
+@Test(arguments: [
+    "func f() -> Int8 { 128 }",
+    "func f() -> UInt32 { -1 }",
+    "func f() -> Int32 { 1.5 }",
+    "func f() -> Bool { 0 }",
+    "func f() -> Int32 { true }",
+    "func f() -> Float { 1.0 % 1.0 }",
+    "func f() -> Int32 { if true { return 1 } }",
+    "func f() { let x: Int32 = 1; x = 2 }",
+    "func f() { let x = 1 }",
+    "func f() { var x: Int32 = 1; var x: Int32 = 2 }",
+    "func f() { if 1 { return } }",
+    "func f() { g() }",
+    "func f() { f(1) }",
+    "func f() { } \nfunc f() { }",
+    "func f(_ x: Unknown) {}",
+    "func f(_ x: Int32) { x = 2 }",
+    "func f(_ x: Int32) -> Int64 { x + 1 }",
+    "func f(_ x: Int32) { while true { let a: Int32 = x }; return a }",
+    "func f() { return 2 }",
+    "func f() -> Bool { true < false }",
+    "func f( {",
+    "struct X {}",
+    "func g<T>(_ a: T) -> T { a }",
+    "func f() { print(\"hi\") }",
+    "func f() { let x: Int32 = 1 *** 2 }",
+    "func f() { for i in 0..<5 {} }",
+])
+func invalidSource(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
+}
+
+private struct AlternateParser: SourceParser {
+    func parse(_ file: SourceFile) throws -> FileTree {
+        throw file.error(0, "alternate parser called")
+    }
+}
+
+@Test func injectedParser() throws {
+    do {
+        _ = try Compiler(parser: AlternateParser()).compile("")
+        Issue.record("parser ignored")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.message == "alternate parser called")
+    }
+}
+
+@Test func duplicateFile() {
+    let file = SourceFile(name: "Test", source: "")
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(sources: [file, file]) }
+}
+
+@Test func indexChangesInvalidateCalls() throws {
+    var session = Compiler().makeSession()
+    let caller = SourceFile(name: "A", source: "func g() -> Int32 { f() }")
+    let callee = SourceFile(name: "B", source: "func f() -> Int32 { 1 }")
+    session.update(caller)
+    session.update(callee)
+    _ = try session.compile()
+    let new = SourceFile(name: "B", source: "func h() -> Int32 { 2 }\nfunc f() -> Int32 { 1 }")
+    session.update(new)
+    let artifact = try session.compile()
+    #expect(artifact.metrics.functionsReused == 0)
+    #expect(try Compiler().compile(sources: [caller, new]).bytes == artifact.bytes)
+}
+
+@Test func deepExpression() throws {
+    let terms = Array(repeating: "1", count: 1500).joined(separator: " + ")
+    do {
+        _ = try Compiler().compile("func deep() -> Int32 { \(terms) }")
+        Issue.record("expected a depth diagnostic")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.message.contains("64 levels"))
+    }
+}

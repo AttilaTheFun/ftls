@@ -1,0 +1,96 @@
+public struct SourceFile: Sendable, Equatable {
+    public let name: String
+    public let source: String
+
+    public init(name: String, source: String) {
+        self.name = name
+        self.source = source
+    }
+
+    public func error(_ offset: Int, _ message: String) -> CompilerDiagnostic {
+        let prefix = source.utf8.prefix(max(0, offset))
+        let last = prefix.lastIndex(of: 10).map { prefix.index(after: $0) } ?? prefix.startIndex
+        return CompilerDiagnostic(file: name, offset: offset,
+            line: 1 + prefix.count(where: { $0 == 10 }),
+            column: 1 + prefix.distance(from: last, to: prefix.endIndex), message: message)
+    }
+}
+
+public struct CompilerDiagnostic: Error, Codable, CustomStringConvertible, Sendable {
+    public let file: String
+    public let offset: Int
+    public let line: Int
+    public let column: Int
+    public let message: String
+    public var description: String { "\(file):\(line):\(column): error: \(message)" }
+}
+
+public protocol SourceParser: Sendable {
+    func parse(_ file: SourceFile) throws -> FileTree
+}
+
+public struct NodeID: Sendable, Hashable {
+    fileprivate let index: UInt32
+}
+
+public enum Operation: UInt8, Sendable {
+    case block, parameter, variable, constant, assign, branch, loop, exit, call
+    case reference, integer, floating, boolean, prefix, binary
+}
+
+/// Variable length payloads live in flat side tables. IDs belong to one file.
+public struct Node: Sendable {
+    public let kind: Operation
+    public let offset: UInt32
+    fileprivate let text: UInt32
+    fileprivate let first: UInt32
+    fileprivate let count: UInt32
+}
+
+public struct Function: Sendable {
+    public let name: String
+    public let offset: Int
+    public let parameters: [NodeID]
+    public let result: String
+    public let body: NodeID
+
+    public init(name: String, offset: Int, parameters: [NodeID], result: String, body: NodeID) {
+        self.name = name
+        self.offset = offset
+        self.parameters = parameters
+        self.result = result
+        self.body = body
+    }
+}
+
+public struct FileTree: Sendable {
+    public let file: SourceFile
+    public var functions: [Function] = []
+    private var nodes: [Node] = []
+    private var edges: [NodeID] = []
+    private var strings: [String] = []
+    private var symbols: [String: UInt32] = [:]
+
+    public init(file: SourceFile) { self.file = file }
+
+    public subscript(_ id: NodeID) -> Node { nodes[Int(id.index)] }
+    public func text(_ id: NodeID) -> String { strings[Int(self[id].text)] }
+    public func children(_ id: NodeID) -> ArraySlice<NodeID> {
+        let node = self[id]
+        return edges[Int(node.first)..<Int(node.first + node.count)]
+    }
+
+    public mutating func append(_ kind: Operation, at offset: Int, text: String = "",
+                                children: [NodeID] = []) -> NodeID {
+        let symbol = symbols[text] ?? UInt32(strings.count)
+        if symbol == strings.count {
+            symbols[text] = symbol
+            strings.append(text)
+        }
+        let id = NodeID(index: UInt32(nodes.count))
+        nodes.append(Node(kind: kind, offset: UInt32(offset), text: symbol,
+                          first: UInt32(edges.count), count: UInt32(children.count)))
+        edges.append(contentsOf: children)
+        return id
+    }
+}
