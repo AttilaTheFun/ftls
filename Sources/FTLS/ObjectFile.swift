@@ -1,7 +1,7 @@
 /// AArch64 relocatable objects. See Apple's mach-o/loader.h, mach-o/nlist.h,
 /// mach-o/arm64/reloc.h and Arm AAELF64. All offsets are byte offsets.
-struct MachineFunction {
-    struct Call {
+struct MachineFunction: Sendable {
+    struct Call: Sendable {
         let offset: Int
         let symbol: Int
     }

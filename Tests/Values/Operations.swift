@@ -90,8 +90,29 @@ func semanticsProbe(_ test: Int32, _ n: Int32) -> Int32 {
         return v.amount + v.replace()
     }
     if test == 8 { return c.add(c.add(1)) }
+    if !optionalLoop() { return -1 }
     let uncomparable: State? = c
     return uncomparable == nil ? 1 : 0
+}
+
+// A saved optional must survive a write to the original and a call.
+func observed(_ x: SIMD4<Float>?) -> Float {
+    if x == nil { return -1 }
+    return x!.sum()
+}
+
+func optionalLoop() -> Bool {
+    var a: SIMD4<Float>? = nil
+    var i: Int32 = 0
+    var expected: Float = -1
+    while i < 8 {
+        let b = a
+        a = SIMD4<Float>(repeating: Float(i)) + [1, 2, 3, 4]
+        if observed(b) != expected { return false }
+        expected = Float(i) * 4 + 10
+        i += 1
+    }
+    return true
 }
 
 // Exercises full vectors, scalar broadcasts, register and stack parameters,

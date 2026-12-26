@@ -202,3 +202,46 @@ func invalidNumber(_ text: String) {
     #expect(throws: CompilerDiagnostic.self) { try fast.compile("func f() -> Int32 { let n = 1; return n }") }
     #expect(throws: CompilerDiagnostic.self) { try fast.compile("func f() { let n = f() }") }
 }
+
+@Test func reuseInsideEditedFile() throws {
+    let source = """
+        func f() -> Int32 { 4 }
+        func χρήστης() -> Int32 { f() }
+        func g() -> Int32 { χρήστης() + f() }
+        """
+    for target in [Target.wasm, .arm64(.macOS), .arm64(.linux)] {
+        var session = Compiler().makeSession()
+        session.update(SourceFile(name: "Data", source: source))
+        _ = try session.compile(to: target)
+        for (value, reused) in [("40000", 2), ("-1", 2), ("-1", 3), ("7", 2)] {
+            let text = source.replacing("4", with: value)
+            session.update(SourceFile(name: "Data", source: text))
+            let edit = try session.compile(to: target)
+            #expect(edit.metrics.functionsReused == reused)
+            #expect(try edit.bytes == Compiler().compile(text, to: target))
+        }
+        session.update(SourceFile(name: "Data", source: source.replacing("4", with: "unknown")))
+        do {
+            _ = try session.compile(to: target)
+            Issue.record("invalid edit reused stale code")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.message.contains("unknown"))
+        }
+        session.update(SourceFile(name: "Data", source: "// shifted\n" + source))
+        let restored = try session.compile(to: target)
+        #expect(restored.metrics.functionsReused == 2)
+        #expect(try restored.bytes == Compiler().compile(source, to: target))
+    }
+}
+
+@Test func publicFunctionSourceIdentity() throws {
+    var session = Compiler().makeSession()
+    let a = "public func f(_ n: Int32) -> Int32 { n }\nfunc g() -> Int32 { f(4) }"
+    let b = "func f(_ n: Int32) -> Int32 { n }\n\n// new\nfunc g() -> Int32 { f(4) }"
+    session.update(SourceFile(name: "Data", source: a))
+    let first = try session.compile()
+    session.update(SourceFile(name: "Data", source: b))
+    let second = try session.compile()
+    #expect(second.metrics.functionsReused == 2)
+    #expect(second.bytes == first.bytes)
+}

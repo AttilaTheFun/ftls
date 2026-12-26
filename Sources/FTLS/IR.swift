@@ -1,6 +1,6 @@
 import FTLSCore
 
-enum Scalar: String, Hashable {
+enum Scalar: String, Hashable, Sendable {
     case i8 = "Int8", i16 = "Int16", i32 = "Int32", i64 = "Int64", int = "Int"
     case u8 = "UInt8", u16 = "UInt16", u32 = "UInt32", u64 = "UInt64", uint = "UInt"
     case f32 = "Float", f64 = "Double", bool = "Bool", void = "Void"
@@ -41,7 +41,7 @@ enum Scalar: String, Hashable {
     }
 }
 
-struct Signature: Hashable {
+struct Signature: Hashable, Sendable {
     let parameters: [Scalar]
     let result: Scalar
     var moreResults: [Scalar] = []
@@ -51,14 +51,14 @@ struct Signature: Hashable {
     func resultType(_ i: Int) -> Scalar { i == 0 ? result : moreResults[i - 1] }
 }
 
-struct Declaration {
+struct Declaration: Sendable {
     let function: Function
     let signature: Signature
     var linkName: String?
     var symbol: String { linkName ?? function.name }
 }
 
-struct Index {
+struct Index: Sendable {
     var names: [String: Int] = [:]
     var declarations: [Declaration] = []
 

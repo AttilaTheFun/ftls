@@ -137,3 +137,16 @@ With the optimizer and expanded probes, 23 test groups and all 3,800
 results passed in both modes with zero observed error. The Mach-O object
 shrank from 39,596 to 29,500 bytes. The median 20,000-line build was
 15.95 ms across three runs. The Mac lease was released.
+
+## Function reuse and parallelism
+
+On Nimbus Linux, 28 SwiftPM groups, 8 SwiftSyntax groups, Bazel tests and
+the Node and native checks passed. Differential testing caught missing end
+offsets on initializers and subscripts in the SwiftSyntax adapter during
+development. Both parsers now track the closing brace for every function
+kind. Scalar edits inside a file preserve unaffected bodies. On 20,000
+generated lines, editing one function reused 4,999 of 5,000 bodies on Wasm
+and ELF. Four concurrent tasks produced the same bytes as serial compilation
+in all five release trials. Tests also compare Mach-O, exercise one and many
+files and check deterministic diagnostics. Value module edits still require
+rechecking the module and only their parsing is parallel.

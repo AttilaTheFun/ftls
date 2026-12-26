@@ -97,13 +97,15 @@ private struct Adapter: ~Copyable {
                 let params = try parameters(ctor.signature.parameterClause)
                 let code = try self.block(body)
                 tree.functions.append(Function(name: "init", offset: ctor.initKeyword.offset,
-                    parameters: params, result: "Self", body: code, owner: owner, kind: .initializer))
+                    parameters: params, result: "Self", body: code, owner: owner, kind: .initializer,
+                    endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
             } else if let sub = member.decl.as(SubscriptDeclSyntax.self), let accessor = sub.accessorBlock {
                 let params = try parameters(sub.parameterClause, subscripted: true)
                 let code = try getter(accessor)
                 tree.functions.append(Function(name: "subscript", offset: sub.subscriptKeyword.offset,
                     parameters: params, result: spelling(sub.returnClause.type), body: code,
-                    owner: owner, kind: .subscriptGetter))
+                    owner: owner, kind: .subscriptGetter,
+                    endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
             } else if let v = member.decl.as(VariableDeclSyntax.self) {
                 guard let t = v.bindings.last?.typeAnnotation?.type else { throw error(v, "expected type") }
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
@@ -115,7 +117,8 @@ private struct Adapter: ~Copyable {
                     if let accessor = b.accessorBlock {
                         let code = try getter(accessor)
                         tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
-                            result: spelling(t), body: code, owner: owner, kind: isStatic ? .typeGetter : .getter))
+                            result: spelling(t), body: code, owner: owner, kind: isStatic ? .typeGetter : .getter,
+                            endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
                     } else {
                         guard !isStatic else { throw error(b, "expected a computed property") }
                         fields.append(tree.append(v.bindingSpecifier.text == "let" ? .constant : .variable,
@@ -170,7 +173,8 @@ private struct Adapter: ~Copyable {
         if binary || result.contains("<") || result.hasSuffix("?") { tree.needsValues = true }
         let code = try block(body)
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
-            parameters: parameters, result: result, body: code, owner: owner, kind: kind))
+            parameters: parameters, result: result, body: code, owner: owner, kind: kind,
+            endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {

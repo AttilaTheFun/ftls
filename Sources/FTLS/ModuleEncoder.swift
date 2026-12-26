@@ -2,7 +2,7 @@ import FTLSCore
 
 /// Native bodies carry relocations relative to their start. A size change
 /// elsewhere in the module does not invalidate these cached call sites.
-enum EncodedFile {
+enum EncodedFile: Sendable {
     case wasm([UInt8])
     case arm64([MachineFunction])
 }
@@ -12,10 +12,10 @@ struct ModuleEncoder: ~Copyable {
     private var wasm: WebAssembly
     private var native: [MachineFunction] = []
 
-    init(_ index: Index) {
+    init(_ index: Index, chunkSize: Int? = nil) {
         self.index = index
-        wasm = WebAssembly(index)
-        if index.target != .wasm { native.reserveCapacity(index.declarations.count) }
+        wasm = WebAssembly(index, includeHeader: chunkSize == nil)
+        if index.target != .wasm { native.reserveCapacity(chunkSize ?? index.declarations.count) }
     }
 
     var codeOffset: Int { index.target == .wasm ? wasm.codeOffset : native.count }
@@ -25,10 +25,10 @@ struct ModuleEncoder: ~Copyable {
         return .arm64(Array(native[offset...]))
     }
 
-    mutating func reuse(_ code: EncodedFile) {
+    mutating func reuse(_ code: EncodedFile, range: Range<Int>? = nil) {
         switch code {
-        case .wasm(let bytes): wasm.reuse(bytes)
-        case .arm64(let bodies): native.append(contentsOf: bodies)
+        case .wasm(let bytes): wasm.reuse(bytes[range ?? bytes.indices])
+        case .arm64(let bodies): native.append(contentsOf: bodies[range ?? bodies.indices])
         }
     }
 
@@ -41,6 +41,11 @@ struct ModuleEncoder: ~Copyable {
                                       file: file, body: body)
             native.append(try generator.generate(body))
         }
+    }
+
+    consuming func finishChunk() -> EncodedFile {
+        if index.target == .wasm { return .wasm(wasm.finishChunk()) }
+        return .arm64(native)
     }
 
     consuming func finish() throws -> [UInt8] {

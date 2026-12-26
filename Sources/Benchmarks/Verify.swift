@@ -72,6 +72,8 @@ func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws 
             let cli = temp.appendingPathComponent("CLI.wasm")
             try run([driver] + urls.map(\.path) + ["-o", cli.path])
             guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("CLI output differs") }
+            try run([driver, "-j", "4"] + urls.map(\.path) + ["-o", cli.path])
+            guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("parallel CLI output differs") }
             try serverCheck(driver)
         }
     }

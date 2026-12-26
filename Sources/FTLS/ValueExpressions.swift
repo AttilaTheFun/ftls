@@ -48,6 +48,9 @@ extension ValueChecker {
         }
     }
 
+    // Initialize every lane, including a nil optional's payload. Copy
+    // forwarding, snapshot borrowing and packed register selection rely
+    // on definite writes, including on every trip around a loop.
     func zero(_ type: ValueType) -> Value {
         let result = allocate(type)
         for i in result.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }

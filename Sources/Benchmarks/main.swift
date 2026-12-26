@@ -39,17 +39,19 @@ func milliseconds(_ start: ContinuousClock.Instant) -> Double {
     return Double(delta.seconds) * 1000 + Double(delta.attoseconds) / 1e15
 }
 
-struct Benchmarks: ParsableCommand {
+struct Benchmarks: AsyncParsableCommand {
     @Option(help: "Path to the FTLS swiftc product for CLI and server checks.")
     var driver: String?
     @Option(help: "Number of generated functions.") var functions = 1000
+    @Option(help: "Include a parallel clean build with this many tasks.") var jobs = 1
     @Option(help: "Timed builds per workload.") var runs = 3
     @Flag(help: "Include native object compilation by available toolchains.")
     var compare = false
     @Flag(help: "Check ARM64 execution without requiring Node.") var nativeOnly = false
     @Flag(help: "Measure only the in-memory generated workload.") var generatedOnly = false
 
-    func run() throws {
+    func run() async throws {
+        guard (1...64).contains(jobs) else { throw ValidationError("use 1...64 jobs") }
         guard (1...100_000).contains(functions), (1...100).contains(runs) else {
             throw ValidationError("use 1...100000 functions and 1...100 runs")
         }
@@ -62,11 +64,16 @@ struct Benchmarks: ParsableCommand {
             try verify(root, temp, driver: driver, nativeOnly: nativeOnly)
             try verifyThree(root, temp, driver: driver, nativeOnly: nativeOnly)
         }
-        if !nativeOnly { try measure(temp, count: functions, runs: runs, target: .wasm, driver: driver, compare: compare) }
+        if !nativeOnly { try await measure(temp, count: functions, runs: runs, target: .wasm, driver: driver, compare: compare, jobs: jobs) }
         if let platform = hostPlatform {
-            try measure(temp, count: functions, runs: runs, target: .arm64(platform), driver: driver, compare: compare)
+            try await measure(temp, count: functions, runs: runs, target: .arm64(platform), driver: driver, compare: compare, jobs: jobs)
         } else if nativeOnly { throw Failure("native measurements require ARM64 macOS or Linux") }
     }
 }
 
-Benchmarks.main()
+do {
+    let command = try await Benchmarks.asyncParse()
+    try await command.run()
+} catch {
+    Benchmarks.exit(withError: error)
+}

@@ -33,27 +33,27 @@ enum ValueType: Hashable, Sendable {
     }
 }
 
-struct Field {
+struct Field: Sendable {
     let name: String
     let type: ValueType
     let first: Int
     let mutable: Bool
 }
 
-struct Layout {
+struct Layout: Sendable {
     var fields: [Field] = []
     var lanes: [Scalar] = []
     var memberwise: Bool
     var equatable: Bool
 }
 
-struct Parameter {
+struct Parameter: Sendable {
     let label: String
     let type: ValueType
     let defaultValue: NodeID?
 }
 
-struct Callable {
+struct Callable: Sendable {
     let tree: FileTree
     let function: Function
     let owner: ValueType?
@@ -73,7 +73,7 @@ struct Callable {
 /// Builds a fixed lane layout before checking any bodies. Lanes are the unit
 /// of storage in locals and in the private multi-result convention. There
 /// are no heap objects or pointers into another value.
-final class ValueIndex {
+struct ValueIndex: Sendable {
     let target: Target
     private var types: [String: ValueType] = [:]
     private var records: [String: (FileTree, Record)] = [:]
@@ -159,7 +159,7 @@ final class ValueIndex {
         return layouts[type]?.fields.first { $0.name == name }
     }
 
-    private func layout(_ name: String, path: [String]) throws {
+    private mutating func layout(_ name: String, path: [String]) throws {
         let type = ValueType.record(name)
         guard layouts[type] == nil, let (tree, record) = records[name] else { return }
         guard path.count < 32, !path.contains(name), !record.fields.isEmpty else {
@@ -189,7 +189,7 @@ final class ValueIndex {
         layouts[type] = layout
     }
 
-    private func declare(_ tree: FileTree, _ fn: Function) throws {
+    private mutating func declare(_ tree: FileTree, _ fn: Function) throws {
         let owner = resolve(fn.owner)
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
         if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }

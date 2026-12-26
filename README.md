@@ -98,6 +98,16 @@ let edited = try session.compile()
 print(edited.metrics.filesParsed, edited.metrics.functionsReused) // 1 1
 ```
 
+On scalar modules the session also reuses unchanged functions within an
+edited file when the ordered symbol table and target stay the same. Value
+modules reuse an unchanged artifact and recompile on edits.
+
+For one-shot builds, `try await compiler.compileConcurrently(sources: files, to: .wasm, parallelism: 4)`
+parses files and compiles scalar bodies on up to four tasks. Value modules
+parallelize parsing and lower bodies in source order. Use `swiftc -j 4`
+for one-shot CLI builds. Server requests are sequential. Set `--jobs 4` on
+Benchmarks to time the parallel path and compare its bytes with serial output.
+
 An error throws a `CompilerDiagnostic` with file, zero-based UTF-8 byte
 offset, one-based line and UTF-8 column, and message. Cancellation is checked
 between files and functions. Source and tree data stay in the session until

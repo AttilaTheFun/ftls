@@ -1,7 +1,8 @@
 import Foundation
 import FTLS
 
-func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: String?, compare: Bool) throws {
+func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: String?,
+             compare: Bool, jobs: Int) async throws {
     var files: [SourceFile] = []
     for start in stride(from: 0, to: count, by: 100) {
         var source = ""
@@ -25,6 +26,12 @@ func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: St
         let start = ContinuousClock.now
         let artifact = try compiler.compile(sources: files, to: target)
         try report("clean", start, artifact, lines)
+        if jobs > 1 {
+            let parallel = ContinuousClock.now
+            let result = try await compiler.compileConcurrently(sources: files, to: target, parallelism: jobs)
+            try report("parallel(\(jobs))", parallel, result, lines)
+            guard artifact.bytes == result.bytes else { throw Failure("parallel output differs") }
+        }
         if i == 0 {
             let baseline = try session.compile(to: target)
             guard baseline.bytes == artifact.bytes else { throw Failure("session differs") }
@@ -51,7 +58,8 @@ func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: St
         session.update(SourceFile(name: original.name, source: changed))
         let updated = try session.compile(to: target)
         try report("edit", edit, updated, lines)
-        guard updated.metrics.filesParsed == 1, updated.bytes != artifact.bytes else {
+        guard updated.metrics.filesParsed == 1, updated.metrics.functionsReused == count - 1,
+              updated.bytes != artifact.bytes else {
             throw Failure("edit ignored")
         }
     }
