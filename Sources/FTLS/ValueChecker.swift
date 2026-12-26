@@ -35,7 +35,10 @@ final class ValueChecker {
     var initialized: Set<Int> = []
     var possiblyInitialized: Set<Int> = []
     var depth = 0
-    var loopDepth = 0
+    // Range loops advance on both ordinary and explicit back edges.
+    // A while loop has no increment. The innermost loop owns the jump.
+    private var loopSteps: [[Instruction]] = []
+    var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
     var localName: String?
@@ -192,15 +195,17 @@ final class ValueChecker {
         body.code += [.get(lower.first), .get(upper.first), .binary(.gt, s), .branch, .unreachable, .end]
         body.code += [.loop, .get(lower.first), .get(upper.first), .binary(.lt, s), .test]
         scopes.append([:])
-        loopDepth += 1
+        // The body runs only below the representable upper bound.
+        let step: [Instruction] = [.get(lower.first), .literal(s, 1), .binary(.wrapAdd, s), .set(lower.first)]
+        loopSteps.append(step)
         defer {
             scopes.removeLast()
-            loopDepth -= 1
+            loopSteps.removeLast()
         }
         try bind(id, lower, mutable: false)
         _ = try statements(block)
-        // The body runs only below the representable upper bound.
-        body.code += [.get(lower.first), .literal(s, 1), .binary(.wrapAdd, s), .set(lower.first), .repeatLoop]
+        body.code += step
+        body.code.append(.repeatLoop)
     }
 
     func statements(_ block: NodeID, localResult: Value? = nil) throws -> Bool {
@@ -303,14 +308,23 @@ final class ValueChecker {
                 body.code.append(.end)
                 initialized = before
                 possiblyInitialized = possibleBefore
+            case .breakStmt, .continueStmt:
+                guard let step = loopSteps.last else { throw error(id, "expected an enclosing loop") }
+                if tree[id].kind == .continueStmt {
+                    body.code += step
+                    body.code.append(.continueLoop)
+                } else {
+                    body.code.append(.breakLoop)
+                }
+                returned = true
             case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:
                 body.code.append(.loop)
                 push(try require(first!, .bool))
                 body.code.append(.test)
-                loopDepth += 1
+                loopSteps.append([])
                 _ = try self.statements(parts.last!)
-                loopDepth -= 1
+                loopSteps.removeLast()
                 body.code.append(.repeatLoop)
             default:
                 if block == info.function.body && statements.count == 1 &&

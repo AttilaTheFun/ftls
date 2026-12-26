@@ -23,7 +23,7 @@ for permutation: Int32 in 0..<6 {
         for channel in 0..<15 { print(rotationProbe(permutation, Float(seed) / 8, channel)) }
     }
 }
-for test: Int32 in 0..<8 {
+for test: Int32 in 0..<14 {
     for seed in -16...16 { print(geometryProbe(test, Float(seed) / 8)) }
 }
 let begin = ContinuousClock.now
@@ -57,7 +57,7 @@ int main(void) {
     for (int p = 0; p < 6; p++)
         for (int seed = -8; seed <= 8; seed++)
             for (int i = 0; i < 15; i++) printf("%.9g\\n", rotationProbe(p, seed / 8.0f, i));
-    for (int test = 0; test < 8; test++)
+    for (int test = 0; test < 14; test++)
         for (int seed = -16; seed <= 16; seed++) printf("%.9g\\n", geometryProbe(test, seed / 8.0f));
     struct timespec begin, end;
     clock_gettime(CLOCK_MONOTONIC, &begin);
@@ -83,7 +83,7 @@ for (let seed = -15; seed <= 15; seed++)
 for (let p = 0; p < 6; p++)
     for (let seed = -8; seed <= 8; seed++)
         for (let channel = 0; channel < 15; channel++) console.log(e.rotationProbe(p, seed / 8, channel));
-for (let test = 0; test < 8; test++)
+for (let test = 0; test < 14; test++)
     for (let seed = -16; seed <= 16; seed++) console.log(e.geometryProbe(test, seed / 8));
 const begin = performance.now();
 const checksum = e.threeKernel(100000, 0.375);
@@ -94,7 +94,7 @@ console.log(elapsed);
 
 private func compareThree(_ output: String, _ label: String, expected: [Float] = []) throws -> [Float] {
     var lines = output.split(separator: "\n")
-    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 14 + 124 + 6 * 17 * 15 + 8 * 33 + 1 else {
+    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 14 + 124 + 6 * 17 * 15 + 14 * 33 + 1 else {
         throw Failure("invalid ThreeCore output from \(label)")
     }
     var values: [Float] = []

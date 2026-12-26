@@ -358,6 +358,10 @@ private struct Parser: ~Copyable {
             let result = tree.append(.reference, at: fn.offset, text: fn.result)
             return tree.append(.localFunction, at: fn.offset, text: fn.name,
                                children: fn.parameters + [result, fn.body])
+        case "break", "continue":
+            tree.needsValues = true
+            try advance()
+            return tree.append(first.text == "break" ? .breakStmt : .continueStmt, at: first.offset)
         case "for":
             tree.needsValues = true
             try advance()

@@ -179,6 +179,8 @@ struct WebAssembly: ~Copyable {
     mutating func append(_ body: borrowing Body, parameters: Int) {
         var instructions = Buffer()
         // Lazily allocate three reusable scratch slots per integer width.
+        var conditionals = 0
+        var loops: [Int] = []
         var slots = ScratchSlots(next: body.locals.count + body.packedCount)
         for op in body.code {
             switch op {
@@ -192,13 +194,28 @@ struct WebAssembly: ~Copyable {
             case .drop: instructions.byte(0x1a)
             case .unreachable: instructions.byte(0)
             case .not: instructions.byte(0x45)
-            case .branch: instructions.bytes += [0x04, 0x40]
-            case .booleanBranch: instructions.bytes += [0x04, 0x7f]
+            case .branch:
+                conditionals += 1
+                instructions.bytes += [0x04, 0x40]
+            case .booleanBranch:
+                conditionals += 1
+                instructions.bytes += [0x04, 0x7f]
             case .alternate: instructions.byte(0x05)
-            case .end: instructions.byte(0x0b)
-            case .loop: instructions.bytes += [0x02, 0x40, 0x03, 0x40]
+            case .end:
+                conditionals -= 1
+                instructions.byte(0x0b)
+            case .loop:
+                loops.append(conditionals)
+                instructions.bytes += [0x02, 0x40, 0x03, 0x40]
             case .test: instructions.bytes += [0x45, 0x0d, 1]
-            case .repeatLoop: instructions.bytes += [0x0c, 0, 0x0b, 0x0b]
+            case .breakLoop, .continueLoop:
+                // The inner loop label continues. Its enclosing block exits.
+                var depth = conditionals - loops.last!
+                if case .breakLoop = op { depth += 1 }
+                instructions.local(0x0c, depth)
+            case .repeatLoop:
+                loops.removeLast()
+                instructions.bytes += [0x0c, 0, 0x0b, 0x0b]
             case .convert(let from, let to):
                 if from.floating {
                     instructions.byte(to == .f32 ? 0xb6 : 0xbb)

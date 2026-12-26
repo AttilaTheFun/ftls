@@ -1,7 +1,11 @@
 # Linux ARM64 · Edits after integrating the linker
 
 The release compiler ran on shared Nimbus Linux ARM64 with Swift 6.4.2,
-six virtual CPUs and 8 GiB. These are medians of seven in-process trials
+six virtual CPUs and 8 GiB. This measurement includes the scalar linker
+update and precedes the policy cases and loop jumps. The subsequent
+release build with both features produced a 7,121,584-byte FTLS driver,
+1,657,656 bytes after GNU strip. Those sizes exclude shared libraries.
+These are medians of seven in-process trials
 in milliseconds. [Individual samples](Incremental.csv) include phase
 counters in nanoseconds, output bytes and cache statistics. In parallel
 builds checking and encoding sum the worker times. The earlier results

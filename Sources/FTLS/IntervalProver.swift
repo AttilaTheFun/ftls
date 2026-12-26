@@ -64,7 +64,7 @@ struct IntervalProver {
         var returns = 0
         for op in body.code {
             switch op {
-            case .booleanBranch, .loop, .test, .repeatLoop:
+            case .booleanBranch, .loop, .test, .repeatLoop, .breakLoop, .continueLoop:
                 // Even on dead paths, never confuse short-circuit control
                 // delimiters with an enclosing if/else.
                 throw failure("unsupported control flow")

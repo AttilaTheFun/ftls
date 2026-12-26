@@ -380,3 +380,22 @@ Nimbus Linux passed Tools/CI.swift with 58 tests, 11 reference groups,
 SwiftPM, Bazel, WebAssembly and native execution. Edits to the clamp
 were tested for Wasm and both ARM64 object formats. The plugin left the
 successful build bytes unchanged. See Documentation/Proofs.md.
+
+## Loop jumps, triangle intersection and final execution checks
+
+Unlabeled break and continue target the nearest loop. The range step runs
+on each continue. The geometry probe now covers ray-triangle intersection,
+UV interpolation and nested jumps. It uses two fixed triangles and omits
+material culling and the original array storage. Negative tests include
+a let initialized only before a break. The scalar suite also exercises
+a short-circuit call while both select candidates are live. A disassembled
+ARM64 probe showed the conditional branch, CALL26 relocation and CSEL.
+
+On the final combined Nimbus Linux ARM64 tree, Tools/CI.swift passed
+59 tests, 11 reference groups, SwiftPM and Bazel. Release verification
+also passed 7,872 integer and trap comparisons and 5,796 ThreeCore and
+value comparisons per backend and mode. Linux ARM64 exactly matched
+Swift -Onone. Node validated and ran Wasm with maximum absolute error
+8.94e-8. The separate wasm-validate tool was absent on this lease.
+The Apple Silicon results above predate the final three follow-ups.
+The Linux lease was released.

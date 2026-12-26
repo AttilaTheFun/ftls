@@ -66,7 +66,9 @@ node -e 'const env={sinf:Math.sin,cosf:Math.cos,asinf:Math.asin,acosf:Math.acos,
 Add `Tests/Geometry/*.swift` to the Rotation command to exercise
 [ray and vertex math](Tests/Geometry). Ray and Vertex are unmodified
 declarations. The ray-box test uses a small replacement for its enclosing
-class and geometry storage.
+class and geometry storage. A triangle probe adapts the intersection
+math to two fixed triangles, including a degenerate face skipped by
+`guard ... else { continue }`.
 
 ## Emit ARM64 objects
 
@@ -142,7 +144,8 @@ output ranges and arithmetic safety on supported paths. Ordinary Swift
 ignores the directives. Only annotated functions are checked and their
 input ranges are assumptions. Use `--proof-policy Channels.ftls` to check
 separately reviewed typed contracts, even if the Swift files have no
-directives. The plugin documentation includes a complete example.
+directives. The [clamp cases](Documentation/Proofs.md#specify-what-a-clamp-actually-returns)
+also check that every in-range input passes through unchanged.
 
 ## Choose a parser
 

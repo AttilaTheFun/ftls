@@ -15,3 +15,13 @@ for parallel, oblique and degenerate rays, clipped ranges, default and
 explicit UV coordinates, lazy optional fallback and frozen loop bounds.
 The last two probes would trap or return the wrong answer if the right
 operand ran eagerly or a loop reread a mutated upper bound.
+
+The triangle probe uses the intersection math from Raycaster.swift
+lines 90–112. It substitutes two fixed triangles for mesh indexing,
+omits material culling and replaces UV lookups with three fixed vectors.
+A degenerate triangle precedes the valid one. The guard conditions
+exercise early continues, distance clipping, misses and edge hits.
+Tests compare the hit distance and both interpolated coordinates with
+the same source compiled by Swift. A separate probe checks nested range
+and while loops with both break and continue. Visit counters bound the
+range loops even if a future compiler skips an increment.
