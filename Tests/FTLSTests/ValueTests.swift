@@ -88,3 +88,24 @@ func invalidValueProgram(_ source: String) {
         #expect(throws: CompilerDiagnostic.self) { try fast.compile(input) }
     }
 }
+
+@Test func packedInstructions() throws {
+    let source = "func mul(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> { a * b }"
+    let plain = Compiler(configuration: .init(optimize: false))
+    let wasm = try Compiler().compile(source)
+    let multiply: [UInt8] = [0xfd, 0xe6, 0x01]
+    #expect(wasm.firstRange(of: multiply) != nil)
+    #expect(try plain.compile(source).firstRange(of: multiply) == nil)
+    func hasMultiply(_ bytes: [UInt8]) -> Bool {
+        for i in stride(from: 0, through: bytes.count - 4, by: 4) {
+            let low = UInt32(bytes[i]) | UInt32(bytes[i+1]) << 8
+            let high = UInt32(bytes[i+2]) << 16 | UInt32(bytes[i+3]) << 24
+            if (low | high) & 0xffe0fc00 == 0x6e20dc00 { return true }
+        }
+        return false
+    }
+    for target in [Target.arm64(.linux), .arm64(.macOS)] {
+        #expect(try hasMultiply(Compiler().compile(source, to: target)))
+        #expect(try !hasMultiply(plain.compile(source, to: target)))
+    }
+}

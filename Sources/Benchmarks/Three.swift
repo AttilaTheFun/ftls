@@ -15,6 +15,9 @@ for test in 0..<13 {
 }
 for i: Int32 in -64...64 { print(valueProbe(i)) }
 for test: Int32 in 0..<10 { print(semanticsProbe(test, 5)) }
+for seed in -15...15 {
+    for i in 0..<4 { print(packedProbe(Float(seed) / 8, i)) }
+}
 let begin = ContinuousClock.now
 let checksum = threeKernel(100000, 0.375)
 let elapsed = begin.duration(to: .now).components
@@ -30,6 +33,7 @@ float threeProbe(int32_t, float, int64_t, int64_t);
 float threeKernel(int32_t, float);
 int32_t valueProbe(int32_t);
 int32_t semanticsProbe(int32_t, int32_t);
+float packedProbe(float, int64_t);
 int main(void) {
     for (int test = 0; test < 13; test++)
         for (int seed = -8; seed <= 8; seed++)
@@ -38,6 +42,8 @@ int main(void) {
                     printf("%.9g\\n", threeProbe(test, seed / 4.0f, row, col));
     for (int i = -64; i <= 64; i++) printf("%d\\n", valueProbe(i));
     for (int i = 0; i < 10; i++) printf("%d\\n", semanticsProbe(i, 5));
+    for (int seed = -15; seed <= 15; seed++)
+        for (int i = 0; i < 4; i++) printf("%.9g\\n", packedProbe(seed / 8.0f, i));
     struct timespec begin, end;
     clock_gettime(CLOCK_MONOTONIC, &begin);
     float checksum = threeKernel(100000, 0.375f);
@@ -56,6 +62,8 @@ for (let test = 0; test < 13; test++)
                 console.log(e.threeProbe(test, seed / 4, row, col));
 for (let i = -64; i <= 64; i++) console.log(e.valueProbe(i));
 for (let i = 0; i < 10; i++) console.log(e.semanticsProbe(i, 5));
+for (let seed = -15; seed <= 15; seed++)
+    for (let i = 0; i < 4; i++) console.log(e.packedProbe(seed / 8, i));
 const begin = performance.now();
 const checksum = e.threeKernel(100000, 0.375);
 const elapsed = performance.now() - begin;
@@ -65,7 +73,7 @@ console.log(elapsed);
 
 private func compareThree(_ output: String, _ label: String, expected: [Float] = []) throws -> [Float] {
     var lines = output.split(separator: "\n")
-    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 10 + 1 else {
+    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 10 + 124 + 1 else {
         throw Failure("invalid ThreeCore output from \(label)")
     }
     var values: [Float] = []
