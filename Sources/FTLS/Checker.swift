@@ -64,7 +64,7 @@ struct Checker: ~Copyable {
             let result = declaration.signature.result
             switch tree[id].kind {
             case .variable, .constant:
-                let type = try tree.bindingType(id)
+                let type = try tree.bindingType(id, index.target)
                 try value(children.last!, as: type)
                 try bind(id, type, mutable: tree[id].kind == .variable)
                 body.code.append(.set(body.locals.count - 1))
@@ -79,7 +79,7 @@ struct Checker: ~Copyable {
                 if let rhs = children.first {
                     try value(rhs, as: result)
                 } else if result != .void {
-                    throw error(id, "return requires a \(result.rawValue) value")
+                    throw error(id, "return requires a \(result.spelling) value")
                 }
                 body.code.append(.exit)
                 returns = true
@@ -115,7 +115,7 @@ struct Checker: ~Copyable {
     private mutating func value(_ id: NodeID, as expected: Scalar) throws {
         let actual = try expr(id, expected: expected)
         guard actual == expected else {
-            throw error(id, "expected \(expected.rawValue), got \(actual.rawValue)")
+            throw error(id, "expected \(expected.spelling), got \(actual.spelling)")
         }
     }
 
@@ -124,7 +124,7 @@ struct Checker: ~Copyable {
         let name = tree.text(id)
         switch tree[id].kind {
         case .reference: return lookup(name)?.type
-        case .call: return Scalar(rawValue: name) ?? index.names[name].map { index.declarations[$0].signature.result }
+        case .call: return Scalar.resolve(name, index.target) ?? index.names[name].map { index.declarations[$0].signature.result }
         case .boolean: return .bool
         case .prefix: return hint(tree.children(id).first!)
         case .binary:
@@ -162,7 +162,7 @@ struct Checker: ~Copyable {
                 return try literal(child, expected, negative: true)
             }
             let type = try expr(child, expected: expected)
-            guard type.signed || type.floating else { throw error(id, "cannot negate \(type.rawValue)") }
+            guard type.signed || type.floating else { throw error(id, "cannot negate \(type.spelling)") }
             body.code.append(.negate(type))
             return type
         case .binary:
@@ -184,13 +184,13 @@ struct Checker: ~Copyable {
             try value(rhs, as: type)
             guard type.integer || (type == .bool && [.eq, .ne].contains(op)) ||
                   (type.floating && (op.comparison || [.add, .sub, .mul, .div].contains(op))) else {
-                throw error(id, "'\(name)' unavailable for \(type.rawValue)")
+                throw error(id, "'\(name)' unavailable for \(type.spelling)")
             }
             body.emit(op, type, optimize: optimize)
             return op.comparison ? .bool : type
         case .call:
             guard lookup(name) == nil else { throw error(id, "'\(name)' is not callable") }
-            if let target = Scalar(rawValue: name), target.floating, let arg = children.first, children.count == 1 {
+            if let target = Scalar.resolve(name, index.target), target.floating, let arg = children.first, children.count == 1 {
                 let from = try expr(arg, expected: hint(arg) ?? target)
                 guard from.integer || from.floating else { throw error(id, "expected numeric argument") }
                 if target != from { body.code.append(.convert(from, target)) }
@@ -209,7 +209,7 @@ struct Checker: ~Copyable {
     }
 
     private mutating func literal(_ id: NodeID, _ expected: Scalar?, negative: Bool) throws -> Scalar {
-        let type = expected ?? (tree[id].kind == .floating ? .f64 : .int)
+        let type = expected ?? (tree[id].kind == .floating ? .f64 : (index.target == .wasm ? .int : .nativeInt))
         let digits = tree.text(id).filter { $0 != "_" }
         let text = (negative ? "-" : "") + digits
         let bits: UInt64
@@ -222,11 +222,11 @@ struct Checker: ~Copyable {
             let max = UInt64.max >> (64 - type.bits + (type.signed ? 1 : 0))
             guard let magnitude = UInt64(digits.dropFirst(radix == 10 ? 0 : 2), radix: radix),
                   (!negative || type.signed), magnitude <= max + (negative ? 1 : 0) else {
-                throw error(id, "literal out of range for \(type.rawValue)")
+                throw error(id, "literal out of range for \(type.spelling)")
             }
             bits = negative ? 0 &- magnitude : magnitude
         } else {
-            throw error(id, "invalid \(type.rawValue) literal '\(text)'")
+            throw error(id, "invalid \(type.spelling) literal '\(text)'")
         }
         body.code.append(.literal(type, bits))
         return type

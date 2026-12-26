@@ -61,3 +61,14 @@ with a 2.23 ms edit. See Documentation/Benchmarks.md for measurements.
 
 Implement a target-aware encoder and cache, Apple arm64 Mach-O emission,
 native execution, then value types, overloads and the ThreeCore workload.
+
+## ARM64 objects
+
+Implemented C ABI scalar execution for macOS Mach-O and Linux ELF,
+including register and stack arguments, frame management, relocations,
+checked arithmetic, control flow and target-aware caching. Verified on
+Nimbus Linux and macOS arm64. Both ran all 5,248 integer cases per mode
+and the official Swift example comparison. The Mac passed Apple's linker
+with fatal warnings. Linux passed Tools/CI.swift, SwiftPM and Bazel.
+The release Mach-O benchmark and commands are in Documentation/Benchmarks.md.
+Next are value semantics and the ThreeCore matrix workload.

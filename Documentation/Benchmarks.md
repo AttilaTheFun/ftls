@@ -1,3 +1,42 @@
+# Native ARM64 · Milestone 2B
+
+On a Nimbus Apple Silicon VM with Xcode 27.2 (six virtual CPUs and 16 GiB),
+FTLS emitted a 314,195-byte Mach-O object for the same 5,000 generated
+functions. The in-process measurements include compilation from in-memory
+source and object serialization. The CLI comparison writes one input file
+before the timer and measures process launch through exit and object output.
+It omits linking. Driver overhead, frontend scope, metadata and optimization
+policies differ. Times are milliseconds.
+
+| Build | Observations | Median |
+| --- | --- | ---: |
+| FTLS library, clean | 17.74, 15.92, 16.77 | 16.77 |
+| FTLS library, edit | 2.28, 2.24, 2.18 | 2.24 |
+| FTLS CLI | 101.81, 98.26, 99.21 | 99.21 |
+| Apple swiftc -Onone | 2353.46, 2323.92, 2262.94 | 2323.92 |
+| Apple Clang -O0 | 248.14, 244.55, 235.88 | 244.55 |
+
+The median library run took 6.64 ms parsing, 1.19 ms indexing, 5.89 ms
+checking and lowering, 2.23 ms encoding. Clean throughput was 1.19 million
+generated Swift lines/s on a single thread. In the linked example suite,
+100 iterations of the eight calls averaged 0.269 ms per iteration for
+FTLS, 0.648 ms for swiftc -Onone and 0.115 ms for swiftc -O. These are
+short microbenchmarks. The Swift loop and independent C caller have
+different call overheads. Both verify the results before timing.
+
+```sh
+swift build -c release
+.build/release/Benchmarks --native-only --driver .build/release/swiftc --functions 5000 --runs 3 --compare
+```
+
+On ARM64 Linux and macOS, the verification harness compiles one C caller
+and links it to objects emitted by FTLS. The host checks all 5,248 integer
+cases with the official Swift fixed-width arithmetic oracle, catches expected
+trap signals, and checks recursion, FP comparisons including NaN, stack
+arguments, deep spills, calls and conversions. In both optimization modes
+the example outputs agree with official Swift. The CLI and library
+produce identical bytes. Omit --native-only to include Wasm execution.
+
 # Native parser · Milestone 2A
 
 On a Nimbus Linux arm64 lease (8 virtual CPUs, 16 GiB, Swift 6.4.2),

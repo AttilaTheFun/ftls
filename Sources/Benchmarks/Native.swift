@@ -1,0 +1,111 @@
+import Foundation
+import FTLS
+
+var hostPlatform: ARM64Platform? {
+    #if arch(arm64) && os(macOS)
+    .macOS
+    #elseif arch(arm64) && os(Linux)
+    .linux
+    #else
+    nil
+    #endif
+}
+
+extension ARM64Platform {
+    var flag: String { self == .macOS ? "arm64-macos" : "arm64-linux" }
+}
+
+/// Swift's fixed-width arithmetic supplies the exact oracle. A small C host
+/// invokes the functions using the platform's scalar calling convention and
+/// checks both values and synchronous overflow traps.
+private struct IntegerProbes {
+    var source = ""
+    var header = ""
+    var entries: [String] = []
+    var cases = ""
+    var count = 0
+
+    mutating func add<T: FixedWidthInteger>(_ type: T.Type) {
+        let c = (T.isSigned ? "int" : "uint") + "\(T.bitWidth)_t"
+        let unsigned = "uint\(T.bitWidth)_t"
+        let values: [T] = [.min, .min + 1, 0, 1, 2, .max / 2, .max - 1, .max]
+            + (T.isSigned ? [-2, -1] : [])
+        let ops = ["+", "-", "*", "/", "%", "&+", "&-", "&*"]
+        for (i, op) in ops.enumerated() {
+            let name = "op\(T.self)_\(i)"
+            source += "func \(name)(_ a: \(T.self), _ b: \(T.self)) -> \(T.self) { a \(op) b }\n"
+            header += """
+            extern \(c) \(name)(\(c),\(c));
+            static uint64_t wrap_\(name)(uint64_t a,uint64_t b) {
+                return (\(unsigned))\(name)((\(c))a,(\(c))b);
+            }
+
+            """
+            let slot = entries.count
+            entries.append("wrap_" + name)
+            for lhs in values {
+                for rhs in values {
+                    let result: (partialValue: T, overflow: Bool)
+                    switch op {
+                    case "+", "&+": result = lhs.addingReportingOverflow(rhs)
+                    case "-", "&-": result = lhs.subtractingReportingOverflow(rhs)
+                    case "*", "&*": result = lhs.multipliedReportingOverflow(by: rhs)
+                    case "/": result = lhs.dividedReportingOverflow(by: rhs)
+                    default: result = lhs.remainderReportingOverflow(dividingBy: rhs)
+                    }
+                    let expected = UInt64(truncatingIfNeeded: T.Magnitude(truncatingIfNeeded: result.partialValue))
+                    let trap = result.overflow && i < 5
+                    cases += "\(slot) \(UInt64(truncatingIfNeeded: lhs)) \(UInt64(truncatingIfNeeded: rhs)) \(expected) \(trap ? 1 : 0)\n"
+                    count += 1
+                }
+            }
+        }
+    }
+}
+
+func verifyARM64(_ root: URL, _ temp: URL, _ platform: ARM64Platform, files: [SourceFile],
+                 expected: String, driver: String?, paths: [URL]) throws {
+    let abi = root.appendingPathComponent("Tests/ABI")
+    let fixture = try String(contentsOf: abi.appendingPathComponent("Functions.swift"), encoding: .utf8)
+    var probes = IntegerProbes()
+    probes.add(Int8.self)
+    probes.add(Int16.self)
+    probes.add(Int32.self)
+    probes.add(Int64.self)
+    probes.add(UInt8.self)
+    probes.add(UInt16.self)
+    probes.add(UInt32.self)
+    probes.add(UInt64.self)
+    let header = probes.header + "static Probe probes[] = {" + probes.entries.joined(separator: ",") + "};\n"
+    let input = temp.appendingPathComponent("Cases.txt")
+    try probes.cases.write(to: input, atomically: true, encoding: .utf8)
+    try header.write(to: temp.appendingPathComponent("Probes.h"), atomically: true, encoding: .utf8)
+    let target = FTLS.Target.arm64(platform)
+    let examples = temp.appendingPathComponent("Examples.o")
+    let tests = temp.appendingPathComponent("Checks.o")
+    let caller = temp.appendingPathComponent("Caller.o")
+    let binary = temp.appendingPathComponent("Check")
+    // Compile only the independent C test fixture, then link FTLS objects.
+    try run(["clang", "-O2", "-I", temp.path, "-c", abi.appendingPathComponent("Caller.c").path, "-o", caller.path])
+    for optimize in [true, false] {
+        let compiler = Compiler(configuration: .init(optimize: optimize))
+        let artifact = try compiler.compile(sources: files, to: target)
+        try Data(artifact.bytes).write(to: examples)
+        let bytes = try compiler.compile(fixture + "\n" + probes.source, to: target)
+        try Data(bytes).write(to: tests)
+        if let driver, optimize {
+            let cli = temp.appendingPathComponent("CLI.o")
+            try run([driver, "--target", platform.flag, "-o", cli.path] + paths.map(\.path))
+            guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("ARM64 CLI output differs") }
+        }
+        try run(["clang", caller.path, examples.path, tests.path, "-o", binary.path])
+        var output = try run([binary.path, input.path]).components(separatedBy: "\n")
+        guard output.count >= 2 else { throw Failure("no native output") }
+        let time = output.removeLast()
+        let cases = output.removeLast()
+        guard cases == String(probes.count), output.joined(separator: "\n") == expected else {
+            throw Failure("official Swift \(expected), native \(output), probes \(cases)")
+        }
+        print("\(platform.flag) optimize=\(optimize) object_bytes=\(artifact.bytes.count) integer_cases=\(cases) execution_ms=\(time) results=\(output)")
+    }
+}

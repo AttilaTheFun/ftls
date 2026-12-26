@@ -10,7 +10,7 @@ return type or Void, and an explicit return or a single result expression.
 
 | Area | Supported |
 | --- | --- |
-| Integers | Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int and UInt (32-bit on wasm32) |
+| Integers | Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int and UInt (32-bit on wasm32, 64-bit on ARM64) |
 | Other values | Float, Double, Bool, Void results |
 | Bindings | Initialized, explicitly typed let and var, one per declaration, lexical scopes, assignment to mutable locals |
 | Control flow | if with optional braced else, while, return, calls |
@@ -82,15 +82,41 @@ Wrapping operators truncate. Wasm sign-extension instructions are required.
 Embedding applications should bound input sizes, compiler resources and
 guest execution time. There is no execution sandbox in the compiler library.
 
+## ARM64
+
+The backend selects instructions directly from typed stack IR. It writes
+little-endian 32-bit A64 instructions without assembly text. Leaf parameters
+and locals reuse argument registers when possible. Five evaluation stack
+positions map to volatile registers in each bank. Two alternating registers
+hold deeper operands while loading spills. Non-leaf functions keep locals in
+frame slots, save live temporaries across calls and restore x29/x30 on exit.
+The platform register x18 is reserved. Frames stay 16-byte aligned.
+
+The scalar C interface follows [AAPCS64](https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst)
+with [Apple's ARM64 conventions](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms).
+Integer and FP arguments use separate banks. On Apple platforms, overflow
+arguments use their natural alignment on the stack. On Linux each takes
+an eight-byte slot. No variadic functions, unwind tables or debug data are
+emitted. The current backend diagnoses frames above 32 KiB, stack arguments
+above 4,080 bytes and branches beyond the selected immediate range.
+
+Branches within functions are resolved by instruction index. Calls between
+functions use relocations, even in the same object. The cache stores each
+function's instruction words and relative call sites. A fresh object layout
+recomputes symbol and relocation offsets after edits. The Mach-O writer
+emits __TEXT,__text and external BRANCH26 references. The Linux writer
+emits .text and .rela.text, using [R_AARCH64_CALL26](https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst).
+Compiler errors never invoke a fallback assembler, compiler or linker.
+Only the verification and benchmark hosts link and execute objects.
+
 ## Next steps
 
 - Extend native/reference parser coverage with each language feature.
 - Explore smaller invalidation units and parallel file checking for large
   Isomer builds. Keep Explicit predictable. Add Fast with forward inference
   and Compatible with a bounded constraint solver and search diagnostics.
-- Add an ARM64 backend, register allocation and Mach-O emission. Compare
-  calling conventions and layouts against official Swift before attempting
-  mixed-toolchain library targets.
+- Expand the scalar interface toward Swift calling conventions and data
+  layout, testing against official Swift before mixed-toolchain targets.
 - Extend the subset with structs, SIMD and operator resolution for Three's
   Matrix4 tests. Add modules, ownership, ARC, generics and protocols for
   ThreeCore and Isomer. Measure compiler size and startup for Playground.

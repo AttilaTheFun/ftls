@@ -1,0 +1,180 @@
+/// AArch64 relocatable objects. See Apple's mach-o/loader.h, mach-o/nlist.h,
+/// mach-o/arm64/reloc.h and Arm AAELF64. All offsets are byte offsets.
+struct MachineFunction {
+    struct Call {
+        let offset: Int
+        let symbol: Int
+    }
+    var words: [UInt32] = []
+    var calls: [Call] = []
+}
+
+struct ObjectFile {
+    let index: Index
+    let bodies: [MachineFunction]
+
+    private struct Entry {
+        var offset: Int
+        var size: Int
+        var name: Int
+    }
+
+    private struct Table {
+        var text = Bytes()
+        var strings = Bytes()
+        var entries: [Entry] = []
+        var calls: [MachineFunction.Call] = []
+    }
+
+    func emit(_ platform: ARM64Platform) throws -> [UInt8] {
+        var table = Table()
+        table.strings.zeroes(1)
+        for (decl, body) in zip(index.declarations, bodies) {
+            let start = table.text.count
+            let name = decl.function.name
+            let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
+            table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol))
+            for word in body.words { table.text.u32(word) }
+            for site in body.calls {
+                table.calls.append(.init(offset: start + site.offset, symbol: site.symbol))
+            }
+        }
+        // Mach-O's r_symbolnum is 24 bits and r_address is signed. Keep
+        // every file offset representable, including tables and alignment.
+        let bound = table.text.count + table.strings.count + table.calls.count * 24
+            + table.entries.count * 24 + 1024
+        guard bound < Int(Int32.max), table.entries.count < 1 << 24 else {
+            throw SourceFile(name: "<module>", source: "").error(0, "object file exceeds format limits")
+        }
+        switch platform {
+        case .macOS: return machO(table)
+        case .linux: return elf(table)
+        }
+    }
+
+    private func machO(_ table: borrowing Table) -> [UInt8] {
+        let segmentSize = 72 + 80
+        let commands = segmentSize + 24 + 24 + 80
+        let text = 32 + commands
+        let relocations = (text + table.text.count + 7) & ~7
+        let symbols = relocations + table.calls.count * 8
+        let strings = symbols + table.entries.count * 16
+        var out = Bytes()
+        // MH_MAGIC_64, CPU_TYPE_ARM64, ARM64_ALL, MH_OBJECT
+        out.words(0xfeedfacf, 0x0100000c, 0, 1, 4, commands, 0x2000, 0)
+        out.words(0x19, segmentSize) // LC_SEGMENT_64
+        out.zeroes(16)
+        out.quads(0, table.text.count, text, table.text.count)
+        out.words(7, 7, 1, 0)
+        out.fixedName("__text")
+        out.fixedName("__TEXT")
+        out.quads(0, table.text.count)
+        out.words(text, 2, table.calls.isEmpty ? 0 : relocations, table.calls.count, 0x80000400, 0, 0, 0)
+        out.words(0x32, 24, 1, 14 << 16, 0, 0) // LC_BUILD_VERSION, macOS 14
+        out.words(2, 24, symbols, table.entries.count, strings, table.strings.count) // LC_SYMTAB
+        out.words(0xb, 80, 0, 0, 0, table.entries.count, table.entries.count, 0) // LC_DYSYMTAB
+        out.zeroes(48)
+        out.append(table.text)
+        out.align(8)
+        // ARM64_RELOC_BRANCH26 | extern | length=2 | pcrel, descending address.
+        for call in table.calls.reversed() {
+            out.words(call.offset, 0x2d000000 | call.symbol)
+        }
+        for entry in table.entries {
+            out.words(entry.name, 0x010f) // N_SECT | N_EXT, section 1
+            out.quads(entry.offset)
+        }
+        out.append(table.strings)
+        return out.data
+    }
+
+    private func elf(_ table: borrowing Table) -> [UInt8] {
+        var names = Bytes()
+        names.zeroes(1)
+        let textName = names.string(".text")
+        let relaName = names.string(".rela.text")
+        let symName = names.string(".symtab")
+        let strName = names.string(".strtab")
+        let shstrName = names.string(".shstrtab")
+        let stackName = names.string(".note.GNU-stack")
+        let text = 64
+        let relocations = (text + table.text.count + 7) & ~7
+        let symbols = relocations + table.calls.count * 24
+        let strings = symbols + (table.entries.count + 1) * 24
+        let sectionNames = strings + table.strings.count
+        let headers = (sectionNames + names.count + 7) & ~7
+        var out = Bytes()
+        out.words(0x464c457f, 0x00010102, 0, 0) // ELF64, little endian
+        out.words(0x00b70001, 1) // ET_REL, EM_AARCH64
+        out.quads(0, 0, headers)
+        out.words(0, 64, 64 << 16, 7 | 5 << 16)
+        out.append(table.text)
+        out.align(8)
+        for call in table.calls {
+            out.quads(call.offset, ((call.symbol + 1) << 32) | 283, 0) // R_AARCH64_CALL26
+        }
+        out.zeroes(24) // STN_UNDEF
+        for entry in table.entries {
+            out.words(entry.name, 0x00010012) // STB_GLOBAL, STT_FUNC, section 1
+            out.quads(entry.offset, entry.size)
+        }
+        out.append(table.strings)
+        out.append(names)
+        out.align(8)
+        out.zeroes(64)
+        out.section(textName, 1, text, table.text.count, flags: 6, alignment: 4)
+        out.section(relaName, 4, relocations, symbols - relocations, flags: 0x40, link: 3,
+                    info: 1, alignment: 8, stride: 24)
+        out.section(symName, 2, symbols, strings - symbols, link: 4, info: 1, alignment: 8, stride: 24)
+        out.section(strName, 3, strings, table.strings.count)
+        out.section(shstrName, 3, sectionNames, names.count)
+        out.section(stackName, 1, headers, 0)
+        return out.data
+    }
+}
+
+private struct Bytes {
+    var data: [UInt8] = []
+    var count: Int { data.count }
+
+    mutating func append(_ other: borrowing Bytes) { data.append(contentsOf: other.data) }
+    mutating func zeroes(_ n: Int) { data.append(contentsOf: repeatElement(0, count: n)) }
+    mutating func align(_ n: Int) { zeroes((-count) & (n - 1)) }
+
+    mutating func string(_ text: String) -> Int {
+        let offset = count
+        data.append(contentsOf: text.utf8)
+        data.append(0)
+        return offset
+    }
+
+    mutating func fixedName(_ text: String) {
+        data.append(contentsOf: text.utf8)
+        zeroes(16 - text.utf8.count)
+    }
+
+    mutating func u32(_ word: UInt32) {
+        var value = word.littleEndian
+        withUnsafeBytes(of: &value) { data.append(contentsOf: $0) }
+    }
+
+    mutating func words(_ values: Int...) {
+        for value in values { u32(UInt32(value)) }
+    }
+
+    mutating func quads(_ values: Int...) {
+        for value in values {
+            u32(UInt32(truncatingIfNeeded: value))
+            u32(UInt32(value >> 32))
+        }
+    }
+
+    mutating func section(_ name: Int, _ type: Int, _ offset: Int, _ size: Int,
+                          flags: Int = 0, link: Int = 0, info: Int = 0,
+                          alignment: Int = 1, stride: Int = 0) {
+        words(name, type)
+        quads(flags, 0, offset, size)
+        words(link, info)
+        quads(alignment, stride)
+    }
+}

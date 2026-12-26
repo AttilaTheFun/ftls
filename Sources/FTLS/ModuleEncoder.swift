@@ -1,0 +1,52 @@
+import FTLSCore
+
+/// Native bodies carry relocations relative to their start. A size change
+/// elsewhere in the module does not invalidate these cached call sites.
+enum EncodedFile {
+    case wasm([UInt8])
+    case arm64([MachineFunction])
+}
+
+struct ModuleEncoder: ~Copyable {
+    let index: Index
+    private var wasm: WebAssembly
+    private var native: [MachineFunction] = []
+
+    init(_ index: Index) {
+        self.index = index
+        wasm = WebAssembly(index)
+        if index.target != .wasm { native.reserveCapacity(index.declarations.count) }
+    }
+
+    var codeOffset: Int { index.target == .wasm ? wasm.codeOffset : native.count }
+
+    func copyBodies(from offset: Int) -> EncodedFile {
+        if index.target == .wasm { return .wasm(wasm.copyBodies(from: offset)) }
+        return .arm64(Array(native[offset...]))
+    }
+
+    mutating func reuse(_ code: EncodedFile) {
+        switch code {
+        case .wasm(let bytes): wasm.reuse(bytes)
+        case .arm64(let bodies): native.append(contentsOf: bodies)
+        }
+    }
+
+    mutating func append(_ body: borrowing Body, declaration: Declaration, file: SourceFile) throws {
+        switch index.target {
+        case .wasm:
+            wasm.append(body, parameters: declaration.signature.parameters.count)
+        case .arm64(let platform):
+            var generator = try ARM64(platform: platform, index: index, declaration: declaration,
+                                      file: file, body: body)
+            native.append(try generator.generate(body))
+        }
+    }
+
+    consuming func finish() throws -> [UInt8] {
+        switch index.target {
+        case .wasm: return wasm.finish()
+        case .arm64(let platform): return try ObjectFile(index: index, bodies: native).emit(platform)
+        }
+    }
+}

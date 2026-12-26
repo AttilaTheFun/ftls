@@ -2,12 +2,27 @@ import ArgumentParser
 import Foundation
 import FTLS
 
+enum OutputTarget: String, ExpressibleByArgument, Decodable {
+    case wasm
+    case macOS = "arm64-macos"
+    case linux = "arm64-linux"
+
+    var backend: FTLS.Target {
+        switch self {
+        case .wasm: .wasm
+        case .macOS: .arm64(.macOS)
+        case .linux: .arm64(.linux)
+        }
+    }
+}
+
 struct Driver: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "swiftc",
-        abstract: "Compile the FTLS Explicit subset to WebAssembly.")
+        abstract: "Compile the FTLS Explicit subset to WebAssembly or an ARM64 object.")
 
     @Argument(help: "Swift source paths, or - for stdin.") var files: [String] = []
-    @Option(name: .short, help: "Output path, or - for stdout.") var o = "a.wasm"
+    @Option(name: .short, help: "Output path, or - for stdout.") var o: String?
+    @Option(help: "Output target.") var target: OutputTarget = .wasm
     @Flag(help: "Read one JSON request per line on stdin.") var server = false
     @Flag(help: "Print phase metrics as JSON on stderr.") var timings = false
     @Flag(help: "Disable IR optimizations.") var noOptimize = false
@@ -16,7 +31,7 @@ struct Driver: ParsableCommand {
         let compiler = Compiler(configuration: .init(optimize: !noOptimize))
         if server {
             guard files.isEmpty else { throw ValidationError("--server takes no source paths") }
-            try serve(compiler)
+            try serve(compiler, defaultTarget: target)
             return
         }
         guard !files.isEmpty else { throw ValidationError("provide at least one source path") }
@@ -28,11 +43,12 @@ struct Driver: ParsableCommand {
             }
             return SourceFile(name: path, source: source)
         }
-        let artifact = try compiler.compile(sources: inputs)
+        let artifact = try compiler.compile(sources: inputs, to: target.backend)
         if timings {
             FileHandle.standardError.write(try JSONEncoder().encode(artifact.metrics) + Data([10]))
         }
         let bytes = Data(artifact.bytes)
+        let o = o ?? (target == .wasm ? "a.wasm" : "a.o")
         if o == "-" { FileHandle.standardOutput.write(bytes) }
         else { try bytes.write(to: URL(fileURLWithPath: o), options: .atomic) }
     }
@@ -40,6 +56,7 @@ struct Driver: ParsableCommand {
 
 private struct Request: Decodable {
     let id: String?
+    let target: OutputTarget?
     let reset: Bool?
     let remove: [String]?
     let sources: [String: String]?
@@ -48,12 +65,13 @@ private struct Request: Decodable {
 private struct Response: Encodable {
     var id: String?
     var wasm: Data?
+    var object: Data?
     var metrics: Metrics?
     var diagnostic: CompilerDiagnostic?
     var error: String?
 }
 
-private func serve(_ compiler: Compiler) throws {
+private func serve(_ compiler: Compiler, defaultTarget: OutputTarget) throws {
     var session = compiler.makeSession()
     while let line = readLine() {
         var response = Response()
@@ -67,8 +85,10 @@ private func serve(_ compiler: Compiler) throws {
                     session.update(SourceFile(name: name, source: sources[name]!))
                 }
             }
-            let artifact = try session.compile()
-            response.wasm = Data(artifact.bytes)
+            let target = request.target ?? defaultTarget
+            let artifact = try session.compile(to: target.backend)
+            if target == .wasm { response.wasm = Data(artifact.bytes) }
+            else { response.object = Data(artifact.bytes) }
             response.metrics = artifact.metrics
         } catch let diagnostic as CompilerDiagnostic {
             response.diagnostic = diagnostic
