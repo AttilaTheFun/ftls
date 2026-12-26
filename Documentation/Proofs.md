@@ -43,8 +43,35 @@ Proof mode fails if there are no directives in the module. It rejects
 likely mistakes such as `/// ftls:prove`, `// FTLS:prove` or a space
 before the colon, even when another contract is valid. Arbitrary prose
 and block comments are ignored. Check the count
-in `metrics.pluginChecks` to detect removal of expected claims. Consider
-keeping reviewed contracts in a separate policy file as this evolves.
+in `metrics.pluginChecks` to detect removal of expected claims. For
+agent-written code, pin the actual claims separately.
+
+## Keep a reviewed policy outside the implementation
+
+Save the following as `Channels.ftls`. Use an ordinary Swift source file
+containing the two functions above **without** their inline contracts.
+
+```text
+prove clampChannel(x: Int32 *) -> Int32 0...255
+prove brighten(x: Int32 0...255, amount: Int32 0...255) -> Int32 0...255
+```
+
+```sh
+.build/debug/swiftc --proof-policy Channels.ftls Channels.swift -o /tmp/Channels.wasm
+```
+
+This mode checks the policy first, in order, then any additional inline
+claims. Missing functions, changes to parameter names or types, duplicate
+claims and an empty policy fail compilation. Each nonempty policy line
+must be a typed contract. A policy function cannot use an inline proof to
+satisfy a dependency. The embedding equivalent is
+`RangeProofs(policy: SourceFile(name: "Channels.ftls", source: policyText))`.
+The server reads the policy once at startup. Restart it to load changes.
+
+Protect both the policy and its invocation through review. This protects
+the specified conditions only. For example, returning a constant zero
+would satisfy a 0...255 bound even if it were the wrong channel value.
+No guarantee is made about unlisted functions or external callers.
 
 ## Embed or extend
 
@@ -107,5 +134,5 @@ reasoning and predictable costs.
 [Bend 2](https://github.com/bendlang/bend) separates application laws from
 implementation and checks proof terms. Its documentation distinguishes the
 verified kernel behind `--verdict` from the trusted translation feeding it.
-A separately reviewed set of laws and a small certificate checker would be
-useful follow-ups for agent-authored code.
+FTLS supports separately reviewed claims. A small certificate checker
+would make the verification less dependent on the implementation.

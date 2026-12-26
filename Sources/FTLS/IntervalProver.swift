@@ -60,6 +60,10 @@ struct IntervalProver {
         var returns = 0
         for op in body.code {
             switch op {
+            case .booleanBranch, .loop, .test, .repeatLoop:
+                // Even on dead paths, never confuse short-circuit control
+                // delimiters with an enclosing if/else.
+                throw failure("unsupported control flow")
             case .branch:
                 guard let live = state else {
                     branches.append(Branch(other: nil))
@@ -185,7 +189,16 @@ struct IntervalProver {
         if op == .eq {
             if !yes {
                 if x.lowerBound == x.upperBound && x == y { return nil }
-                return input
+                // Removing an endpoint keeps the remaining set contiguous.
+                // An interior hole needs a disjunction, so retain that range.
+                for (variable, excluded) in [(a, y), (b, x)] {
+                    guard let slot = variable.slot, excluded.lowerBound == excluded.upperBound else { continue }
+                    let value = excluded.lowerBound
+                    let r = variable.range
+                    if r.lowerBound == value { result[slot] = (value + 1)...r.upperBound }
+                    if r.upperBound == value { result[slot] = r.lowerBound...(value - 1) }
+                }
+                return result
             }
             let lo = max(x.lowerBound, y.lowerBound), hi = min(x.upperBound, y.upperBound)
             guard lo <= hi else { return nil }

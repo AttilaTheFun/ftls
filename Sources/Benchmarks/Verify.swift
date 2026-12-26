@@ -195,6 +195,15 @@ private func verifyProofs(_ directory: URL, _ temp: URL, _ driver: String?) thro
     try run([driver, "--prove", good.path, "-o", output.path])
     let expected = try Compiler().compile(code)
     guard try Data(contentsOf: output) == Data(expected) else { throw Failure("proofs changed code") }
+    let policy = temp.appendingPathComponent("Reviewed.ftls")
+    try """
+        prove clampChannel(x: Int32 *) -> Int32 0...255
+        prove brighten(x: Int32 0...255, amount: Int32 0...255) -> Int32 0...255
+        prove fromSensor(x: Int32 *) -> Int32 0...255
+        """.write(to: policy, atomically: true, encoding: .utf8)
+    let plain = code.split(separator: "\n").filter { !$0.hasPrefix("//") }.joined(separator: "\n")
+    try run([driver, "--proof-policy", policy.path, "-", "-o", output.path], input: plain)
+    guard try Data(contentsOf: output) == Data(expected) else { throw Failure("policy changed code") }
     let typo = code.replacingOccurrences(of: "// ftls:prove brighten", with: "/// ftls:prove brighten")
     let inputs = try [code, invalid, code, typo, code].map { text in
         String(decoding: try JSONEncoder().encode(["sources": ["Test.swift": text]]), as: UTF8.self)

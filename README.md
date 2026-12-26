@@ -135,7 +135,9 @@ Try `.build/debug/swiftc --prove --timings Tests/Proofs/Channels.swift -o /tmp/C
 The [experimental proof plugin](Documentation/Proofs.md) checks input and
 output ranges and arithmetic safety on supported paths. Ordinary Swift
 ignores the directives. Only annotated functions are checked and their
-input ranges are assumptions.
+input ranges are assumptions. Use `--proof-policy Channels.ftls` to check
+separately reviewed typed contracts, even if the Swift files have no
+directives. The plugin documentation includes a complete example.
 
 ## Choose a parser
 

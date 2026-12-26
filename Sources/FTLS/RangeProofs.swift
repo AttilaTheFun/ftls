@@ -3,31 +3,56 @@ import FTLSCore
 /// Check conditional range and arithmetic-safety claims over unoptimized
 /// typed scalar IR. Dependencies must have an earlier verified contract.
 public struct RangeProofs: CompilerPlugin {
-    public init() {}
+    private let policy: SourceFile?
+
+    /// A host-provided policy is checked before any inline annotations.
+    /// It pins function and parameter names, types and ranges.
+    public init(policy: SourceFile? = nil) { self.policy = policy }
 
     public func validate(_ context: PluginContext) throws -> Int {
         var verified: [Int: RangeContract] = [:]
-        for tree in context.trees {
+        var owners: [Int] = []
+        owners.reserveCapacity(context.index.declarations.count)
+        for (i, tree) in context.trees.enumerated() {
+            owners.append(contentsOf: repeatElement(i, count: tree.functions.count))
+        }
+        var configuration = context.configuration
+        configuration.optimize = false
+
+        func check(_ text: String, _ location: ProofLocation, owner: Int?) throws {
+            try Task.checkCancellation()
+            guard context.index.values == nil else {
+                throw location.error("range proofs require a scalar module")
+            }
+            let parser = ContractParser(text: text, location: location, typed: owner == nil)
+            let (slot, contract) = try parser.parse(context, owners, owner)
+            guard verified[slot] == nil else { throw location.error("duplicate contract") }
+            let declaration = context.index.declarations[slot]
+            let body = try Checker(tree: context.trees[owners[slot]], index: context.index, declaration: declaration,
+                                   configuration: configuration).check()
+            // Release the prover's snapshot before mutating verified.
+            do {
+                var prover = IntervalProver(location: location, contract: contract, verified: verified)
+                try prover.verify(body)
+            }
+            verified[slot] = contract
+        }
+
+        if let policy {
+            let lines = policy.source.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            for line in lines where !line.allSatisfy(\.isWhitespace) {
+                let bytes = policy.source.utf8
+                let offset = bytes.distance(from: bytes.startIndex, to: line.startIndex)
+                try check(String(line), ProofLocation(file: policy, offset: offset), owner: nil)
+            }
+            guard !verified.isEmpty else { throw policy.error(0, "empty proof policy") }
+        }
+        for (i, tree) in context.trees.enumerated() {
             for directive in tree.directives {
                 guard directive.validPrefix else {
                     throw tree.file.error(directive.offset, "range proof: expected // ftls:prove")
                 }
-                try Task.checkCancellation()
-                let location = ProofLocation(file: tree.file, offset: directive.offset)
-                guard context.index.values == nil else {
-                    throw location.error("range proofs require a scalar module")
-                }
-                let parser = ContractParser(text: directive.text, location: location)
-                let (slot, contract) = try parser.parse(tree, context.index)
-                guard verified[slot] == nil else { throw location.error("duplicate contract") }
-                let declaration = context.index.declarations[slot]
-                var configuration = context.configuration
-                configuration.optimize = false
-                let body = try Checker(tree: tree, index: context.index, declaration: declaration,
-                                       configuration: configuration).check()
-                var prover = IntervalProver(location: location, contract: contract, verified: verified)
-                try prover.verify(body)
-                verified[slot] = contract
+                try check(directive.text, ProofLocation(file: tree.file, offset: directive.offset), owner: i)
             }
         }
         guard !verified.isEmpty else {
@@ -68,6 +93,8 @@ private struct ContractParser {
     let text: String
     let location: ProofLocation
 
+    let typed: Bool
+
     private func trim(_ s: Substring) -> Substring {
         var part = s
         while part.first?.isWhitespace == true { part.removeFirst() }
@@ -75,9 +102,17 @@ private struct ContractParser {
         return part
     }
 
-    private func bounds(_ text: Substring, _ type: Scalar) throws -> Interval {
+    private func bounds(_ input: Substring, _ type: Scalar) throws -> Interval {
         guard let domain = type.domain else {
             throw location.error("unsupported type \(type.spelling)")
+        }
+        var text = input
+        if typed {
+            let parts = input.split(maxSplits: 1, whereSeparator: \.isWhitespace)
+            guard parts.count == 2, parts[0] == type.spelling else {
+                throw location.error("expected \(type.spelling) and a range")
+            }
+            text = trim(parts[1])
         }
         if text == "*" { return domain }
         let parts = text.split(separator: "...", omittingEmptySubsequences: false)
@@ -88,19 +123,24 @@ private struct ContractParser {
         return lo...hi
     }
 
-    func parse(_ tree: FileTree, _ index: Index) throws -> (Int, RangeContract) {
+    func parse(_ context: PluginContext, _ owners: [Int], _ owner: Int?) throws -> (Int, RangeContract) {
         let line = trim(text[...])
         guard line.hasPrefix("prove "), let open = line.firstIndex(of: "("),
               let close = line.firstIndex(of: ")"), open < close else {
-            throw location.error("expected // ftls:prove name(x: low...high) -> low...high")
+            throw location.error(typed ? "expected prove name(x: Type range) -> Type range"
+                                       : "expected // ftls:prove name(x: low...high) -> low...high")
         }
         let name = String(trim(line[..<open].dropFirst(6)))
         let tail = trim(line[line.index(after: close)...])
-        guard tail.hasPrefix("->"), let slot = index.names[name],
-              let fn = tree.functions.first(where: { $0.name == name }) else {
-            throw location.error("expected a function in this file and an output range")
+        guard tail.hasPrefix("->"), let slot = context.index.names[name] else {
+            throw location.error("expected a declared function and an output range for '\(name)'")
         }
-        let signature = index.declarations[slot].signature
+        if let owner, owner != owners[slot] {
+            throw location.error("expected a function in this source file")
+        }
+        let tree = context.trees[owners[slot]]
+        let fn = context.index.declarations[slot].function
+        let signature = context.index.declarations[slot].signature
         let input = trim(line[line.index(after: open)..<close])
         let fields = input.isEmpty ? [] : input.split(separator: ",", omittingEmptySubsequences: false)
         guard fields.count == fn.parameters.count else {

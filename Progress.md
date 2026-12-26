@@ -276,3 +276,14 @@ FTLS Explicit with default optimization took median 0.444 ms per Wasm
 edit, 3.049 ms for ELF and 1.038 ms for a Linux executable on the
 100,000-line numeric subset benchmark. Each matched a clean build.
 See Documentation/IndexTrials.txt for raw trials.
+
+## Reviewed proof policies
+
+The host can require a separate file of typed contracts before processing
+inline directives. Missing or changed declarations, duplicate claims and
+attempts to rely on an inline proof for a policy dependency fail the build.
+The analysis can now exclude a single endpoint on a failed equality check.
+Nimbus Linux passed the full suite with 50 tests and 10 parser tests,
+including exhaustive Swift Int8 operand comparisons for 100 range and
+arithmetic combinations, diagnostics after edits, SwiftPM and Bazel,
+CLI proof enforcement and execution on both backends.
