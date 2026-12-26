@@ -574,7 +574,8 @@ private struct Parser: ~Copyable {
         case .oper where first.text == "-" || first.text == "!":
             guard !first.trailingSpace else { throw error("unexpected space after prefix operator") }
             try advance()
-            let rhs = try expression(8)
+            // Prefix operators bind more tightly than every infix operator.
+            let rhs = try expression(Int.max)
             guard rhs.height < 64 else { throw error("expression exceeds 64 levels") }
             return Expression(id: tree.append(.prefix, at: first.offset, text: first.text, children: [rhs.id]),
                               height: rhs.height + 1)
