@@ -192,3 +192,19 @@ exactly with Swift -Onone. The maximum deviation of Swift -O from -Onone
 was 8.95e-8 or less. The full Mach-O object was 50,449 bytes unoptimized
 and 38,169 optimized. The VM was released. The first 34-group test of
 value-module caching, under development separately, also passed there.
+
+## Reuse and cross-compiler results
+
+Value edits now compare the declarations outside function bodies and the
+runtime import list. The session replays earlier inline candidates and
+invalidates transitive callers. Nimbus Linux Tools/CI.swift passed. The
+ThreeCore subset reused 19/20 bodies and each edited output matched a clean
+rebuild. The compiled fixture took 0.798 ms clean and 0.273 ms edited.
+
+[Benchmarks](Documentation/Benchmarks.md) includes five native build
+trials per tool, seven serial phase samples, memory, output sizes and
+validated execution on all seven compilers. The 100,000-line benchmark
+took 95.73 ms serial and 45.80 ms on four tasks for Wasm, and 103.08 ms
+and 57.86 ms respectively for ELF. FTLC's compile-only output was confirmed
+to contain .ftlc.tu and no native text. The runtime test uses FTLC's own
+linker. The disposable toolchain lease was released.
