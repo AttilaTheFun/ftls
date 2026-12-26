@@ -36,6 +36,7 @@ public struct NodeID: Sendable, Hashable {
 public enum Operation: UInt8, Sendable {
     case block, parameter, variable, constant, assign, branch, loop, exit, call
     case reference, integer, floating, boolean, prefix, binary
+    case tuple, destructure, localFunction, uninitialized
     case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm
 }
 
@@ -97,6 +98,7 @@ public struct FileTree: Sendable {
     public var records: [Record] = []
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
+    public var enumerations: [NodeID] = []
     public var importsFoundation = false
     public var needsValues = false
 

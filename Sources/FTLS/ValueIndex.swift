@@ -5,6 +5,7 @@ import FTLSCore
 enum ValueType: Hashable, Sendable {
     case scalar(Scalar)
     case vector(Int, Scalar)
+    case tuple([Scalar])
     case record(String)
     indirect case optional(ValueType)
 
@@ -14,6 +15,7 @@ enum ValueType: Hashable, Sendable {
     var name: String {
         switch self {
         case .scalar(let type): type.spelling
+        case .tuple(let parts): "(" + parts.map(\.spelling).joined(separator: ",") + ")"
         case .record(let name): name
         case .vector(let count, let type): "SIMD\(count)<\(type.spelling)>"
         case .optional(let value): value.name + "?"
@@ -88,6 +90,7 @@ struct ValueIndex: Sendable {
     private var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
+    private(set) var cases: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
     private(set) var imports: [MathImport] = []
     private(set) var functions: [Callable] = []
@@ -100,6 +103,19 @@ struct ValueIndex: Sendable {
                 guard operators.insert(tree.text(op)).inserted else {
                     throw tree.file.error(Int(tree[op].offset), "duplicate operator")
                 }
+            }
+            for id in tree.enumerations {
+                let name = tree.text(id)
+                let offset = Int(tree[id].offset)
+                try reserve(name, tree.file, offset)
+                let names = tree.children(id).map(tree.text)
+                guard !names.isEmpty, Set(names).count == names.count else {
+                    throw tree.file.error(offset, "expected distinct enum cases")
+                }
+                let type = ValueType.record(name)
+                types[name] = type
+                cases[type] = names
+                layouts[type] = Layout(lanes: [.i32], memberwise: false, equatable: true)
             }
             for record in tree.records {
                 try reserve(record.name, tree.file, record.offset)
@@ -137,7 +153,7 @@ struct ValueIndex: Sendable {
     }
 
     private func reserve(_ name: String, _ file: SourceFile, _ offset: Int) throws {
-        guard Scalar.resolve(name, target) == nil, records[name] == nil, aliases[name] == nil,
+        guard Scalar.resolve(name, target) == nil, types[name] == nil, aliases[name] == nil,
               !["Self", "SIMD2", "SIMD3", "SIMD4"].contains(name) else {
             throw file.error(offset, "duplicate or reserved type '\(name)'")
         }
@@ -145,7 +161,14 @@ struct ValueIndex: Sendable {
 
     func resolve(_ name: String, owner: ValueType? = nil, depth: Int = 0) -> ValueType? {
         if name == "Self" { return owner }
+        if let owner, let type = types[owner.name + "." + name] { return type }
         if let type = types[name] { return type }
+        if name.first == "(", name.last == ")" {
+            let parts = name.dropFirst().dropLast().split(separator: ",")
+            let values = parts.compactMap { Scalar.resolve(String($0), target) }
+            guard (2...32).contains(values.count), parts.count == values.count, !values.contains(.void) else { return nil }
+            return .tuple(values)
+        }
         if let s = Scalar.resolve(name, target) { return .scalar(s) }
         guard depth < 32 else { return nil }
         if let (tree, id) = aliases[name] {
@@ -167,6 +190,7 @@ struct ValueIndex: Sendable {
         case .scalar(let s): s == .void ? [] : [s]
         case .vector(let n, let s): Array(repeating: s, count: n)
         case .record: layouts[type]!.lanes
+        case .tuple(let types): types
         case .optional(let t): [.bool] + lanes(t)
         }
     }
@@ -214,7 +238,7 @@ struct ValueIndex: Sendable {
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
         if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }
         if fn.kind == .free && resolve(fn.name) != nil { throw error("reserved function name '\(fn.name)'") }
-        if fn.kind == .initializer, let owner, layouts[owner] == nil {
+        if fn.kind == .initializer, let owner, layouts[owner] == nil || cases[owner] != nil {
             throw error("only struct initializers are supported")
         }
         if fn.kind == .getter, let owner, field(fn.name, in: owner) != nil {

@@ -37,6 +37,8 @@ final class ValueChecker {
     var depth = 0
     var loopDepth = 0
     var inDefault = false
+    var delayed: Set<Int> = []
+    var localFunctions: [String: LocalFunction] = [:]
 
     init(_ index: ValueIndex, _ slot: Int, _ configuration: Configuration) {
         self.index = index
@@ -113,6 +115,9 @@ final class ValueChecker {
     }
 
     func checkRead(_ value: Value, at id: NodeID) throws {
+        if !delayed.isDisjoint(with: value.slots), !initialized.isSuperset(of: value.slots) {
+            throw error(id, "read before initialization")
+        }
         if info.initializer, let root = receiver?.value, root.slots.contains(value.first),
            !initialized.isSuperset(of: value.slots) {
             throw error(id, "read before initialization")
@@ -169,18 +174,50 @@ final class ValueChecker {
         body.code.append(.exit)
     }
 
-    func statements(_ block: NodeID) throws -> Bool {
+    func statements(_ block: NodeID, localResult: Value? = nil) throws -> Bool {
         depth += 2
         defer { depth -= 2 }
         guard depth <= 64 else { throw error(block, "value block is too deeply nested") }
+        let visible = localFunctions
         scopes.append([:])
-        defer { scopes.removeLast() }
+        defer {
+            scopes.removeLast()
+            localFunctions = visible
+        }
         let statements = tree.children(block)
         var returned = false
         for id in statements {
             let parts = tree.children(id)
             let first = parts.first
+            if let localResult, tree[id].kind == .exit {
+                guard id == statements.last, let first else {
+                    throw error(id, "expected a final local function return")
+                }
+                copy(try require(first, localResult.type), to: localResult.first)
+                return true
+            }
+            if localResult != nil && ![Operation.variable, .constant, .assign].contains(tree[id].kind) {
+                throw error(id, "unsupported local function statement")
+            }
             switch tree[id].kind {
+            case .destructure:
+                guard configuration.typeChecking == .fast else {
+                    throw error(id, "tuple destructuring requires Fast")
+                }
+                let tuple = try expr(parts.last!)
+                guard case .tuple(let types) = tuple.type, parts.count == types.count + 1 else {
+                    throw error(id, "expected a matching tuple")
+                }
+                for (i, name) in parts.dropLast().enumerated() where tree.text(name) != "_" {
+                    let value = Value(type: .scalar(types[i]), first: tuple.first + i, count: 1)
+                    try bind(name, snapshot(value), mutable: false)
+                }
+            case .uninitialized:
+                guard let type = resolve(tree.text(first!)), type != .void else { throw error(id, "invalid local type") }
+                let value = allocate(type)
+                delayed.formUnion(value.slots)
+                try bind(id, value, mutable: false)
+            case .localFunction: try declareLocal(id)
             case .variable, .constant:
                 let type = tree.text(first!)
                 let value: Value
@@ -268,6 +305,16 @@ final class ValueChecker {
         }
         guard let target = place(lhs) else { throw error(lhs, "expected stored property or local") }
         let value = target.value
+        if delayed.contains(value.first) {
+            guard tree[lhs].kind == .reference, op == "=", loopDepth == 0,
+                  possiblyInitialized.isDisjoint(with: value.slots) else {
+                throw error(lhs, "immutable binding may already be initialized")
+            }
+            copy(try require(rhs, value.type), to: value.first)
+            initialized.formUnion(value.slots)
+            possiblyInitialized.formUnion(value.slots)
+            return
+        }
         let root = receiver?.value
         let initializing = info.initializer && root?.slots.contains(value.first) == true
             && initialized.isDisjoint(with: value.slots)

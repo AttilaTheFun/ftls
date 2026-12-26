@@ -49,6 +49,8 @@ private struct Adapter: ~Copyable {
         tree.needsValues = true
         if let module = item.item.as(ImportDeclSyntax.self), module.path.trimmedDescription == "Foundation" {
             tree.importsFoundation = true
+        } else if let decl = item.item.as(EnumDeclSyntax.self) {
+            try enumeration(decl, owner: "")
         } else if let record = item.item.as(StructDeclSyntax.self) {
             let name = record.name.text
             let fields = try members(record.memberBlock, owner: name)
@@ -82,7 +84,7 @@ private struct Adapter: ~Copyable {
 
     mutating func typeNode(_ type: TypeSyntax) -> NodeID {
         let name = spelling(type)
-        if name.contains("<") || name.hasSuffix("?") { tree.needsValues = true }
+        if name.contains("<") || name.hasSuffix("?") || name.contains(".") || name.first == "(" { tree.needsValues = true }
         return tree.append(.reference, at: base + type.offset, text: name)
     }
 
@@ -90,10 +92,35 @@ private struct Adapter: ~Copyable {
         type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
     }
 
+    mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
+        let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
+        var cases: [NodeID] = []
+        for item in decl.memberBlock.members {
+            if let group = item.decl.as(EnumCaseDeclSyntax.self) {
+                for element in group.elements {
+                    guard element.parameterClause == nil, element.rawValue == nil else {
+                        throw error(element, "expected a simple enum case")
+                    }
+                    cases.append(tree.append(.reference, at: element.name.offset, text: element.name.text))
+                }
+            } else if let v = item.decl.as(VariableDeclSyntax.self), let b = v.bindings.first,
+                      let n = b.pattern.as(IdentifierPatternSyntax.self), let t = b.typeAnnotation?.type,
+                      let accessor = b.accessorBlock {
+                let code = try getter(accessor)
+                tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
+                                                result: spelling(t), body: code, owner: name, kind: .getter))
+            } else { throw error(item, "unsupported enum declaration") }
+        }
+        let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)
+        tree.enumerations.append(id)
+    }
+
     mutating func members(_ block: MemberBlockSyntax, owner: String) throws -> [NodeID] {
         var fields: [NodeID] = []
         for member in block.members {
-            if let fn = member.decl.as(FunctionDeclSyntax.self) {
+            if let e = member.decl.as(EnumDeclSyntax.self) {
+                try enumeration(e, owner: owner)
+            } else if let fn = member.decl.as(FunctionDeclSyntax.self) {
                 try function(fn, owner: owner)
             } else if let ctor = member.decl.as(InitializerDeclSyntax.self), let body = ctor.body {
                 let params = try parameters(ctor.signature.parameterClause)
@@ -172,7 +199,7 @@ private struct Adapter: ~Copyable {
         else { kind = .method }
         let parameters = try parameters(fn.signature.parameterClause, binary: binary)
         let result = fn.signature.returnClause.map { spelling($0.type) } ?? "Void"
-        if binary || result.contains("<") || result.hasSuffix("?") { tree.needsValues = true }
+        if binary || result.contains("<") || result.hasSuffix("?") || result.contains(".") || result.first == "(" { tree.needsValues = true }
         let code = try block(body)
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
             parameters: parameters, result: result, body: code, owner: owner, kind: kind,
@@ -189,16 +216,39 @@ private struct Adapter: ~Copyable {
         guard blockDepth <= 32 else { throw error(statements, "excessive block nesting") }
         var items: [NodeID] = []
         for item in statements {
-            if let binding = item.item.as(VariableDeclSyntax.self) {
+            if let declaration = item.item.as(FunctionDeclSyntax.self) {
+                tree.needsValues = true
+                try function(declaration, owner: "")
+                let fn = tree.functions.removeLast()
+                let result = tree.append(.reference, at: fn.offset, text: fn.result)
+                items.append(tree.append(.localFunction, at: fn.offset, text: fn.name,
+                                         children: fn.parameters + [result, fn.body]))
+            } else if let binding = item.item.as(VariableDeclSyntax.self) {
                 guard binding.attributes.isEmpty, binding.modifiers.isEmpty else { throw error(binding, "unsupported binding") }
                 for b in binding.bindings {
-                    guard let name = b.pattern.as(IdentifierPatternSyntax.self),
-                          b.accessorBlock == nil, let value = b.initializer?.value else {
+                    if let tuple = b.pattern.as(TuplePatternSyntax.self), let value = b.initializer?.value {
+                        tree.needsValues = true
+                        var parts: [NodeID] = []
+                        for part in tuple.elements {
+                            parts.append(tree.append(.reference, at: base + part.pattern.offset,
+                                                     text: part.pattern.trimmedDescription))
+                        }
+                        parts.append(try expr(value))
+                        items.append(tree.append(.destructure, at: base + tuple.offset, children: parts))
+                        continue
+                    }
+                    guard let name = b.pattern.as(IdentifierPatternSyntax.self), b.accessorBlock == nil else {
                         throw error(binding, "expected an initialized binding")
                     }
                     let type: NodeID
                     if let t = b.typeAnnotation?.type { type = typeNode(t) }
                     else { type = tree.append(.reference, at: base + name.offset) }
+                    guard let value = b.initializer?.value else {
+                        tree.needsValues = true
+                        items.append(tree.append(.uninitialized, at: base + name.offset, text: name.identifier.text,
+                                                 children: [type]))
+                        continue
+                    }
                     let rhs = try expr(value)
                     items.append(tree.append(binding.bindingSpecifier.text == "let" ? .constant : .variable,
                                              at: base + name.offset, text: name.identifier.text, children: [type, rhs]))
@@ -264,8 +314,7 @@ private struct Adapter: ~Copyable {
                     parts.append(try expr(value))
                 } else { throw error(arm, "unsupported switch case") }
             }
-            guard fallback else { throw error(s, "expected default") }
-            return tree.append(.selection, at: base + e.offset, children: parts)
+            return tree.append(.selection, at: base + e.offset, text: fallback ? "" : "exhaustive", children: parts)
         }
         return nil
     }
@@ -300,6 +349,11 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func additional(_ e: ExprSyntax) throws -> NodeID? {
+        if let tuple = e.as(TupleExprSyntax.self), tuple.elements.count > 1 {
+            tree.needsValues = true
+            let values = try arguments(tuple.elements)
+            return tree.append(.tuple, at: base + tuple.offset, children: values)
+        }
         if let a = e.as(ArrayExprSyntax.self) {
             tree.needsValues = true
             var elements: [NodeID] = []
