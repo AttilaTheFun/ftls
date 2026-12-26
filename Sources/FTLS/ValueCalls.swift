@@ -181,13 +181,6 @@ extension ValueChecker {
         if fn.mutates && location?.mutable != true {
             throw error(id, "mutating method requires mutable storage")
         }
-        if fn.mutates, let slots = location?.value.slots {
-            guard !activeWrites.contains(where: { $0.overlaps(slots) }) else {
-                throw error(id, "overlapping mutations of the same value")
-            }
-            activeWrites.append(slots)
-        }
-        defer { if fn.mutates { activeWrites.removeLast() } }
         var inputs: [Value] = []
         for (parameter, node) in zip(fn.parameters, bindings) {
             if let node {
@@ -196,7 +189,10 @@ extension ValueChecker {
                 inputs.append(try defaultArgument(fn, parameter, at: id))
             }
         }
-        return try emitCall(slot, base, inputs, writeback: location?.value, at: id)
+        // A value receiver is evaluated before the arguments. A mutating
+        // receiver begins its inout access after evaluating them.
+        let receiver = fn.mutates ? location?.value : base
+        return try emitCall(slot, receiver, inputs, writeback: location?.value, at: id)
     }
 
     func defaultArgument(_ callee: Callable, _ p: Parameter, at id: NodeID) throws -> Value {

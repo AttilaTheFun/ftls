@@ -7,7 +7,6 @@ private let fast = Compiler(configuration: .init(typeChecking: .fast))
     "func f(_ x: Int = true) {}",
     "func f(_ x: Int = unknown) {}",
     "struct A { let x: Int; init(_ b: Bool) { if b { x = 1 }; x = 2 } }",
-    "struct A { var x: Int; mutating func f(_ n: Int) -> Int { x += n; return x } }\nfunc g() { var a = A(x: 1); a.f(a.f(1)) }",
     "struct A { var x: Int }\nfunc f(_ x: A?, _ y: A?) -> Bool { x == y }",
     "struct A { var x: A }",
     "struct A { var x: B }\nstruct B { var x: A }",

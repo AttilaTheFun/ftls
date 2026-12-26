@@ -247,6 +247,9 @@ extension ValueChecker {
     /// Leave a Bool on the evaluation stack. A containing type's synthesized
     /// equality must call the equality witness for each field, in order.
     private func equal(_ a: Value, _ b: Value, at id: NodeID) throws {
+        depth += 1
+        defer { depth -= 1 }
+        guard depth <= 66 else { throw error(id, "equality is too deeply nested") }
         let type = a.type
         if let slots = index.overloads["=="] {
             let matches = slots.filter {

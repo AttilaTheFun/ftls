@@ -107,3 +107,14 @@ tests now pass on macOS and Linux. An Xcode 27.2 lease ran all 3,666 checks
 in both optimization modes with zero observed error and passed the scalar
 suite. The median of three release compiler runs on 20,000 generated lines
 was 16.57 ms for Mach-O. The macOS lease was released after verification.
+
+## Review follow-up for value semantics
+
+Official Swift on Nimbus Linux, with and without optimization, confirmed
+that a custom equality implementation must be used through !=, optional
+payloads and enclosing types. Comparing two optionals of a non-Equatable
+payload fails type checking. Comparing one with nil remains legal.
+Also confirmed that ordinary arguments are evaluated before inout accesses
+and after value receivers. A let property on a replaceable parent needs a
+snapshot. Added ten differential checks including nested mutating calls.
+Both modes of the ARM64 Linux and Wasm programs matched all 3,676 results.

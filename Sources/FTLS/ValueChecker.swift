@@ -34,7 +34,6 @@ final class ValueChecker {
     var receiver: Place?
     var initialized: Set<Int> = []
     var possiblyInitialized: Set<Int> = []
-    var activeWrites: [Range<Int>] = []
     var depth = 0
     var loopDepth = 0
     var inDefault = false

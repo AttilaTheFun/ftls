@@ -59,6 +59,7 @@ struct Holder: Equatable {
 struct State {
     var value: Int32
     mutating func up() -> Int32 { value += 10; return 1 }
+    mutating func add(_ n: Int32) -> Int32 { value += n; return value }
     func plus(_ n: Int32) -> Int32 { value + n }
 }
 
@@ -88,6 +89,7 @@ func semanticsProbe(_ test: Int32, _ n: Int32) -> Int32 {
         var v = Replacement(amount: n)
         return v.amount + v.replace()
     }
+    if test == 8 { return c.add(c.add(1)) }
     let uncomparable: State? = c
     return uncomparable == nil ? 1 : 0
 }
