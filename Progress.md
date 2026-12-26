@@ -118,3 +118,22 @@ Also confirmed that ordinary arguments are evaluated before inout accesses
 and after value receivers. A let property on a replaceable parent needs a
 snapshot. Added ten differential checks including nested mutating calls.
 Both modes of the ARM64 Linux and Wasm programs matched all 3,676 results.
+
+## Vector optimization
+
+The compiler now inlines small leaf functions, removes redundant snapshots
+and packs groups of four independent Float operations. Linux ARM64
+disassembly shows four packed multiplies and three packed adds in the
+transform loop. On Nimbus Linux, Tools/CI.swift passed with SwiftPM, Bazel
+and the opt-in SwiftSyntax package. All 3,800 results agreed with official
+Swift in Node and linked ELF programs with and without optimization.
+The test workload shrank from 41,856 to 31,136 bytes for ELF and from
+13,621 to 10,507 bytes for Wasm. A single 100,000-transform trial took
+2.90 ms unoptimized, 0.57 ms optimized and 0.24 ms with Swift -O on ARM64.
+The timing is a development observation on shared hardware.
+
+On macOS Xcode 27.2, the review follow-up passed all 3,676 results.
+With the optimizer and expanded probes, 23 test groups and all 3,800
+results passed in both modes with zero observed error. The Mach-O object
+shrank from 39,596 to 29,500 bytes. The median 20,000-line build was
+15.95 ms across three runs. The Mac lease was released.
