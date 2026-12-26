@@ -36,6 +36,7 @@ public struct Metrics: Codable, Sendable {
     public internal(set) var indexingNS = 0
     public internal(set) var checkingAndIRNS = 0
     public internal(set) var encodingNS = 0
+    public internal(set) var objectLayoutReused = false
     public internal(set) var linkingNS = 0
     public internal(set) var functionsLinked = 0
     public internal(set) var relocationsApplied = 0
@@ -155,6 +156,7 @@ public struct CompilationSession: ~Copyable {
     private var lastArtifact: Artifact?
     private var scalarIndex: Index?
     private var wasmHeader: [UInt8]?
+    private var objectImage: ObjectFile.Image?
     private var valueModule = false
     private var symbols: [Symbol] = []
     private var encoded: [String: CachedFile] = [:]
@@ -233,6 +235,7 @@ public struct CompilationSession: ~Copyable {
         try Task.checkCancellation()
         if self.product != product {
             lastArtifact = nil
+            objectImage = nil
             self.product = product
             if case .module = product { linker = NativeLinker() }
         }
@@ -265,6 +268,7 @@ public struct CompilationSession: ~Copyable {
         // name, slot and signature is unchanged.
         if reusable, cached == nil {
             wasmHeader = nil
+            objectImage = nil
             let current = index.declarations.map { Symbol(name: $0.symbol, signature: $0.signature) }
             let values = index.values != nil
             if lastTarget != target || symbols != current || values != valueModule {
@@ -305,7 +309,8 @@ public struct CompilationSession: ~Copyable {
             return try assembleValues(trees, index, values, metrics)
         }
         var start = ContinuousClock.now
-        var encoder = ModuleEncoder(index, wasmHeader: wasmHeader)
+        let patching = objectImage != nil
+        var encoder = ModuleEncoder(index, chunkSize: patching ? 0 : nil, wasmHeader: wasmHeader)
         if reusable, index.target == .wasm { wasmHeader = encoder.wasmHeader }
         metrics.encodingNS = elapsed(start)
         var cursor = 0
@@ -315,7 +320,7 @@ public struct CompilationSession: ~Copyable {
             let cache = encoded[name]
             if let cache, !cache.stale {
                 start = .now
-                encoder.reuse(cache.code)
+                if !patching { encoder.reuse(cache.code) }
                 metrics.encodingNS += elapsed(start)
                 metrics.functionsReused += tree.functions.count
             } else {
@@ -354,12 +359,32 @@ public struct CompilationSession: ~Copyable {
                 }
                 if reusable {
                     start = .now
-                    encoded[name] = CachedFile(code: encoder.copyBodies(from: offset),
-                                               source: tree.file.source, entries: entries)
+                    let code = encoder.copyBodies(from: offset)
+                    if patching, let cache, objectImage?.update(cache.code, code, first: cursor) == false {
+                        objectImage = nil
+                    }
+                    encoded[name] = CachedFile(code: code, source: tree.file.source, entries: entries)
                     metrics.encodingNS += elapsed(start)
                 }
             }
             cursor = end
+        }
+        if reusable, product == .module, case .arm64(let platform) = index.target {
+            start = .now
+            if let image = objectImage {
+                metrics.objectLayoutReused = true
+                return Artifact(bytes: image.bytes, metrics: metrics)
+            }
+            if patching {
+                // A changed size or relocation invalidated the image. Gather
+                // every cached file again, including those skipped above.
+                encoder = ModuleEncoder(index)
+                for name in names { encoder.reuse(encoded[name]!.code) }
+            }
+            let image = try encoder.object(platform, keepOffsets: true)
+            objectImage = image
+            metrics.encodingNS += elapsed(start)
+            return Artifact(bytes: image.bytes, metrics: metrics)
         }
         let bytes = try finish(encoder, metrics: &metrics)
         return Artifact(bytes: bytes, metrics: metrics)

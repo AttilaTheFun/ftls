@@ -172,3 +172,47 @@ private struct NoBodyRanges: SourceParser {
         #expect(try result.bytes == compiler.compile(sources: [other, source]).bytes)
     }
 }
+
+@Test func patchingARM64Objects() throws {
+    let compiler = Compiler()
+    func a(_ literal: String) -> SourceFile {
+        SourceFile(name: "A", source: "func first() -> Int32 { \(literal) }\nfunc second() -> Int32 { 3 }")
+    }
+    func b(_ expression: String) -> SourceFile {
+        SourceFile(name: "B", source: "func call() -> Int32 { \(expression) }")
+    }
+    let tail = SourceFile(name: "C", source: "func last() -> Int32 { call() }")
+    for target in [Target.arm64(.linux), .arm64(.macOS)] {
+        var session = compiler.makeSession()
+        session.update(a("1"))
+        session.update(b("first()"))
+        session.update(tail)
+        let original = try session.compile(to: target)
+        for (x, y, patch) in [
+            ("2", "first()", true),
+            ("4", "second()", false), // same size, different relocation
+            ("777777", "second()", false), // larger immediate moves later text
+            ("777778", "second()", true),
+            ("3", "first() + second()", false),
+            ("1", "first()", false)
+        ] {
+            session.update(a(x))
+            session.update(b(y))
+            let result = try session.compile(to: target)
+            #expect(result.metrics.objectLayoutReused == patch)
+            #expect(try result.bytes == compiler.compile(sources: [a(x), b(y), tail], to: target).bytes)
+            #expect((result.bytes == original.bytes) == (x == "1"))
+        }
+        // The first file has already changed when the second fails.
+        session.update(a("5"))
+        session.update(b("missing()"))
+        do {
+            _ = try session.compile(to: target)
+            Issue.record("accepted invalid edit")
+        } catch is CompilerDiagnostic {}
+        session.update(b("first()"))
+        let recovered = try session.compile(to: target)
+        #expect(try recovered.bytes == compiler.compile(sources: [a("5"), b("first()"), tail], to: target).bytes)
+        #expect(try original.bytes == compiler.compile(sources: [a("1"), b("first()"), tail], to: target).bytes)
+    }
+}

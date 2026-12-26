@@ -26,7 +26,38 @@ struct ObjectFile {
         var calls: [MachineFunction.Call] = []
     }
 
-    func emit(_ platform: ARM64Platform) throws -> [UInt8] {
+    private static let commands = 72 + 80 + 24 + 24 + 80
+    private static let machText = 32 + commands
+    private static let elfText = 64
+
+    /// Only a session with a refreshed scalar index can use these offsets.
+    /// The object contains no body-dependent metadata other than sizes
+    /// and call relocations, so stable functions need only their text.
+    struct Image {
+        var bytes: [UInt8]
+        let offsets: [Int]
+
+        mutating func update(_ old: EncodedFile, _ new: EncodedFile, first: Int) -> Bool {
+            guard case .arm64(let before) = old, case .arm64(let after) = new,
+                  before.count == after.count else { return false }
+            for i in after.indices {
+                let body = after[i]
+                guard body.words.count == before[i].words.count, body.calls == before[i].calls else { return false }
+                if body.words == before[i].words { continue }
+                var offset = offsets[first + i]
+                for word in body.words {
+                    bytes[offset] = UInt8(truncatingIfNeeded: word)
+                    bytes[offset + 1] = UInt8(truncatingIfNeeded: word >> 8)
+                    bytes[offset + 2] = UInt8(truncatingIfNeeded: word >> 16)
+                    bytes[offset + 3] = UInt8(truncatingIfNeeded: word >> 24)
+                    offset += 4
+                }
+            }
+            return true
+        }
+    }
+
+    func emit(_ platform: ARM64Platform, keepOffsets: Bool = false) throws -> Image {
         var table = Table()
         table.strings.zeroes(1)
         for (decl, body) in zip(index.declarations, bodies) {
@@ -50,16 +81,15 @@ struct ObjectFile {
         guard bound < Int(Int32.max), table.entries.count < 1 << 24 else {
             throw SourceFile(name: "<module>", source: "").error(0, "object file exceeds format limits")
         }
-        switch platform {
-        case .macOS: return machO(table)
-        case .linux: return elf(table)
-        }
+        let start = platform == .macOS ? Self.machText : Self.elfText
+        let offsets = keepOffsets ? table.entries.map { start + $0.offset } : []
+        return Image(bytes: platform == .macOS ? machO(table) : elf(table), offsets: offsets)
     }
 
     private func machO(_ table: borrowing Table) -> [UInt8] {
         let segmentSize = 72 + 80
-        let commands = segmentSize + 24 + 24 + 80
-        let text = 32 + commands
+        let commands = Self.commands
+        let text = Self.machText
         let relocations = (text + table.text.count + 7) & ~7
         let symbols = relocations + table.calls.count * 8
         let strings = symbols + table.entries.count * 16
@@ -101,7 +131,7 @@ struct ObjectFile {
         let strName = names.string(".strtab")
         let shstrName = names.string(".shstrtab")
         let stackName = names.string(".note.GNU-stack")
-        let text = 64
+        let text = Self.elfText
         let relocations = (text + table.text.count + 7) & ~7
         let symbols = relocations + table.calls.count * 24
         let strings = symbols + (table.entries.count + 1) * 24
