@@ -3,6 +3,7 @@ import FTLS
 
 /// Only the test oracle invokes swiftc. FTLS consumes the same files in memory.
 func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws {
+    try verifyProofs(root.appendingPathComponent("Tests/Proofs"), temp, driver)
     let examples = root.appendingPathComponent("Examples")
     let urls = try FileManager.default.contentsOfDirectory(at: examples, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == "swift" }.sorted { $0.path < $1.path }
@@ -180,4 +181,31 @@ private func arithmeticChecks(_ temp: URL) throws {
         let count = try run(["node", "-e", host, file.path])
         print("integer cases=\(count) optimize=\(optimize)")
     }
+}
+
+private func verifyProofs(_ directory: URL, _ temp: URL, _ driver: String?) throws {
+    let good = directory.appendingPathComponent("Channels.swift")
+    let bad = directory.appendingPathComponent("Overflow.swift")
+    try run(["swiftc", "-typecheck", good.path, bad.path])
+    guard let driver else { return }
+    let code = try String(contentsOf: good, encoding: .utf8)
+    let invalid = try String(contentsOf: bad, encoding: .utf8)
+    let output = temp.appendingPathComponent("Channels.wasm")
+    try run([driver, "--prove", good.path, "-o", output.path])
+    let expected = try Compiler().compile(code)
+    guard try Data(contentsOf: output) == Data(expected) else { throw Failure("proofs changed code") }
+    let inputs = try [code, invalid, code].map { text in
+        String(decoding: try JSONEncoder().encode(["sources": ["Test.swift": text]]), as: UTF8.self)
+    }.joined(separator: "\n")
+    struct Reply: Decodable {
+        let diagnostic: CompilerDiagnostic?
+        let wasm: Data?
+        let metrics: Metrics?
+    }
+    let replies = try run([driver, "--server", "--prove"], input: inputs + "\n")
+        .split(separator: "\n").map { try JSONDecoder().decode(Reply.self, from: Data($0.utf8)) }
+    guard replies.count == 3, replies[0].metrics?.pluginChecks == 3, replies[0].wasm == Data(expected),
+          replies[1].diagnostic?.message.contains("overflow") == true, replies[1].wasm == nil,
+          replies[2].wasm == Data(expected) else { throw Failure("invalid proof session") }
+    print("Range contracts, ordinary Swift type checking and server recovery passed")
 }

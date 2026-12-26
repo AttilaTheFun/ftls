@@ -17,6 +17,10 @@ public struct SwiftSyntaxParser: SourceParser {
             throw file.error(first.position.utf8Offset, first.message)
         }
         var adapter = Adapter(tree: FileTree(file: file))
+        for token in syntax.tokens(viewMode: .sourceAccurate) {
+            adapter.collect(token.leadingTrivia, at: token.position.utf8Offset)
+            adapter.collect(token.trailingTrivia, at: token.endPositionBeforeTrailingTrivia.utf8Offset)
+        }
         try adapter.operators.addSourceFile(syntax) { error in
             throw file.error(error.asDiagnostic.position.utf8Offset, error.asDiagnostic.message)
         }
@@ -31,6 +35,17 @@ private extension SyntaxProtocol {
 
 private struct Adapter: ~Copyable {
     var tree: FileTree
+    mutating func collect(_ trivia: Trivia, at start: Int) {
+        var offset = start
+        for piece in trivia {
+            if case .lineComment(let comment) = piece,
+               let directive = Directive(offset: offset, comment: comment) {
+                tree.directives.append(directive)
+            }
+            offset += piece.sourceLength.utf8Length
+        }
+    }
+
     var expressionDepth = 0
     var blockDepth = 0
     var base = 0

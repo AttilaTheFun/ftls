@@ -123,6 +123,14 @@ offset, one-based line and UTF-8 column, and message. Cancellation is checked
 between files and functions. Source and tree data stay in the session until
 updated, removed or discarded.
 
+## Check integer contracts
+
+Try `.build/debug/swiftc --prove --timings Tests/Proofs/Channels.swift -o /tmp/Channels.wasm`.
+The [experimental proof plugin](Documentation/Proofs.md) checks input and
+output ranges and arithmetic safety on supported paths. Ordinary Swift
+ignores the directives. Only annotated functions are checked and their
+input ranges are assumptions.
+
 ## Choose a parser
 
 `Compiler()` uses the native streaming lexer and precedence-climbing parser.

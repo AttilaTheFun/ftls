@@ -27,11 +27,13 @@ struct Driver: AsyncParsableCommand {
     @Flag(help: "Read one JSON request per line on stdin.") var server = false
     @Flag(help: "Print phase metrics as JSON on stderr.") var timings = false
     @Flag(help: "Infer local binding types from their initializers.") var fast = false
+    @Flag(help: "Require and check ftls:prove integer range contracts.") var prove = false
     @Flag(help: "Disable IR optimizations.") var noOptimize = false
 
     func run() async throws {
         guard (1...64).contains(jobs) else { throw ValidationError("use 1...64 jobs") }
-        let compiler = Compiler(configuration: .init(typeChecking: fast ? .fast : .explicit, optimize: !noOptimize))
+        let compiler = Compiler(configuration: .init(typeChecking: fast ? .fast : .explicit, optimize: !noOptimize),
+                                plugins: prove ? [RangeProofs()] : [])
         if server {
             guard jobs == 1 else { throw ValidationError("--server requires one job") }
             guard files.isEmpty else { throw ValidationError("--server takes no source paths") }

@@ -54,6 +54,7 @@ extension Compiler {
         let count = index.declarations.count
         metrics.functions = count
         metrics.indexingNS = elapsed(start)
+        try validate(trees, index, &metrics)
         guard index.values == nil, count > 1 else {
             var session = makeSession()
             return try session.assemble(trees, index, metrics)

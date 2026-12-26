@@ -219,3 +219,19 @@ including Clang -O2, Rust opt-level=3, Go defaults, Zig ReleaseFast,
 Swift -O, FTLC -O3 and FTLS --no-optimize. FTLC -O0 and -O3 compile-only
 output was confirmed to contain .ftlc.tu and no native text. The runtime
 test uses FTLC's own linker. The disposable toolchain lease was released.
+
+## Opt-in static validation
+
+The library accepts read-only CompilerPlugin implementations. RangeProofs
+checks contracts in line comments on the typed scalar IR. FTLS retains
+the original runtime checks. Input bounds are assumptions and functions
+without contracts have no proof obligation. The analyzer rejects loops,
+recursive dependencies and unsupported types. See Documentation/Proofs.md
+for the scope and the research on Rattle, Blood and Bend 2.
+
+Nimbus Linux passed 39 test groups, 10 reference parser groups and Bazel.
+Both build systems verified ordinary Swift type checking, byte identity
+with proofs disabled and server recovery after failed proofs. WABT and
+Node ran the successful example. A linked ELF call also returned the
+expected result at Int32.max. A change only to the declared range in
+server mode exposed possible arithmetic overflow before code emission.

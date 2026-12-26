@@ -92,7 +92,23 @@ public struct Function: Sendable {
     }
 }
 
+/// A reserved line comment retained by both parsers for compiler plugins.
+/// The byte offset points at the first slash.
+public struct Directive: Sendable {
+    public let offset: Int
+    public let text: String
+
+    public init?(offset: Int, comment: String) {
+        guard comment.hasPrefix("//") else { return nil }
+        let body = comment.dropFirst(2).drop(while: { $0 == " " || $0 == "\t" })
+        guard body.hasPrefix("ftls:") else { return nil }
+        self.offset = offset
+        self.text = String(body.dropFirst(5))
+    }
+}
+
 public struct FileTree: Sendable {
+    public var directives: [Directive] = []
     public let file: SourceFile
     public var functions: [Function] = []
     public var records: [Record] = []
