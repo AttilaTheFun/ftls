@@ -169,6 +169,7 @@ func optimizationModes(_ workload: NativeWorkload, driver: String?) -> [NativeWo
     switch debug[0] {
     case "swiftc": optimized = debug.map { $0 == "-Onone" ? "-O" : $0 }
     case "clang": optimized = debug.map { $0 == "-O0" ? "-O2" : $0 }
+    case "ftlc": optimized = debug.map { $0 == "-O0" ? "-O3" : $0 }
     case "rustc": optimized = debug + ["-C", "opt-level=3"]
     case "zig": optimized = debug.map { $0 == "Debug" ? "ReleaseFast" : $0 }
     case "go": optimized = debug[1] == "build" ? ["go", "build"] : ["go", "tool", "compile"]
