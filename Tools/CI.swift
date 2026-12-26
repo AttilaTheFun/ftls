@@ -2,7 +2,7 @@
 import Foundation
 
 func check(_ args: String...) throws {
-    print("+ " + args.joined(separator: " "))
+    FileHandle.standardOutput.write(Data(("+ " + args.joined(separator: " ") + "\n").utf8))
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
     process.arguments = args
@@ -27,6 +27,7 @@ if path.split(separator: ":").contains(where: {
 try check("swift", "test")
 try check("swift", "build")
 try check(".build/debug/Benchmarks", "--driver", ".build/debug/swiftc", "--functions", "200", "--runs", "1")
-try check("bazel", "build", "//:FTLS", "//:swiftc", "//:Benchmarks")
-try check("bazel", "test", "//...", "--test_output=errors")
+// A long-lived Bazel server can inherit Foundation.Process descriptors on Linux.
+// Batch mode keeps the CI command self-contained and builds non-test targets too.
+try check("bazel", "--batch", "test", "//...", "--nobuild_tests_only", "--test_output=errors")
 try check("bazel-bin/Benchmarks", "--driver", "bazel-bin/swiftc", "--functions", "200", "--runs", "1")
