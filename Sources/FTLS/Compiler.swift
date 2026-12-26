@@ -35,6 +35,9 @@ public struct Metrics: Codable, Sendable {
     public internal(set) var indexingNS = 0
     public internal(set) var checkingAndIRNS = 0
     public internal(set) var encodingNS = 0
+    public internal(set) var linkingNS = 0
+    public internal(set) var functionsLinked = 0
+    public internal(set) var relocationsApplied = 0
     /// In parallel builds, checking and encoding sum the work on each
     /// task. This counter is elapsed wall time for the concurrent body phase.
     public internal(set) var parallelBodyWallNS = 0
@@ -70,6 +73,17 @@ public struct Compiler: Sendable {
     }
 
     public func compile(sources: [SourceFile], to target: Target = .wasm) throws -> Artifact {
+        var session = try prepare(sources)
+        return try session.compile(to: target)
+    }
+
+    /// Compile and link a freestanding Linux ARM64 executable in memory.
+    public func link(sources: [SourceFile], entry: String = "main") throws -> Artifact {
+        var session = try prepare(sources)
+        return try session.link(entry: entry)
+    }
+
+    private func prepare(_ sources: [SourceFile]) throws -> CompilationSession {
         var session = CompilationSession(compiler: self, reusable: false)
         for source in sources {
             guard !session.contains(source.name) else {
@@ -77,7 +91,7 @@ public struct Compiler: Sendable {
             }
             session.update(source)
         }
-        return try session.compile(to: target)
+        return session
     }
 
     public func makeSession() -> CompilationSession { CompilationSession(compiler: self) }
@@ -125,6 +139,8 @@ public struct CompilationSession: ~Copyable {
 
     private let compiler: Compiler
     private let reusable: Bool
+    private var linker = NativeLinker()
+    private var entry: String?
     private var valueCache: ValueCache?
     private var aggregateArtifact: Artifact?
     private var valueModule = false
@@ -162,8 +178,23 @@ public struct CompilationSession: ~Copyable {
     }
 
     public mutating func compile(to target: Target = .wasm) throws -> Artifact {
+        try build(to: target, entry: nil)
+    }
+
+    /// Link an ELF executable. A stable layout preserves unchanged functions
+    /// and calls across edits. The returned bytes are an immutable snapshot.
+    public mutating func link(entry: String = "main") throws -> Artifact {
+        try build(to: .arm64(.linux), entry: entry)
+    }
+
+    private mutating func build(to target: Target, entry: String?) throws -> Artifact {
         var metrics = Metrics()
         try Task.checkCancellation()
+        if self.entry != entry {
+            aggregateArtifact = nil
+            self.entry = entry
+            if entry == nil { linker = NativeLinker() }
+        }
         if let aggregateArtifact, lastTarget == target {
             metrics.pluginChecks = aggregateArtifact.metrics.pluginChecks
             metrics.functions = aggregateArtifact.metrics.functions
@@ -268,8 +299,14 @@ public struct CompilationSession: ~Copyable {
             cursor = end
         }
         start = .now
-        let bytes = try encoder.finish()
-        metrics.encodingNS += elapsed(start)
+        let bytes: [UInt8]
+        if let entry {
+            metrics.encodingNS += elapsed(start)
+            bytes = try encoder.link(entry, using: &linker, metrics: &metrics)
+        } else {
+            bytes = try encoder.finish()
+            metrics.encodingNS += elapsed(start)
+        }
         return Artifact(bytes: bytes, metrics: metrics)
     }
 
@@ -333,8 +370,14 @@ public struct CompilationSession: ~Copyable {
         start = .now
         let snapshot = recording ? ValueCache(files: files, imports: imports, code: encoder.copyBodies(from: offset),
                                                entries: entries, optimizer: optimizer) : nil
-        let bytes = try encoder.finish()
-        metrics.encodingNS += elapsed(start)
+        let bytes: [UInt8]
+        if let entry {
+            metrics.encodingNS += elapsed(start)
+            bytes = try encoder.link(entry, using: &linker, metrics: &metrics)
+        } else {
+            bytes = try encoder.finish()
+            metrics.encodingNS += elapsed(start)
+        }
         let artifact = Artifact(bytes: bytes, metrics: metrics)
         if recording {
             valueCache = snapshot
