@@ -109,7 +109,8 @@ print(edited.metrics.filesParsed, edited.metrics.functionsReused) // 1 1
 
 On scalar modules the session also reuses unchanged functions within an
 edited file when the ordered symbol table and target stay the same. Value
-modules reuse an unchanged artifact and recompile on edits.
+modules compare declarations and imports before reusing bodies and
+invalidate callers that could inline edited helpers.
 
 For one-shot builds, `try await compiler.compileConcurrently(sources: files, to: .wasm, parallelism: 4)`
 parses files and compiles scalar bodies on up to four tasks. Value modules

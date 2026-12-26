@@ -80,7 +80,8 @@ func threeBuilds(_ root: URL, _ temp: URL, driver: String?, runs: Int, platform:
         try report("ThreeCore.edit", editStart, update, lines)
         let rebuilt = try compiler.compile(sources: [files[0], files[1], edited], to: target)
         guard clean.bytes == baseline.bytes, update.bytes == rebuilt.bytes, update.bytes != baseline.bytes,
-              update.metrics.filesParsed == 1 else { throw Failure("ThreeCore edit mismatch") }
+              update.metrics.filesParsed == 1,
+              update.metrics.functionsReused == update.metrics.functions - 1 else { throw Failure("ThreeCore edit mismatch") }
     }
     let source = temp.appendingPathComponent("ThreeBench.swift")
     let output = temp.appendingPathComponent("ThreeBench.o")

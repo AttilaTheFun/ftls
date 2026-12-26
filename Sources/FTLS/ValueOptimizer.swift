@@ -3,12 +3,13 @@
 /// lower a body twice, nor retain an entire module of unoptimized IR.
 struct ValueOptimizer {
     private struct Leaf {
+        static let maxInstructions = 160
         let parameters: Int
         let temporaries: [Scalar]
         let code: [Instruction]
 
         init?(_ body: borrowing Body, parameters: Int) {
-            guard body.locals.count <= 96, body.code.count <= 160 else { return nil }
+            guard body.locals.count <= 96, body.code.count <= Self.maxInstructions else { return nil }
             var end = body.code.endIndex
             if case .unreachable = body.code.last { end -= 1 }
             guard end > 0, case .exit = body.code[end - 1] else { return nil }
@@ -51,7 +52,19 @@ struct ValueOptimizer {
     }
 
     private var leaves: [Int: Leaf] = [:]
-    private var remaining = 32_768
+    private(set) var remaining = 32_768
+
+    /// Replay the same bounded leaf table that a clean build would see.
+    /// If either compilation is near the limit and their budgets differ,
+    /// recompute the body, since eligibility can depend on the budget.
+    mutating func restore(_ slot: Int, from previous: ValueOptimizer, budget: Int) -> Bool {
+        guard budget == remaining || min(budget, remaining) >= Leaf.maxInstructions else { return false }
+        if let leaf = previous.leaves[slot] {
+            leaves[slot] = leaf
+            remaining -= max(1, leaf.code.count)
+        }
+        return true
+    }
 
     mutating func optimize(_ input: consuming Body, parameters: Int, slot: Int, target: Target) -> Body {
         var result = Body()
