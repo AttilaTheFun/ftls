@@ -1,6 +1,8 @@
 # Milestone 1 measurements
 
-These are development measurements on a shared Nimbus Linux arm64 host.
+These are baseline measurements of the first merged version (`0bc7262`),
+before the Apple compatibility follow-up switched to per-expression folding.
+They were collected on a shared Nimbus Linux arm64 host.
 They describe generated numeric functions, not application or SwiftUI builds.
 The compiler itself was built in release mode using Swift 6.4.2. The lease
 had eight virtual CPUs and 16 GiB of RAM. Node 18.19.1 and WABT 1.0.34

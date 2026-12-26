@@ -16,7 +16,10 @@ replace Apple's toolchain for an application.
 ## Try it
 
 The tested development environment uses Swift 6.4.2 on Linux arm64 and
-Node 18.19.1. Run from the repository root. The first build compiles
+Node 18.19.1. On macOS, both build systems were also tested with Xcode
+27.2. To cross-compile just the library from a Mac, use
+`swift build --target FTLS --triple arm64-apple-ios17.0 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"`.
+Run from the repository root. The first build compiles
 SwiftSyntax, which can take several minutes in release mode.
 
 ```sh
