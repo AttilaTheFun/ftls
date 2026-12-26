@@ -1,15 +1,15 @@
 # FTLS · Faster Than Light Swift
 
-FTLS compiles a small, explicitly typed subset of Swift to WebAssembly.
+FTLS compiles a small, explicitly typed subset of Swift to WebAssembly and ARM64.
 The compiler is written in Swift. It builds a complete module in memory,
-including its exports, without invoking LLVM, an assembler or a linker.
+or a relocatable Mach-O or ELF object, without invoking LLVM, an assembler or a linker.
 
 The name and direct code generation approach pay homage to
 **[Faster Than Light Compiler (FTLC)](https://github.com/rysana-os/ftlc)**.
 FTLS is a separate project with an independent implementation.
 
 The goal is fast feedback when developers and agents edit large Swift
-applications. This first milestone covers numeric functions and control
+applications. The compiler covers numeric functions and control
 flow. It cannot yet compile itself, import the Swift standard library or
 replace Apple's toolchain for an application.
 
@@ -33,6 +33,20 @@ This prints `6765`. The same module exports `primeCount(1000)` → 168,
 [Examples](Examples) for their source. Use `-` for stdin or `-o -` for raw
 Wasm on stdout. Diagnostics and optional timing JSON go to stderr.
 `--no-optimize` disables the IR simplifications.
+
+## Emit ARM64 objects
+
+```sh
+.build/debug/swiftc --target arm64-macos Examples/*.swift -o Examples.o
+.build/debug/swiftc --target arm64-linux Examples/*.swift -o Examples.elf.o
+```
+
+Both targets can be cross-compiled. Link the result with the matching
+system linker. A C caller can declare `int32_t fibonacci(int32_t);`.
+Use `try compiler.compile(source, to: .arm64(.macOS))` or `.arm64(.linux)`
+to get the same bytes in memory. Int and UInt are 64-bit on ARM64 and
+32-bit on wasm32. This is a scalar C interface. Swift ABI and system
+module imports remain future work.
 
 ## Embed the library
 
@@ -95,7 +109,10 @@ errors so the next request can fix a single file.
 Each response echoes the optional string ID. Success includes base64
 `wasm` and `metrics`. Source errors include `diagnostic`. Invalid requests
 include `error`. This is a sequential local protocol. Use separate processes
-or sessions for independent workspaces.
+or sessions for independent workspaces. The optional request field
+`target` accepts `wasm`, `arm64-macos` or `arm64-linux` and defaults to
+the server's command-line target. Native replies use `object` in place of
+`wasm`. Switching targets discards cached bodies and retains parsed trees.
 
 ## Build and test
 
