@@ -57,3 +57,64 @@ no support for linking arbitrary objects or libraries. Modules that import
 math functions still need the ordinary object path and a system linker.
 macOS also uses the existing object path and system linker. Wasm modules
 already contain resolved function indices. Only execute code you trust.
+
+## Deferred links with mapped input
+
+```sh
+echo 'func first() -> Int32 { 11 }
+func second() -> Int32 { first() * 2 }' | .build/release/swiftc --target arm64-linux --emit-link-input - -o /tmp/math.ftli
+.build/release/swiftc --target arm64-linux --from-link-input /tmp/math.ftli --link-entry second -o /tmp/math
+```
+
+The driver opens the file using Foundation Data with `.alwaysMapped`.
+The library accepts a borrowed buffer and retains no pointers into it.
+Keep the file unchanged for the duration of the call. This path skips
+parsing, type checking and proof checking. Keep the artifact under the
+same trust policy as executable code. The loader checks table bounds,
+alignment, entry names, call sites and targets. It does not authenticate
+code or verify arbitrary instruction sequences.
+
+```swift
+import Foundation
+import FTLS
+let mapped = try Data(contentsOf: url, options: .alwaysMapped)
+let image = try mapped.withUnsafeBytes { try LinkInput.link($0, entry: "second") }
+```
+
+FTLI version 1 is a private Linux ARM64 module format. The first three
+little-endian UInt32 values are magic 0x494c5446, version and function
+count. Each function contributes three UInt32 values for its code length,
+UTF-8 entry-name length and call count. The name and pairs of UInt32
+call offset and target slot follow. Functions ineligible as process
+entries store an empty name. Code starts at the next 16-byte boundary
+and each function is padded to 16 bytes. The linker copies this region
+into the final image once and fixes BL instructions there. A version
+change requires regeneration. The format covers one complete module
+and cannot combine independent libraries or retarget existing code.
+
+## Observations on Nimbus Linux ARM64
+
+Release build, Swift 6.4.2, six virtual CPUs and 8 GiB. Medians in ms.
+The measured workloads use a generated entry that calls two functions.
+The remaining functions are included but unreachable. There is no dead
+stripping. This is a low-relocation benchmark on shared hardware.
+
+| Functions including entry | Trials | Clean compile + link | Compile edit + link | Link phase on stable edits | Map + link existing FTLI |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5,001 | 7 | 19.82 | 2.31 | 0.041 | 0.078 |
+| 25,001 | 5 | 127.95 | 12.11 | 0.242 | 0.253 |
+
+The first edit changes the layout, requiring a full relink. Each later
+edit rewrites one function. Stable-edit phase medians average the middle
+pair. Mapping starts with a warm, already compiled 300,176 or 1,500,176
+byte file and includes opening it. Output stays in memory during timing.
+The harness compares every result with a clean build and executes each
+edited image outside the timer. The same file was visible in /proc/self/maps
+in an independent Foundation check. These results do not show that mapping
+beats a normal read on cold storage. [Raw trials](Links.txt) include
+per-stage times and counts. Ignore the generic lines/s field for links.
+
+```sh
+.build/release/Benchmarks --native-only --generated-only --functions 5000 --runs 7
+.build/release/Benchmarks --native-only --generated-only --functions 25000 --runs 5
+```
