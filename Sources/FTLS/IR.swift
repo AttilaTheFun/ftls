@@ -44,6 +44,11 @@ enum Scalar: String, Hashable {
 struct Signature: Hashable {
     let parameters: [Scalar]
     let result: Scalar
+    var moreResults: [Scalar] = []
+
+    var resultCount: Int { result == .void ? 0 : 1 + moreResults.count }
+
+    func resultType(_ i: Int) -> Scalar { i == 0 ? result : moreResults[i - 1] }
 }
 
 struct Declaration {
@@ -106,7 +111,7 @@ enum Binary: String {
 /// a Boolean produced by a short-circuiting conditional.
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
-    case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), not
+    case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), not
     case branch, booleanBranch, alternate, end, loop, test, repeatLoop
     case exit, drop, unreachable
 }

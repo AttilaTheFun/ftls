@@ -44,6 +44,7 @@ private struct Frame {
     var frameBytes = 0
     var savesLink = false
     var incoming: Arguments
+    var savedResultPointer: Int?
 
     init(_ body: borrowing Body, signature: Signature, index: Index, platform: ARM64Platform) {
         incoming = Arguments(signature, platform)
@@ -60,13 +61,13 @@ private struct Frame {
                 else { controls.append(false) }
             case .alternate: if controls.last == true { depth -= 1 }
             case .end: controls.removeLast()
-            case .exit: if signature.result != .void { depth -= 1 }
+            case .exit: depth -= signature.resultCount
             case .call(let slot):
                 savesLink = true
                 let callee = index.declarations[slot].signature
                 outgoing = max(outgoing, Arguments(callee, platform).stackBytes)
                 depth -= callee.parameters.count
-                if callee.result != .void { depth += 1 }
+                depth += callee.resultCount
             default: break
             }
             peak = max(peak, depth)
@@ -84,6 +85,10 @@ private struct Frame {
                 homes.append(nil)
                 stacked = true
             }
+        }
+        if savesLink && signature.resultCount > 1 {
+            savedResultPointer = outgoing + localCount * 8
+            localCount += 1
         }
         let spill = savesLink || peak > Frame.registers
         if stacked || spill {
@@ -184,6 +189,7 @@ struct ARM64: ~Copyable {
             code.emit(0x910003fd) // mov x29,sp
         }
         code.adjustStack(frame.frameBytes, allocate: true)
+        if let saved = frame.savedResultPointer { code.access(8, .u64, saved, load: false) }
         for (i, location) in frame.incoming.locations.enumerated() {
             let type = signature.parameters[i]
             let reg: Reg
@@ -223,12 +229,27 @@ struct ARM64: ~Copyable {
             }
         }
         stack.removeLast(callee.parameters.count)
+        // Private aggregate convention. x8 points to the caller's spill slots
+        // for the results. They are disjoint from arguments and live values.
+        if callee.resultCount > 1 {
+            let offset = frame.spill(first)
+            code.emit(0x910003e8 | UInt32(offset & 4095) << 10) // add x8,sp,#lo
+            if offset >= 4096 { code.emit(0x91400108 | UInt32(offset >> 12) << 10) }
+        }
         code.calls.append(.init(offset: code.words.count * 4, symbol: slot))
         code.emit(0x94000000)
         for i in 0..<live {
             code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
         }
-        if callee.result != .void {
+        if callee.resultCount > 1 {
+            for i in 0..<callee.resultCount {
+                let type = callee.resultType(i)
+                if first + i < Frame.registers {
+                    code.access(register(first + i, type), type, frame.spill(first + i), load: true)
+                }
+                stack.append(type)
+            }
+        } else if callee.result != .void {
             code.move(register(first, callee.result), 0, callee.result)
             push(callee.result)
         }
@@ -266,7 +287,13 @@ struct ARM64: ~Copyable {
                 else { code.access(reg, type, frame.local(i), load: false) }
             case .call(let slot): call(slot)
             case .exit:
-                if signature.result != .void {
+                if signature.resultCount > 1 {
+                    if let saved = frame.savedResultPointer { code.access(8, .u64, saved, load: true) }
+                    for i in (0..<signature.resultCount).reversed() {
+                        let value = pop()
+                        code.access(value, signature.resultType(i), i * 8, load: false, base: 8)
+                    }
+                } else if signature.result != .void {
                     let result = pop()
                     code.move(0, result, signature.result)
                 }
@@ -278,6 +305,10 @@ struct ARM64: ~Copyable {
                 code.rr(0x71000000, 31, reg)
                 code.set(reg, if: .equal)
                 push(.bool)
+            case .squareRoot(let type):
+                let reg = pop()
+                code.rr(type == .f32 ? 0x1e21c000 : 0x1e61c000, reg, reg)
+                push(type)
             case .negate(let type):
                 let reg = pop()
                 code.negate(reg, type)
