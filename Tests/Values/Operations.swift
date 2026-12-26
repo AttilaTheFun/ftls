@@ -45,3 +45,37 @@ func valueProbe(_ n: Int32) -> Int32 {
     lanes[2] = before.counter.value
     return selectValue(another) + selectValue(lanes.z) + box.counter.value
 }
+
+// A custom witness must also apply inside synthesized and optional equality.
+struct Key: Equatable {
+    var a, b: Int32
+    static func == (l: Key, r: Key) -> Bool { l.a == r.a }
+}
+
+struct Holder: Equatable {
+    var key: Key
+}
+
+struct State {
+    var value: Int32
+    mutating func up() -> Int32 { value += 10; return 1 }
+    func plus(_ n: Int32) -> Int32 { value + n }
+}
+
+func semanticsProbe(_ test: Int32, _ n: Int32) -> Int32 {
+    let a = Key(a: n, b: 2)
+    let b = Key(a: n, b: 3)
+    if test == 0 { return a != b ? 1 : 0 }
+    if test == 1 { return Holder(key: a) == Holder(key: b) ? 1 : 0 }
+    let x: Key? = a
+    let y: Key? = b
+    if test == 2 { return x == y ? 1 : 0 }
+    let z: Key? = nil
+    if test == 3 { return x != z ? 1 : 0 }
+    if test == 4 { return z == z ? 1 : 0 }
+    var c = State(value: n)
+    if test == 5 { c.value += c.up(); return c.value }
+    if test == 6 { return c.plus(c.up()) }
+    let uncomparable: State? = c
+    return uncomparable == nil ? 1 : 0
+}

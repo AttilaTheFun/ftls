@@ -184,6 +184,13 @@ extension ValueChecker {
             body.code.append(.end)
             return scalar(.bool)
         }
+        if (name == "==" || name == "!=") && (tree.text(lhs) == "nil" || tree.text(rhs) == "nil") {
+            let value = try expr(tree.text(lhs) == "nil" ? rhs : lhs)
+            guard case .optional = value.type else { throw error(id, "nil comparison requires an optional") }
+            body.code.append(.get(value.first))
+            if name == "==" { body.code.append(.not) }
+            return scalar(.bool)
+        }
         let comparison = Binary(rawValue: name)?.comparison == true
         let context = comparison ? nil : expected
         let left = try expr(lhs, expected: hint(rhs) ?? context)
@@ -237,6 +244,53 @@ extension ValueChecker {
         return result
     }
 
+    /// Leave a Bool on the evaluation stack. A containing type's synthesized
+    /// equality must call the equality witness for each field, in order.
+    private func equal(_ a: Value, _ b: Value, at id: NodeID) throws {
+        let type = a.type
+        if let slots = index.overloads["=="] {
+            let matches = slots.filter {
+                let fn = index.functions[$0]
+                return fn.result == .bool && fn.parameters.map(\.type) == [type, type]
+            }
+            if matches.count > 1 { throw error(id, "ambiguous equality witness") }
+            if let slot = matches.first {
+                push(try emitCall(slot, nil, [a, b], at: id))
+                return
+            }
+        }
+        switch type {
+        case .record:
+            guard let layout = index.layouts[type], layout.equatable else {
+                throw error(id, "expected Equatable operands")
+            }
+            for (i, field) in layout.fields.enumerated() {
+                if i > 0 { body.code.append(.booleanBranch) }
+                try equal(project(a, field), project(b, field), at: id)
+                if i > 0 { body.code += [.alternate, .literal(.bool, 0), .end] }
+            }
+        case .optional(let payload):
+            if case .record = payload, index.layouts[payload]?.equatable != true {
+                throw error(id, "optional comparison requires an Equatable payload")
+            }
+            // Compare tags first. Neither a missing payload nor the values
+            // of unselected fields may trigger a user-defined operator.
+            body.code += [.get(a.first), .booleanBranch, .get(b.first), .booleanBranch]
+            let x = Value(type: payload, first: a.first + 1, count: a.count - 1)
+            let y = Value(type: payload, first: b.first + 1, count: b.count - 1)
+            try equal(x, y, at: id)
+            body.code += [.alternate, .literal(.bool, 0), .end, .alternate, .get(b.first), .not, .end]
+        case .scalar, .vector:
+            guard a.count > 0 else { throw error(id, "cannot compare Void") }
+            for i in 0..<a.count {
+                if i > 0 { body.code.append(.booleanBranch) }
+                let lane = a.first + i
+                body.code += [.get(lane), .get(b.first + i), .binary(.eq, body.locals[lane])]
+                if i > 0 { body.code += [.alternate, .literal(.bool, 0), .end] }
+            }
+        }
+    }
+
     func binary(_ name: String, _ lhs: Value, _ rhs: Value, at id: NodeID) throws -> Value {
         if let slots = index.overloads[name] {
             let matches = slots.filter { slot in
@@ -248,16 +302,10 @@ extension ValueChecker {
         }
         guard let op = Binary(rawValue: name) else { throw error(id, "unknown operator '\(name)'") }
         if lhs.type == rhs.type && (op == .eq || op == .ne) {
-            if case .record = lhs.type, index.layouts[lhs.type]?.equatable != true {
+            if op == .ne, case .record = lhs.type, index.layouts[lhs.type]?.equatable != true {
                 throw error(id, "expected Equatable operands")
             }
-            guard lhs.count > 0 else { throw error(id, "cannot compare Void") }
-            for i in 0..<lhs.count {
-                if i > 0 { body.code.append(.booleanBranch) }
-                let lane = lhs.first + i
-                body.code += [.get(lane), .get(rhs.first + i), .binary(.eq, body.locals[lane])]
-                if i > 0 { body.code += [.alternate, .literal(.bool, 0), .end] }
-            }
+            try equal(lhs, rhs, at: id)
             if op == .ne { body.code.append(.not) }
             return scalar(.bool)
         }

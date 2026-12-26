@@ -280,9 +280,10 @@ final class ValueChecker {
         let result: Value
         if op == "=" { result = try require(rhs, value.type) }
         else {
-            let old = snapshot(value)
+            // Swift evaluates the ordinary argument before beginning the
+            // inout access. The right operand may itself mutate this storage.
             let right = try expr(rhs, expected: value.type)
-            result = try binary(String(op.dropLast()), old, right, at: lhs)
+            result = try binary(String(op.dropLast()), value, right, at: lhs)
             guard result.type == value.type else { throw error(lhs, "compound assignment type mismatch") }
         }
         copy(result, to: value.first)
