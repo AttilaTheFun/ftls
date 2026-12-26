@@ -31,18 +31,24 @@ struct Driver: AsyncParsableCommand {
     @Flag(help: "Print phase metrics as JSON on stderr.") var timings = false
     @Flag(help: "Infer local binding types from their initializers.") var fast = false
     @Flag(help: "Require and check ftls:prove integer range contracts.") var prove = false
+    @Option(help: "Check reviewed typed contracts from this file before inline contracts.") var proofPolicy: String?
     @Flag(help: "Disable IR optimizations.") var noOptimize = false
 
     func run() async throws {
         guard (1...64).contains(jobs) else { throw ValidationError("use 1...64 jobs") }
+        var plugins: [any CompilerPlugin] = []
+        if let path = proofPolicy {
+            let source = try String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8)
+            plugins.append(RangeProofs(policy: SourceFile(name: path, source: source)))
+        } else if prove { plugins.append(RangeProofs()) }
         let compiler = Compiler(configuration: .init(typeChecking: fast ? .fast : .explicit, optimize: !noOptimize),
-                                plugins: prove ? [RangeProofs()] : [])
+                                plugins: plugins)
         if (linkEntry != nil || emitLinkInput || fromLinkInput) && (target != .linux || jobs != 1 || server) {
             throw ValidationError("link options require a one-shot --target arm64-linux build with one job")
         }
         if emitLinkInput && linkEntry != nil { throw ValidationError("choose either --emit-link-input or --link-entry") }
         if fromLinkInput {
-            guard let linkEntry, files.count == 1, files[0] != "-", !prove, !fast, !noOptimize else {
+            guard let linkEntry, files.count == 1, files[0] != "-", plugins.isEmpty, !fast, !noOptimize else {
                 throw ValidationError("--from-link-input requires one trusted file, --link-entry and no frontend flags")
             }
             let input = try Data(contentsOf: URL(fileURLWithPath: files[0]), options: .alwaysMapped)

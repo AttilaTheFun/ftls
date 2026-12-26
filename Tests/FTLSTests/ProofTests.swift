@@ -121,3 +121,68 @@ func malformedClaimBesideValidClaim(_ prefix: String) throws {
         func maxWord() -> UInt32 { 4294967295 }
         """)
 }
+
+private func reviewed(_ policy: String) -> Compiler {
+    Compiler(plugins: [RangeProofs(policy: SourceFile(name: "Rules", source: policy))])
+}
+
+@Test func externalProofPolicy() async throws {
+    let policy = """
+        prove clip(n: Int8 *) -> Int8 0...127
+        prove use(x: Int8 *) -> Int8 0...63
+        """
+    let a = SourceFile(name: "A", source: "func clip(_ n: Int8) -> Int8 { if n < 0 { return 0 }; return n }")
+    let b = SourceFile(name: "B", source: "func use(_ x: Int8) -> Int8 { clip(x) / 2 }")
+    let compiler = reviewed(policy)
+    let original = try Compiler().compile(sources: [b, a])
+    let parallel = try await compiler.compileConcurrently(sources: [b, a])
+    #expect(original.bytes == parallel.bytes)
+    #expect(parallel.metrics.pluginChecks == 2)
+
+    var session = compiler.makeSession()
+    session.update(b)
+    session.update(a)
+    _ = try session.compile()
+    for edit in ["", "func use(_ x: Int8) -> Int8 { 64 }", "func use(_ x: Int16) -> Int8 { 1 }",
+                 "func use(_ x: Int8) -> Int16 { 1 }", "func use(_ n: Int8) -> Int8 { 1 }",
+                 "// ftls:prove use(x: *) -> *\nfunc use(_ x: Int8) -> Int8 { 64 }"] {
+        session.update(SourceFile(name: "B", source: edit))
+        do {
+            _ = try session.compile()
+            Issue.record("policy silently bypassed")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.file == "Rules")
+            #expect(issue.line == 2)
+        }
+        session.update(b)
+        let restored = try session.compile()
+        #expect(restored.bytes == original.bytes)
+    }
+
+    for invalid in [" ", "prove clip(n: *) -> *", "prove clip(n: Int8 *) -> Int8 *\nmalformed"] {
+        #expect(throws: CompilerDiagnostic.self) { try reviewed(invalid).compile(clamped) }
+    }
+    // Inline contracts can depend on the policy, never the reverse.
+    let call = SourceFile(name: "B", source: "// ftls:prove use(x: *) -> *\n" + b.source)
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(sources: [a, call]) }
+    #expect(throws: CompilerDiagnostic.self) {
+        try reviewed("prove use(x: Int8 *) -> Int8 *").compile(sources: [SourceFile(name: "A", source: clamped), b])
+    }
+    let mixed = try reviewed("prove clip(n: Int8 *) -> Int8 0...127").compile(sources: [call, a])
+    #expect(mixed.metrics.pluginChecks == 2)
+}
+
+@Test func guardedDivision() throws {
+    _ = try checked.compile("""
+        // ftls:prove f(x: *) -> 0...255
+        func f(_ x: UInt8) -> UInt8 { if x == 0 { return 0 }; return 255 / x }
+        // ftls:prove g(x: *) -> *
+        func g(_ x: Int64) -> Int64 { if -9223372036854775808 != x { return -x }; return 0 }
+        """)
+    #expect(throws: CompilerDiagnostic.self) {
+        try checked.compile("""
+            // ftls:prove f(x: *) -> 0...254
+            func f(_ x: UInt8) -> UInt8 { if 0 != x { return 255 / x }; return 0 }
+            """)
+    }
+}
