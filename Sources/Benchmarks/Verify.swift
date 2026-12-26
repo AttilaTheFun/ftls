@@ -10,10 +10,36 @@ func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws 
     let probes = ["fibonacci(20)", "factorial(10)", "primeCount(1000)", "mandelbrot(64)",
                   "combination(5)", "shortCircuit(0) ? 1 : 0", "Int32(blend(4, 8))", "rotateCounter(255)"]
     let oracle = temp.appendingPathComponent("main.swift")
-    try probes.map { "print(\($0))" }.joined(separator: "\n").write(to: oracle, atomically: true, encoding: .utf8)
+    let values = probes.map { "print(\($0))" }.joined(separator: "\n")
+    let calls = probes.map { "checksum += Int(\($0))" }.joined(separator: "\n")
+    let timed = """
+    \(values)
+    var checksum = 0
+    let start = ContinuousClock.now
+    for _ in 0..<100 {
+        \(calls)
+    }
+    let elapsed = start.duration(to: .now).components
+    print(checksum)
+    print((Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15) / 100)
+    """
+    try timed.write(to: oracle, atomically: true, encoding: .utf8)
     let reference = temp.appendingPathComponent("reference").path
-    try run(["swiftc"] + urls.map(\.path) + [oracle.path, "-o", reference])
-    let expected = try run([reference])
+    var expected = ""
+    for mode in ["-Onone", "-O"] {
+        try run(["swiftc", mode] + urls.map(\.path) + [oracle.path, "-o", reference])
+        var results = try run([reference]).components(separatedBy: "\n")
+        guard results.count == probes.count + 2 else { throw Failure("invalid reference output") }
+        let time = results.removeLast()
+        let checksum = results.removeLast()
+        let total = results.compactMap(Int.init).reduce(0, +)
+        let output = results.joined(separator: "\n")
+        guard checksum == String(total * 100), expected.isEmpty || expected == output else {
+            throw Failure("Swift reference results differ")
+        }
+        expected = output
+        print("swiftc \(mode) execution_ms=\(time)")
+    }
     if let platform = hostPlatform {
         try verifyARM64(root, temp, platform, files: files, expected: expected, driver: driver, paths: urls)
     } else if nativeOnly { throw Failure("--native-only requires an ARM64 Linux or macOS host") }

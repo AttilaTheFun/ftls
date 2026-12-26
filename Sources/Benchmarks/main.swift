@@ -61,7 +61,10 @@ struct Benchmarks: ParsableCommand {
         if !generatedOnly {
             try verify(root, temp, driver: driver, nativeOnly: nativeOnly)
         }
-        try measure(temp, count: functions, runs: runs, compare: compare)
+        if !nativeOnly { try measure(temp, count: functions, runs: runs, target: .wasm, driver: driver, compare: compare) }
+        if let platform = hostPlatform {
+            try measure(temp, count: functions, runs: runs, target: .arm64(platform), driver: driver, compare: compare)
+        } else if nativeOnly { throw Failure("native measurements require ARM64 macOS or Linux") }
     }
 }
 
