@@ -44,8 +44,10 @@ work. Use an explicit return or a single result expression.
 - SIMD2, SIMD3 and SIMD4 support scalar and vector construction, repeating
   values, contextual array literals, named components, checked dynamic indexing
   and lane-wise arithmetic. Integer vector addition, subtraction and multiplication
-  use wrapping operators. Floating vectors also support sum. The current
-  backend lowers arithmetic to scalar lanes.
+  use wrapping operators. Floating vectors also support sum. The optimizer combines
+  independent groups of four Float operations into NEON or Wasm SIMD.
+  Scalar lowering handles other lane types, unsupported patterns and
+  unoptimized builds.
 - Additional constructs include compound assignments, conditional expressions,
   guard with an exiting else, integer switch expressions with a default and
   one expression per arm, floating squareRoot and isFinite, single-level
@@ -94,7 +96,14 @@ control analysis.
    overloads use ValueChecker. Both paths produce typed stack IR. A
    local pass folds wrapping integer literals and removes integer identities
    without removing potentially trapping operands. Logical operators lower
-   to result-bearing conditional blocks. IR storage dies after each body.
+   to result-bearing conditional blocks. For value modules the optimizer
+   retains up to 32,768 instructions of straight-line leaf bodies for
+   inlining at later calls. It removes redundant copies, checks the lifetime
+   of each borrowed snapshot against intervening writes and control flow,
+   then packs independent Float operations. ARM64 reserves v25 through
+   v31 for packed results after the final call and hoists invariant inputs
+   into unused argument registers in eligible loops. Wasm uses v128 locals.
+   All other IR storage dies after each body.
 5. **Encode.** Noncopyable byte buffers emit the Wasm header, deduplicated
    function types, function indices, named exports and length-prefixed code.
    Signed LEB128 carries integer immediates. Float bits are little endian.

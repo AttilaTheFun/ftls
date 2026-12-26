@@ -93,3 +93,17 @@ func semanticsProbe(_ test: Int32, _ n: Int32) -> Int32 {
     let uncomparable: State? = c
     return uncomparable == nil ? 1 : 0
 }
+
+// Exercises full vectors, scalar broadcasts, register and stack parameters,
+// and a chain of packed results observed through a dynamic lane.
+func packedMath(_ a: SIMD4<Float>, _ b: SIMD4<Float>, _ c: SIMD4<Float>, _ scale: Float) -> SIMD4<Float> {
+    let product = a * b
+    let scaled = scale * c
+    return (product + scaled - b) / (a + 2)
+}
+
+func packedProbe(_ n: Float, _ i: Int) -> Float {
+    let a = SIMD4(n, n * n, 1, 0.5)
+    let b = SIMD4(3, 1, n, n * 0.5)
+    return packedMath(a, b, b - a, n * 0.75)[i]
+}

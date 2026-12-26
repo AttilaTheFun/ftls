@@ -32,7 +32,9 @@ This prints `6765`. The same module exports `primeCount(1000)` → 168,
 `factorial(10)` → 3628800 and `mandelbrot(64)` → 61156. See
 [Examples](Examples) for their source. Use `-` for stdin or `-o -` for raw
 Wasm on stdout. Diagnostics and optional timing JSON go to stderr.
-`--no-optimize` disables the IR simplifications. Explicit is the default.
+Optimized Float vector code can use NEON or Wasm SIMD. Use `--no-optimize`
+to disable IR optimizations and target Wasm engines without SIMD.
+Explicit is the default.
 Use `--fast` or `Compiler(configuration: .init(typeChecking: .fast))`
 to infer local types from their initializers, including in server mode.
 

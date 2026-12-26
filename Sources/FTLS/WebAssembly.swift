@@ -63,6 +63,42 @@ private struct Buffer: ~Copyable {
         unsigned(index)
     }
 
+    mutating func load(_ slot: Int, _ body: borrowing Body) {
+        if body.packedCount > 0, let p = body.packed[slot] {
+            local(0x20, body.locals.count + p.group)
+            bytes += [0xfd, 0x1f, UInt8(p.lane)] // f32x4.extract_lane
+        } else { local(0x20, slot) }
+    }
+
+    mutating func vector(_ first: Int, broadcast: Bool, body: borrowing Body) {
+        if !broadcast, let p = body.packed[first], p.lane == 0 {
+            local(0x20, body.locals.count + p.group)
+            return
+        }
+        load(first, body)
+        bytes += [0xfd, 0x13] // f32x4.splat
+        if !broadcast {
+            for i in 1..<4 {
+                load(first + i, body)
+                bytes += [0xfd, 0x20, UInt8(i)] // f32x4.replace_lane
+            }
+        }
+    }
+
+    mutating func packed(_ op: PackedOperation, _ body: borrowing Body) {
+        vector(Int(op.left), broadcast: op.broadcastLeft, body: body)
+        vector(Int(op.right), broadcast: op.broadcastRight, body: body)
+        byte(0xfd)
+        switch op.op {
+        case .add: unsigned(0xe4)
+        case .sub: unsigned(0xe5)
+        case .mul: unsigned(0xe6)
+        case .div: unsigned(0xe7)
+        default: preconditionFailure("invalid packed operation")
+        }
+        local(0x21, body.locals.count + Int(op.group))
+    }
+
     mutating func trapIf() {
         // if { unreachable }
         bytes.append(contentsOf: [0x04, 0x40, 0x00, 0x0b])
@@ -120,12 +156,12 @@ struct WebAssembly: ~Copyable {
     mutating func append(_ body: borrowing Body, parameters: Int) {
         var instructions = Buffer()
         // Lazily allocate three reusable scratch slots per integer width.
-        var slots = ScratchSlots()
-        var locals = body.locals
+        var slots = ScratchSlots(next: body.locals.count + body.packedCount)
         for op in body.code {
             switch op {
             case .literal(let type, let value): instructions.literal(type, value)
-            case .get(let i): instructions.local(0x20, i)
+            case .get(let i): instructions.load(i, body)
+            case .packed(let op): instructions.packed(op, body)
             case .set(let i): instructions.local(0x21, i)
             case .call(let i): instructions.local(0x10, i)
             case .exit: instructions.byte(0x0f)
@@ -154,7 +190,7 @@ struct WebAssembly: ~Copyable {
                     instructions.byte(type == .f32 ? 0x8c : 0x9a)
                 } else {
                     instructions.literal(type, UInt64.max)
-                    instructions.checked(.mul, type, scratch(type, &slots, &locals))
+                    instructions.checked(.mul, type, slots.reserve(type))
                 }
             case .binary(let op, let type):
                 if type.floating || op.comparison {
@@ -165,16 +201,33 @@ struct WebAssembly: ~Copyable {
                 } else if op == .div && type.bits >= 32 || op == .rem && !type.signed {
                     instructions.byte(op.opcode(type))
                 } else {
-                    instructions.checked(op, type, scratch(type, &slots, &locals))
+                    instructions.checked(op, type, slots.reserve(type))
                 }
             }
         }
         var function = Buffer()
-        function.unsigned(locals.count - parameters)
-        for type in locals.dropFirst(parameters) {
-            function.byte(1)
-            function.byte(type.wasm)
+        let locals = body.locals.dropFirst(parameters)
+        var groups = (slots.i32 == nil ? 0 : 1) + (slots.i64 == nil ? 0 : 1) + (body.packedCount == 0 ? 0 : 1)
+        var last: UInt8 = 0
+        for local in locals where local.wasm != last {
+            last = local.wasm
+            groups += 1
         }
+        function.unsigned(groups)
+        var start = locals.startIndex
+        while start < locals.endIndex {
+            let type = locals[start].wasm
+            var end = start + 1
+            while end < locals.endIndex && locals[end].wasm == type { end += 1 }
+            function.unsigned(end - start)
+            function.byte(type)
+            start = end
+        }
+        if body.packedCount > 0 {
+            function.unsigned(body.packedCount)
+            function.byte(0x7b) // v128
+        }
+        slots.declare(in: &function)
         function.bytes.append(contentsOf: instructions.bytes)
         function.byte(0x0b)
         code.chunk(function)
@@ -182,17 +235,24 @@ struct WebAssembly: ~Copyable {
 
     // Keep both widths inline on systems predating the Swift 6.2 standard library.
     private struct ScratchSlots {
+        var next: Int
         var i32: Int?
         var i64: Int?
-    }
 
-    private func scratch(_ type: Scalar, _ slots: inout ScratchSlots, _ locals: inout [Scalar]) -> Int {
-        let wide = type.bits == 64
-        if let slot = wide ? slots.i64 : slots.i32 { return slot }
-        let slot = locals.count
-        if wide { slots.i64 = slot } else { slots.i32 = slot }
-        locals.append(contentsOf: repeatElement(type, count: 3))
-        return slot
+        mutating func reserve(_ type: Scalar) -> Int {
+            let wide = type.bits == 64
+            if let slot = wide ? i64 : i32 { return slot }
+            let slot = next
+            if wide { i64 = slot } else { i32 = slot }
+            next += 3
+            return slot
+        }
+
+        func declare(in function: inout Buffer) {
+            if let i32, i32 < (i64 ?? Int.max) { function.bytes += [3, 0x7f] }
+            if i64 != nil { function.bytes += [3, 0x7e] }
+            if let i32, let i64, i32 > i64 { function.bytes += [3, 0x7f] }
+        }
     }
 
     consuming func finish() -> [UInt8] {
