@@ -18,6 +18,11 @@ for test: Int32 in 0..<10 { print(semanticsProbe(test, 5)) }
 for seed in -15...15 {
     for i in 0..<4 { print(packedProbe(Float(seed) / 8, i)) }
 }
+for permutation: Int32 in 0..<6 {
+    for seed in -8...8 {
+        for channel in 0..<15 { print(rotationProbe(permutation, Float(seed) / 8, channel)) }
+    }
+}
 let begin = ContinuousClock.now
 let checksum = threeKernel(100000, 0.375)
 let elapsed = begin.duration(to: .now).components
@@ -34,6 +39,7 @@ float threeKernel(int32_t, float);
 int32_t valueProbe(int32_t);
 int32_t semanticsProbe(int32_t, int32_t);
 float packedProbe(float, int64_t);
+float rotationProbe(int32_t, float, int64_t);
 int main(void) {
     for (int test = 0; test < 13; test++)
         for (int seed = -8; seed <= 8; seed++)
@@ -44,6 +50,9 @@ int main(void) {
     for (int i = 0; i < 10; i++) printf("%d\\n", semanticsProbe(i, 5));
     for (int seed = -15; seed <= 15; seed++)
         for (int i = 0; i < 4; i++) printf("%.9g\\n", packedProbe(seed / 8.0f, i));
+    for (int p = 0; p < 6; p++)
+        for (int seed = -8; seed <= 8; seed++)
+            for (int i = 0; i < 15; i++) printf("%.9g\\n", rotationProbe(p, seed / 8.0f, i));
     struct timespec begin, end;
     clock_gettime(CLOCK_MONOTONIC, &begin);
     float checksum = threeKernel(100000, 0.375f);
@@ -54,7 +63,8 @@ int main(void) {
 
 private let wasmHost = """
 const bytes = require('fs').readFileSync(process.argv[1]);
-const e = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+const env = { sinf: Math.sin, cosf: Math.cos, acosf: Math.acos, asinf: Math.asin, atan2f: Math.atan2 };
+const e = new WebAssembly.Instance(new WebAssembly.Module(bytes), {env}).exports;
 for (let test = 0; test < 13; test++)
     for (let seed = -8; seed <= 8; seed++)
         for (let row = 0; row < 4; row++)
@@ -64,6 +74,9 @@ for (let i = -64; i <= 64; i++) console.log(e.valueProbe(i));
 for (let i = 0; i < 10; i++) console.log(e.semanticsProbe(i, 5));
 for (let seed = -15; seed <= 15; seed++)
     for (let i = 0; i < 4; i++) console.log(e.packedProbe(seed / 8, i));
+for (let p = 0; p < 6; p++)
+    for (let seed = -8; seed <= 8; seed++)
+        for (let channel = 0; channel < 15; channel++) console.log(e.rotationProbe(p, seed / 8, channel));
 const begin = performance.now();
 const checksum = e.threeKernel(100000, 0.375);
 const elapsed = performance.now() - begin;
@@ -73,7 +86,7 @@ console.log(elapsed);
 
 private func compareThree(_ output: String, _ label: String, expected: [Float] = []) throws -> [Float] {
     var lines = output.split(separator: "\n")
-    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 10 + 124 + 1 else {
+    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 10 + 124 + 6 * 17 * 15 + 1 else {
         throw Failure("invalid ThreeCore output from \(label)")
     }
     var values: [Float] = []
@@ -97,8 +110,10 @@ private func compareThree(_ output: String, _ label: String, expected: [Float] =
 
 func verifyThree(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws {
     let directory = root.appendingPathComponent("Tests/ThreeCore")
-    let paths = ["Matrix4.swift", "RotationSubset.swift", "Probes.swift"].map { directory.appendingPathComponent($0) }
-        + [root.appendingPathComponent("Tests/Values/Operations.swift")]
+    let paths = [directory.appendingPathComponent("Matrix4.swift"), directory.appendingPathComponent("Probes.swift"),
+                 root.appendingPathComponent("Tests/Rotation/Rotation.swift"),
+                 root.appendingPathComponent("Tests/Rotation/EulerProbes.swift"),
+                 root.appendingPathComponent("Tests/Values/Operations.swift")]
     let files = try paths.map { SourceFile(name: $0.lastPathComponent, source: try String(contentsOf: $0, encoding: .utf8)) }
     let main = temp.appendingPathComponent("main.swift")
     let binary = temp.appendingPathComponent("ThreeCheck")
@@ -128,7 +143,7 @@ func verifyThree(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) th
                 output = try run(["node", "-e", wasmHost, file.path])
             case .arm64(let platform):
                 flag = platform.flag
-                try run(["clang", "-O2", host.path, file.path, "-o", binary.path])
+                try run(["clang", "-O2", host.path, file.path, "-lm", "-o", binary.path])
                 output = try run([binary.path])
             }
             if let driver, optimize {
