@@ -77,6 +77,10 @@ to get the same bytes in memory. Int and UInt are 64-bit on ARM64 and
 32-bit on wasm32. This is a scalar C interface. Full Swift ABI support and general
 module imports remain future work.
 
+For a self-contained Linux ARM64 program, pass `--link-entry entry` and
+define `func entry() -> Int32`. The [experimental linker](Documentation/Linking.md)
+also works from a compilation session and server requests.
+
 ## Embed the library
 
 Add the FTLS package to an application, for example with a local checkout

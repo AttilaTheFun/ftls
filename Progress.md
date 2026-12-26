@@ -240,3 +240,16 @@ with proofs disabled and server recovery after failed proofs. WABT and
 Node ran the successful example. A linked ELF call also returned the
 expected result at Int32.max. A change only to the declared range in
 server mode exposed possible arithmetic overflow before code emission.
+
+## Integrated Linux ARM64 linker
+
+Compiler.link and CompilationSession.link resolve calls directly from
+MachineFunction buffers. The CLI and server can also return freestanding
+ELF executables. Slots are reused while boundaries stay stable, with a
+full rebuild on layout changes. Native math imports, macOS signing and
+linking to system libraries remain outside this path.
+
+Nimbus Linux passed 43 test groups, 10 reference groups and the complete
+SwiftPM and Bazel checks. Both verifiers executed linked images, including
+recursion and server edits. A two-function image was 256 bytes, had
+separate RX load and RW stack flags in readelf and exited with status 42.
