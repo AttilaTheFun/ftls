@@ -25,6 +25,13 @@ func verifyLinks(_ temp: URL, _ driver: String?) throws {
                 input: entry.source + "\n" + fib.source)
         guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("link output differs") }
         try run([cli.path])
+        let intermediate = temp.appendingPathComponent("Module.ftli")
+        try run([driver, "--target", "arm64-linux", "--emit-link-input", "-", "-o", intermediate.path],
+                input: entry.source + "\n" + fib.source)
+        try run([driver, "--target", "arm64-linux", "--from-link-input", intermediate.path,
+                 "--link-entry", "entry", "-o", cli.path])
+        guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("mapped output differs") }
+        try run([cli.path])
         let input = try [1, 2].map { n in
             let code = "func f() -> Int32 { \(n) }\nfunc entry() -> Int32 { f() - \(n) }"
             let obj: [String: Any] = ["target": "arm64-linux", "linkEntry": "entry", "sources": ["A": code]]
@@ -65,12 +72,21 @@ func measureLinks(_ files: [SourceFile], count: Int, runs: Int, temp: URL) throw
     var session = compiler.makeSession()
     for file in sources { session.update(file) }
     let base = try session.link()
+    let file = temp.appendingPathComponent("Generated.ftli")
+    let input = try compiler.compileLinkInput(sources: sources)
+    try Data(input.bytes).write(to: file)
+    print("link input bytes=\(input.bytes.count)")
     let exe = temp.appendingPathComponent("Generated")
     try execute(base, as: exe)
     for i in 0..<runs {
         let start = ContinuousClock.now
         let clean = try compiler.link(sources: sources)
         try report("link.clean", start, clean, count * 4)
+        let mapStart = ContinuousClock.now
+        let data = try Data(contentsOf: file, options: .alwaysMapped)
+        let mapped = try data.withUnsafeBytes { try LinkInput.link($0) }
+        try report("link.mapped", mapStart, mapped, count * 4)
+        guard mapped.bytes == base.bytes else { throw Failure("mapped input mismatch") }
         var edited = sources
         let code = files[0].source.replacingOccurrences(of: "y &+ 0\n", with: "y &+ \(i + 1)\n")
         edited[0] = SourceFile(name: files[0].name, source: code)

@@ -24,6 +24,8 @@ struct Driver: AsyncParsableCommand {
     @Option(name: .short, help: "Output path, or - for stdout.") var o: String?
     @Option(help: "Output target.") var target: OutputTarget = .wasm
     @Option(name: .shortAndLong, help: "Maximum concurrent tasks for a one-shot build.") var jobs = 1
+    @Flag(help: "Save Linux ARM64 instructions with unresolved calls.") var emitLinkInput = false
+    @Flag(help: "Link a trusted FTLI file with --link-entry.") var fromLinkInput = false
     @Option(help: "Link a Linux ARM64 executable using this () -> Int32 function.") var linkEntry: String?
     @Flag(help: "Read one JSON request per line on stdin.") var server = false
     @Flag(help: "Print phase metrics as JSON on stderr.") var timings = false
@@ -35,8 +37,17 @@ struct Driver: AsyncParsableCommand {
         guard (1...64).contains(jobs) else { throw ValidationError("use 1...64 jobs") }
         let compiler = Compiler(configuration: .init(typeChecking: fast ? .fast : .explicit, optimize: !noOptimize),
                                 plugins: prove ? [RangeProofs()] : [])
-        if linkEntry != nil && (target != .linux || jobs != 1 || server) {
-            throw ValidationError("--link-entry requires a one-shot --target arm64-linux build with one job")
+        if (linkEntry != nil || emitLinkInput || fromLinkInput) && (target != .linux || jobs != 1 || server) {
+            throw ValidationError("link options require a one-shot --target arm64-linux build with one job")
+        }
+        if emitLinkInput && linkEntry != nil { throw ValidationError("choose either --emit-link-input or --link-entry") }
+        if fromLinkInput {
+            guard let linkEntry, files.count == 1, files[0] != "-", !prove, !fast, !noOptimize else {
+                throw ValidationError("--from-link-input requires one trusted file, --link-entry and no frontend flags")
+            }
+            let input = try Data(contentsOf: URL(fileURLWithPath: files[0]), options: .alwaysMapped)
+            try write(input.withUnsafeBytes { try LinkInput.link($0, entry: linkEntry) })
+            return
         }
         if server {
             guard jobs == 1 else { throw ValidationError("--server requires one job") }
@@ -54,13 +65,18 @@ struct Driver: AsyncParsableCommand {
             return SourceFile(name: path, source: source)
         }
         let artifact: Artifact
-        if let linkEntry { artifact = try compiler.link(sources: inputs, entry: linkEntry) }
+        if emitLinkInput { artifact = try compiler.compileLinkInput(sources: inputs) }
+        else if let linkEntry { artifact = try compiler.link(sources: inputs, entry: linkEntry) }
         else { artifact = try await compiler.compileConcurrently(sources: inputs, to: target.backend, parallelism: jobs) }
+        try write(artifact)
+    }
+
+    private func write(_ artifact: Artifact) throws {
         if timings {
             FileHandle.standardError.write(try JSONEncoder().encode(artifact.metrics) + Data([10]))
         }
         let bytes = Data(artifact.bytes)
-        let o = o ?? (linkEntry != nil ? "a.out" : target == .wasm ? "a.wasm" : "a.o")
+        let o = o ?? (emitLinkInput ? "a.ftli" : linkEntry != nil ? "a.out" : target == .wasm ? "a.wasm" : "a.o")
         if o == "-" { FileHandle.standardOutput.write(bytes) }
         else {
             try bytes.write(to: URL(fileURLWithPath: o), options: .atomic)

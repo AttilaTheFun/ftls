@@ -93,3 +93,32 @@ func invalidEntry(_ text: String) {
         try Compiler().link(sources: [SourceFile(name: "a", source: text)])
     }
 }
+
+@Test func serializedLinkInput() throws {
+    let sources = [host, constant("11")]
+    let compiler = Compiler()
+    let input = try compiler.compileLinkInput(sources: sources).bytes
+    for entry in ["entry", "other"] {
+        let linked = try input.withUnsafeBytes { try LinkInput.link($0, entry: entry) }
+        #expect(try linked.bytes == compiler.link(sources: sources, entry: entry).bytes)
+        #expect(linked.metrics.relocationsApplied == 3)
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        try input.withUnsafeBytes { try LinkInput.link($0, entry: "missing") }
+    }
+    for count in 0..<input.count {
+        let short = Array(input.prefix(count))
+        #expect(throws: CompilerDiagnostic.self) {
+            try short.withUnsafeBytes { try LinkInput.link($0, entry: "entry") }
+        }
+    }
+    // Magic, version, count, first function size, name length, call count,
+    // first call offset and first target. First entry name has five bytes.
+    for offset in [0, 4, 8, 12, 16, 20, 29, 33] {
+        var invalid = input
+        for i in offset..<(offset + 4) { invalid[i] = 255 }
+        #expect(throws: CompilerDiagnostic.self) {
+            try invalid.withUnsafeBytes { try LinkInput.link($0, entry: "entry") }
+        }
+    }
+}
