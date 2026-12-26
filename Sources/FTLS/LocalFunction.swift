@@ -18,8 +18,20 @@ extension ValueChecker {
               let type = resolve(tree.text(parts[parts.endIndex - 2])), type != .void else {
             throw error(id, "expected a unique local function with a result type")
         }
+        // Keep mutable names visible for shadowing, but reject any
+        // access to their storage. Filtering them could expose an older
+        // binding of the same name.
         let saved = (scopes, receiver, localFunctions)
-        scopes = scopes.map { $0.filter { !$0.value.mutable } }
+        localName = name
+        for scope in scopes {
+            for capture in scope.values where capture.mutable {
+                forbiddenCaptures.formUnion(capture.value.slots)
+            }
+        }
+        defer {
+            localName = nil
+            forbiddenCaptures.removeAll(keepingCapacity: true)
+        }
         scopes.append([:])
         receiver = nil
         localFunctions = [:]

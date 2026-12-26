@@ -127,7 +127,8 @@ private struct Parser: ~Copyable {
                 let result = try typeName()
                 let code = try block()
                 tree.functions.append(Function(name: getter.text, offset: getter.offset, parameters: [],
-                                               result: result, body: code, owner: full, kind: .getter))
+                                               result: result, body: code, owner: full, kind: .getter,
+                                               endOffset: blockEnd))
             }
             try separator()
         }

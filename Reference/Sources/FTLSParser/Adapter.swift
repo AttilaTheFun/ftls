@@ -108,7 +108,8 @@ private struct Adapter: ~Copyable {
                       let accessor = b.accessorBlock {
                 let code = try getter(accessor)
                 tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
-                                                result: spelling(t), body: code, owner: name, kind: .getter))
+                                                result: spelling(t), body: code, owner: name, kind: .getter,
+                                                endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
             } else { throw error(item, "unsupported enum declaration") }
         }
         let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)

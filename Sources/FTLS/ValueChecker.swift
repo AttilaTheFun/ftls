@@ -38,6 +38,8 @@ final class ValueChecker {
     var loopDepth = 0
     var inDefault = false
     var delayed: Set<Int> = []
+    var localName: String?
+    var forbiddenCaptures: Set<Int> = []
     var localFunctions: [String: LocalFunction] = [:]
 
     init(_ index: ValueIndex, _ slot: Int, _ configuration: Configuration) {
@@ -115,6 +117,9 @@ final class ValueChecker {
     }
 
     func checkRead(_ value: Value, at id: NodeID) throws {
+        if !forbiddenCaptures.isDisjoint(with: value.slots) {
+            throw error(id, "local functions cannot capture mutable variables")
+        }
         if !delayed.isDisjoint(with: value.slots), !initialized.isSuperset(of: value.slots) {
             throw error(id, "read before initialization")
         }
@@ -306,7 +311,7 @@ final class ValueChecker {
         guard let target = place(lhs) else { throw error(lhs, "expected stored property or local") }
         let value = target.value
         if delayed.contains(value.first) {
-            guard tree[lhs].kind == .reference, op == "=", loopDepth == 0,
+            guard localName == nil, tree[lhs].kind == .reference, op == "=", loopDepth == 0,
                   possiblyInitialized.isDisjoint(with: value.slots) else {
                 throw error(lhs, "immutable binding may already be initialized")
             }

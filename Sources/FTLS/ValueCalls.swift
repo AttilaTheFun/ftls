@@ -37,6 +37,7 @@ extension ValueChecker {
         case .call:
             let name = tree.text(id)
             guard local(name) == nil else { throw error(id, "'\(name)' is not callable") }
+            guard localName != name else { throw error(id, "recursive local functions are unsupported") }
             if let fn = localFunctions[name], !inDefault {
                 guard args.count == fn.parameters.count, args.allSatisfy({ $0.label == "_" }) else {
                     throw error(id, "expected unlabeled local function arguments")

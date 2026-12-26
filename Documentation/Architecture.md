@@ -52,6 +52,16 @@ work. Use an explicit return or a single result expression.
   guard with an exiting else, integer switch expressions with a default and
   one expression per arm, floating squareRoot and isFinite, single-level
   optionals, nil, optional promotion and forced unwrap.
+- Payload-free enums support nested declarations, simple cases, computed
+  properties and exhaustive expression switches. FTLS represents cases as
+  zero-based integer tags. String and CaseIterable markers are accepted on
+  the fixture but raw values and allCases are unavailable.
+- Flat tuples of 2 through 32 scalars support contextual construction and
+  let destructuring in Fast. A typed let can be initialized on separate
+  branches. Local functions can capture immutable locals, take unlabeled
+  arguments and end with an explicit return. Their bodies are limited to
+  bindings, assignment and the return, up to 512 lowered instructions.
+  They cannot escape or recurse.
 
 The index computes a fixed sequence of scalar lanes for each nominal value.
 Fields use declaration order. SIMD3 has three lanes. Optionals carry a leading
@@ -68,7 +78,7 @@ The parser permits 64 terms in a flat chain and bounds recursive syntax
 nesting at 40. Checkers also limit combined block and expression depth,
 charging more for calls with aggregate argument checking. Unicode identifiers
 follow XID with underscore, so emoji names are unsupported. Other unsupported
-features include imports, classes, tuples, general arrays, strings, arbitrary
+features include general imports, classes, nested tuples, arrays, strings, arbitrary
 generics and protocols, closures, macros, async, for loops, stored static
 properties, property observers and general pattern matching. The compiler
 does not implement Swift's complete initialization, exclusivity or access
@@ -134,7 +144,14 @@ metrics include the sum of worker durations and may exceed wall time.
 
 ## Wasm contract
 
-Output has no imports, start function, memory, runtime or WASI dependency.
+The only supported import declaration is `import Foundation`. This enables
+a small set of Float math operations within the file. Each referenced
+sin, cos, asin, acos or atan2 requires its Float implementation from the
+host. Wasm uses the env namespace with sinf, cosf, asinf, acosf and atan2f.
+Native objects refer to these symbols through relocations. Link with libm.
+This feature does not load Foundation or its module metadata.
+
+Other output is import-free. No start function, memory or WASI is required.
 It is a callable core Wasm module. It does not yet supply Playground's
 Isomer reactor entry points. Functions exchange sequences of raw scalar
 values. Pass canonical sign- or zero-extended i32 inputs for narrow integers
@@ -195,7 +212,7 @@ metadata, resilience, reference counting or witness tables.
   Isomer builds. Keep Explicit predictable. Explore Compatible with a bounded constraint solver and search diagnostics.
 - Expand the scalar interface toward Swift calling conventions and data
   layout, testing against official Swift before mixed-toolchain targets.
-- Extend coverage to the rest of Three's Rotation.swift. Add modules, ownership, ARC, generics and protocols for
+- Extend coverage to more of ThreeCore. Add modules, ownership, ARC, generics and protocols for
   ThreeCore and Isomer. Measure compiler size and startup for Playground.
 - Integrate the Wasm SDK and host exports for real Playground reactors.
   Add Bazel toolchain selection and self-hosting stages as the compiler and
