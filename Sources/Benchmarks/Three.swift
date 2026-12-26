@@ -1,0 +1,122 @@
+import Foundation
+import FTLS
+
+// Each host enumerates identical, exactly representable Float inputs. The
+// index of a mismatch identifies operation, seed, row and column.
+private let swiftHost = """
+for test in 0..<13 {
+    for seed in -8...8 {
+        for row in 0..<4 {
+            for column in 0..<4 {
+                print(threeProbe(Int32(test), Float(seed) / 4, row, column))
+            }
+        }
+    }
+}
+let begin = ContinuousClock.now
+let checksum = threeKernel(100000, 0.375)
+let elapsed = begin.duration(to: .now).components
+print(checksum)
+print(Double(elapsed.seconds)*1000 + Double(elapsed.attoseconds)/1e15)
+"""
+
+private let nativeHost = """
+#include <stdint.h>
+#include <stdio.h>
+#include <time.h>
+float threeProbe(int32_t, float, int64_t, int64_t);
+float threeKernel(int32_t, float);
+int main(void) {
+    for (int test = 0; test < 13; test++)
+        for (int seed = -8; seed <= 8; seed++)
+            for (int row = 0; row < 4; row++)
+                for (int col = 0; col < 4; col++)
+                    printf("%.9g\\n", threeProbe(test, seed / 4.0f, row, col));
+    struct timespec begin, end;
+    clock_gettime(CLOCK_MONOTONIC, &begin);
+    float checksum = threeKernel(100000, 0.375f);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    printf("%.9g\\n%f\\n", checksum, (end.tv_sec-begin.tv_sec)*1000.0+(end.tv_nsec-begin.tv_nsec)/1e6);
+}
+"""
+
+private let wasmHost = """
+const bytes = require('fs').readFileSync(process.argv[1]);
+const e = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+for (let test = 0; test < 13; test++)
+    for (let seed = -8; seed <= 8; seed++)
+        for (let row = 0; row < 4; row++)
+            for (let col = 0; col < 4; col++)
+                console.log(e.threeProbe(test, seed / 4, row, col));
+const begin = performance.now();
+const checksum = e.threeKernel(100000, 0.375);
+const elapsed = performance.now() - begin;
+console.log(checksum);
+console.log(elapsed);
+"""
+
+private func compareThree(_ output: String, _ label: String, expected: [Float] = []) throws -> [Float] {
+    var lines = output.split(separator: "\n")
+    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 1 else {
+        throw Failure("invalid ThreeCore output from \(label)")
+    }
+    var values: [Float] = []
+    var maxError: Float = 0
+    for (i, text) in lines.enumerated() {
+        guard let actual = Float(text), actual.isFinite else { throw Failure("non-finite value at \(i)") }
+        values.append(actual)
+        if expected.isEmpty { continue }
+        let error = abs(actual - expected[i])
+        guard error <= 0.00001 * max(1, abs(expected[i])) else {
+            throw Failure("\(label) test \(i/272), seed \(i/16%17-8), row \(i/4%4), col \(i%4) gave \(actual), expected \(expected[i])")
+        }
+        maxError = max(maxError, error)
+    }
+    print("ThreeCore \(label) cases=\(values.count) max_abs_error=\(maxError) kernel_ms=\(time)")
+    return values
+}
+
+func verifyThree(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws {
+    let directory = root.appendingPathComponent("Tests/ThreeCore")
+    let paths = ["Matrix4.swift", "RotationSubset.swift", "Probes.swift"].map { directory.appendingPathComponent($0) }
+    let files = try paths.map { SourceFile(name: $0.lastPathComponent, source: try String(contentsOf: $0, encoding: .utf8)) }
+    let main = temp.appendingPathComponent("main.swift")
+    let binary = temp.appendingPathComponent("ThreeCheck")
+    try swiftHost.write(to: main, atomically: true, encoding: .utf8)
+    var expected: [Float] = []
+    for mode in ["-Onone", "-O"] {
+        try run(["swiftc", mode] + paths.map(\.path) + [main.path, "-lm", "-o", binary.path])
+        let values = try compareThree(run([binary.path]), "swiftc \(mode)", expected: expected)
+        if expected.isEmpty { expected = values }
+    }
+    var targets: [Target] = nativeOnly ? [] : [.wasm]
+    if let platform = hostPlatform { targets.append(.arm64(platform)) }
+    let file = temp.appendingPathComponent("Three.o")
+    let host = temp.appendingPathComponent("ThreeHost.c")
+    try nativeHost.write(to: host, atomically: true, encoding: .utf8)
+    for target in targets {
+        for optimize in [false, true] {
+            let compiler = Compiler(configuration: .init(typeChecking: .fast, optimize: optimize))
+            let artifact = try compiler.compile(sources: files, to: target)
+            try Data(artifact.bytes).write(to: file)
+            let output: String
+            let flag: String
+            switch target {
+            case .wasm:
+                flag = "wasm"
+                if available("wasm-validate") { try run(["wasm-validate", file.path]) }
+                output = try run(["node", "-e", wasmHost, file.path])
+            case .arm64(let platform):
+                flag = platform.flag
+                try run(["clang", "-O2", host.path, file.path, "-o", binary.path])
+                output = try run([binary.path])
+            }
+            if let driver, optimize {
+                let cli = temp.appendingPathComponent("ThreeCLI.o")
+                try run([driver, "--fast", "--target", flag, "-o", cli.path] + paths.map(\.path))
+                guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("ThreeCore CLI differs") }
+            }
+            _ = try compareThree(output, "\(flag) optimize=\(optimize) bytes=\(artifact.bytes.count)", expected: expected)
+        }
+    }
+}

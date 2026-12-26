@@ -60,6 +60,7 @@ struct Benchmarks: ParsableCommand {
         defer { try? FileManager.default.removeItem(at: temp) }
         if !generatedOnly {
             try verify(root, temp, driver: driver, nativeOnly: nativeOnly)
+            try verifyThree(root, temp, driver: driver, nativeOnly: nativeOnly)
         }
         if !nativeOnly { try measure(temp, count: functions, runs: runs, target: .wasm, driver: driver, compare: compare) }
         if let platform = hostPlatform {

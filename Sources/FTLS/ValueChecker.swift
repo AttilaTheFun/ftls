@@ -2,7 +2,7 @@ import FTLSCore
 
 /// Every value occupies a contiguous range of scalar locals. A projection
 /// borrows a subrange. A binding or a call makes a value copy.
-struct Value {
+struct Value: Sendable {
     let type: ValueType
     let first: Int
     let count: Int

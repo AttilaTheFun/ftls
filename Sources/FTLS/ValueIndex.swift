@@ -2,7 +2,7 @@ import FTLSCore
 
 /// Nominal equality is independent of the machine representation. In
 /// particular, two structs with identical fields remain distinct types.
-enum ValueType: Hashable {
+enum ValueType: Hashable, Sendable {
     case scalar(Scalar)
     case vector(Int, Scalar)
     case record(String)
@@ -242,7 +242,8 @@ final class ValueIndex {
         let signature = Signature(parameters: args, result: results.first ?? .void,
                                   moreResults: Array(results.dropFirst()))
         let name = info.function.name
-        let exported = info.owner == nil && overloads[name]?.count == 1 && Binary(rawValue: name) == nil
+        let freeCount = overloads[name]?.count { functions[$0].owner == nil }
+        let exported = info.owner == nil && freeCount == 1 && (name.first?.isLetter == true || name.first == "_")
         return Declaration(function: info.function, signature: signature,
                            linkName: exported ? nil : "$ftls\(slot)_\(info.owner?.name ?? "global")_\(name)")
     }

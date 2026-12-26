@@ -25,6 +25,16 @@ extension ValueChecker {
         case .member:
             guard let base = parts.first, let type = hint(base) else { return nil }
             return index.field(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
+        case .invoke:
+            let member = parts.first!
+            if tree.text(member) == "squareRoot", let base = tree.children(member).first { return hint(base) }
+            return nil
+        case .subscriptCall:
+            guard let type = hint(parts.first!) else { return nil }
+            if case .vector(_, let s) = type { return .scalar(s) }
+            let slots = index.overloads["subscript"]?.filter { index.functions[$0].owner == type }
+            if let slots, slots.count == 1 { return index.functions[slots[0]].result }
+            return nil
         case .call:
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
