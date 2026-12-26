@@ -58,9 +58,13 @@ func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: St
         session.update(SourceFile(name: original.name, source: changed))
         let updated = try session.compile(to: target)
         try report("edit", edit, updated, lines)
+        var rebuilt = files
+        rebuilt[0] = SourceFile(name: original.name, source: changed)
         guard updated.metrics.filesParsed == 1, updated.metrics.functionsReused == count - 1,
-              updated.bytes != artifact.bytes else {
-            throw Failure("edit ignored")
+              updated.metrics.declarationsReused == max(0, count - 100),
+              updated.bytes != artifact.bytes,
+              try compiler.compile(sources: rebuilt, to: target).bytes == updated.bytes else {
+            throw Failure("edit differs from clean output or has incorrect reuse counts")
         }
     }
     if target == .arm64(.linux), hostPlatform == .linux {
@@ -74,7 +78,9 @@ func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: St
 func report(_ mode: String, _ start: ContinuousClock.Instant, _ artifact: Artifact, _ lines: Int) throws {
     let ms = milliseconds(start)
     let timing = String(decoding: try JSONEncoder().encode(artifact.metrics), as: UTF8.self)
-    print("\(mode) ms=\(ms) lines/s=\(Int(Double(lines) * 1000 / ms)) bytes=\(artifact.bytes.count) \(timing)")
+    let fullBuild = mode == "clean" || mode.hasSuffix(".clean") || mode.hasPrefix("parallel(")
+    let throughput = fullBuild && ms > 0 ? " lines/s=\(Int(Double(lines) * 1000 / ms))" : ""
+    print("\(mode) ms=\(ms)\(throughput) bytes=\(artifact.bytes.count) \(timing)")
 }
 
 /// Native object builds include process startup and disk I/O. No linking.

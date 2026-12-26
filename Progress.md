@@ -264,3 +264,15 @@ executable identity with a direct link. The 25,001-function map and link
 took 0.253 ms median with only two call relocations. Each stable edit
 rewrote one function. See Documentation/Linking.md for the limits and
 raw observations. All active leases were released.
+
+## Refresh only edited scalar declarations
+
+The session retains the scalar index and Wasm declaration sections for
+matching file layouts and signatures. Reparsed functions always receive
+fresh syntax IDs. Added tests for signature and spelling changes, file
+movement, opt-out parsers and failure recovery. Nimbus Linux passed the
+complete SwiftPM and Bazel suites with 47 tests and 10 reference tests.
+FTLS Explicit with default optimization took median 0.444 ms per Wasm
+edit, 3.049 ms for ELF and 1.038 ms for a Linux executable on the
+100,000-line numeric subset benchmark. Each matched a clean build.
+See Documentation/IndexTrials.txt for raw trials.

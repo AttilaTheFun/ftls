@@ -1,3 +1,33 @@
+# Linux ARM64 · Incremental scalar index
+
+After caching the scalar index and Wasm header, a Nimbus ARM64 run
+used Swift 6.4.2, six virtual CPUs and 8 GiB. The FTLS library used
+the Explicit profile with default optimizations in a single thread.
+Times are medians in milliseconds. [Raw trials](IndexTrials.txt) include
+phase timings. The host was shared and other verification work ran on
+the lease. The earlier trials below used different machines and revisions.
+
+| Generated lines | Trials | Wasm clean | Wasm edit | ELF object clean | ELF object edit | Compile and link clean | Compile and link edit |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 20,000 | 7 | 19.28 | 0.321 | 22.03 | 0.875 | 19.88 | 0.463 |
+| 100,000 | 5 | 92.17 | 0.444 | 99.28 | 3.049 | 97.72 | 1.038 |
+
+Each edit changed one literal in the first 100-function file. In the
+100,000-line Wasm and object runs, FTLS reparsed that file, refreshed
+100 declarations, skipped 24,900 and reused 24,999 bodies. The median
+Wasm edit spent 0.059 ms indexing. ELF serialization accounted for
+2.575 ms of the median object edit. Direct executable linking avoids
+writing the object and symbol tables and adds one entry function with
+two calls. Every edited result was compared byte for byte with a clean
+build outside the timed section. The executable was run as well.
+These in-memory measurements omit process startup and disk I/O.
+
+```sh
+swift build -c release
+.build/release/Benchmarks --generated-only --runs 7 --functions 5000
+.build/release/Benchmarks --generated-only --runs 5 --functions 25000
+```
+
 # Linux ARM64 · Function reuse and native comparisons
 
 The release compiler, with FTLS optimizations enabled unless indicated, ran on a shared Nimbus Linux arm64 lease with eight

@@ -112,7 +112,9 @@ print(edited.metrics.filesParsed, edited.metrics.functionsReused) // 1 1
 ```
 
 On scalar modules the session also reuses unchanged functions within an
-edited file when the ordered symbol table and target stay the same. Value
+edited file when the ordered symbol table and target stay the same.
+`declarationsReused` counts declarations skipped during indexing, including
+those in unmodified files on the scalar path. Value
 modules compare declarations and imports before reusing bodies and
 invalidate callers that could inline edited helpers.
 

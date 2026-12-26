@@ -32,6 +32,7 @@ public struct Metrics: Codable, Sendable {
     public internal(set) var parsingNS = 0
     public internal(set) var pluginChecks = 0
     public internal(set) var pluginNS = 0
+    public internal(set) var declarationsReused = 0
     public internal(set) var indexingNS = 0
     public internal(set) var checkingAndIRNS = 0
     public internal(set) var encodingNS = 0
@@ -151,7 +152,9 @@ public struct CompilationSession: ~Copyable {
     }
     private var product = Product.module
     private var valueCache: ValueCache?
-    private var aggregateArtifact: Artifact?
+    private var lastArtifact: Artifact?
+    private var scalarIndex: Index?
+    private var wasmHeader: [UInt8]?
     private var valueModule = false
     private var symbols: [Symbol] = []
     private var encoded: [String: CachedFile] = [:]
@@ -170,19 +173,21 @@ public struct CompilationSession: ~Copyable {
         if let old = sources[source.name] {
             if old.source.utf8.elementsEqual(source.source.utf8) { return }
         } else {
+            scalarIndex = nil
             names.append(source.name)
         }
-        aggregateArtifact = nil
+        lastArtifact = nil
         sources[source.name] = source
         parsed[source.name] = nil
         encoded[source.name]?.stale = true
     }
 
     public mutating func remove(_ name: String) {
-        aggregateArtifact = nil
+        lastArtifact = nil
         sources[name] = nil
         parsed[name] = nil
         encoded[name] = nil
+        scalarIndex = nil
         names.removeAll { $0 == name }
     }
 
@@ -196,21 +201,49 @@ public struct CompilationSession: ~Copyable {
         try build(to: .arm64(.linux), product: .executable(entry))
     }
 
+    // File insertion and removal discard the index. For an edit, require
+    // the same declarations at the same slots within each file. Refresh
+    // every node ID in reparsed files, even for byte-identical functions.
+    private mutating func refresh(_ trees: [FileTree], target: Target, _ metrics: inout Metrics) -> Index? {
+        guard var index = scalarIndex.take(), index.target == target else { return nil }
+        var slot = 0, reused = 0
+        for tree in trees {
+            guard !tree.needsValues, let file = encoded[tree.file.name],
+                  file.entries.count == tree.functions.count else { return nil }
+            if !file.stale {
+                reused += tree.functions.count
+                slot += tree.functions.count
+                continue
+            }
+            for function in tree.functions {
+                let old = index.declarations[slot]
+                guard old.symbol.utf8.elementsEqual(function.name.utf8),
+                      let signature = try? tree.signature(of: function, for: target),
+                      signature == old.signature else { return nil }
+                index.declarations[slot] = Declaration(function: function, signature: old.signature)
+                slot += 1
+            }
+        }
+        metrics.declarationsReused = reused
+        return index
+    }
+
     fileprivate mutating func build(to target: Target, product: Product) throws -> Artifact {
         var metrics = Metrics()
         try Task.checkCancellation()
         if self.product != product {
-            aggregateArtifact = nil
+            lastArtifact = nil
             self.product = product
             if case .module = product { linker = NativeLinker() }
         }
-        if let aggregateArtifact, lastTarget == target {
-            metrics.pluginChecks = aggregateArtifact.metrics.pluginChecks
-            metrics.functions = aggregateArtifact.metrics.functions
+        if let lastArtifact, lastTarget == target {
+            metrics.pluginChecks = lastArtifact.metrics.pluginChecks
+            metrics.functions = lastArtifact.metrics.functions
+            metrics.declarationsReused = metrics.functions
             metrics.functionsReused = metrics.functions
-            return Artifact(bytes: aggregateArtifact.bytes, metrics: metrics)
+            return Artifact(bytes: lastArtifact.bytes, metrics: metrics)
         }
-        aggregateArtifact = nil
+        lastArtifact = nil
         var start = ContinuousClock.now
         var trees: [FileTree] = []
         for name in names {
@@ -226,10 +259,12 @@ public struct CompilationSession: ~Copyable {
         }
         metrics.parsingNS = elapsed(start)
         start = .now
-        let index = try Index(trees, target: target)
+        let cached = refresh(trees, target: target, &metrics)
+        let index = try cached ?? Index(trees, target: target)
         // Calls encode function indices. Only reuse code when every exported
         // name, slot and signature is unchanged.
-        if reusable {
+        if reusable, cached == nil {
+            wasmHeader = nil
             let current = index.declarations.map { Symbol(name: $0.symbol, signature: $0.signature) }
             let values = index.values != nil
             if lastTarget != target || symbols != current || values != valueModule {
@@ -242,7 +277,12 @@ public struct CompilationSession: ~Copyable {
         }
         metrics.indexingNS = elapsed(start)
         try compiler.validate(trees, index, &metrics)
-        return try assemble(trees, index, metrics)
+        let artifact = try assemble(trees, index, metrics)
+        if reusable {
+            if index.values == nil { scalarIndex = index }
+            lastArtifact = artifact
+        }
+        return artifact
     }
 
     private mutating func finish(_ encoder: consuming ModuleEncoder, metrics: inout Metrics) throws -> [UInt8] {
@@ -265,7 +305,8 @@ public struct CompilationSession: ~Copyable {
             return try assembleValues(trees, index, values, metrics)
         }
         var start = ContinuousClock.now
-        var encoder = ModuleEncoder(index)
+        var encoder = ModuleEncoder(index, wasmHeader: wasmHeader)
+        if reusable, index.target == .wasm { wasmHeader = encoder.wasmHeader }
         metrics.encodingNS = elapsed(start)
         var cursor = 0
         for tree in trees {
@@ -320,8 +361,6 @@ public struct CompilationSession: ~Copyable {
             }
             cursor = end
         }
-        start = .now
-        metrics.encodingNS += elapsed(start)
         let bytes = try finish(encoder, metrics: &metrics)
         return Artifact(bytes: bytes, metrics: metrics)
     }
@@ -388,11 +427,7 @@ public struct CompilationSession: ~Copyable {
                                                entries: entries, optimizer: optimizer) : nil
         metrics.encodingNS += elapsed(start)
         let bytes = try finish(encoder, metrics: &metrics)
-        let artifact = Artifact(bytes: bytes, metrics: metrics)
-        if recording {
-            valueCache = snapshot
-            aggregateArtifact = artifact
-        }
-        return artifact
+        if recording { valueCache = snapshot }
+        return Artifact(bytes: bytes, metrics: metrics)
     }
 }

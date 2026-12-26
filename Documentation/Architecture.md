@@ -119,16 +119,19 @@ control analysis.
    Signed LEB128 carries integer immediates. Float bits are little endian.
    Two inline scratch-slot entries cover 32- and 64-bit overflow checks.
 6. **Reuse.** A session caches parsed files and encoded scalar bodies.
-   It reparses each edited file and compares the complete ordered list of
-   names and signatures for the module. A change of target or symbol table
+   It reparses each edited file and refreshes every local syntax ID in the
+   scalar index. If the target and file list are stable and ordered names
+   (including UTF-8 spelling) and signatures still match in every edited file,
+   it skips indexing the other files and retains the Wasm header. Otherwise
+   it rebuilds the full index. A change of target or symbol table
    invalidates all bodies because calls contain numeric indices. Otherwise,
    exact UTF-8 comparisons from each function name through its closing brace
    permit reuse inside a changed file. Unchanged files reuse one contiguous
    buffer. Native code keeps relocations relative to each function. The
    module is reassembled after each edit. Parser plug-ins can leave
    Function.endOffset at zero to opt out of reuse within edited files.
-   Value modules reuse the complete artifact until the first edit. They
-   compare UTF-8 outside all function bodies, file order and imported math
+   All modules cache the last complete artifact until the first edit,
+   target change or product change. Value modules compare UTF-8 outside all function bodies, file order and imported math
    symbols. Any change to these invalidates all bodies, including field
    reordering, enum tag changes and edits to default arguments. For body
    edits, the session tracks calls to earlier functions before inlining.
