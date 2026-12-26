@@ -118,3 +118,39 @@ per-stage times and counts. Ignore the generic lines/s field for links.
 .build/release/Benchmarks --native-only --generated-only --functions 5000 --runs 7
 .build/release/Benchmarks --native-only --generated-only --functions 25000 --runs 5
 ```
+
+## Mapping versus a buffered read
+
+A second benchmark exercises one direct call per generated function.
+The functions form a balanced binary tree. An entry function calls the
+root, and the generated program checks the result against an independent
+breadth-first sum. Every function runs exactly once per execution.
+Three paths consume the same serialized FTLI input, returning identical
+ELF bytes. The benchmark compares every image with a direct link. On
+Linux ARM64 it also executes each path's warm-up image before timing.
+
+| Calls | FTLI bytes | Resident bytes | Map and link | Buffered read and link |
+| ---: | ---: | ---: | ---: | ---: |
+| 5,000 | 460,096 | 0.042 ms | 0.066 ms | 0.113 ms |
+| 25,000 | 2,300,096 | 0.254 ms | 0.347 ms | 0.597 ms |
+| 100,000 | 9,200,096 | 0.952 ms | 1.159 ms | 2.159 ms |
+
+Release FTLS with default optimizations, Swift 6.4.2, six virtual CPUs
+and 8 GiB on shared Nimbus Linux ARM64. Medians of 15 trials, rotating
+the path that runs first. Other verification work ran on the lease.
+[All observations](CallTree.txt) include the link phase separately.
+
+Resident input is an existing byte array. Mapping uses Foundation Data
+with `.alwaysMapped`. Buffered input opens a FileHandle and calls
+`readToEnd()`. File timings include opening and releasing the input.
+All paths include validation, text copying and call relocation. None
+include source compilation, intermediate creation, output writes,
+verification or program execution. The file is already warm. The
+difference includes Foundation overhead and allocation behavior.
+Keeping bytes resident was fastest on these workloads. Mapping helped
+when reopening the file. Cold I/O and multi-module linking remain open.
+
+```sh
+swift build -c release
+.build/release/Benchmarks --link-only --functions 100000 --runs 15
+```
