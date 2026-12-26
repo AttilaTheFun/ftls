@@ -14,7 +14,7 @@ for test in 0..<13 {
     }
 }
 for i: Int32 in -64...64 { print(valueProbe(i)) }
-for test: Int32 in 0..<8 { print(semanticsProbe(test, 5)) }
+for test: Int32 in 0..<9 { print(semanticsProbe(test, 5)) }
 let begin = ContinuousClock.now
 let checksum = threeKernel(100000, 0.375)
 let elapsed = begin.duration(to: .now).components
@@ -37,7 +37,7 @@ int main(void) {
                 for (int col = 0; col < 4; col++)
                     printf("%.9g\\n", threeProbe(test, seed / 4.0f, row, col));
     for (int i = -64; i <= 64; i++) printf("%d\\n", valueProbe(i));
-    for (int i = 0; i < 8; i++) printf("%d\\n", semanticsProbe(i, 5));
+    for (int i = 0; i < 9; i++) printf("%d\\n", semanticsProbe(i, 5));
     struct timespec begin, end;
     clock_gettime(CLOCK_MONOTONIC, &begin);
     float checksum = threeKernel(100000, 0.375f);
@@ -55,7 +55,7 @@ for (let test = 0; test < 13; test++)
             for (let col = 0; col < 4; col++)
                 console.log(e.threeProbe(test, seed / 4, row, col));
 for (let i = -64; i <= 64; i++) console.log(e.valueProbe(i));
-for (let i = 0; i < 8; i++) console.log(e.semanticsProbe(i, 5));
+for (let i = 0; i < 9; i++) console.log(e.semanticsProbe(i, 5));
 const begin = performance.now();
 const checksum = e.threeKernel(100000, 0.375);
 const elapsed = performance.now() - begin;
@@ -65,7 +65,7 @@ console.log(elapsed);
 
 private func compareThree(_ output: String, _ label: String, expected: [Float] = []) throws -> [Float] {
     var lines = output.split(separator: "\n")
-    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 8 + 1 else {
+    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 9 + 1 else {
         throw Failure("invalid ThreeCore output from \(label)")
     }
     var values: [Float] = []

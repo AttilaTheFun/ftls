@@ -13,6 +13,12 @@ struct Value: Sendable {
 struct Place {
     let value: Value
     let mutable: Bool
+    // An immutable property can still change when its entire parent is replaced.
+    var replaceable = false
+
+    func projecting(_ value: Value, _ field: Field) -> Place {
+        Place(value: value, mutable: mutable && field.mutable, replaceable: replaceable || mutable)
+    }
 }
 
 /// Check one function against a complete module index. This path is used for
@@ -92,7 +98,7 @@ final class ValueChecker {
         }
         if name == "self" { return receiver }
         if let receiver, let field = index.field(name, in: receiver.value.type) {
-            return Place(value: project(receiver.value, field), mutable: receiver.mutable && field.mutable)
+            return receiver.projecting(project(receiver.value, field), field)
         }
         return nil
     }
@@ -102,7 +108,7 @@ final class ValueChecker {
         if tree[id].kind == .reference { return local(name) }
         if tree[id].kind == .member, let base = tree.children(id).first,
            let parent = place(base), let field = index.field(name, in: parent.value.type) {
-            return Place(value: project(parent.value, field), mutable: parent.mutable && field.mutable)
+            return parent.projecting(project(parent.value, field), field)
         }
         return nil
     }
@@ -117,7 +123,7 @@ final class ValueChecker {
     func read(_ place: Place, at id: NodeID) throws -> Value {
         try checkRead(place.value, at: id)
         // A later argument may mutate this storage.
-        return place.mutable ? snapshot(place.value) : place.value
+        return place.mutable || place.replaceable ? snapshot(place.value) : place.value
     }
 
     func check() throws -> Body {

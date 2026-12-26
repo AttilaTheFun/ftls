@@ -62,6 +62,14 @@ struct State {
     func plus(_ n: Int32) -> Int32 { value + n }
 }
 
+struct Replacement {
+    let amount: Int32
+    mutating func replace() -> Int32 {
+        self = Replacement(amount: amount + 10)
+        return 1
+    }
+}
+
 func semanticsProbe(_ test: Int32, _ n: Int32) -> Int32 {
     let a = Key(a: n, b: 2)
     let b = Key(a: n, b: 3)
@@ -76,6 +84,10 @@ func semanticsProbe(_ test: Int32, _ n: Int32) -> Int32 {
     var c = State(value: n)
     if test == 5 { c.value += c.up(); return c.value }
     if test == 6 { return c.plus(c.up()) }
+    if test == 7 {
+        var v = Replacement(amount: n)
+        return v.amount + v.replace()
+    }
     let uncomparable: State? = c
     return uncomparable == nil ? 1 : 0
 }
