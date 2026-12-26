@@ -85,8 +85,10 @@ struct IntervalProver {
                 if state == nil { continue }
                 switch op {
                 case .literal(let type, let bits):
-                    guard type.domain != nil else { throw failure("expected an integer literal") }
                     let n = Int64(bitPattern: bits)
+                    guard let domain = type.domain, domain.contains(n) else {
+                        throw failure("expected a representable integer literal")
+                    }
                     stack.append(.number(Operand(range: n...n)))
                 case .get(let i):
                     guard let value = state?[i] else { throw failure("unknown local") }

@@ -97,13 +97,24 @@ public struct Function: Sendable {
 public struct Directive: Sendable {
     public let offset: Int
     public let text: String
+    public let validPrefix: Bool
 
     public init?(offset: Int, comment: String) {
         guard comment.hasPrefix("//") else { return nil }
         let body = comment.dropFirst(2).drop(while: { $0 == " " || $0 == "\t" })
-        guard body.hasPrefix("ftls:") else { return nil }
         self.offset = offset
-        self.text = String(body.dropFirst(5))
+        validPrefix = body.hasPrefix("ftls:")
+        if validPrefix {
+            text = String(body.dropFirst(5))
+        } else {
+            // Retain likely misspellings for diagnostics only. Never treat
+            // a doc comment or a differently cased prefix as a contract.
+            let candidate = body.drop(while: { $0 == "/" || $0.isWhitespace })
+            guard candidate.prefix(4).lowercased() == "ftls" else { return nil }
+            let tail = candidate.dropFirst(4).drop(while: { $0.isWhitespace })
+            guard tail.first == ":" || tail.prefix(5).lowercased() == "prove" else { return nil }
+            text = String(body)
+        }
     }
 }
 

@@ -39,7 +39,10 @@ The unbounded Int32 can overflow at `x + 10` before the range checks run.
 Both files type check under ordinary Swift, which treats the directives
 as comments. Stock swiftc performs no verification. FTLS also requires
 explicit opt-in. Use `--prove` on the CI command that enforces the contracts.
-Proof mode fails if there are no directives in the module. Check the count
+Proof mode fails if there are no directives in the module. It rejects
+likely mistakes such as `/// ftls:prove`, `// FTLS:prove` or a space
+before the colon, even when another contract is valid. Arbitrary prose
+and block comments are ignored. Check the count
 in `metrics.pluginChecks` to detect removal of expected claims. Consider
 keeping reviewed contracts in a separate policy file as this evolves.
 

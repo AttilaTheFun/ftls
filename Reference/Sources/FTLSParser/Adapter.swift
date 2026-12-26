@@ -38,9 +38,12 @@ private struct Adapter: ~Copyable {
     mutating func collect(_ trivia: Trivia, at start: Int) {
         var offset = start
         for piece in trivia {
-            if case .lineComment(let comment) = piece,
-               let directive = Directive(offset: offset, comment: comment) {
-                tree.directives.append(directive)
+            switch piece {
+            case .lineComment(let comment), .docLineComment(let comment):
+                if let directive = Directive(offset: offset, comment: comment) {
+                    tree.directives.append(directive)
+                }
+            default: break
             }
             offset += piece.sourceLength.utf8Length
         }

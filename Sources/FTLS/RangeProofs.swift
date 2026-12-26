@@ -9,6 +9,9 @@ public struct RangeProofs: CompilerPlugin {
         var verified: [Int: RangeContract] = [:]
         for tree in context.trees {
             for directive in tree.directives {
+                guard directive.validPrefix else {
+                    throw tree.file.error(directive.offset, "range proof: expected // ftls:prove")
+                }
                 try Task.checkCancellation()
                 let location = ProofLocation(file: tree.file, offset: directive.offset)
                 guard context.index.values == nil else {

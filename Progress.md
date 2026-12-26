@@ -229,7 +229,12 @@ without contracts have no proof obligation. The analyzer rejects loops,
 recursive dependencies and unsupported types. See Documentation/Proofs.md
 for the scope and the research on Rattle, Blood and Bend 2.
 
-Nimbus Linux passed 39 test groups, 10 reference parser groups and Bazel.
+The follow-up rejects malformed directive prefixes and checks every
+literal against its integer domain. The full Nimbus Linux suite passed
+41 tests and 11 reference groups with CLI and server recovery, including
+a misspelled claim beside a valid one.
+
+Before the follow-up, Nimbus Linux passed 39 test groups, 10 reference parser groups and Bazel.
 Both build systems verified ordinary Swift type checking, byte identity
 with proofs disabled and server recovery after failed proofs. WABT and
 Node ran the successful example. A linked ELF call also returned the
