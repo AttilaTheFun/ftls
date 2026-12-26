@@ -37,6 +37,7 @@ public struct Metrics: Codable, Sendable {
     public internal(set) var checkingAndIRNS = 0
     public internal(set) var encodingNS = 0
     public internal(set) var objectLayoutReused = false
+    public internal(set) var linkLayoutReused = false
     public internal(set) var linkingNS = 0
     public internal(set) var functionsLinked = 0
     public internal(set) var relocationsApplied = 0
@@ -281,7 +282,13 @@ public struct CompilationSession: ~Copyable {
         }
         metrics.indexingNS = elapsed(start)
         try compiler.validate(trees, index, &metrics)
-        let artifact = try assemble(trees, index, metrics)
+        let patchLink: Bool
+        if case .executable(let entry) = product {
+            patchLink = cached != nil && entry == linker.currentEntry
+        } else {
+            patchLink = false
+        }
+        let artifact = try assemble(trees, index, metrics, patchLink: patchLink)
         if reusable {
             if index.values == nil { scalarIndex = index }
             lastArtifact = artifact
@@ -302,14 +309,16 @@ public struct CompilationSession: ~Copyable {
         return bytes
     }
 
-    mutating func assemble(_ trees: [FileTree], _ index: Index, _ initial: Metrics) throws -> Artifact {
+    mutating func assemble(_ trees: [FileTree], _ index: Index, _ initial: Metrics,
+                           patchLink: Bool = false) throws -> Artifact {
         var metrics = initial
         metrics.functions = index.declarations.count
         if let values = index.values {
             return try assembleValues(trees, index, values, metrics)
         }
         var start = ContinuousClock.now
-        let patching = objectImage != nil
+        var edits: [NativeLinker.Edit] = []
+        let patching = objectImage != nil || patchLink
         var encoder = ModuleEncoder(index, chunkSize: patching ? 0 : nil, wasmHeader: wasmHeader)
         if reusable, index.target == .wasm { wasmHeader = encoder.wasmHeader }
         metrics.encodingNS = elapsed(start)
@@ -360,7 +369,10 @@ public struct CompilationSession: ~Copyable {
                 if reusable {
                     start = .now
                     let code = encoder.copyBodies(from: offset)
-                    if patching, let cache, objectImage?.update(cache.code, code, first: cursor) == false {
+                    if patchLink, case .arm64(let bodies) = code {
+                        edits.append(.init(first: cursor, bodies: bodies))
+                    }
+                    if let cache, objectImage?.update(cache.code, code, first: cursor) == false {
                         objectImage = nil
                     }
                     encoded[name] = CachedFile(code: code, source: tree.file.source, entries: entries)
@@ -369,18 +381,23 @@ public struct CompilationSession: ~Copyable {
             }
             cursor = end
         }
-        if reusable, product == .module, case .arm64(let platform) = index.target {
-            start = .now
+        if patching {
             if let image = objectImage {
                 metrics.objectLayoutReused = true
                 return Artifact(bytes: image.bytes, metrics: metrics)
             }
-            if patching {
-                // A changed size or relocation invalidated the image. Gather
-                // every cached file again, including those skipped above.
-                encoder = ModuleEncoder(index)
-                for name in names { encoder.reuse(encoded[name]!.code) }
+            if patchLink, linker.update(edits, metrics: &metrics) {
+                return Artifact(bytes: linker.image, metrics: metrics)
             }
+            // The layout changed. Gather every cached file again,
+            // including the unchanged ones skipped above.
+            start = .now
+            encoder = ModuleEncoder(index)
+            for name in names { encoder.reuse(encoded[name]!.code) }
+            metrics.encodingNS += elapsed(start)
+        }
+        if reusable, product == .module, case .arm64(let platform) = index.target {
+            start = .now
             let image = try encoder.object(platform, keepOffsets: true)
             objectImage = image
             metrics.encodingNS += elapsed(start)

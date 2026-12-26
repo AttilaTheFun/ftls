@@ -275,7 +275,7 @@ complete SwiftPM and Bazel suites with 47 tests and 10 reference tests.
 FTLS Explicit with default optimization took median 0.444 ms per Wasm
 edit, 3.049 ms for ELF and 1.038 ms for a Linux executable on the
 100,000-line numeric subset benchmark. Each matched a clean build.
-See Documentation/IndexTrials.txt for raw trials.
+See [IndexTrials.txt](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/Documentation/IndexTrials.txt) for raw trials.
 
 ## Reviewed proof policies
 
@@ -327,7 +327,7 @@ relocation changes and retained snapshots.
 On 100,000 generated lines, FTLS Explicit with default optimization
 took 3.122 ms to recompile an edit that grew the text, then 0.462 to
 0.509 ms for six more edits with stable layouts. Each object matched
-a clean build. See Documentation/ObjectEdits.txt.
+a clean build. See [ObjectEdits.txt](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/Documentation/ObjectEdits.txt).
 
 ## Link inputs with many relocations
 
@@ -354,3 +354,15 @@ The release compiler emitted Mach-O for 20,000 generated lines in a
 median 16.75 ms on one thread in memory. See Documentation/AppleSilicon.txt
 for samples and Documentation/Benchmarks.md for scope. The lease was
 released immediately after the iOS build.
+
+## Relink just the edited scalar files
+
+A refreshed scalar index and the same entry let the linker check the
+changed files alone. It checks every affected slot before rewriting any
+instructions. Growth across a 16-byte boundary falls back to a full
+layout. Nimbus Linux passed Tools/CI.swift with 55 tests, 11 parser
+groups, SwiftPM, Bazel and native and Wasm execution. Seven edits to
+100,000 generated lines took a median 0.521 ms to return an executable,
+0.533 ms for ELF objects and 0.569 ms for Wasm. Each matched a clean
+build and each executable ran successfully. See Documentation/Incremental.csv
+for current trials. Superseded logs are linked at their original revision.

@@ -1,3 +1,44 @@
+# Linux ARM64 · Edits after integrating the linker
+
+The release compiler ran on shared Nimbus Linux ARM64 with Swift 6.4.2,
+six virtual CPUs and 8 GiB. These are medians of seven in-process trials
+in milliseconds. [Individual samples](Incremental.csv) include phase
+counters in nanoseconds, output bytes and cache statistics. In parallel
+builds checking and encoding sum the worker times. The earlier results
+below track individual changes on different leases. They are historical
+observations, not paired trials against this revision.
+
+| Generated lines | Output | Clean serial | Clean four tasks | Edit |
+| ---: | --- | ---: | ---: | ---: |
+| 20,000 | Wasm | 19.56 | 9.73 | 0.339 |
+| 20,000 | ELF object | 22.00 | 12.19 | 0.319 |
+| 20,000 | Linux executable | 21.62 | — | 0.281 |
+| 100,000 | Wasm | 101.25 | 45.93 | 0.569 |
+| 100,000 | ELF object | 107.36 | 55.88 | 0.533 |
+| 100,000 | Linux executable | 105.52 | — | 0.521 |
+
+FTLS Explicit with default optimization. One literal changes in the first
+of 50 or 250 files of 100 functions each. The executable adds one entry
+function with two calls. Each edit includes updating the session and
+returning a complete byte array. Verification runs outside the timer.
+All parallel and edited results matched clean builds. Each linked image
+also ran on Linux. Edits return independent snapshots. The benchmark
+releases the previous edited snapshot before the next trial.
+
+For the 100,000-line ELF object, the first edit changed the size and took
+3.612 ms. The executable kept the same 16-byte slot boundaries, even for
+the first edit. All seven executable edits rewrote just one function and
+left the two existing calls intact. The linker checked the edited file
+only. The `link.mapped` rows time reopening and linking the intermediate,
+without recompiling any source. For a denser test see the
+[balanced call trees](Linking.md#mapping-versus-a-buffered-read).
+
+```sh
+swift build -c release
+.build/release/Benchmarks --generated-only --jobs 4 --functions 5000 --runs 7
+.build/release/Benchmarks --generated-only --jobs 4 --functions 25000 --runs 7
+```
+
 # Apple Silicon · Combined compiler and ThreeCore checks
 
 On a Nimbus macOS ARM64 VM with Xcode 27.2, FTLS compiled the generated
@@ -36,7 +77,7 @@ using Swift 6.4.2, six virtual CPUs and 8 GiB. Release build, serial
 workload on a shared machine. Times are milliseconds. The session
 recompiled exactly one function from the first file in each trial. It
 returned a complete ELF object and checked it against a clean build
-outside the timer. [Raw observations](ObjectEdits.txt) include the
+outside the timer. [Raw observations](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/[ObjectEdits.txt](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/Documentation/ObjectEdits.txt)) include the
 `objectLayoutReused` counter. Other verification work ran concurrently.
 
 | Generated lines | Clean median | First edit | Six subsequent edits | Overall edit median |
@@ -82,7 +123,7 @@ runtime clang -O2 -c executable_bytes=70800 ms=[1.370625, 1.34675, 1.225667, 1.1
 After caching the scalar index and Wasm header, a Nimbus ARM64 run
 used Swift 6.4.2, six virtual CPUs and 8 GiB. The FTLS library used
 the Explicit profile with default optimizations in a single thread.
-Times are medians in milliseconds. [Raw trials](IndexTrials.txt) include
+Times are medians in milliseconds. [Raw trials](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/[IndexTrials.txt](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/Documentation/IndexTrials.txt)) include
 phase timings. The host was shared and other verification work ran on
 the lease. The earlier trials below used different machines and revisions.
 
@@ -111,7 +152,7 @@ swift build -c release
 
 The release compiler, with FTLS optimizations enabled unless indicated, ran on a shared Nimbus Linux arm64 lease with eight
 virtual CPUs, 10 GiB RAM, Swift 6.4.2, Node 18.19.1 and WABT 1.0.34.
-[Raw observations](LinuxARM64.txt) include all trials, including outliers.
+[Raw observations](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/Documentation/LinuxARM64.txt) include all trials, including outliers.
 Times are milliseconds. These measurements precede the proof plugin and
 integrated linker experiments.
 
@@ -175,7 +216,7 @@ The [paired runs](Modes.txt) used a fresh lease with the same Swift,
 Go, Rust, FTLC, Zig and Clang versions, CPU count and memory allocation.
 Rust disabled overflow checks in both modes. FTLS used Explicit typing.
 Both compiler launches and runtime observations varied across leases.
-The original [single-mode run](LinuxARM64.txt) remains available.
+The original [single-mode run](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/Documentation/LinuxARM64.txt) remains available.
 
 **FTLC's -c file in both modes contains a private .ftlc.tu intermediate** inside ELF.
 It has no native text or linkable function symbols in this test. Go emits

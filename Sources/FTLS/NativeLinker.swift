@@ -7,6 +7,7 @@ struct NativeLinker {
     private static let base = 0x400000
 
     private(set) var image: [UInt8] = []
+    private(set) var currentEntry: String?
     private var previous: [MachineFunction] = []
     private var offsets: [Int] = []
 
@@ -20,7 +21,9 @@ struct NativeLinker {
             throw error("freestanding images cannot import system math functions")
         }
         guard let slot = index.declarations.indices.first(where: { entryName(index, $0) == entry }) else { throw error("expected a unique top-level func \(entry)() -> Int32") }
-        return try link(bodies, entry: slot, metrics: &metrics)
+        let bytes = try link(bodies, entry: slot, metrics: &metrics)
+        currentEntry = entry
+        return bytes
     }
 
     func entryName(_ index: Index, _ slot: Int) -> String? {
@@ -54,27 +57,62 @@ struct NativeLinker {
         write(entryWord, at: Self.headerSize)
         for (i, body) in bodies.enumerated() {
             if !rebuild && previous[i] == body { continue }
-            let base = layout[i]
-            var cursor = base
-            for word in body.words {
-                write(word, at: cursor)
-                cursor += 4
-            }
-            while cursor < layout[i + 1] {
-                write(0, at: cursor)
-                cursor += 4
-            }
-            for site in body.calls {
-                let pc = base + site.offset
-                write(branch(from: pc, to: layout[site.symbol]), at: pc)
-                metrics.relocationsApplied += 1
-            }
-            metrics.functionsLinked += 1
+            rewrite(body, slot: i, positions: layout, metrics: &metrics)
         }
         offsets = layout
         previous = bodies
-        metrics.linkingNS = elapsed(start)
+        metrics.linkingNS += elapsed(start)
         return image
+    }
+
+    private mutating func rewrite(_ body: MachineFunction, slot i: Int, positions: [Int],
+                                  metrics: inout Metrics) {
+        let base = positions[i]
+        var cursor = base
+        for word in body.words {
+            write(word, at: cursor)
+            cursor += 4
+        }
+        while cursor < positions[i + 1] {
+            write(0, at: cursor)
+            cursor += 4
+        }
+        for site in body.calls {
+            let pc = base + site.offset
+            write(branch(from: pc, to: positions[site.symbol]), at: pc)
+            metrics.relocationsApplied += 1
+        }
+        metrics.functionsLinked += 1
+    }
+
+    // A refreshed scalar index and matching entry guarantee that every
+    // symbol still names the same slot. Check all changed files before
+    // writing any bytes so a size change can fall back to a full layout.
+    struct Edit {
+        let first: Int
+        let bodies: [MachineFunction]
+    }
+
+    mutating func update(_ edits: [Edit], metrics: inout Metrics) -> Bool {
+        let start = ContinuousClock.now
+        defer { metrics.linkingNS += elapsed(start) }
+        for edit in edits {
+            for (i, body) in edit.bodies.enumerated() {
+                let slot = edit.first + i
+                let padded = (body.words.count * 4 + 15) & ~15
+                guard offsets[slot + 1] - offsets[slot] == padded else { return false }
+            }
+        }
+        for edit in edits {
+            for (i, body) in edit.bodies.enumerated() {
+                let slot = edit.first + i
+                if previous[slot] == body { continue }
+                rewrite(body, slot: slot, positions: offsets, metrics: &metrics)
+                previous[slot] = body
+            }
+        }
+        metrics.linkLayoutReused = true
+        return true
     }
 
     mutating func load(_ text: UnsafeRawBufferPointer, entryOffset: Int) {

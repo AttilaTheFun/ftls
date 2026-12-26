@@ -28,10 +28,12 @@ private func constant(_ text: String) -> SourceFile {
     let edit = try session.link(entry: "entry")
     #expect(edit.bytes != original.bytes)
     #expect(edit.metrics.functionsReused == 3)
+    #expect(edit.metrics.linkLayoutReused)
     #expect(edit.metrics.functionsLinked == 1)
     #expect(edit.metrics.relocationsApplied == 0)
     let another = try session.link(entry: "other")
     #expect(another.bytes != edit.bytes)
+    #expect(!another.metrics.linkLayoutReused)
     #expect(another.metrics.functionsLinked == 0)
     #expect(try another.bytes == Compiler().link(sources: [host, constant("2")], entry: "other").bytes)
 
@@ -44,6 +46,50 @@ private func constant(_ text: String) -> SourceFile {
     session.update(constant("1"))
     let restored = try session.link(entry: "entry")
     #expect(restored.bytes == original.bytes)
+}
+
+@Test func sparseLinkRecovery() throws {
+    let compiler = Compiler()
+    var session = compiler.makeSession()
+    func caller(_ callee: String) -> SourceFile {
+        SourceFile(name: "caller", source: "func main() -> Int32 { \(callee)() }")
+    }
+    let a = SourceFile(name: "a", source: "func a() -> Int32 { 0 }")
+    let initial = caller("a")
+    session.update(initial)
+    session.update(a)
+    session.update(constant("3"))
+    let base = try session.link()
+    session.update(caller("value"))
+    session.update(constant("5"))
+    let changed = try session.link()
+    #expect(changed.metrics.linkLayoutReused)
+    #expect(changed.metrics.functionsLinked == 2)
+    #expect(changed.metrics.relocationsApplied == 1)
+    #expect(try changed.bytes == compiler.link(sources: [caller("value"), a, constant("5")]).bytes)
+    #expect(try base.bytes == compiler.link(sources: [initial, a, constant("3")]).bytes)
+
+    // One file fits, another changes slot size. No partial update can
+    // survive when all branch offsets must be recalculated.
+    session.update(initial)
+    let larger = constant("a() + a() + a()")
+    session.update(larger)
+    let grown = try session.link()
+    #expect(!grown.metrics.linkLayoutReused)
+    #expect(grown.metrics.functionsLinked == 3)
+    #expect(try grown.bytes == compiler.link(sources: [initial, a, larger]).bytes)
+
+    session.update(caller("value"))
+    session.update(constant("missing"))
+    do {
+        _ = try session.link()
+        Issue.record("undefined local accepted")
+    } catch is CompilerDiagnostic {}
+    session.update(larger)
+    let repaired = try session.link()
+    #expect(try repaired.bytes == compiler.link(sources: [caller("value"), a, larger]).bytes)
+    session.update(initial)
+    #expect(try session.link().bytes == grown.bytes)
 }
 
 @Test func executableAndObjectCaches() throws {
