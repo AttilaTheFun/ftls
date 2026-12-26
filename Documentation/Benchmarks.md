@@ -1,6 +1,6 @@
 # Linux ARM64 · Function reuse and native comparisons
 
-The release compiler ran on a shared Nimbus Linux arm64 lease with eight
+The release compiler, with FTLS optimizations enabled unless indicated, ran on a shared Nimbus Linux arm64 lease with eight
 virtual CPUs, 10 GiB RAM, Swift 6.4.2, Node 18.19.1 and WABT 1.0.34.
 [Raw observations](LinuxARM64.txt) include all trials, including outliers.
 Times are milliseconds. These measurements precede the proof plugin and
@@ -37,7 +37,8 @@ native verification subprocesses. These figures do not isolate library RSS.
 
 ## Native command-line builds
 
-Each process reads one file with 5,000 similar functions and writes its
+FTLS compiles a numeric subset of Swift. Official Swift compiles the
+same input using its full language frontend. Each process reads one file with 5,000 similar functions and writes its
 compile-only output. Five warm-filesystem runs per tool, new process each
 time, no final link. Wall times include GNU time, process launch and file
 I/O. Peak RSS is the median of GNU time's maximum resident set readings.
@@ -46,21 +47,34 @@ formats differ. No tool is forced to use a single worker.
 
 | Tool | Mode | Median ms | Peak KiB | Output bytes |
 | --- | --- | ---: | ---: | ---: |
-| FTLS | default | 32.46 | 25,268 | 349,480 |
-| Swift 6.4.2 | -Onone | 3,928.46 | 270,424 | 1,293,752 |
-| Clang 21 | C -O0 | 227.65 | 85,832 | 593,528 |
-| FTLC 0.4.24 | C++ -O0 | 17.36 | 39,668 | 407,672 |
-| Go 1.22.2 | tool compile -N -l | 221.11 | 127,820 | 6,049,458 |
-| Rust 1.75.0 | lib, overflow checks off | 491.62 | 190,448 | 1,082,280 |
-| Zig 0.15.2 | Debug | 554.80 | 175,032 | 1,923,176 |
+| FTLS | --no-optimize | 29.62 | 25,272 | 349,488 |
+| FTLS | default optimizer | 28.66 | 25,272 | 349,480 |
+| Swift 6.4.2 | -Onone | 2,619.47 | 270,436 | 1,293,752 |
+| Swift 6.4.2 | -O | 3,229.29 | 279,004 | 813,536 |
+| Clang 21 | C -O0 | 204.12 | 85,844 | 593,528 |
+| Clang 21 | C -O2 | 775.78 | 214,256 | 433,520 |
+| FTLC 0.4.24 | C++ -O0 | 14.62 | 39,668 | 407,672 |
+| FTLC 0.4.24 | C++ -O3 | 14.15 | 39,668 | 407,672 |
+| Go 1.22.2 | tool compile -N -l | 229.05 | 127,628 | 6,049,458 |
+| Go 1.22.2 | tool compile | 261.26 | 135,724 | 7,892,580 |
+| Rust 1.75.0 | lib, opt-level=0 | 514.93 | 190,452 | 1,082,280 |
+| Rust 1.75.0 | lib, opt-level=3 | 1,213.75 | 338,704 | 1,062,280 |
+| Zig 0.15.2 | Debug | 415.41 | 174,976 | 1,923,176 |
+| Zig 0.15.2 | ReleaseFast | 1,396.15 | 286,456 | 2,475,176 |
 
-**FTLC's -c file contains a private .ftlc.tu intermediate** inside ELF.
+The [paired runs](Modes.txt) used a fresh lease with the same Swift,
+Go, Rust, FTLC, Zig and Clang versions, CPU count and memory allocation.
+Rust disabled overflow checks in both modes. FTLS used Explicit typing.
+Both compiler launches and runtime observations varied across leases.
+The original [single-mode run](LinuxARM64.txt) remains available.
+
+**FTLC's -c file in both modes contains a private .ftlc.tu intermediate** inside ELF.
 It has no native text or linkable function symbols in this test. Go emits
 a package archive. These rows measure the respective compile-only commands
 and should not be used to rank native code generation speed. Swift's
 general-purpose compiler handles much more of the language than FTLS.
 
-The FTLS CLI measured 6,388,048 bytes, 1,448,024 after strip. FTLC was
+In the first measurement series, the FTLS CLI measured 6,388,048 bytes, 1,448,024 after strip. FTLC was
 20,969,168 bytes and the Swift frontend was 208,646,736 bytes in addition
 to its 35,036,392-byte driver. These exclude libraries, SDKs, other tools
 and caches. The raw executable sizes on PATH sometimes measure only a shim.
@@ -77,22 +91,35 @@ clock. Executable sizes include the timing host and vary with linkage.
 
 | Implementation | Median ms | Executable bytes |
 | --- | ---: | ---: |
-| FTLS | 3.144 | 69,816 |
-| Swift -Onone | 5.379 | 73,400 |
-| Swift -O | 1.188 | 73,400 |
-| Clang -O0 | 3.318 | 69,896 |
-| FTLC -O0 | 2.975 | 6,208 |
-| Go -N -l | 3.600 | 1,953,247 |
-| Rust, overflow checks off | 3.341 | 70,008 |
-| Zig Debug | 3.363 | 72,248 |
+| FTLS --no-optimize | 3.154 | 69,816 |
+| FTLS default optimizer | 3.197 | 69,816 |
+| Swift -Onone | 6.016 | 73,400 |
+| Swift -O | 1.196 | 73,400 |
+| Clang -O0 | 3.287 | 69,896 |
+| Clang -O2 | 1.223 | 69,896 |
+| FTLC -O0 | 3.224 | 6,208 |
+| FTLC -O3 | 1.414 | 4,160 |
+| Rust opt-level=0 | 3.355 | 70,008 |
+| Rust opt-level=3 | 1.223 | 70,008 |
+| Zig Debug | 3.487 | 72,248 |
+| Zig ReleaseFast | 1.205 | 72,320 |
+| Go -N -l | 3.595 | 1,953,247 |
+| Go default | 1.179 | 1,953,394 |
+
+These are the paired mode trials in [the comparison log](Modes.txt).
+Both Rust builds disable overflow checks. The Go host uses `go build`
+and the Go debug flags apply to the measured package. At this revision
+FTLS generated a data-dependent branch inside the loop. Its optimizer
+made little difference here. The optimized Swift, Clang, Rust, Zig, Go
+and FTLC loops all ran faster than FTLS on this workload.
 
 ## Real Swift source
 
-The 183-line Matrix4, RotationSubset and Probes build took 0.798 ms in
+Using FTLS Fast with default optimizations, the 183-line Matrix4, RotationSubset and Probes build took 0.798 ms in
 memory. A body edit took 0.273 ms, reusing 19 of 20 bodies. Every edited
 object was compared byte for byte with a clean build. The one-file FTLS
 CLI median was 8.37 ms and Swift -Onone took 148.40 ms. Incremental Swift
-with three files and an output file map took 257.12 ms on its first build
+-Onone with three files and an output file map took 257.12 ms on its first build
 and 87.62 ms per edit, touching only Probes.swift.o. Only CLI measurements
 include process launch and disk I/O.
 

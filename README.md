@@ -175,6 +175,13 @@ Node. It also uses WABT's `wasm-validate` when installed. Keep the official
 [benchmarks](Documentation/Benchmarks.md), [language and design](Documentation/Architecture.md)
 and [progress](Progress.md).
 
+The native comparison runs FTLS on its supported numeric Swift subset
+with its optimizer on and off. Official Swift compiles the same generated
+functions with `-Onone` and `-O`. Other compilers receive equivalent
+wrapping arithmetic in their own languages. See the benchmark tables
+for the exact modes and output formats. The separate runtime comparison
+checks each result before reporting execution time.
+
 ## License
 
 FTLS is licensed under [Apache-2.0](LICENSE).
