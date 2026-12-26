@@ -113,6 +113,9 @@ private func incrementalSwift(_ temp: URL, files: [SourceFile], edits: [SourceFi
     for edited in edits {
         let before = try objects.map { try $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
         let previous = try Data(contentsOf: objects[2])
+        // Leave a full timestamp tick between edits on hosts and drivers
+        // with second-resolution change detection, outside the timed run.
+        Thread.sleep(forTimeInterval: 1.05)
         try edited.source.write(to: dir.appendingPathComponent(edited.name), atomically: true, encoding: .utf8)
         let (elapsed, peak) = try timeCommand(command, platform: platform, temp: dir)
         var touched: [String] = []
