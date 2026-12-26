@@ -3,6 +3,9 @@ import FTLSParser
 
 public typealias SourceFile = FTLSCore.SourceFile
 public typealias CompilerDiagnostic = FTLSCore.CompilerDiagnostic
+public typealias FileTree = FTLSCore.FileTree
+public typealias NodeID = FTLSCore.NodeID
+public typealias Function = FTLSCore.Function
 public typealias SourceParser = FTLSCore.SourceParser
 public typealias SwiftSyntaxParser = FTLSParser.SwiftSyntaxParser
 
@@ -27,6 +30,7 @@ public struct Metrics: Codable, Sendable {
     public internal(set) var encodingNS = 0
     public internal(set) var filesParsed = 0
     public internal(set) var functions = 0
+    public internal(set) var functionsReused = 0
 }
 
 public struct Artifact: Sendable {
@@ -53,7 +57,7 @@ public struct Compiler: Sendable {
     }
 
     public func compile(sources: [SourceFile], to target: Target = .wasm) throws -> Artifact {
-        var session = makeSession()
+        var session = CompilationSession(compiler: self, reusable: false)
         for source in sources {
             guard !session.contains(source.name) else {
                 throw source.error(0, "duplicate source file name")
@@ -68,12 +72,23 @@ public struct Compiler: Sendable {
 
 /// Single-owner cache. Input order determines export order and function IDs.
 public struct CompilationSession: ~Copyable {
+    private struct Symbol: Equatable {
+        let name: String
+        let signature: Signature
+    }
+
     private let compiler: Compiler
+    private let reusable: Bool
+    private var symbols: [Symbol] = []
+    private var encoded: [String: [UInt8]] = [:]
     private var names: [String] = []
     private var sources: [String: SourceFile] = [:]
     private var parsed: [String: FileTree] = [:]
 
-    fileprivate init(compiler: Compiler) { self.compiler = compiler }
+    fileprivate init(compiler: Compiler, reusable: Bool = true) {
+        self.compiler = compiler
+        self.reusable = reusable
+    }
     fileprivate func contains(_ name: String) -> Bool { sources[name] != nil }
 
     public mutating func update(_ source: SourceFile) {
@@ -84,11 +99,13 @@ public struct CompilationSession: ~Copyable {
         }
         sources[source.name] = source
         parsed[source.name] = nil
+        encoded[source.name] = nil
     }
 
     public mutating func remove(_ name: String) {
         sources[name] = nil
         parsed[name] = nil
+        encoded[name] = nil
         names.removeAll { $0 == name }
     }
 
@@ -110,24 +127,52 @@ public struct CompilationSession: ~Copyable {
         metrics.parsingNS = elapsed(start)
         start = .now
         let index = try Index(trees)
+        // Calls encode function indices. Only reuse code when every exported
+        // name, slot and signature is unchanged. File edits evict their bodies.
+        if reusable {
+            let current = index.declarations.map { Symbol(name: $0.function.name, signature: $0.signature) }
+            if symbols != current {
+                encoded.removeAll(keepingCapacity: true)
+                symbols = current
+            }
+        }
         metrics.indexingNS = elapsed(start)
         metrics.functions = index.declarations.count
         start = .now
         var encoder = WebAssembly(index)
         metrics.encodingNS = elapsed(start)
-        for decl in index.declarations {
-            try Task.checkCancellation()
-            start = .now
-            let body: Body
-            switch compiler.configuration.typeChecking {
-            case .explicit:
-                body = try Checker(tree: trees[decl.file], index: index, declaration: decl,
-                                   optimize: compiler.configuration.optimize).check()
+        var cursor = 0
+        for tree in trees {
+            let name = tree.file.name
+            let end = cursor + tree.functions.count
+            if let bytes = encoded[name] {
+                start = .now
+                encoder.reuse(bytes)
+                metrics.encodingNS += elapsed(start)
+                metrics.functionsReused += tree.functions.count
+            } else {
+                let offset = encoder.codeOffset
+                for decl in index.declarations[cursor..<end] {
+                    try Task.checkCancellation()
+                    start = .now
+                    let body: Body
+                    switch compiler.configuration.typeChecking {
+                    case .explicit:
+                        body = try Checker(tree: tree, index: index, declaration: decl,
+                                           optimize: compiler.configuration.optimize).check()
+                    }
+                    metrics.checkingAndIRNS += elapsed(start)
+                    start = .now
+                    encoder.append(body, parameters: decl.signature.parameters.count)
+                    metrics.encodingNS += elapsed(start)
+                }
+                if reusable {
+                    start = .now
+                    encoded[name] = encoder.copyBodies(from: offset)
+                    metrics.encodingNS += elapsed(start)
+                }
             }
-            metrics.checkingAndIRNS += elapsed(start)
-            start = .now
-            encoder.append(body, parameters: decl.signature.parameters.count)
-            metrics.encodingNS += elapsed(start)
+            cursor = end
         }
         start = .now
         let bytes = encoder.finish()

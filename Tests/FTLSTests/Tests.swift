@@ -1,5 +1,4 @@
 import FTLS
-import FTLSCore
 import Testing
 
 @Test func moduleHeaderAndDeterminism() throws {
@@ -28,6 +27,11 @@ import Testing
     let second = try session.compile()
     #expect(second.metrics.filesParsed == 0)
     #expect(first.bytes == second.bytes)
+    #expect(second.metrics.functionsReused == 2)
+    session.update(SourceFile(name: "B", source: "func f() -> Int32 { 7 }"))
+    let edit = try session.compile()
+    #expect(edit.metrics.functionsReused == 1)
+    #expect(edit.bytes != first.bytes)
     session.update(SourceFile(name: "B", source: "func f() -> Bool { true }"))
     do {
         _ = try session.compile()

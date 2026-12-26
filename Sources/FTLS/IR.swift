@@ -29,7 +29,6 @@ struct Signature: Hashable {
 }
 
 struct Declaration {
-    let file: Int
     let function: Function
     let signature: Signature
 }
@@ -39,7 +38,7 @@ struct Index {
     var declarations: [Declaration] = []
 
     init(_ trees: [FileTree]) throws {
-        for (file, tree) in trees.enumerated() {
+        for tree in trees {
             for f in tree.functions {
                 guard names[f.name] == nil, Scalar(rawValue: f.name) == nil else {
                     throw tree.file.error(f.offset, "duplicate or reserved function name '\(f.name)'")
@@ -51,7 +50,7 @@ struct Index {
                     throw tree.file.error(f.offset, "unknown result type '\(f.result)'")
                 }
                 names[f.name] = declarations.count
-                declarations.append(Declaration(file: file, function: f,
+                declarations.append(Declaration(function: f,
                     signature: Signature(parameters: parameters, result: result)))
             }
         }

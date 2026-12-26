@@ -11,6 +11,19 @@ func check(_ args: String...) throws {
     if process.terminationStatus != 0 { exit(process.terminationStatus) }
 }
 
+try check("swift", "--version")
+try check("swiftc", "--version")
+try check("bazel", "--version")
+try check("node", "--version")
+let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
+if path.split(separator: ":").contains(where: {
+    FileManager.default.isExecutableFile(atPath: "\($0)/wasm-validate")
+}) {
+    try check("wasm-validate", "--version")
+} else {
+    print("Optional wasm-validate absent. Using Node for validation and execution.")
+}
+
 try check("swift", "test")
 try check("swift", "build")
 try check(".build/debug/Benchmarks", "--driver", ".build/debug/swiftc", "--functions", "200", "--runs", "1")

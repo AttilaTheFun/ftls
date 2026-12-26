@@ -106,10 +106,20 @@ struct WebAssembly: ~Copyable {
         module.section(7, exports)
     }
 
+    var codeOffset: Int { code.bytes.count }
+
+    func copyBodies(from offset: Int) -> [UInt8] {
+        Array(code.bytes[offset...])
+    }
+
+    mutating func reuse(_ bytes: [UInt8]) {
+        code.bytes.append(contentsOf: bytes)
+    }
+
     mutating func append(_ body: borrowing Body, parameters: Int) {
         var instructions = Buffer()
         // Lazily allocate three reusable scratch slots per integer width.
-        var slots: [UInt8: Int] = [:]
+        var slots: InlineArray<2, Int?> = [nil, nil]
         var locals = body.locals
         for op in body.code {
             switch op {
@@ -168,10 +178,11 @@ struct WebAssembly: ~Copyable {
         code.chunk(function)
     }
 
-    private func scratch(_ type: Scalar, _ slots: inout [UInt8: Int], _ locals: inout [Scalar]) -> Int {
-        if let slot = slots[type.wasm] { return slot }
+    private func scratch(_ type: Scalar, _ slots: inout InlineArray<2, Int?>, _ locals: inout [Scalar]) -> Int {
+        let width = type.bits == 64 ? 1 : 0
+        if let slot = slots[width] { return slot }
         let slot = locals.count
-        slots[type.wasm] = slot
+        slots[width] = slot
         locals.append(contentsOf: repeatElement(type, count: 3))
         return slot
     }
