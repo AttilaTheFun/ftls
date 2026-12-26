@@ -1,8 +1,7 @@
 # Milestone 1 · Swift to WebAssembly
 
-Implementation and local verification on Nimbus completed 2026-12-26.
-Manager owns workflow installation and merge. Check the milestone PR for
-the current hosted CI and review state.
+[Milestone PR #1](https://github.com/AttilaTheFun/ftls/pull/1) merged
+on 2026-12-26 after Nimbus verification. The hosted PR and main jobs passed.
 
 - [x] Shared SwiftPM and Bazel targets, library and swiftc executable
 - [x] SwiftSyntax adapter, file-local AST, declaration index and Explicit checker
@@ -13,7 +12,7 @@ the current hosted CI and review state.
 
 ## Evidence
 
-The last implementation commit tested was 56f6f4e. On Nimbus Linux arm64
+The initial implementation was tested at 56f6f4e. On Nimbus Linux arm64
 with Swift 6.4.2, SwiftPM and Bazel 9.1.1 passed `swift Tools/CI.swift`
 in the Swift development image and the shared CI image. Each ran nine
 Swift Testing groups, including 26 invalid programs, a 1,500-term expression
@@ -23,8 +22,25 @@ mode. The development lease also used WABT 1.0.34. A separate SwiftPM
 consumer compiled a doubling function and a two-file edit. Node returned
 42 and 43 respectively. See [measurements](Documentation/Benchmarks.md).
 
+## Apple compatibility
+
+The follow-up at 91779d0 removes the OS 26 dependency on InlineArray and
+bounds flat operator chains before precedence folding. On a Nimbus macOS
+VM with Xcode 27.2, SwiftPM and Bazel passed all ten test groups and their
+CLI products generated identical Wasm bytes for the examples. A SwiftPM
+cross-build of the FTLS library emitted an arm64 iOS 17 module. This
+verified compilation only, without running on a device.
+
 ## Follow-up
 
 Profile parser and tree conversion separately. Extend differential tests as
 the subset expands. ARM64, application frameworks, full Swift ABI support
 and self-hosting are [future milestones](Documentation/Architecture.md).
+
+## Operator locations
+
+Review identified a source mapping regression in per-expression folding.
+Three of four new cases reproduced wrong locations before the fix. Restoring
+the parent offset after each fold and rebasing the detached syntax corrected
+line, column and UTF-8 offsets in all four. All 11 SwiftPM groups passed on
+Linux with this change.

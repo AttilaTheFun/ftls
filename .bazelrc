@@ -4,4 +4,6 @@ common --lockfile_mode=off
 build --enable_platform_specific_config
 build:linux --repo_env=CC=clang
 build:linux --repo_env=CXX=clang++
+build --macos_minimum_os=14.0
+build --ios_minimum_os=17.0
 try-import %workspace%/.bazelrc.user

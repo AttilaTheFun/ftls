@@ -71,7 +71,7 @@ private func serverCheck(_ driver: String) throws {
     guard replies.count == 6, replies[0].metrics?.filesParsed == 2,
           replies[1].metrics?.filesParsed == 1, replies[0].wasm != replies[1].wasm,
           replies[2].diagnostic?.file == "A", replies[3].error != nil,
-          replies[4].diagnostic?.message.contains("64 levels") == true,
+          replies[4].diagnostic?.message.contains("exceeds 64") == true,
           replies[5].id == "d", replies[5].metrics?.functions == 1 else {
         throw Failure("server did not invalidate or recover")
     }
