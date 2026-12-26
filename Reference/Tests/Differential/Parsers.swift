@@ -6,7 +6,7 @@ import Testing
 /// Compare structural order, interned payloads and source offsets independently
 /// of allocation order. Byte comparison alone cannot detect location defects.
 private func snapshot(_ tree: FileTree) -> [String] {
-    var nodes: [String] = []
+    var nodes = tree.directives.map { "directive \($0.offset) \($0.text)" }
     func visit(_ id: NodeID) {
         let n = tree[id]
         let children = tree.children(id)
@@ -128,4 +128,17 @@ func rejection(_ source: String) {
         SourceFile(name: file, source: try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8))
     }
     try compare(inputs, configuration: .init(typeChecking: .fast))
+}
+
+@Test func proofComments() throws {
+    let file = SourceFile(name: "clamp.swift", source: """
+        /* // ftls:prove ignored() -> 0...0 */
+        // π
+        // ftls:prove f(x: *) -> 0...127
+        func f(_ x: Int8) -> Int8 { if x < 0 { return 0 }; return x }
+        """)
+    try compare([file])
+    let compiler = Compiler(parser: SwiftSyntaxParser(), plugins: [RangeProofs()])
+    let artifact = try compiler.compile(sources: [file])
+    #expect(artifact.metrics.pluginChecks == 1)
 }

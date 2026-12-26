@@ -10,6 +10,7 @@ public struct NativeParser: SourceParser {
         return try source.withUTF8 { bytes in
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
             try parser.parse()
+            parser.tree.directives = parser.lexer.directives
             return parser.tree
         }
     }

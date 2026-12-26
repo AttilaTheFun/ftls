@@ -30,6 +30,8 @@ public struct Configuration: Sendable {
 
 public struct Metrics: Codable, Sendable {
     public internal(set) var parsingNS = 0
+    public internal(set) var pluginChecks = 0
+    public internal(set) var pluginNS = 0
     public internal(set) var indexingNS = 0
     public internal(set) var checkingAndIRNS = 0
     public internal(set) var encodingNS = 0
@@ -54,10 +56,13 @@ func elapsed(_ start: ContinuousClock.Instant) -> Int {
 public struct Compiler: Sendable {
     public let configuration: Configuration
     public let parser: any SourceParser
+    public let plugins: [any CompilerPlugin]
 
-    public init(configuration: Configuration = .init(), parser: any SourceParser = NativeParser()) {
+    public init(configuration: Configuration = .init(), parser: any SourceParser = NativeParser(),
+                plugins: [any CompilerPlugin] = []) {
         self.configuration = configuration
         self.parser = parser
+        self.plugins = plugins
     }
 
     public func compile(_ source: String, to target: Target = .wasm) throws -> [UInt8] {
@@ -160,6 +165,7 @@ public struct CompilationSession: ~Copyable {
         var metrics = Metrics()
         try Task.checkCancellation()
         if let aggregateArtifact, lastTarget == target {
+            metrics.pluginChecks = aggregateArtifact.metrics.pluginChecks
             metrics.functions = aggregateArtifact.metrics.functions
             metrics.functionsReused = metrics.functions
             return Artifact(bytes: aggregateArtifact.bytes, metrics: metrics)
@@ -195,6 +201,7 @@ public struct CompilationSession: ~Copyable {
             valueModule = values
         }
         metrics.indexingNS = elapsed(start)
+        try compiler.validate(trees, index, &metrics)
         return try assemble(trees, index, metrics)
     }
 

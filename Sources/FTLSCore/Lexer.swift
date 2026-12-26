@@ -18,6 +18,7 @@ struct Lexer: ~Copyable {
     let file: SourceFile
     let bytes: UnsafeBufferPointer<UInt8>
     var position = 0
+    var directives: [Directive] = []
 
     @inline(__always)
     private func peek(_ distance: Int = 0) -> UInt8 {
@@ -59,6 +60,7 @@ struct Lexer: ~Copyable {
                 newline = newline || c == 10 || c == 13
                 position += 1
             } else if c == 47 && peek(1) == 47 {
+                let start = position
                 position += 2
                 // Scan long comment bodies a vector at a time. The tail is
                 // scalar, so unaligned loads never reach past the buffer.
@@ -69,6 +71,12 @@ struct Lexer: ~Copyable {
                     position += 16
                 }
                 while position < bytes.count && peek() != 10 && peek() != 13 { position += 1 }
+                var p = start + 2
+                while p < position && (bytes[p] == 32 || bytes[p] == 9) { p += 1 }
+                if p < position && bytes[p] == 102,
+                   let directive = Directive(offset: start, comment: String(decoding: bytes[start..<position], as: UTF8.self)) {
+                    directives.append(directive)
+                }
             } else if c == 47 && peek(1) == 42 {
                 let start = position
                 position += 2
