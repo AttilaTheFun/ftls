@@ -12,6 +12,8 @@
 int32_t fibonacci(int32_t), factorial(int32_t), primeCount(int32_t), mandelbrot(int32_t);
 int32_t combination(int32_t);
 bool shortCircuit(int32_t);
+// Deliberately pass dirty bits above the low byte of the Bool argument.
+bool invertFlag(uint32_t);
 float blend(float, float);
 uint8_t rotateCounter(uint8_t);
 int64_t manyIntegers(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,
@@ -74,6 +76,8 @@ int main(int argc, char **argv) {
         count++;
     }
     CHECK(feof(stdin));
+    CHECK(invertFlag(0x100));
+    CHECK(!invertFlag(0xffff0101));
     CHECK(manyIntegers(1,2,3,4,5,6,7,8,-9,513,-65536,10000000000LL) == 10000000000LL-65536+513-9+36);
     CHECK(manyFloats(1,2,3,4,5,6,7,8,9.25f,10.5) == 55.75);
     CHECK(mixed(1,2,3,4,5,6) == 21.0);
