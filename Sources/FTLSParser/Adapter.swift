@@ -17,10 +17,7 @@ public struct SwiftSyntaxParser: SourceParser {
             throw file.error(first.position.utf8Offset, first.message)
         }
         var adapter = Adapter(tree: FileTree(file: file))
-        let folded = try OperatorTable.standardOperators.foldAll(syntax) { error in
-            throw file.error(error.asDiagnostic.position.utf8Offset, error.asDiagnostic.message)
-        }
-        for item in folded.cast(SourceFileSyntax.self).statements {
+        for item in syntax.statements {
             guard let function = item.item.as(FunctionDeclSyntax.self) else {
                 throw adapter.error(item, "expected a top-level function")
             }
@@ -101,10 +98,28 @@ private struct Adapter: ~Copyable {
         return try expr(e)
     }
 
-    mutating func expr(_ e: ExprSyntax) throws -> NodeID {
+    mutating func expr(_ input: ExprSyntax) throws -> NodeID {
+        // Bound flat chains before SwiftSyntax builds a deep left spine.
+        // Fold on demand to avoid rewriting the entire source file.
+        let e: ExprSyntax
+        if let sequence = input.as(SequenceExprSyntax.self) {
+            guard sequence.elements.count <= 127 else {
+                throw tree.file.error(input.position.utf8Offset,
+                                      "expression exceeds 64 terms. Split it into typed local bindings")
+            }
+            let file = tree.file
+            e = try OperatorTable.standardOperators.foldSingle(sequence) { error in
+                throw file.error(error.asDiagnostic.position.utf8Offset, error.asDiagnostic.message)
+            }
+        } else {
+            e = input
+        }
         // A flat token sequence can become a deep tree after precedence folding.
         guard expressionDepth < 64 else {
-            throw error(e, "expression exceeds 64 levels. Split it into typed local bindings")
+            // Skipping trivia asks SwiftSyntax for the first token recursively,
+            // which can itself exhaust a worker thread's stack on this path.
+            throw tree.file.error(e.position.utf8Offset,
+                                  "expression exceeds 64 levels. Split it into typed local bindings")
         }
         expressionDepth += 1
         defer { expressionDepth -= 1 }

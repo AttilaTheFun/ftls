@@ -137,6 +137,11 @@ private struct AlternateParser: SourceParser {
         _ = try Compiler().compile("func deep() -> Int32 { \(terms) }")
         Issue.record("expected a depth diagnostic")
     } catch let diagnostic as CompilerDiagnostic {
-        #expect(diagnostic.message.contains("64 levels"))
+        #expect(diagnostic.message.contains("exceeds 64"))
     }
+}
+
+@Test func expressionAtLimit() throws {
+    let terms = Array(repeating: "1", count: 64).joined(separator: " + ")
+    _ = try Compiler().compile("func sum() -> Int32 { \(terms) }")
 }
