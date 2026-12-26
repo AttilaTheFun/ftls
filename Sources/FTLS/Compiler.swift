@@ -158,6 +158,7 @@ public struct CompilationSession: ~Copyable {
         var encoder = ModuleEncoder(index)
         metrics.encodingNS = elapsed(start)
         var cursor = 0
+        var optimizer = ValueOptimizer()
         for tree in trees {
             let name = tree.file.name
             let end = cursor + tree.functions.count
@@ -174,7 +175,10 @@ public struct CompilationSession: ~Copyable {
                     start = .now
                     let body: Body
                     if let values = index.values {
-                        body = try ValueChecker(values, slot, compiler.configuration).check()
+                        let checked = try ValueChecker(values, slot, compiler.configuration).check()
+                        if compiler.configuration.optimize {
+                            body = optimizer.optimize(checked, parameters: decl.signature.parameters.count, slot: slot)
+                        } else { body = checked }
                     } else {
                         body = try Checker(tree: tree, index: index, declaration: decl,
                                            configuration: compiler.configuration).check()
