@@ -25,6 +25,7 @@ private struct Parser: ~Copyable {
     var tree: FileTree
     var token = Token()
     var nesting = 0
+    var blockEnd = 0
 
     func error(_ message: String) -> CompilerDiagnostic { tree.file.error(token.offset, message) }
 
@@ -201,7 +202,7 @@ private struct Parser: ~Copyable {
         else { result = try take("->") ? typeName() : "Void" }
         let body = try block()
         tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
-                                       result: result, body: body, owner: owner, kind: kind))
+                                       result: result, body: body, owner: owner, kind: kind, endOffset: blockEnd))
     }
 
     mutating func typeName() throws -> String {
@@ -238,7 +239,7 @@ private struct Parser: ~Copyable {
         defer { nesting -= 1 }
         try require("{")
         var statements: [NodeID] = []
-        while try !take("}") {
+        while token.text != "}" {
             guard token.kind != .end else { throw error("expected '}'") }
             if token.text == "var" || token.text == "let" {
                 let mutable = token.text == "var"
@@ -249,6 +250,8 @@ private struct Parser: ~Copyable {
             }
             try separator()
         }
+        blockEnd = token.offset + 1
+        try advance()
         return tree.append(.block, at: start, children: statements)
     }
 

@@ -108,14 +108,18 @@ control analysis.
    function types, function indices, named exports and length-prefixed code.
    Signed LEB128 carries integer immediates. Float bits are little endian.
    Two inline scratch-slot entries cover 32- and 64-bit overflow checks.
-6. **Reuse.** A session caches parsed files and encoded bodies by file.
-   A source edit evicts both entries for that file. The session rebuilds the
-   declaration index and compares the entire ordered list of names and
-   signatures. A change invalidates every cached body because calls contain
-   numeric indices. Stable signatures allow unchanged files to bypass
-   checking and code generation in scalar modules. Value modules conservatively
-   invalidate all bodies on edits because field order, overloads and defaults
-   can change independently of scalar signatures. The module is always reassembled. One-shot
+6. **Reuse.** A session caches parsed files and encoded scalar bodies.
+   It reparses each edited file and compares the complete ordered list of
+   names and signatures for the module. A change of target or symbol table
+   invalidates all bodies because calls contain numeric indices. Otherwise,
+   exact UTF-8 comparisons from each function name through its closing brace
+   permit reuse inside a changed file. Unchanged files reuse one contiguous
+   buffer. Native code keeps relocations relative to each function. The
+   module is reassembled after each edit. Parser plug-ins can leave
+   Function.endOffset at zero to opt out of reuse within edited files.
+   Value modules reuse the complete artifact until the first edit. Changes
+   to field order, overloads, default arguments and inline candidates require
+   rebuilding these modules even if flattened signatures match. One-shot
    compilation skips the persistent body cache.
 
 ## Wasm contract

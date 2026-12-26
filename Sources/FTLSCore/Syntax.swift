@@ -75,9 +75,12 @@ public struct Function: Sendable {
     public let parameters: [NodeID]
     public let result: String
     public let body: NodeID
+    /// Exclusive UTF-8 end of the definition. Zero opts out of partial reuse.
+    public let endOffset: Int
 
     public init(name: String, offset: Int, parameters: [NodeID], result: String, body: NodeID,
-                owner: String = "", kind: Kind = .free) {
+                owner: String = "", kind: Kind = .free, endOffset: Int = 0) {
+        self.endOffset = endOffset
         self.owner = owner
         self.kind = kind
         self.name = name

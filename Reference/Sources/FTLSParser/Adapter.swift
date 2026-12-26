@@ -170,7 +170,8 @@ private struct Adapter: ~Copyable {
         if binary || result.contains("<") || result.hasSuffix("?") { tree.needsValues = true }
         let code = try block(body)
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
-            parameters: parameters, result: result, body: code, owner: owner, kind: kind))
+            parameters: parameters, result: result, body: code, owner: owner, kind: kind,
+            endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {

@@ -149,7 +149,7 @@ struct WebAssembly: ~Copyable {
         Array(code.bytes[offset...])
     }
 
-    mutating func reuse(_ bytes: [UInt8]) {
+    mutating func reuse(_ bytes: ArraySlice<UInt8>) {
         code.bytes.append(contentsOf: bytes)
     }
 

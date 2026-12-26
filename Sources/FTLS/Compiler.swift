@@ -82,12 +82,43 @@ public struct CompilationSession: ~Copyable {
         let signature: Signature
     }
 
+    /// A single backing buffer per file, with body boundaries in bytes
+    /// (Wasm) or function indices (native). Never rely on a hash match for
+    /// correctness. A changed file is reparsed before comparing ranges.
+    private struct CachedFile {
+        let code: EncodedFile
+        let source: String
+        let entries: [Entry]
+        var stale = false
+
+        struct Entry {
+            let start: Int
+            let end: Int
+            let code: Range<Int>
+        }
+
+        func unchanged(in tree: FileTree) -> [Bool] {
+            var old = source, new = tree.file.source
+            return old.withUTF8 { a in
+                new.withUTF8 { b in
+                    zip(entries, tree.functions).map { entry, fn in
+                        guard entry.start >= 0, entry.end > entry.start, entry.end <= a.count,
+                              fn.offset >= 0, fn.endOffset > fn.offset, fn.endOffset <= b.count,
+                              entry.end - entry.start == fn.endOffset - fn.offset else { return false }
+                        return a[entry.start..<entry.end].elementsEqual(b[fn.offset..<fn.endOffset])
+                    }
+                }
+            }
+        }
+    }
+
     private let compiler: Compiler
     private let reusable: Bool
+    private var aggregateArtifact: Artifact?
     private var valueModule = false
     private var dirty = true
     private var symbols: [Symbol] = []
-    private var encoded: [String: EncodedFile] = [:]
+    private var encoded: [String: CachedFile] = [:]
     private var lastTarget: Target?
     private var names: [String] = []
     private var sources: [String: SourceFile] = [:]
@@ -106,13 +137,15 @@ public struct CompilationSession: ~Copyable {
             names.append(source.name)
         }
         dirty = true
+        aggregateArtifact = nil
         sources[source.name] = source
         parsed[source.name] = nil
-        encoded[source.name] = nil
+        encoded[source.name]?.stale = true
     }
 
     public mutating func remove(_ name: String) {
         dirty = true
+        aggregateArtifact = nil
         sources[name] = nil
         parsed[name] = nil
         encoded[name] = nil
@@ -121,6 +154,13 @@ public struct CompilationSession: ~Copyable {
 
     public mutating func compile(to target: Target = .wasm) throws -> Artifact {
         var metrics = Metrics()
+        try Task.checkCancellation()
+        if let aggregateArtifact, lastTarget == target {
+            metrics.functions = aggregateArtifact.metrics.functions
+            metrics.functionsReused = metrics.functions
+            return Artifact(bytes: aggregateArtifact.bytes, metrics: metrics)
+        }
+        aggregateArtifact = nil
         var start = ContinuousClock.now
         var trees: [FileTree] = []
         for name in names {
@@ -138,7 +178,7 @@ public struct CompilationSession: ~Copyable {
         start = .now
         let index = try Index(trees, target: target)
         // Calls encode function indices. Only reuse code when every exported
-        // name, slot and signature is unchanged. File edits evict their bodies.
+        // name, slot and signature is unchanged.
         if reusable {
             let current = index.declarations.map { Symbol(name: $0.symbol, signature: $0.signature) }
             // Layouts, defaults and overloads can change without changing the
@@ -162,16 +202,39 @@ public struct CompilationSession: ~Copyable {
         for tree in trees {
             let name = tree.file.name
             let end = cursor + tree.functions.count
-            if let bytes = encoded[name] {
+            let cache = encoded[name]
+            if let cache, !cache.stale {
                 start = .now
-                encoder.reuse(bytes)
+                encoder.reuse(cache.code)
                 metrics.encodingNS += elapsed(start)
                 metrics.functionsReused += tree.functions.count
             } else {
                 let offset = encoder.codeOffset
+                let partial = reusable && index.values == nil
+                start = .now
+                let unchanged = cache?.unchanged(in: tree) ?? []
+                var entries: [CachedFile.Entry] = []
+                if partial { entries.reserveCapacity(tree.functions.count) }
+                metrics.indexingNS += elapsed(start)
                 for slot in cursor..<end {
                     let decl = index.declarations[slot]
                     try Task.checkCancellation()
+                    let first = encoder.codeOffset - offset
+                    defer {
+                        if partial {
+                            let fn = decl.function
+                            entries.append(.init(start: fn.offset, end: fn.endOffset,
+                                                 code: first..<(encoder.codeOffset - offset)))
+                        }
+                    }
+                    let position = slot - cursor
+                    if let cache, position < unchanged.count, unchanged[position] {
+                        start = .now
+                        encoder.reuse(cache.code, range: cache.entries[position].code)
+                        metrics.encodingNS += elapsed(start)
+                        metrics.functionsReused += 1
+                        continue
+                    }
                     start = .now
                     let body: Body
                     if let values = index.values {
@@ -189,9 +252,10 @@ public struct CompilationSession: ~Copyable {
                     try encoder.append(body, declaration: decl, file: tree.file)
                     metrics.encodingNS += elapsed(start)
                 }
-                if reusable {
+                if partial {
                     start = .now
-                    encoded[name] = encoder.copyBodies(from: offset)
+                    encoded[name] = CachedFile(code: encoder.copyBodies(from: offset),
+                                               source: tree.file.source, entries: entries)
                     metrics.encodingNS += elapsed(start)
                 }
             }
@@ -200,6 +264,8 @@ public struct CompilationSession: ~Copyable {
         start = .now
         let bytes = try encoder.finish()
         metrics.encodingNS += elapsed(start)
-        return Artifact(bytes: bytes, metrics: metrics)
+        let artifact = Artifact(bytes: bytes, metrics: metrics)
+        if reusable && valueModule { aggregateArtifact = artifact }
+        return artifact
     }
 }

@@ -25,10 +25,10 @@ struct ModuleEncoder: ~Copyable {
         return .arm64(Array(native[offset...]))
     }
 
-    mutating func reuse(_ code: EncodedFile) {
+    mutating func reuse(_ code: EncodedFile, range: Range<Int>? = nil) {
         switch code {
-        case .wasm(let bytes): wasm.reuse(bytes)
-        case .arm64(let bodies): native.append(contentsOf: bodies)
+        case .wasm(let bytes): wasm.reuse(bytes[range ?? bytes.indices])
+        case .arm64(let bodies): native.append(contentsOf: bodies[range ?? bodies.indices])
         }
     }
 

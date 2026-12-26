@@ -19,7 +19,7 @@ private func snapshot(_ tree: FileTree) -> [String] {
     }
     for id in tree.aliases + tree.operators { visit(id) }
     for f in tree.functions {
-        nodes.append("\(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.result)")
+        nodes.append("\(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
         for p in f.parameters { visit(p) }
         visit(f.body)
     }

@@ -51,7 +51,8 @@ func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: St
         session.update(SourceFile(name: original.name, source: changed))
         let updated = try session.compile(to: target)
         try report("edit", edit, updated, lines)
-        guard updated.metrics.filesParsed == 1, updated.bytes != artifact.bytes else {
+        guard updated.metrics.filesParsed == 1, updated.metrics.functionsReused == count - 1,
+              updated.bytes != artifact.bytes else {
             throw Failure("edit ignored")
         }
     }
