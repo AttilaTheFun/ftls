@@ -119,7 +119,7 @@ struct WebAssembly: ~Copyable {
     mutating func append(_ body: borrowing Body, parameters: Int) {
         var instructions = Buffer()
         // Lazily allocate three reusable scratch slots per integer width.
-        var slots: InlineArray<2, Int?> = [nil, nil]
+        var slots = ScratchSlots()
         var locals = body.locals
         for op in body.code {
             switch op {
@@ -178,11 +178,17 @@ struct WebAssembly: ~Copyable {
         code.chunk(function)
     }
 
-    private func scratch(_ type: Scalar, _ slots: inout InlineArray<2, Int?>, _ locals: inout [Scalar]) -> Int {
-        let width = type.bits == 64 ? 1 : 0
-        if let slot = slots[width] { return slot }
+    // Keep both widths inline on systems predating the Swift 6.2 standard library.
+    private struct ScratchSlots {
+        var i32: Int?
+        var i64: Int?
+    }
+
+    private func scratch(_ type: Scalar, _ slots: inout ScratchSlots, _ locals: inout [Scalar]) -> Int {
+        let wide = type.bits == 64
+        if let slot = wide ? slots.i64 : slots.i32 { return slot }
         let slot = locals.count
-        slots[width] = slot
+        if wide { slots.i64 = slot } else { slots.i32 = slot }
         locals.append(contentsOf: repeatElement(type, count: 3))
         return slot
     }
