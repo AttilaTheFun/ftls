@@ -247,7 +247,9 @@ extension ValueChecker {
             switch callee.tree[node].kind {
             case .boolean, .floating, .integer: true
             case .reference: callee.tree.text(node) == "nil"
-            case .member: callee.tree.children(node).isEmpty && index.cases[p.type] != nil
+            case .member:
+                callee.tree.children(node).isEmpty &&
+                    (index.cases[p.type] != nil || callee.tree.text(node) == "zero" && p.type.payload.element != nil)
             case .array, .prefix: callee.tree.children(node).allSatisfy(isLiteral)
             default: false
             }

@@ -358,6 +358,14 @@ private struct Parser: ~Copyable {
             let result = tree.append(.reference, at: fn.offset, text: fn.result)
             return tree.append(.localFunction, at: fn.offset, text: fn.name,
                                children: fn.parameters + [result, fn.body])
+        case "for":
+            tree.needsValues = true
+            try advance()
+            let variable = try name()
+            try require("in")
+            let range = try expression().id
+            let body = try block()
+            return tree.append(.forRange, at: first.offset, text: variable.text, children: [range, body])
         case "guard":
             tree.needsValues = true
             try advance()
@@ -409,8 +417,10 @@ private struct Parser: ~Copyable {
         case "||": 3
         case "&&": 4
         case "==", "!=", ">", "<", ">=", "<=": 5
-        case "+", "-", "&+", "&-": 6
-        case "*", "/", "%", "&*": 7
+        case "??": 6
+        case "..<": 7
+        case "+", "-", "&+", "&-": 8
+        case "*", "/", "%", "&*": 9
         default: 0
         }
     }
@@ -444,8 +454,8 @@ private struct Parser: ~Copyable {
                                     height: height)
                 continue
             }
-            if rank == 1 && op.text != "=" { tree.needsValues = true }
-            let rhs = try expression(rank + 1)
+            if rank == 1 && op.text != "=" || rank == 6 || rank == 7 { tree.needsValues = true }
+            let rhs = try expression(rank == 6 ? rank : rank + 1)
             let height = max(result.height, rhs.height) + 1
             guard height <= 64 else { throw error("expression exceeds 64 levels") }
             result = Expression(id: tree.append(rank == 1 ? .assign : .binary, at: op.offset,

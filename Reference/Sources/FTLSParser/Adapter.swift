@@ -285,6 +285,16 @@ private struct Adapter: ~Copyable {
                 var values: [NodeID] = []
                 if let e = r.expression { values.append(try expr(e)) }
                 items.append(tree.append(.exit, at: base + r.offset, children: values))
+            } else if let loop = item.item.as(ForStmtSyntax.self) {
+                tree.needsValues = true
+                guard let variable = loop.pattern.as(IdentifierPatternSyntax.self),
+                      loop.whereClause == nil, loop.typeAnnotation == nil,
+                      loop.tryKeyword == nil, loop.awaitKeyword == nil, loop.caseKeyword == nil else {
+                    throw error(loop, "expected a range loop")
+                }
+                let parts = try [expr(loop.sequence), self.block(loop.body)]
+                items.append(tree.append(.forRange, at: base + loop.offset, text: variable.identifier.text,
+                                         children: parts))
             } else if let w = item.item.as(WhileStmtSyntax.self) {
                 let parts = try [condition(w.conditions), self.block(w.body)]
                 items.append(tree.append(.loop, at: base + w.offset, children: parts))
@@ -440,7 +450,7 @@ private struct Adapter: ~Copyable {
             let parts = try [expr(i.leftOperand), expr(i.rightOperand)]
             let op = i.operator.trimmedDescription
             let compound = ["+=", "-=", "*=", "/=", "%=", "&+=", "&-=", "&*="].contains(op)
-            if compound { tree.needsValues = true }
+            if compound || op == "??" || op == "..<" { tree.needsValues = true }
             return tree.append(op == "=" || compound ? .assign : .binary, at: base + i.operator.offset, text: op, children: parts)
         }
         if let p = e.as(PrefixOperatorExprSyntax.self) {

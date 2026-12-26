@@ -41,6 +41,7 @@ extension ValueChecker {
             return nil
         case .binary:
             if Binary(rawValue: name)?.comparison == true || name == "&&" || name == "||" { return .bool }
+            if name == "??" { return hint(parts.first!)?.payload ?? hint(parts.last!) }
             // A nominal operator may have a result unrelated to its operands.
             if index.overloads[name] != nil { return nil }
             return hint(parts.first!) ?? hint(parts.last!)
@@ -182,6 +183,18 @@ extension ValueChecker {
         let parts = tree.children(id)
         let first = parts.first
         let lhs = first!, rhs = parts.last!
+        if name == "??" {
+            let context = expected?.payload ?? hint(rhs)?.payload
+            let left = try expr(lhs, expected: context.map(ValueType.optional))
+            guard case .optional(let payload) = left.type else { throw error(id, "expected an optional") }
+            let result = allocate(payload)
+            body.code += [.get(left.first), .branch]
+            copy(Value(type: payload, first: left.first + 1, count: left.count - 1), to: result.first)
+            body.code.append(.alternate)
+            copy(try require(rhs, payload), to: result.first)
+            body.code.append(.end)
+            return result
+        }
         if name == "&&" || name == "||" {
             push(try require(lhs, .bool))
             body.code.append(.booleanBranch)

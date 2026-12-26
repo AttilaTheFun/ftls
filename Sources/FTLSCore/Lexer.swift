@@ -148,6 +148,9 @@ struct Lexer: ~Copyable {
             kind = .identifier
         } else if digit(c) {
             kind = try number()
+        } else if c == 46 && peek(1) == 46 && peek(2) == 60 {
+            position += 3
+            kind = .oper
         } else if operatorByte(c) {
             repeat { position += 1 } while operatorByte(peek())
                 && !(peek() == 47 && (peek(1) == 47 || peek(1) == 42))
