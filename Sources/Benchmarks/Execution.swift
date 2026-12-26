@@ -119,7 +119,9 @@ func compareExecution(_ temp: URL, driver: String?, runs: Int, platform: ARM64Pl
         ("swift", exposed, ["swiftc", "-parse-as-library", "-Onone", "-c"]),
         ("swift", exposed, ["swiftc", "-parse-as-library", "-O", "-c"]),
         ("c", cLoop, ["clang", "-O0", "-c"]),
-        ("cpp", "extern \"C\" " + cLoop, ["ftlc", "-O0", "-c"]),
+        // FTLC -c emits a private intermediate that the system linker
+        // cannot consume. Compile the same timing host with FTLC.
+        ("cpp", cLoop + "\n" + hostC(runs), ["ftlc", "-O0"]),
         ("rs", rustLoop, ["rustc", "--crate-type=lib", "--emit=obj", "-C", "overflow-checks=off"]),
         ("zig", zigLoop, ["zig", "build-obj", "-O", "Debug"]),
         ("go", goLoop(runs), ["go", "build", "-gcflags=-N -l"]),
@@ -132,7 +134,7 @@ func compareExecution(_ temp: URL, driver: String?, runs: Int, platform: ARM64Pl
         guard tool == driver || available(tool) else { continue }
         let input = temp.appendingPathComponent("numeric." + ext)
         try source.write(to: input, atomically: true, encoding: .utf8)
-        if ext == "go" {
+        if ext == "go" || tool == "ftlc" {
             try run(command + ["-o", binary.path, input.path])
         } else {
             let args = ext == "zig" ? [input.path, "-femit-bin=" + object.path] : ["-o", object.path, input.path]
