@@ -24,6 +24,7 @@ struct Driver: AsyncParsableCommand {
     @Option(name: .short, help: "Output path, or - for stdout.") var o: String?
     @Option(help: "Output target.") var target: OutputTarget = .wasm
     @Option(name: .shortAndLong, help: "Maximum concurrent tasks for a one-shot build.") var jobs = 1
+    @Option(help: "Link a Linux ARM64 executable using this () -> Int32 function.") var linkEntry: String?
     @Flag(help: "Read one JSON request per line on stdin.") var server = false
     @Flag(help: "Print phase metrics as JSON on stderr.") var timings = false
     @Flag(help: "Infer local binding types from their initializers.") var fast = false
@@ -34,6 +35,9 @@ struct Driver: AsyncParsableCommand {
         guard (1...64).contains(jobs) else { throw ValidationError("use 1...64 jobs") }
         let compiler = Compiler(configuration: .init(typeChecking: fast ? .fast : .explicit, optimize: !noOptimize),
                                 plugins: prove ? [RangeProofs()] : [])
+        if linkEntry != nil && (target != .linux || jobs != 1 || server) {
+            throw ValidationError("--link-entry requires a one-shot --target arm64-linux build with one job")
+        }
         if server {
             guard jobs == 1 else { throw ValidationError("--server requires one job") }
             guard files.isEmpty else { throw ValidationError("--server takes no source paths") }
@@ -49,20 +53,28 @@ struct Driver: AsyncParsableCommand {
             }
             return SourceFile(name: path, source: source)
         }
-        let artifact = try await compiler.compileConcurrently(sources: inputs, to: target.backend, parallelism: jobs)
+        let artifact: Artifact
+        if let linkEntry { artifact = try compiler.link(sources: inputs, entry: linkEntry) }
+        else { artifact = try await compiler.compileConcurrently(sources: inputs, to: target.backend, parallelism: jobs) }
         if timings {
             FileHandle.standardError.write(try JSONEncoder().encode(artifact.metrics) + Data([10]))
         }
         let bytes = Data(artifact.bytes)
-        let o = o ?? (target == .wasm ? "a.wasm" : "a.o")
+        let o = o ?? (linkEntry != nil ? "a.out" : target == .wasm ? "a.wasm" : "a.o")
         if o == "-" { FileHandle.standardOutput.write(bytes) }
-        else { try bytes.write(to: URL(fileURLWithPath: o), options: .atomic) }
+        else {
+            try bytes.write(to: URL(fileURLWithPath: o), options: .atomic)
+            if linkEntry != nil {
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: o)
+            }
+        }
     }
 }
 
 private struct Request: Decodable {
     let id: String?
     let target: OutputTarget?
+    let linkEntry: String?
     let reset: Bool?
     let remove: [String]?
     let sources: [String: String]?
@@ -72,6 +84,7 @@ private struct Response: Encodable {
     var id: String?
     var wasm: Data?
     var object: Data?
+    var executable: Data?
     var metrics: Metrics?
     var diagnostic: CompilerDiagnostic?
     var error: String?
@@ -92,9 +105,16 @@ private func serve(_ compiler: Compiler, defaultTarget: OutputTarget) throws {
                 }
             }
             let target = request.target ?? defaultTarget
-            let artifact = try session.compile(to: target.backend)
-            if target == .wasm { response.wasm = Data(artifact.bytes) }
-            else { response.object = Data(artifact.bytes) }
+            let artifact: Artifact
+            if let entry = request.linkEntry {
+                guard target == .linux else { throw ValidationError("linkEntry requires arm64-linux") }
+                artifact = try session.link(entry: entry)
+                response.executable = Data(artifact.bytes)
+            } else {
+                artifact = try session.compile(to: target.backend)
+                if target == .wasm { response.wasm = Data(artifact.bytes) }
+                else { response.object = Data(artifact.bytes) }
+            }
             response.metrics = artifact.metrics
         } catch let diagnostic as CompilerDiagnostic {
             response.diagnostic = diagnostic

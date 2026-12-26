@@ -48,6 +48,10 @@ struct ModuleEncoder: ~Copyable {
         return .arm64(native)
     }
 
+    consuming func link(_ entry: String, using linker: inout NativeLinker, metrics: inout Metrics) throws -> [UInt8] {
+        try linker.link(index, native, entry: entry, metrics: &metrics)
+    }
+
     consuming func finish() throws -> [UInt8] {
         switch index.target {
         case .wasm: return wasm.finish()

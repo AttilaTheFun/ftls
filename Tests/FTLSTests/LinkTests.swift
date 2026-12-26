@@ -1,0 +1,95 @@
+import FTLS
+import Testing
+
+private let host = SourceFile(name: "host", source: """
+    func entry() -> Int32 { double(value()) }
+    func other() -> Int32 { value() }
+    func double(_ n: Int32) -> Int32 { n + n }
+    """)
+
+private func constant(_ text: String) -> SourceFile {
+    SourceFile(name: "input", source: "func value() -> Int32 { \(text) }")
+}
+
+@Test func linkedEdits() throws {
+    var session = Compiler().makeSession()
+    session.update(host)
+    session.update(constant("1"))
+    let original = try session.link(entry: "entry")
+    #expect(original.bytes.prefix(4).elementsEqual([127, 69, 76, 70]))
+    #expect(original.bytes[16] == 2)
+    #expect(original.metrics.functionsLinked == 4)
+    #expect(original.metrics.relocationsApplied == 3)
+    let same = try session.link(entry: "entry")
+    #expect(same.bytes == original.bytes)
+    #expect(same.metrics.functionsReused == 4)
+    #expect(same.metrics.functionsLinked == 0)
+    session.update(constant("2"))
+    let edit = try session.link(entry: "entry")
+    #expect(edit.bytes != original.bytes)
+    #expect(edit.metrics.functionsReused == 3)
+    #expect(edit.metrics.functionsLinked == 1)
+    #expect(edit.metrics.relocationsApplied == 0)
+    let another = try session.link(entry: "other")
+    #expect(another.bytes != edit.bytes)
+    #expect(another.metrics.functionsLinked == 0)
+    #expect(try another.bytes == Compiler().link(sources: [host, constant("2")], entry: "other").bytes)
+
+    // A larger slot moves later functions and invalidates all BL fixups.
+    let larger = constant("double(double(double(11)))")
+    session.update(larger)
+    let changed = try session.link(entry: "entry")
+    #expect(changed.metrics.functionsLinked == 4)
+    #expect(try changed.bytes == Compiler().link(sources: [host, larger], entry: "entry").bytes)
+    session.update(constant("1"))
+    let restored = try session.link(entry: "entry")
+    #expect(restored.bytes == original.bytes)
+}
+
+@Test func executableAndObjectCaches() throws {
+    let source = SourceFile(name: "a", source: """
+        struct Box { let x: Int32 }
+        func main() -> Int32 { Box(x: 4).x }
+        """)
+    let compiler = Compiler()
+    var session = compiler.makeSession()
+    session.update(source)
+    let program = try session.link()
+    let module = try session.compile(to: .arm64(.linux))
+    #expect(program.bytes[16] == 2)
+    #expect(module.bytes[16] == 1)
+    #expect(try module.bytes == compiler.compile(sources: [source], to: .arm64(.linux)).bytes)
+    let again = try session.link()
+    #expect(again.bytes == program.bytes)
+    #expect(again.metrics.functionsReused == 1)
+}
+
+@Test func linkerRecovery() throws {
+    let compiler = Compiler()
+    var session = compiler.makeSession()
+    session.update(host)
+    session.update(constant("6"))
+    _ = try session.link(entry: "entry")
+    session.update(constant("7"))
+    session.update(SourceFile(name: "bad", source: "func fail() -> Int32 { missing }"))
+    do {
+        _ = try session.link(entry: "entry")
+        Issue.record("bad source accepted")
+    } catch is CompilerDiagnostic {}
+    session.remove("bad")
+    let recovered = try session.link(entry: "entry")
+    #expect(try recovered.bytes == compiler.link(sources: [host, constant("7")], entry: "entry").bytes)
+}
+
+@Test(arguments: [
+    "func f() -> Int32 { 1 }",
+    "func main(_ n: Int32) -> Int32 { n }",
+    "func main() -> UInt32 { 0 }",
+    "struct S { var n: Int32 }\nfunc main() -> S { S(n: 0) }",
+    "import Foundation\nfunc f(_ x: Float) -> Float { sin(x) }\nfunc main() -> Int32 { 0 }",
+])
+func invalidEntry(_ text: String) {
+    #expect(throws: CompilerDiagnostic.self) {
+        try Compiler().link(sources: [SourceFile(name: "a", source: text)])
+    }
+}
