@@ -1,0 +1,154 @@
+struct Token {
+    enum Kind {
+        case identifier, integer, floating, symbol, oper, end
+    }
+
+    var kind: Kind = .end
+    var text = ""
+    var offset = 0
+    var newline = false
+    var leadingSpace = false
+    var trailingSpace = false
+}
+
+/// The source buffer cannot outlive NativeParser.parse's withUTF8 closure.
+/// Keep just one token of lookahead. Text is materialized only for the current
+/// token, with short ASCII lexemes stored in Swift's inline string buffer.
+struct Lexer: ~Copyable {
+    let file: SourceFile
+    let bytes: UnsafeBufferPointer<UInt8>
+    var position = 0
+
+    @inline(__always)
+    private func peek(_ distance: Int = 0) -> UInt8 {
+        let i = position + distance
+        return i < bytes.count ? bytes[i] : 0
+    }
+
+    @inline(__always)
+    private func space(_ byte: UInt8) -> Bool {
+        byte == 32 || byte &- 9 <= 4
+    }
+
+    @inline(__always)
+    private func letter(_ byte: UInt8) -> Bool {
+        (byte | 32) &- 97 < 26 || byte == 95 || byte >= 128
+    }
+
+    @inline(__always)
+    private func digit(_ byte: UInt8, radix: UInt8 = 10) -> Bool {
+        byte &- 48 < min(radix, 10) || radix == 16 && (byte | 32) &- 97 < 6
+    }
+
+    @inline(__always)
+    private func operatorByte(_ c: UInt8) -> Bool {
+        switch c {
+        case 33, 37, 38, 42, 43, 45, 47, 60...63, 94, 124, 126: true
+        default: false
+        }
+    }
+
+    private mutating func trivia() throws -> Bool {
+        var newline = false
+        while position < bytes.count {
+            let c = peek()
+            if space(c) {
+                newline = newline || c == 10 || c == 13
+                position += 1
+            } else if c == 47 && peek(1) == 47 {
+                position += 2
+                // Scan long comment bodies a vector at a time. The tail is
+                // scalar, so unaligned loads never reach past the buffer.
+                while bytes.count - position >= 16 {
+                    let vector = UnsafeRawBufferPointer(bytes)
+                        .loadUnaligned(fromByteOffset: position, as: SIMD16<UInt8>.self)
+                    if any(vector .== 10) || any(vector .== 13) { break }
+                    position += 16
+                }
+                while position < bytes.count && peek() != 10 && peek() != 13 { position += 1 }
+            } else if c == 47 && peek(1) == 42 {
+                let start = position
+                position += 2
+                var depth = 1
+                while depth > 0 {
+                    guard position < bytes.count else { throw file.error(start, "unterminated block comment") }
+                    if peek() == 47 && peek(1) == 42 {
+                        depth += 1
+                        position += 2
+                    } else if peek() == 42 && peek(1) == 47 {
+                        depth -= 1
+                        position += 2
+                    } else {
+                        newline = newline || peek() == 10 || peek() == 13
+                        position += 1
+                    }
+                }
+            } else { break }
+        }
+        return newline
+    }
+
+    private mutating func digits(_ radix: UInt8) throws {
+        guard digit(peek(), radix: radix) else {
+            throw file.error(position, "expected base \(radix) digit")
+        }
+        repeat { position += 1 } while digit(peek(), radix: radix) || peek() == 95
+    }
+
+    private mutating func number() throws -> Token.Kind {
+        var radix: UInt8 = 10
+        if peek() == 48 {
+            switch peek(1) {
+            case 120: radix = 16
+            case 111: radix = 8
+            case 98: radix = 2
+            default: break
+            }
+        }
+        if radix != 10 { position += 2 }
+        try digits(radix)
+        var floating = false
+        if (radix == 10 || radix == 16) && peek() == 46 && digit(peek(1), radix: radix) {
+            floating = true
+            position += 1
+            try digits(radix)
+        }
+        if (radix == 10 && peek() | 32 == 101) || (radix == 16 && peek() | 32 == 112) {
+            floating = true
+            position += 1
+            if peek() == 43 || peek() == 45 { position += 1 }
+            try digits(10)
+        } else if floating && radix == 16 {
+            throw file.error(position, "expected exponent in hexadecimal floating literal")
+        }
+        if letter(peek()) || digit(peek()) { throw file.error(position, "invalid numeric literal") }
+        return floating ? .floating : .integer
+    }
+
+    mutating func next() throws -> Token {
+        let previous = position
+        let newline = try trivia()
+        let start = position
+        if start == bytes.count { return Token(offset: start, newline: newline) }
+        let c = peek()
+        let kind: Token.Kind
+        if letter(c) {
+            repeat { position += 1 } while letter(peek()) || digit(peek())
+            kind = .identifier
+        } else if digit(c) {
+            kind = try number()
+        } else if operatorByte(c) {
+            repeat { position += 1 } while operatorByte(peek())
+                && !(peek() == 47 && (peek(1) == 47 || peek(1) == 42))
+            kind = .oper
+        } else {
+            position += 1
+            kind = .symbol
+        }
+        let text = String(decoding: bytes[start..<position], as: UTF8.self)
+        let after = peek()
+        let trailing = space(after) || after == 47 && (peek(1) == 47 || peek(1) == 42)
+        return Token(kind: kind, text: text, offset: start, newline: newline,
+                     leadingSpace: start > previous, trailingSpace: trailing)
+    }
+}

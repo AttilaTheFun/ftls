@@ -13,4 +13,4 @@ register_toolchains(
 
 swift_deps = use_extension("@rules_swift_package_manager//:extensions.bzl", "swift_deps")
 swift_deps.from_package(swift = "//:Package.swift", resolved = "//:Package.resolved")
-use_repo(swift_deps, "swiftpkg_swift_argument_parser", "swiftpkg_swift_syntax")
+use_repo(swift_deps, "swiftpkg_swift_argument_parser")

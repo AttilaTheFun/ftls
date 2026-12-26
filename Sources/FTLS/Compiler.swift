@@ -1,5 +1,4 @@
 import FTLSCore
-import FTLSParser
 
 public typealias SourceFile = FTLSCore.SourceFile
 public typealias CompilerDiagnostic = FTLSCore.CompilerDiagnostic
@@ -7,7 +6,7 @@ public typealias FileTree = FTLSCore.FileTree
 public typealias NodeID = FTLSCore.NodeID
 public typealias Function = FTLSCore.Function
 public typealias SourceParser = FTLSCore.SourceParser
-public typealias SwiftSyntaxParser = FTLSParser.SwiftSyntaxParser
+public typealias NativeParser = FTLSCore.NativeParser
 
 public enum Target: Sendable { case wasm }
 
@@ -47,7 +46,7 @@ public struct Compiler: Sendable {
     public let configuration: Configuration
     public let parser: any SourceParser
 
-    public init(configuration: Configuration = .init(), parser: any SourceParser = SwiftSyntaxParser()) {
+    public init(configuration: Configuration = .init(), parser: any SourceParser = NativeParser()) {
         self.configuration = configuration
         self.parser = parser
     }
