@@ -65,6 +65,7 @@ struct ValueOptimizer {
             } else { result.code.append(op) }
         }
         result.forwardCopies(parameters)
+        result.borrowSnapshots(parameters)
         result.compactLocals(parameters)
         if result.code.count <= remaining, let leaf = Leaf(result, parameters: parameters) {
             leaves[slot] = leaf
@@ -104,6 +105,51 @@ private extension Body {
         code = output
     }
 
+    /// Borrow a mutable source only when every use of the snapshot is
+    /// within the same straight-line region and precedes its next write.
+    /// Requiring a multiply-written source also prevents alias chains.
+    mutating func borrowSnapshots(_ parameters: Int) {
+        var lastRead = [Int](repeating: -1, count: locals.count)
+        var writes = [Int](repeating: 0, count: locals.count)
+        for i in 0..<parameters { writes[i] = 1 }
+        for (i, op) in code.enumerated() {
+            switch op {
+            case .get(let src): lastRead[src] = i
+            case .set(let dest): writes[dest] += 1
+            default: break
+            }
+        }
+        var nextWrite = [Int](repeating: code.count, count: locals.count)
+        var alias = [Int](repeating: -1, count: locals.count)
+        var boundary = code.count
+        var changed = false
+        for i in code.indices.reversed() {
+            switch code[i] {
+            case .set(let d):
+                if i > 0, d >= parameters, writes[d] == 1, lastRead[d] > i,
+                   lastRead[d] < boundary, case .get(let src) = code[i - 1],
+                   writes[src] > 1, lastRead[d] < nextWrite[src] {
+                    alias[d] = src
+                    changed = true
+                }
+                nextWrite[d] = i
+            case .get, .literal, .binary, .negate, .not, .squareRoot, .convert, .drop: break
+            default: boundary = i
+            }
+        }
+        guard changed else { return }
+        var output: [Instruction] = []
+        output.reserveCapacity(code.count)
+        for op in code {
+            switch op {
+            case .set(let d) where alias[d] >= 0: output.removeLast()
+            case .get(let src) where alias[src] >= 0: output.append(.get(alias[src]))
+            default: output.append(op)
+            }
+        }
+        code = output
+    }
+
     mutating func compactLocals(_ parameters: Int) {
         var reads = [Int](repeating: 0, count: locals.count)
         var writes = reads
@@ -135,18 +181,19 @@ private extension Body {
             }
             output.append(op)
         }
-        // Assign compact indices in definition order. Keep argument slots
-        // fixed even when every read was eliminated.
-        var mapped = [Bool](repeating: false, count: locals.count)
+        // Allocate in the original order even for multi-result calls, whose
+        // stores run backwards. This keeps independent SIMD lanes adjacent.
+        var used = [Bool](repeating: false, count: locals.count)
+        for op in output {
+            if case .set(let i) = op { used[i] = true }
+        }
+        for i in parameters..<locals.count where used[i] {
+            slots[i] = live.count
+            live.append(locals[i])
+        }
         for i in output.indices {
             switch output[i] {
-            case .set(let j) where j >= parameters:
-                if !mapped[j] {
-                    mapped[j] = true
-                    slots[j] = live.count
-                    live.append(locals[j])
-                }
-                output[i] = .set(slots[j])
+            case .set(let j): output[i] = .set(slots[j])
             case .get(let j): output[i] = .get(slots[j])
             default: break
             }

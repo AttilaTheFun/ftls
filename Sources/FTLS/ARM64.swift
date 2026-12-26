@@ -146,6 +146,7 @@ struct ARM64: ~Copyable {
     private var code = MachineFunction()
     private var stack: [Scalar] = []
     private var controls: [Control] = []
+    private var loopInputs: [Int: Reg] = [:]
 
     init(platform: ARM64Platform, index: Index, declaration: Declaration, file: SourceFile,
          body: borrowing Body) throws {
@@ -275,6 +276,7 @@ struct ARM64: ~Copyable {
     /// and can be used to load scalar spills without clobbering either input.
     private mutating func vector(_ first: Int, broadcast: Bool, temp: Reg, scratch: Reg,
                                  body: borrowing Body) -> Reg {
+        if !broadcast, let cached = loopInputs[first] { return cached }
         if !broadcast, let p = body.packed[first], p.lane == 0 { return 25 + Reg(p.group) }
         for i in 0..<(broadcast ? 1 : 4) {
             let slot = first + i
@@ -316,10 +318,37 @@ struct ARM64: ~Copyable {
         code.rrr(instruction, dest, a, b)
     }
 
+    /// A non-leaf function keeps scalar locals in memory. In a call-free
+    /// loop its argument registers are free to hold invariant vector inputs.
+    /// Never hoist a temporary produced by the loop, even conditionally.
+    private mutating func prepareLoop(at start: Int, body: borrowing Body) {
+        guard body.packedCount > 0, frame.homes.allSatisfy({ $0 == nil }),
+              !controls.contains(where: { $0.kind == .loop }) else { return }
+        var writes: Set<Int> = []
+        var candidates: [Int] = []
+        scan: for op in body.code[start...] {
+            switch op {
+            case .call, .loop: return
+            case .repeatLoop: break scan
+            case .set(let i): writes.insert(i)
+            case .packed(let p):
+                if !p.broadcastLeft { candidates.append(Int(p.left)) }
+                if !p.broadcastRight { candidates.append(Int(p.right)) }
+            default: break
+            }
+        }
+        for first in candidates where loopInputs.count < 8 && loopInputs[first] == nil {
+            let slots = first..<(first + 4)
+            guard writes.isDisjoint(with: slots), slots.allSatisfy({ body.packed[$0] == nil }) else { continue }
+            let reg = vector(first, broadcast: false, temp: Reg(loopInputs.count), scratch: 23, body: body)
+            loopInputs[first] = reg
+        }
+    }
+
     mutating func generate(_ body: borrowing Body) throws -> MachineFunction {
         code.words.reserveCapacity(body.code.count * 2)
         prologue()
-        for op in body.code {
+        for (pc, op) in body.code.enumerated() {
             switch op {
             case .literal(let type, let bits):
                 code.literal(type, bits, register(stack.count, type))
@@ -393,12 +422,14 @@ struct ARM64: ~Copyable {
             case .end:
                 try patch(controls.removeLast().jump)
             case .loop:
+                prepareLoop(at: pc + 1, body: body)
                 controls.append(Control(kind: .loop, jump: 0, start: code.words.count))
             case .test:
                 let cond = pop()
                 controls[controls.count - 1].jump = code.words.count
                 code.emit(0x34000000 | cond)
             case .repeatLoop:
+                loopInputs.removeAll(keepingCapacity: true)
                 let loop = controls.removeLast()
                 let delta = loop.start - code.words.count
                 guard delta >= -(1 << 25) else { throw file.error(offset, "loop branch out of range") }

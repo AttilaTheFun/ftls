@@ -23,17 +23,18 @@ extension Body {
         return (a, b, op, c)
     }
 
-    /// On ARM64 keep packed temporaries in v25...v31 across a leaf, without
+    /// On ARM64 keep packed temporaries in v25...v31 after the last call, without
     /// changing the scalar ABI or needing a second spill mechanism. Wasm
     /// provides arbitrary v128 locals, including across calls.
     mutating func packFloats(for target: Target, parameters: Int) {
         guard code.count >= 16, locals.count <= Int(UInt16.max), locals.contains(.f32) else { return }
         var writes = [Int](repeating: 0, count: locals.count)
-        for op in code {
-            if case .call = op, target != .wasm { return }
+        var i = 0
+        for (position, op) in code.enumerated() {
+            if case .call = op, target != .wasm { i = position + 1 }
             if case .set(let i) = op { writes[i] += 1 }
         }
-        var i = 0, cursor = 0
+        var cursor = 0
         var output: [Instruction] = []
         while i <= code.count - 16 && (target == .wasm || packedCount < 7) {
             defer { i += 1 }
