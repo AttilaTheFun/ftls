@@ -112,6 +112,13 @@ func invalidEntry(_ text: String) {
             try short.withUnsafeBytes { try LinkInput.link($0, entry: "entry") }
         }
     }
+    // Corrupt a name other than the one we select. Looking up the damaged
+    // name itself would also fail if the decoder silently replaced its bytes.
+    var malformed = input
+    malformed[24] = 0xff
+    #expect(throws: CompilerDiagnostic.self) {
+        try malformed.withUnsafeBytes { try LinkInput.link($0, entry: "other") }
+    }
     // Magic, version, count, first function size, name length, call count,
     // first call offset and first target. First entry name has five bytes.
     for offset in [0, 4, 8, 12, 16, 20, 29, 33] {
