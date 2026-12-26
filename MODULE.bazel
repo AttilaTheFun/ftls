@@ -1,0 +1,16 @@
+module(name = "ftls")
+
+bazel_dep(name = "rules_swift", version = "4.4.0.isomer.6")
+bazel_dep(name = "rules_swift_package_manager", version = "1.26.0")
+
+swift = use_extension("@rules_swift//swift:extensions.bzl", "swift")
+swift.toolchain(name = "swift_toolchain", swift_version = "6.4.2")
+use_repo(swift, "swift_toolchain", "swift_toolchain_ubuntu24.04-aarch64")
+register_toolchains(
+    "@swift_toolchain//:swift_toolchain_exec_ubuntu24.04",
+    "@swift_toolchain//:swift_toolchain_exec_ubuntu24.04-aarch64",
+)
+
+swift_deps = use_extension("@rules_swift_package_manager//:extensions.bzl", "swift_deps")
+swift_deps.from_package(swift = "//:Package.swift", resolved = "//:Package.resolved")
+use_repo(swift_deps, "swiftpkg_swift_argument_parser", "swiftpkg_swift_syntax")
