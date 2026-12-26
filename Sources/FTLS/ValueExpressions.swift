@@ -93,6 +93,7 @@ extension ValueChecker {
         case .unwrap: return try unwrapExpr(id, expected)
         case .binary: return try binaryExpr(id, expected)
         case .call, .invoke, .subscriptCall: return try call(id, expected)
+        case .tuple: return try tupleExpr(id, expected)
         case .array: return try arrayExpr(id, expected)
         case .conditional: return try conditionalExpr(id, expected)
         case .selection: return try selectionExpr(id, expected)
@@ -117,6 +118,11 @@ extension ValueChecker {
         if let location = place(id) { return try read(location, at: id) }
         let type = first.map { staticBase($0) } ?? expected?.payload
         if let type {
+            if let tag = index.cases[type]?.firstIndex(of: name) {
+                let result = allocate(type)
+                body.code += [.literal(.i32, UInt64(tag)), .set(result.first)]
+                return result
+            }
             if name == "zero", case .vector = type { return zero(type) }
             if let slot = getter(name, owner: type, static: true) {
                 return try emitCall(slot, nil, [], at: id)
@@ -201,6 +207,17 @@ extension ValueChecker {
         return try binary(name, left, right, at: id)
     }
 
+    private func tupleExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
+        guard let expected, case .tuple(let types) = expected, types.count == tree.children(id).count else {
+            throw error(id, "tuple requires matching scalar context")
+        }
+        let result = allocate(expected)
+        for (i, child) in tree.children(id).enumerated() {
+            copy(try require(child, .scalar(types[i])), to: result.first + i)
+        }
+        return result
+    }
+
     private func arrayExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let parts = tree.children(id)
         guard let type = expected?.payload, case .vector(let count, let s) = type,
@@ -230,19 +247,35 @@ extension ValueChecker {
         let first = parts.first
         guard let expected else { throw error(id, "switch requires a result type") }
         let subject = try expr(first!)
-        guard case .scalar(let s) = subject.type, s.integer else { throw error(id, "expected integer switch") }
+        let s: Scalar
+        let casesOfType = index.cases[subject.type]
+        if case .scalar(let scalar) = subject.type, scalar.integer { s = scalar }
+        else if casesOfType != nil { s = .i32 }
+        else { throw error(id, "expected integer or enum switch") }
         let result = allocate(expected)
-        let cases = parts.dropFirst().dropLast()
+        let exhaustive = tree.text(id) == "exhaustive"
+        let cases = parts.dropFirst().dropLast(exhaustive ? 0 : 1)
+        var seen: Set<String> = []
         for arm in cases {
             let pair = tree.children(arm)
-            let pattern = try require(pair.first!, subject.type)
+            let key = pair.first!
+            if let names = casesOfType {
+                guard tree[key].kind == .member, tree.children(key).isEmpty, names.contains(tree.text(key)),
+                      seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
+            }
+            let pattern = try require(key, subject.type)
             push(subject)
             push(pattern)
             body.code += [.binary(.eq, s), .branch]
             copy(try require(pair.last!, expected), to: result.first)
             body.code.append(.alternate)
         }
-        copy(try require(parts.last!, expected), to: result.first)
+        if exhaustive {
+            guard seen.count == casesOfType?.count else { throw error(id, "non-exhaustive switch") }
+            body.code.append(.unreachable)
+        } else {
+            copy(try require(parts.last!, expected), to: result.first)
+        }
         for _ in cases { body.code.append(.end) }
         return result
     }
@@ -266,7 +299,12 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .tuple: throw error(id, "tuple equality is unsupported")
         case .record:
+            if index.cases[type] != nil {
+                body.code += [.get(a.first), .get(b.first), .binary(.eq, .i32)]
+                return
+            }
             guard let layout = index.layouts[type], layout.equatable else {
                 throw error(id, "expected Equatable operands")
             }

@@ -166,3 +166,29 @@ modes through SwiftPM and Bazel. An Xcode 27.2 run with the subsequent
 Rotation change passed the same caller and the updated measurements.
 This is a register-level interoperability probe. Swift mangling, resilient
 data layout and runtime metadata are still open.
+
+## Rotation and Swift caller checks
+
+FTLS now handles the complete original Matrix4.swift and Rotation.swift at
+Three 01938ed. Both were compared with the upstream checkout byte for byte.
+This includes quaternion interpolation, six Euler orders, nested tag enums,
+tuple results and destructuring, a nonescaping local function and Float
+math imports. Unsupported features still include general module loading,
+classes, collections and ARC. The smaller standalone fixture remains.
+
+Nimbus Linux passed Tools/CI.swift with 31 test groups, 9 differential
+parser groups, SwiftPM and Bazel. The 5,330 results include 1,530 checks of
+Euler conversions and slerp. Both ELF runs agreed exactly with Swift.
+Both Wasm runs in Node stayed within 8.95e-8 absolute error using host
+math functions. The harness also links six scalar Swift calls directly
+to FTLS with explicit symbol names in both optimization modes. It checks
+a narrow register calling convention only. The official Swift Linux linker
+warned about a writable executable segment on its own reference program.
+The linked FTLS probe had separate executable and writable segments.
+
+Xcode 27.2 on Nimbus passed 31 test groups, 9 parser differential groups
+and 5,330 linked Mach-O comparisons per mode. Both FTLS modes agreed
+exactly with Swift -Onone. The maximum deviation of Swift -O from -Onone
+was 8.95e-8 or less. The full Mach-O object was 50,449 bytes unoptimized
+and 38,169 optimized. The VM was released. The first 34-group test of
+value-module caching, under development separately, also passed there.

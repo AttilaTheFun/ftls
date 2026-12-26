@@ -62,6 +62,14 @@ private struct Parser: ~Copyable {
         while token.kind != .end {
             _ = try take("public")
             switch token.text {
+            case "import":
+                try advance()
+                try require("Foundation")
+                tree.importsFoundation = true
+                tree.needsValues = true
+            case "enum":
+                tree.needsValues = true
+                try enumeration(owner: "")
             case "struct", "extension":
                 tree.needsValues = true
                 try record()
@@ -91,6 +99,43 @@ private struct Parser: ~Copyable {
         }
     }
 
+    mutating func enumeration(owner: String) throws {
+        try require("enum")
+        let type = try name()
+        let full = owner.isEmpty ? type.text : owner + "." + type.text
+        if try take(":") {
+            repeat {
+                guard ["String", "Sendable", "CaseIterable", "Equatable"].contains(token.text) else {
+                    throw error("unsupported enum inheritance")
+                }
+                try advance()
+            } while try take(",")
+        }
+        try require("{")
+        var cases: [NodeID] = []
+        while try !take("}") {
+            if try take("case") {
+                repeat {
+                    let item = try name()
+                    cases.append(tree.append(.reference, at: item.offset, text: item.text))
+                } while try take(",")
+            } else {
+                _ = try take("public")
+                try require("var")
+                let getter = try name()
+                try require(":")
+                let result = try typeName()
+                let code = try block()
+                tree.functions.append(Function(name: getter.text, offset: getter.offset, parameters: [],
+                                               result: result, body: code, owner: full, kind: .getter,
+                                               endOffset: blockEnd))
+            }
+            try separator()
+        }
+        let id = tree.append(.reference, at: type.offset, text: full, children: cases)
+        tree.enumerations.append(id)
+    }
+
     mutating func record() throws {
         let ext = token.text == "extension"
         try advance()
@@ -115,6 +160,11 @@ private struct Parser: ~Copyable {
         var hasInitializer = false
         while try !take("}") {
             _ = try take("public")
+            if token.text == "enum" {
+                try enumeration(owner: owner)
+                try separator()
+                continue
+            }
             let isStatic = try take("static")
             let mutates = !isStatic && token.text == "mutating"
             if mutates { try advance() }
@@ -207,7 +257,18 @@ private struct Parser: ~Copyable {
     }
 
     mutating func typeName() throws -> String {
+        if try take("(") {
+            tree.needsValues = true
+            var parts = [try name().text]
+            while try take(",") { parts.append(try name().text) }
+            try require(")")
+            return "(" + parts.joined(separator: ",") + ")"
+        }
         var text = try name().text
+        if try take(".") {
+            tree.needsValues = true
+            text += "." + (try name().text)
+        }
         if try take("<") {
             tree.needsValues = true
             text += "<" + (try name().text) + ">"
@@ -257,10 +318,28 @@ private struct Parser: ~Copyable {
     }
 
     mutating func binding(_ mutable: Bool) throws -> NodeID {
+        let start = token.offset
+        if !mutable, try take("(") {
+            tree.needsValues = true
+            var parts: [NodeID] = []
+            repeat {
+                let item = token
+                if try !take("_") { _ = try name() }
+                parts.append(tree.append(.reference, at: item.offset, text: item.text))
+            } while try take(",")
+            try require(")")
+            try require("=")
+            parts.append(try expression().id)
+            return tree.append(.destructure, at: start, children: parts)
+        }
         let binding = try name()
         let type = try take(":") ? typeNode() : tree.append(.reference, at: binding.offset)
         if token.text == "=" && token.leadingSpace != token.trailingSpace {
             throw error("inconsistent whitespace around '='")
+        }
+        if token.text != "=" && !mutable && !tree.text(type).isEmpty {
+            tree.needsValues = true
+            return tree.append(.uninitialized, at: binding.offset, text: binding.text, children: [type])
         }
         try require("=")
         let rhs = try expression().id
@@ -271,6 +350,13 @@ private struct Parser: ~Copyable {
     mutating func statement() throws -> NodeID {
         let first = token
         switch first.text {
+        case "func":
+            tree.needsValues = true
+            try function(owner: "", kind: .free)
+            let fn = tree.functions.removeLast()
+            let result = tree.append(.reference, at: fn.offset, text: fn.result)
+            return tree.append(.localFunction, at: fn.offset, text: fn.name,
+                               children: fn.parameters + [result, fn.body])
         case "guard":
             tree.needsValues = true
             try advance()
@@ -292,11 +378,13 @@ private struct Parser: ~Copyable {
                 let value = try expression().id
                 parts.append(tree.append(.arm, at: offset, children: [pattern, value]))
             }
-            try require("default")
-            try require(":")
-            parts.append(try expression().id)
+            let fallback = try take("default")
+            if fallback {
+                try require(":")
+                parts.append(try expression().id)
+            }
             try require("}")
-            return tree.append(.selection, at: first.offset, children: parts)
+            return tree.append(.selection, at: first.offset, text: fallback ? "" : "exhaustive", children: parts)
         case "return":
             try advance()
             var values: [NodeID] = []
@@ -457,8 +545,21 @@ private struct Parser: ~Copyable {
         case .symbol where first.text == "(":
             try advance()
             let inner = try expression()
+            if token.text != "," {
+                try require(")")
+                return inner
+            }
+            tree.needsValues = true
+            var items = [inner.id]
+            var height = inner.height + 1
+            while try take(",") {
+                let part = try expression()
+                height = max(height, part.height + 1)
+                items.append(part.id)
+            }
+            guard height <= 64 else { throw error("expression exceeds 64 levels") }
             try require(")")
-            return inner
+            return Expression(id: tree.append(.tuple, at: first.offset, children: items), height: height)
         case .oper where first.text == "-" || first.text == "!":
             guard !first.trailingSpace else { throw error("unexpected space after prefix operator") }
             try advance()

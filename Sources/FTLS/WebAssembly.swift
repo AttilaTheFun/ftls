@@ -99,6 +99,18 @@ private struct Buffer: ~Copyable {
         local(0x21, body.locals.count + Int(op.group))
     }
 
+    mutating func register(_ s: Signature, in signatures: inout [Signature: Int]) -> Int {
+        if let slot = signatures[s] { return slot }
+        let slot = signatures.count
+        signatures[s] = slot
+        byte(0x60)
+        unsigned(s.parameters.count)
+        for type in s.parameters { byte(type.wasm) }
+        unsigned(s.resultCount)
+        for i in 0..<s.resultCount { byte(s.resultType(i).wasm) }
+        return slot
+    }
+
     mutating func trapIf() {
         // if { unreachable }
         bytes.append(contentsOf: [0x04, 0x40, 0x00, 0x0b])
@@ -108,37 +120,42 @@ private struct Buffer: ~Copyable {
 struct WebAssembly: ~Copyable {
     private var module = Buffer()
     private var code = Buffer()
+    private let definitionCount: Int
+    private let importCount: Int
 
     init(_ index: Index, includeHeader: Bool) {
+        definitionCount = index.declarations.count
+        importCount = index.values?.imports.count ?? 0
         guard index.target == .wasm, includeHeader else { return }
         module.bytes = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
         var types = Buffer(), functions = Buffer(), exports = Buffer()
         var signatures: [Signature: Int] = [:]
+        var imports = Buffer()
+        imports.unsigned(importCount)
+        for item in index.values?.imports ?? [] {
+            imports.bytes += [3, 101, 110, 118] // "env"
+            imports.unsigned(item.symbol.utf8.count)
+            imports.bytes += item.symbol.utf8
+            imports.byte(0)
+            imports.unsigned(types.register(item.signature, in: &signatures))
+        }
         let count = index.declarations.count
         functions.unsigned(count)
         exports.unsigned(count)
         code.unsigned(count)
         for (slot, decl) in index.declarations.enumerated() {
-            let s = decl.signature
-            if signatures[s] == nil {
-                signatures[s] = signatures.count
-                types.byte(0x60)
-                types.unsigned(s.parameters.count)
-                for type in s.parameters { types.byte(type.wasm) }
-                types.unsigned(s.resultCount)
-                for i in 0..<s.resultCount { types.byte(s.resultType(i).wasm) }
-            }
-            functions.unsigned(signatures[s]!)
+            functions.unsigned(types.register(decl.signature, in: &signatures))
             let name = decl.symbol.utf8
             exports.unsigned(name.count)
             exports.bytes.append(contentsOf: name)
             exports.byte(0)
-            exports.unsigned(slot)
+            exports.unsigned(slot + importCount)
         }
         var table = Buffer()
         table.unsigned(signatures.count)
         table.bytes.append(contentsOf: types.bytes)
         module.section(1, table)
+        if importCount > 0 { module.section(2, imports) }
         module.section(3, functions)
         module.section(7, exports)
     }
@@ -163,7 +180,7 @@ struct WebAssembly: ~Copyable {
             case .get(let i): instructions.load(i, body)
             case .packed(let op): instructions.packed(op, body)
             case .set(let i): instructions.local(0x21, i)
-            case .call(let i): instructions.local(0x10, i)
+            case .call(let i): instructions.local(0x10, i < definitionCount ? i + importCount : i - definitionCount)
             case .exit: instructions.byte(0x0f)
             case .drop: instructions.byte(0x1a)
             case .unreachable: instructions.byte(0)
@@ -184,6 +201,7 @@ struct WebAssembly: ~Copyable {
                     if !from.signed { opcode += 1 }
                     instructions.byte(opcode)
                 }
+            case .absolute(let type): instructions.byte(type == .f32 ? 0x8b : 0x99)
             case .squareRoot(let type): instructions.byte(type == .f32 ? 0x91 : 0x9f)
             case .negate(let type):
                 if type.floating {

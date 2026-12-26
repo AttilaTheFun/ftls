@@ -1,0 +1,58 @@
+import FTLSCore
+
+/// Nonescaping, nonrecursive local functions with immutable captures and a
+/// single terminal return. Check once at declaration and splice the short
+/// template at direct calls. Parameter slots are assigned only after all
+/// arguments have been evaluated, so nested calls can reuse the same slots.
+struct LocalFunction {
+    let parameters: [Value]
+    let code: [Instruction]
+    let result: Value
+}
+
+extension ValueChecker {
+    func declareLocal(_ id: NodeID) throws {
+        let parts = tree.children(id)
+        let name = tree.text(id)
+        guard localFunctions[name] == nil, local(name) == nil,
+              let type = resolve(tree.text(parts[parts.endIndex - 2])), type != .void else {
+            throw error(id, "expected a unique local function with a result type")
+        }
+        // Keep mutable names visible for shadowing, but reject any
+        // access to their storage. Filtering them could expose an older
+        // binding of the same name.
+        let saved = (scopes, receiver, localFunctions)
+        localName = name
+        for scope in scopes {
+            for capture in scope.values where capture.mutable {
+                forbiddenCaptures.formUnion(capture.value.slots)
+            }
+        }
+        defer {
+            localName = nil
+            forbiddenCaptures.removeAll(keepingCapacity: true)
+        }
+        scopes.append([:])
+        receiver = nil
+        localFunctions = [:]
+        var params: [Value] = []
+        for p in parts.dropLast(2) {
+            let children = tree.children(p)
+            guard children.count == 1, let type = resolve(tree.text(children.first!)), type != .void else {
+                throw error(id, "expected unlabeled local parameters without defaults")
+            }
+            let value = allocate(type)
+            try bind(p, value, mutable: false)
+            params.append(value)
+        }
+        let result = allocate(type)
+        let start = body.code.count
+        guard try statements(parts.last!, localResult: result), body.code.count - start <= 512 else {
+            throw error(id, "local function needs a final return and at most 512 IR instructions")
+        }
+        let code = Array(body.code[start...])
+        body.code.removeSubrange(start...)
+        (scopes, receiver, localFunctions) = saved
+        localFunctions[name] = LocalFunction(parameters: params, code: code, result: result)
+    }
+}

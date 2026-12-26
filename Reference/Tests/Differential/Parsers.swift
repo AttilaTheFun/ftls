@@ -17,7 +17,7 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
         for field in record.fields { visit(field) }
     }
-    for id in tree.aliases + tree.operators { visit(id) }
+    for id in tree.aliases + tree.operators + tree.enumerations { visit(id) }
     for f in tree.functions {
         nodes.append("\(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
         for p in f.parameters { visit(p) }
@@ -119,4 +119,13 @@ func rejection(_ source: String) {
 @Test func expressionAtLimit() throws {
     let terms = Array(repeating: "1", count: 64).joined(separator: " + ")
     try compare([SourceFile(name: "Chain", source: "func sum() -> Int32 { \(terms) }")])
+}
+
+@Test func rotation() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests")
+    let inputs = try ["ThreeCore/Matrix4.swift", "Rotation/Rotation.swift", "Rotation/EulerProbes.swift"].map { file in
+        SourceFile(name: file, source: try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8))
+    }
+    try compare(inputs, configuration: .init(typeChecking: .fast))
 }

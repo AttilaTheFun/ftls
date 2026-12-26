@@ -54,6 +54,15 @@ and returns `[0, 0, 1]`. Use scalar wrappers such as `threeProbe` to call
 native code from a C host. The [aggregate convention](Documentation/Architecture.md)
 is internal to FTLS. The full ThreeCore module needs more Swift features.
 
+The complete [Rotation.swift](Tests/Rotation) also compiles unchanged.
+It uses five Float math functions. Link native objects with `-lm` or
+provide those functions when instantiating the Wasm module.
+
+```sh
+.build/debug/swiftc --fast Tests/ThreeCore/Matrix4.swift Tests/Rotation/*.swift -o /tmp/Rotation.wasm
+node -e 'const env={sinf:Math.sin,cosf:Math.cos,asinf:Math.asin,acosf:Math.acos,atan2f:Math.atan2};WebAssembly.instantiate(require("fs").readFileSync("/tmp/Rotation.wasm"),{env}).then(({instance})=>console.log(instance.exports.rotationProbe(3,0.375,4)))'
+```
+
 ## Emit ARM64 objects
 
 ```sh
@@ -65,7 +74,7 @@ Both targets can be cross-compiled. Link the result with the matching
 system linker. A C caller can declare `int32_t fibonacci(int32_t);`.
 Use `try compiler.compile(source, to: .arm64(.macOS))` or `.arm64(.linux)`
 to get the same bytes in memory. Int and UInt are 64-bit on ARM64 and
-32-bit on wasm32. This is a scalar C interface. Swift ABI and system
+32-bit on wasm32. This is a scalar C interface. Full Swift ABI support and general
 module imports remain future work.
 
 ## Embed the library
