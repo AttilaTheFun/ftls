@@ -145,3 +145,21 @@ private struct AlternateParser: SourceParser {
     let terms = Array(repeating: "1", count: 64).joined(separator: " + ")
     _ = try Compiler().compile("func sum() -> Int32 { \(terms) }")
 }
+
+@Test(arguments: ["1 + missing", "f(2 * (1 + missing))", "1 *** 2", "f(2 * (1 *** 2))"])
+func foldedLocation(_ expression: String) throws {
+    let prefix = "func f(_ x: Int32) -> Int32 { x }\nfunc second() -> Int32 {\n"
+    let line = "    return \(expression)"
+    let source = prefix + line + "\n}"
+    let token = expression.contains("missing") ? "missing" : "***"
+    let column = line.utf8.distance(from: line.utf8.startIndex, to: line.firstRange(of: token)!.lowerBound)
+    do {
+        _ = try Compiler().compile(source)
+        Issue.record("expected a diagnostic")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.line == 3)
+        #expect(diagnostic.column == column + 1)
+        #expect(diagnostic.offset == prefix.utf8.count + column)
+        #expect(diagnostic.message.contains(token))
+    }
+}

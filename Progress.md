@@ -36,3 +36,11 @@ verified compilation only, without running on a device.
 Profile parser and tree conversion separately. Extend differential tests as
 the subset expands. ARM64, application frameworks, full Swift ABI support
 and self-hosting are [future milestones](Documentation/Architecture.md).
+
+## Operator locations
+
+Review identified a source mapping regression in per-expression folding.
+Three of four new cases reproduced wrong locations before the fix. Restoring
+the parent offset after each fold and rebasing the detached syntax corrected
+line, column and UTF-8 offsets in all four. All 11 SwiftPM groups passed on
+Linux with this change.
