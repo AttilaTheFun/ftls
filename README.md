@@ -109,7 +109,8 @@ print(edited.metrics.filesParsed, edited.metrics.functionsReused) // 1 1
 
 On scalar modules the session also reuses unchanged functions within an
 edited file when the ordered symbol table and target stay the same. Value
-modules reuse an unchanged artifact and recompile on edits.
+modules compare declarations and imports before reusing bodies and
+invalidate callers that could inline edited helpers.
 
 For one-shot builds, `try await compiler.compileConcurrently(sources: files, to: .wasm, parallelism: 4)`
 parses files and compiles scalar bodies on up to four tasks. Value modules
@@ -173,6 +174,13 @@ Node. It also uses WABT's `wasm-validate` when installed. Keep the official
 `swiftc` on PATH and invoke FTLS by its explicit path. See
 [benchmarks](Documentation/Benchmarks.md), [language and design](Documentation/Architecture.md)
 and [progress](Progress.md).
+
+The native comparison runs FTLS on its supported numeric Swift subset
+with its optimizer on and off. Official Swift compiles the same generated
+functions with `-Onone` and `-O`. Other compilers receive equivalent
+wrapping arithmetic in their own languages. See the benchmark tables
+for the exact modes and output formats. The separate runtime comparison
+checks each result before reporting execution time.
 
 ## License
 

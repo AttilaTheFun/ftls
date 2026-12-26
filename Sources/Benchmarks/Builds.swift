@@ -35,7 +35,7 @@ private func timeCommand(_ command: [String], platform: ARM64Platform, temp: URL
     return (elapsed, peak)
 }
 
-func measureCommand(_ workload: String, _ command: [String], output: URL,
+func measureCommand(_ workload: String, _ command: [String], mode: String, output: URL,
                     platform: ARM64Platform, runs: Int) throws {
     let temp = output.deletingLastPathComponent()
     let name = command[0]
@@ -44,7 +44,7 @@ func measureCommand(_ workload: String, _ command: [String], output: URL,
     }
     for _ in 0..<runs {
         let (elapsed, peak) = try timeCommand(command, platform: platform, temp: temp)
-        print("\(workload) \(name) ms=\(elapsed) object_bytes=\(try fileSize(output)) peak_kib=\(peak)")
+        print("\(workload) \(name) \(mode) ms=\(elapsed) object_bytes=\(try fileSize(output)) peak_kib=\(peak)")
         try FileManager.default.removeItem(at: output)
     }
 }
@@ -80,17 +80,18 @@ func threeBuilds(_ root: URL, _ temp: URL, driver: String?, runs: Int, platform:
         try report("ThreeCore.edit", editStart, update, lines)
         let rebuilt = try compiler.compile(sources: [files[0], files[1], edited], to: target)
         guard clean.bytes == baseline.bytes, update.bytes == rebuilt.bytes, update.bytes != baseline.bytes,
-              update.metrics.filesParsed == 1 else { throw Failure("ThreeCore edit mismatch") }
+              update.metrics.filesParsed == 1,
+              update.metrics.functionsReused == update.metrics.functions - 1 else { throw Failure("ThreeCore edit mismatch") }
     }
     let source = temp.appendingPathComponent("ThreeBench.swift")
     let output = temp.appendingPathComponent("ThreeBench.o")
     try combined.write(to: source, atomically: true, encoding: .utf8)
     if let driver {
         try measureCommand("ThreeCore", [driver, "--fast", "--target", platform.flag, "-o", output.path, source.path],
-                           output: output, platform: platform, runs: runs)
+                           mode: "--fast optimized", output: output, platform: platform, runs: runs)
     }
     try measureCommand("ThreeCore", ["swiftc", "-parse-as-library", "-Onone", "-c", "-o", output.path, source.path],
-                       output: output, platform: platform, runs: runs)
+                       mode: "-Onone", output: output, platform: platform, runs: runs)
     try incrementalSwift(temp, files: files, edits: edits, platform: platform)
 }
 

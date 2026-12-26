@@ -54,7 +54,7 @@ arena reservation. SwiftSyntax is opt-in through Reference. The root SwiftPM
 checkout contains only swift-argument-parser. On a Nimbus Linux arm64
 lease, Tools/CI.swift passed SwiftPM and Bazel, the separate reference
 suite, both driver checks, official Swift vs Node and all integer cases.
-The release benchmark reached a median 1.15 million generated lines/s
+The release benchmark with FTLS optimization enabled reached a median 1.15 million generated lines/s
 with a 2.23 ms edit. See Documentation/Benchmarks.md for measurements.
 
 ## Next steps
@@ -97,7 +97,7 @@ the opt-in reference package (8 groups), Bazel, driver and server checks,
 Node and linked ELF execution. Both optimization modes matched official
 Swift across 3,537 ThreeCore results plus 129 value-semantics probes.
 The scalar integer checks also passed. The first 100,000-transform loop
-took about 2.8 ms on FTLS Linux ARM64 and 0.25 ms with Swift -O in a
+took about 2.8 ms on FTLS Linux ARM64 with default optimizations and 0.25 ms with Swift -O in a
 single trial. Optimize redundant copies and packed arithmetic next.
 
 Apple Silicon verification exposed a debug worker stack overflow at the
@@ -105,7 +105,7 @@ Apple Silicon verification exposed a debug worker stack overflow at the
 recursion fixed the reproducer. Both native and reference parser boundary
 tests now pass on macOS and Linux. An Xcode 27.2 lease ran all 3,666 checks
 in both optimization modes with zero observed error and passed the scalar
-suite. The median of three release compiler runs on 20,000 generated lines
+suite. The median of three optimized FTLS release compiler runs on 20,000 generated lines
 was 16.57 ms for Mach-O. The macOS lease was released after verification.
 
 ## Review follow-up for value semantics
@@ -135,7 +135,7 @@ The timing is a development observation on shared hardware.
 On macOS Xcode 27.2, the review follow-up passed all 3,676 results.
 With the optimizer and expanded probes, 23 test groups and all 3,800
 results passed in both modes with zero observed error. The Mach-O object
-shrank from 39,596 to 29,500 bytes. The median 20,000-line build was
+shrank from 39,596 to 29,500 bytes. The median optimized FTLS 20,000-line build was
 15.95 ms across three runs. The Mac lease was released.
 
 ## Function reuse and parallelism
@@ -192,3 +192,30 @@ exactly with Swift -Onone. The maximum deviation of Swift -O from -Onone
 was 8.95e-8 or less. The full Mach-O object was 50,449 bytes unoptimized
 and 38,169 optimized. The VM was released. The first 34-group test of
 value-module caching, under development separately, also passed there.
+
+## Reuse and cross-compiler results
+
+Value edits now compare the declarations outside function bodies and the
+runtime import list. The session replays earlier inline candidates and
+invalidates transitive callers. Nimbus Linux Tools/CI.swift passed. The
+ThreeCore subset reused 19/20 bodies and each edited output matched a clean
+rebuild. FTLS Fast with optimization enabled took 0.798 ms clean and
+0.273 ms edited.
+
+The review follow-up added single-call loop snapshots, nested calls to
+the same local function and delayed SIMD constants across a call. On
+Nimbus Linux, SwiftPM and Bazel passed with 34 test groups and the
+reference package passed 9 groups. Both optimization modes passed all
+5,334 cases, including the optional vector loop. Native values matched
+Swift -Onone exactly. Wasm stayed within 8.95e-8 absolute error.
+
+[Benchmarks](Documentation/Benchmarks.md) includes five native build
+trials per tool, seven serial phase samples, memory, output sizes and
+validated execution on all seven compilers. FTLS Explicit with the default
+optimizer compiled the 100,000-line numeric subset workload in 95.73 ms
+serial and 45.80 ms on four tasks for Wasm, and 103.08 ms and 57.86 ms
+respectively for ELF. A second lease ran paired build and runtime modes
+including Clang -O2, Rust opt-level=3, Go defaults, Zig ReleaseFast,
+Swift -O, FTLC -O3 and FTLS --no-optimize. FTLC -O0 and -O3 compile-only
+output was confirmed to contain .ftlc.tu and no native text. The runtime
+test uses FTLC's own linker. The disposable toolchain lease was released.

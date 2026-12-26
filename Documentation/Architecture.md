@@ -127,10 +127,16 @@ control analysis.
    buffer. Native code keeps relocations relative to each function. The
    module is reassembled after each edit. Parser plug-ins can leave
    Function.endOffset at zero to opt out of reuse within edited files.
-   Value modules reuse the complete artifact until the first edit. Changes
-   to field order, overloads, default arguments and inline candidates require
-   rebuilding these modules even if flattened signatures match. One-shot
-   compilation skips the persistent body cache.
+   Value modules reuse the complete artifact until the first edit. They
+   compare UTF-8 outside all function bodies, file order and imported math
+   symbols. Any change to these invalidates all bodies, including field
+   reordering, enum tag changes and edits to default arguments. For body
+   edits, the session tracks calls to earlier functions before inlining.
+   Rechecking an earlier function also rechecks its potential inline users,
+   transitively. Replaying the bounded leaf table keeps optimized output
+   identical to a clean build. Reuse stops where a changed instruction
+   budget could affect eligibility. Only successful value builds replace
+   the snapshot. One-shot compilation skips the persistent body cache.
 
 ## Concurrency
 

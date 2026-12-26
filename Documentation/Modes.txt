@@ -1,0 +1,174 @@
+$ .build/release/Benchmarks --driver .build/release/swiftc --functions 5000 --runs 5 --jobs 4 --compare
+swiftc -Onone execution_ms=0.6356491599999999
+swiftc -O execution_ms=0.11727667
+arm64-linux optimize=true object_bytes=2656 integer_cases=5248 execution_ms=0.271308 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+arm64-linux optimize=false object_bytes=2656 integer_cases=5248 execution_ms=0.264301 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+examples optimize=false bytes=1143 execution_ms=0.2003516700000182 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+examples optimize=true bytes=1143 execution_ms=0.18408292000000073 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+CLI and streaming session passed
+integer cases=5248 optimize=true
+integer cases=5248 optimize=false
+ThreeCore swiftc -Onone cases=5330 max_abs_error=0.0 kernel_ms=27.990042
+ThreeCore swiftc -O cases=5330 max_abs_error=0.0 kernel_ms=0.228083
+ThreeCore wasm optimize=false bytes=18205 cases=5330 max_abs_error=8.940697e-08 kernel_ms=1.3574589999989257
+ThreeCore wasm optimize=true bytes=13775 cases=5330 max_abs_error=8.940697e-08 kernel_ms=0.7592920000024606
+ThreeCore arm64-linux optimize=false bytes=54560 cases=5330 max_abs_error=0.0 kernel_ms=2.899417
+ThreeCore arm64-linux optimize=true bytes=41336 cases=5330 max_abs_error=0.0 kernel_ms=0.597625
+ThreeCore.clean ms=0.758791 lines/s=241173 bytes=26984 {"checkingAndIRNS":407960,"parsingNS":198459,"filesParsed":3,"functionsReused":0,"functions":20,"encodingNS":103418,"indexingNS":37083,"parallelBodyWallNS":0}
+ThreeCore.edit ms=0.259917 lines/s=704070 bytes=26984 {"parallelBodyWallNS":0,"parsingNS":55625,"filesParsed":1,"indexingNS":42500,"functions":20,"checkingAndIRNS":102625,"functionsReused":19,"encodingNS":49794}
+ThreeCore.clean ms=0.667042 lines/s=274345 bytes=26984 {"checkingAndIRNS":352875,"parsingNS":181750,"filesParsed":3,"functionsReused":0,"functions":20,"encodingNS":92417,"indexingNS":31208,"parallelBodyWallNS":0}
+ThreeCore.edit ms=0.233708 lines/s=783028 bytes=26984 {"parallelBodyWallNS":0,"parsingNS":51375,"filesParsed":1,"indexingNS":36166,"functions":20,"checkingAndIRNS":89292,"functionsReused":19,"encodingNS":48915}
+ThreeCore.clean ms=0.870791 lines/s=210153 bytes=26984 {"checkingAndIRNS":508293,"parsingNS":180208,"filesParsed":3,"functionsReused":0,"functions":20,"encodingNS":121209,"indexingNS":30501,"parallelBodyWallNS":0}
+ThreeCore.edit ms=0.299875 lines/s=610254 bytes=26984 {"parallelBodyWallNS":0,"parsingNS":71500,"filesParsed":1,"indexingNS":50667,"functions":20,"checkingAndIRNS":111500,"functionsReused":19,"encodingNS":55544}
+ThreeCore.clean ms=0.838334 lines/s=218290 bytes=26984 {"checkingAndIRNS":432085,"parsingNS":242750,"filesParsed":3,"functionsReused":0,"functions":20,"encodingNS":107623,"indexingNS":41875,"parallelBodyWallNS":0}
+ThreeCore.edit ms=0.276083 lines/s=662844 bytes=26984 {"parallelBodyWallNS":0,"parsingNS":62959,"filesParsed":1,"indexingNS":45625,"functions":20,"checkingAndIRNS":104459,"functionsReused":19,"encodingNS":52292}
+ThreeCore.clean ms=0.78425 lines/s=233343 bytes=26984 {"checkingAndIRNS":415210,"parsingNS":217584,"filesParsed":3,"functionsReused":0,"functions":20,"encodingNS":103207,"indexingNS":36667,"parallelBodyWallNS":0}
+ThreeCore.edit ms=0.270125 lines/s=677464 bytes=26984 {"parallelBodyWallNS":0,"parsingNS":60792,"filesParsed":1,"indexingNS":43375,"functions":20,"checkingAndIRNS":103584,"functionsReused":19,"encodingNS":53044}
+compiler=.build/release/swiftc executable=swiftc file_bytes=6388056
+ThreeCore .build/release/swiftc --fast optimized ms=7.809334 object_bytes=26984 peak_kib=20780
+ThreeCore .build/release/swiftc --fast optimized ms=7.741 object_bytes=26984 peak_kib=20844
+ThreeCore .build/release/swiftc --fast optimized ms=7.885 object_bytes=26984 peak_kib=20780
+ThreeCore .build/release/swiftc --fast optimized ms=7.796708 object_bytes=26984 peak_kib=20844
+ThreeCore .build/release/swiftc --fast optimized ms=26.536542 object_bytes=26984 peak_kib=20780
+compiler=swiftc executable=swift-driver file_bytes=35036392
+ThreeCore swiftc -Onone ms=141.803583 object_bytes=80448 peak_kib=132648
+ThreeCore swiftc -Onone ms=136.872125 object_bytes=80448 peak_kib=132640
+ThreeCore swiftc -Onone ms=132.187084 object_bytes=80448 peak_kib=132632
+ThreeCore swiftc -Onone ms=147.7035 object_bytes=80448 peak_kib=132636
+ThreeCore swiftc -Onone ms=146.393333 object_bytes=80448 peak_kib=132616
+ThreeCore.swiftc.incremental.initial ms=261.748083 peak_kib=128412
+ThreeCore.swiftc.incremental.edit ms=79.099541 peak_kib=124036 touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=89.084083 peak_kib=124044 touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=79.3705 peak_kib=124000 touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=76.881375 peak_kib=124028 touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=85.490667 peak_kib=124048 touched=["Probes.swift.o"]
+runtime .build/release/swiftc --target arm64-linux --no-optimize executable_bytes=69816 ms=[3.143458, 3.13525, 3.356791, 3.155, 3.154167]
+runtime .build/release/swiftc --target arm64-linux executable_bytes=69816 ms=[3.229084, 3.306542, 3.112667, 3.196916, 3.095917]
+runtime swiftc -parse-as-library -Onone -c executable_bytes=73400 ms=[5.42, 6.904875, 6.493417, 6.015667, 5.654708]
+runtime swiftc -parse-as-library -O -c executable_bytes=73400 ms=[1.2025, 1.195709, 1.190958, 1.198583, 1.190667]
+runtime clang -O0 -c executable_bytes=69896 ms=[3.287042, 3.288417, 3.237792, 3.757875, 3.264833]
+runtime clang -O2 -c executable_bytes=69896 ms=[1.36925, 1.222625, 1.190917, 1.224084, 1.188959]
+runtime ftlc -O0 executable_bytes=6208 ms=[3.299959, 3.22425, 3.579667, 2.968416, 3.030416]
+runtime ftlc -O3 executable_bytes=4160 ms=[1.427667, 1.413542, 1.413291, 1.415833, 1.413083]
+runtime rustc --crate-type=lib --emit=obj -C overflow-checks=off executable_bytes=70008 ms=[3.342292, 3.363416, 3.355125, 3.324792, 3.371875]
+runtime rustc --crate-type=lib --emit=obj -C overflow-checks=off -C opt-level=3 executable_bytes=70008 ms=[1.349666, 1.401708, 1.193, 1.223458, 1.186292]
+runtime zig build-obj -O Debug executable_bytes=72248 ms=[3.406375, 3.48675, 3.543833, 3.25125, 3.66825]
+runtime zig build-obj -O ReleaseFast executable_bytes=72320 ms=[1.191792, 1.189583, 1.205292, 1.237334, 1.228792]
+runtime go build -gcflags=-N -l executable_bytes=1953247 ms=[3.594792, 3.63375, 3.57525, 3.572583, 3.682541]
+runtime go build executable_bytes=1953394 ms=[1.198917, 1.178875, 1.178792, 1.18725, 1.17875]
+target=wasm functions=5000 lines=20000 files=50 runs=5
+clean ms=19.12425 lines/s=1045792 bytes=148728 {"parsingNS":9189750,"encodingNS":1531522,"filesParsed":50,"parallelBodyWallNS":0,"functions":5000,"functionsReused":0,"indexingNS":1519958,"checkingAndIRNS":5799599}
+parallel(4) ms=9.608542 lines/s=2081481 bytes=148728 {"functions":5000,"indexingNS":1856042,"checkingAndIRNS":10978451,"functionsReused":0,"filesParsed":50,"parallelBodyWallNS":3670625,"parsingNS":3401500,"encodingNS":1924683}
+edit ms=3.009125 lines/s=6646450 bytes=148732 {"functionsReused":4999,"parallelBodyWallNS":0,"functions":5000,"encodingNS":526584,"indexingNS":2037625,"checkingAndIRNS":11125,"parsingNS":239000,"filesParsed":1}
+clean ms=20.484 lines/s=976371 bytes=148728 {"encodingNS":1771364,"filesParsed":50,"checkingAndIRNS":6638238,"functions":5000,"parsingNS":9490041,"parallelBodyWallNS":0,"functionsReused":0,"indexingNS":1567830}
+parallel(4) ms=9.704708 lines/s=2060855 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":3680292,"encodingNS":2140688,"parsingNS":3281917,"checkingAndIRNS":11219397,"filesParsed":50,"indexingNS":2019208}
+edit ms=2.83125 lines/s=7064017 bytes=148732 {"functionsReused":4999,"checkingAndIRNS":7458,"encodingNS":492418,"parallelBodyWallNS":0,"filesParsed":1,"functions":5000,"parsingNS":230500,"indexingNS":1912875}
+clean ms=21.0515 lines/s=950051 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"encodingNS":1822153,"parsingNS":9580625,"checkingAndIRNS":6740630,"filesParsed":50,"indexingNS":1860582}
+parallel(4) ms=9.013166 lines/s=2218976 bytes=148728 {"checkingAndIRNS":11710579,"parsingNS":2748875,"filesParsed":50,"functionsReused":0,"functions":5000,"encodingNS":2049078,"parallelBodyWallNS":3863583,"indexingNS":1636791}
+edit ms=2.839041 lines/s=7044632 bytes=148732 {"parsingNS":228667,"encodingNS":502211,"filesParsed":1,"parallelBodyWallNS":0,"functions":5000,"functionsReused":4999,"indexingNS":1930417,"checkingAndIRNS":5667}
+clean ms=19.88925 lines/s=1005568 bytes=148728 {"checkingAndIRNS":6154520,"parsingNS":9192167,"filesParsed":50,"functionsReused":0,"functions":5000,"encodingNS":1654094,"parallelBodyWallNS":0,"indexingNS":1833040}
+parallel(4) ms=8.853958 lines/s=2258876 bytes=148728 {"encodingNS":1994249,"functions":5000,"parallelBodyWallNS":3820583,"checkingAndIRNS":11963564,"indexingNS":1609458,"filesParsed":50,"parsingNS":2761000,"functionsReused":0}
+edit ms=2.668333 lines/s=7495316 bytes=148732 {"filesParsed":1,"parsingNS":210833,"encodingNS":470496,"functionsReused":4999,"parallelBodyWallNS":0,"checkingAndIRNS":7375,"functions":5000,"indexingNS":1827833}
+clean ms=19.18075 lines/s=1042712 bytes=148728 {"encodingNS":1577014,"functions":5000,"parallelBodyWallNS":0,"checkingAndIRNS":5988790,"indexingNS":1503832,"filesParsed":50,"parsingNS":9268625,"functionsReused":0}
+parallel(4) ms=9.588292 lines/s=2085877 bytes=148728 {"filesParsed":50,"parsingNS":3042917,"encodingNS":2197667,"functionsReused":0,"parallelBodyWallNS":4333542,"checkingAndIRNS":12341018,"functions":5000,"indexingNS":1373958}
+edit ms=2.842459 lines/s=7036161 bytes=148732 {"encodingNS":488498,"functions":5000,"parallelBodyWallNS":0,"checkingAndIRNS":6042,"filesParsed":1,"indexingNS":1923626,"parsingNS":250041,"functionsReused":4999}
+target=arm64(FTLS.ARM64Platform.linux) functions=5000 lines=20000 files=50 runs=5
+clean ms=21.961625 lines/s=910679 bytes=349480 {"filesParsed":50,"parsingNS":9281250,"encodingNS":2766213,"functionsReused":0,"parallelBodyWallNS":0,"checkingAndIRNS":6937965,"functions":5000,"indexingNS":1792336}
+parallel(4) ms=12.502291 lines/s=1599706 bytes=349480 {"functionsReused":0,"checkingAndIRNS":12966518,"encodingNS":11523808,"parallelBodyWallNS":6703375,"filesParsed":50,"functions":5000,"parsingNS":3290084,"indexingNS":1658916}
+edit ms=3.092959 lines/s=6466299 bytes=349488 {"functions":5000,"functionsReused":4999,"parallelBodyWallNS":0,"encodingNS":613328,"parsingNS":225375,"checkingAndIRNS":10250,"filesParsed":1,"indexingNS":2024875}
+clean ms=20.286167 lines/s=985893 bytes=349480 {"functionsReused":0,"checkingAndIRNS":5995189,"encodingNS":2452190,"parallelBodyWallNS":0,"filesParsed":50,"functions":5000,"parsingNS":9182000,"indexingNS":1658377}
+parallel(4) ms=10.895541 lines/s=1835613 bytes=349480 {"parsingNS":3507584,"encodingNS":7705827,"parallelBodyWallNS":4751292,"filesParsed":50,"functions":5000,"functionsReused":0,"indexingNS":1720208,"checkingAndIRNS":10764786}
+edit ms=2.754958 lines/s=7259638 bytes=349488 {"checkingAndIRNS":8542,"parsingNS":216750,"filesParsed":1,"functionsReused":4999,"functions":5000,"indexingNS":1772375,"encodingNS":583541,"parallelBodyWallNS":0}
+clean ms=22.196083 lines/s=901059 bytes=349480 {"parsingNS":9559667,"encodingNS":2747474,"parallelBodyWallNS":0,"filesParsed":50,"functions":5000,"functionsReused":0,"indexingNS":1974833,"checkingAndIRNS":6959280}
+parallel(4) ms=12.849333 lines/s=1556501 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":6300083,"encodingNS":11086805,"parsingNS":3759667,"checkingAndIRNS":13188470,"filesParsed":50,"indexingNS":1768000}
+edit ms=3.016875 lines/s=6629376 bytes=349488 {"functionsReused":4999,"checkingAndIRNS":8042,"encodingNS":743375,"parallelBodyWallNS":0,"filesParsed":1,"functions":5000,"parsingNS":223417,"indexingNS":1828958}
+clean ms=21.564083 lines/s=927468 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"encodingNS":2743237,"parsingNS":9285250,"checkingAndIRNS":6676695,"filesParsed":50,"indexingNS":1922211}
+parallel(4) ms=11.521375 lines/s=1735903 bytes=349480 {"encodingNS":9870080,"functions":5000,"parallelBodyWallNS":6080875,"checkingAndIRNS":11244532,"indexingNS":1505375,"filesParsed":50,"parsingNS":3021833,"functionsReused":0}
+edit ms=2.7825 lines/s=7187780 bytes=349488 {"filesParsed":1,"parsingNS":264542,"encodingNS":576543,"functionsReused":4999,"parallelBodyWallNS":0,"checkingAndIRNS":6917,"functions":5000,"indexingNS":1715292}
+clean ms=21.694167 lines/s=921906 bytes=349480 {"encodingNS":2618487,"functions":5000,"parallelBodyWallNS":0,"checkingAndIRNS":7137696,"indexingNS":1698414,"filesParsed":50,"parsingNS":9322084,"functionsReused":0}
+parallel(4) ms=11.587791 lines/s=1725954 bytes=349480 {"functionsReused":0,"checkingAndIRNS":13287765,"encodingNS":10891213,"parallelBodyWallNS":6307375,"filesParsed":50,"functions":5000,"parsingNS":2831209,"indexingNS":1573417}
+edit ms=3.019958 lines/s=6622608 bytes=349488 {"functions":5000,"functionsReused":4999,"parallelBodyWallNS":0,"encodingNS":559997,"parsingNS":232625,"checkingAndIRNS":6792,"filesParsed":1,"indexingNS":1999083}
+compiler=.build/release/swiftc executable=swiftc file_bytes=6388056
+generated .build/release/swiftc --target arm64-linux --no-optimize ms=30.321084 object_bytes=349488 peak_kib=25336
+generated .build/release/swiftc --target arm64-linux --no-optimize ms=29.624959 object_bytes=349488 peak_kib=25272
+generated .build/release/swiftc --target arm64-linux --no-optimize ms=29.025791 object_bytes=349488 peak_kib=25272
+generated .build/release/swiftc --target arm64-linux --no-optimize ms=29.095625 object_bytes=349488 peak_kib=25272
+generated .build/release/swiftc --target arm64-linux --no-optimize ms=40.930042 object_bytes=349488 peak_kib=25256
+compiler=.build/release/swiftc executable=swiftc file_bytes=6388056
+generated .build/release/swiftc --target arm64-linux ms=28.65675 object_bytes=349480 peak_kib=25256
+generated .build/release/swiftc --target arm64-linux ms=28.361958 object_bytes=349480 peak_kib=25272
+generated .build/release/swiftc --target arm64-linux ms=28.261333 object_bytes=349480 peak_kib=25272
+generated .build/release/swiftc --target arm64-linux ms=29.497916 object_bytes=349480 peak_kib=25272
+generated .build/release/swiftc --target arm64-linux ms=28.761709 object_bytes=349480 peak_kib=25272
+compiler=swiftc executable=swift-driver file_bytes=35036392
+generated swiftc -parse-as-library -Onone -c ms=3010.284377 object_bytes=1293752 peak_kib=270344
+generated swiftc -parse-as-library -Onone -c ms=2849.822627 object_bytes=1293752 peak_kib=270448
+generated swiftc -parse-as-library -Onone -c ms=2493.581501 object_bytes=1293752 peak_kib=270396
+generated swiftc -parse-as-library -Onone -c ms=2619.470543 object_bytes=1293752 peak_kib=270448
+generated swiftc -parse-as-library -Onone -c ms=2472.298959 object_bytes=1293752 peak_kib=270436
+compiler=swiftc executable=swift-driver file_bytes=35036392
+generated swiftc -parse-as-library -O -c ms=3188.071543 object_bytes=813536 peak_kib=279004
+generated swiftc -parse-as-library -O -c ms=3147.343127 object_bytes=813536 peak_kib=279020
+generated swiftc -parse-as-library -O -c ms=3356.248502 object_bytes=813536 peak_kib=278892
+generated swiftc -parse-as-library -O -c ms=3229.28796 object_bytes=813536 peak_kib=278884
+generated swiftc -parse-as-library -O -c ms=3578.2975850000003 object_bytes=813536 peak_kib=279016
+compiler=clang executable=clang-21 file_bytes=166416784
+generated clang -O0 -c ms=216.7065 object_bytes=593528 peak_kib=85828
+generated clang -O0 -c ms=207.254126 object_bytes=593528 peak_kib=85848
+generated clang -O0 -c ms=202.2645 object_bytes=593528 peak_kib=85840
+generated clang -O0 -c ms=204.121083 object_bytes=593528 peak_kib=85848
+generated clang -O0 -c ms=199.199709 object_bytes=593528 peak_kib=85844
+compiler=clang executable=clang-21 file_bytes=166416784
+generated clang -O2 -c ms=741.263667 object_bytes=433520 peak_kib=215052
+generated clang -O2 -c ms=725.481625 object_bytes=433520 peak_kib=215148
+generated clang -O2 -c ms=808.877209 object_bytes=433520 peak_kib=214256
+generated clang -O2 -c ms=775.77875 object_bytes=433520 peak_kib=214240
+generated clang -O2 -c ms=803.162584 object_bytes=433520 peak_kib=214256
+compiler=ftlc executable=ftlc file_bytes=20969168
+generated ftlc -O0 -c ms=16.222333 object_bytes=407672 peak_kib=39668
+generated ftlc -O0 -c ms=17.562541 object_bytes=407672 peak_kib=39668
+generated ftlc -O0 -c ms=13.292958 object_bytes=407672 peak_kib=39668
+generated ftlc -O0 -c ms=13.331292 object_bytes=407672 peak_kib=39668
+generated ftlc -O0 -c ms=14.622166 object_bytes=407672 peak_kib=39668
+compiler=ftlc executable=ftlc file_bytes=20969168
+generated ftlc -O3 -c ms=14.90975 object_bytes=407672 peak_kib=39668
+generated ftlc -O3 -c ms=13.523792 object_bytes=407672 peak_kib=39668
+generated ftlc -O3 -c ms=14.602084 object_bytes=407672 peak_kib=39668
+generated ftlc -O3 -c ms=12.77475 object_bytes=407672 peak_kib=39796
+generated ftlc -O3 -c ms=14.149125 object_bytes=407672 peak_kib=39668
+compiler=go executable=go file_bytes=11136528
+generated go tool compile -N -l ms=229.047584 object_bytes=6049458 peak_kib=127884
+generated go tool compile -N -l ms=242.719208 object_bytes=6049458 peak_kib=126836
+generated go tool compile -N -l ms=229.987083 object_bytes=6049458 peak_kib=123820
+generated go tool compile -N -l ms=216.377959 object_bytes=6049458 peak_kib=127884
+generated go tool compile -N -l ms=208.862416 object_bytes=6049458 peak_kib=127628
+compiler=go executable=go file_bytes=11136528
+generated go tool compile ms=261.262708 object_bytes=7892580 peak_kib=132876
+generated go tool compile ms=273.676292 object_bytes=7892580 peak_kib=136044
+generated go tool compile ms=271.90925 object_bytes=7892580 peak_kib=135436
+generated go tool compile ms=253.739083 object_bytes=7892580 peak_kib=135820
+generated go tool compile ms=246.783167 object_bytes=7892580 peak_kib=135724
+compiler=rustc executable=rustc file_bytes=67592
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off ms=475.30775 object_bytes=1082280 peak_kib=190452
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off ms=514.144917 object_bytes=1082280 peak_kib=190452
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off ms=514.928042 object_bytes=1082280 peak_kib=190444
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off ms=576.260459 object_bytes=1082280 peak_kib=190452
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off ms=555.74825 object_bytes=1082280 peak_kib=190452
+compiler=rustc executable=rustc file_bytes=67592
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off -C opt-level=3 ms=1287.531084 object_bytes=1062280 peak_kib=338832
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off -C opt-level=3 ms=1299.408668 object_bytes=1062280 peak_kib=338704
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off -C opt-level=3 ms=1171.549751 object_bytes=1062280 peak_kib=338320
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off -C opt-level=3 ms=1181.284459 object_bytes=1062280 peak_kib=338408
+generated rustc --crate-type=lib --emit=obj -C overflow-checks=off -C opt-level=3 ms=1213.747959 object_bytes=1062280 peak_kib=339088
+compiler=zig executable=zig file_bytes=158849208
+generated zig build-obj -O Debug ms=415.409584 object_bytes=1923176 peak_kib=176588
+generated zig build-obj -O Debug ms=473.334417 object_bytes=1923176 peak_kib=174816
+generated zig build-obj -O Debug ms=435.61925 object_bytes=1923176 peak_kib=174736
+generated zig build-obj -O Debug ms=406.364125 object_bytes=1923176 peak_kib=175108
+generated zig build-obj -O Debug ms=406.249708 object_bytes=1923176 peak_kib=174976
+compiler=zig executable=zig file_bytes=158849208
+generated zig build-obj -O ReleaseFast ms=1323.360125 object_bytes=2475176 peak_kib=288156
+generated zig build-obj -O ReleaseFast ms=1396.148209 object_bytes=2475176 peak_kib=286392
+generated zig build-obj -O ReleaseFast ms=1306.243209 object_bytes=2475176 peak_kib=286528
+generated zig build-obj -O ReleaseFast ms=1424.458875 object_bytes=2475176 peak_kib=286456
+generated zig build-obj -O ReleaseFast ms=1576.1014169999999 object_bytes=2475176 peak_kib=286324

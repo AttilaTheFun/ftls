@@ -79,7 +79,7 @@ private func nativeBuilds(_ temp: URL, files: [SourceFile], count: Int, runs: In
                           platform: ARM64Platform, driver: String?) throws {
     let swift = files.map(\.source).joined()
     let c = (0..<count).map { "unsigned f\($0)(unsigned x) { unsigned y=x*3; return y+\($0); }\n" }.joined()
-    var languages: [(String, String, [String])] = [
+    var languages: [NativeWorkload] = [
         ("swift", swift, ["swiftc", "-parse-as-library", "-Onone", "-c"]),
         ("c", c, ["clang", "-O0", "-c"]),
         ("cpp", c, ["ftlc", "-O0", "-c"]),
@@ -96,13 +96,13 @@ private func nativeBuilds(_ temp: URL, files: [SourceFile], count: Int, runs: In
     if let driver {
         languages.insert(("swift", swift, [driver, "--target", platform.flag]), at: 0)
     }
-    for (ext, source, command) in languages {
+    for (ext, source, command) in languages.flatMap({ optimizationModes($0, driver: driver) }) {
         let name = command[0]
         guard name == driver || available(name) else { print("unavailable: \(name)"); continue }
         let input = temp.appendingPathComponent("generated." + ext)
         let object = temp.appendingPathComponent("generated.o")
         try source.write(to: input, atomically: true, encoding: .utf8)
         let args = ext == "zig" ? [input.path, "-femit-bin=" + object.path] : ["-o", object.path, input.path]
-        try measureCommand("generated", command + args, output: object, platform: platform, runs: runs)
+        try measureCommand("generated", command + args, mode: command.dropFirst().joined(separator: " "), output: object, platform: platform, runs: runs)
     }
 }

@@ -120,9 +120,9 @@ public struct CompilationSession: ~Copyable {
 
     private let compiler: Compiler
     private let reusable: Bool
+    private var valueCache: ValueCache?
     private var aggregateArtifact: Artifact?
     private var valueModule = false
-    private var dirty = true
     private var symbols: [Symbol] = []
     private var encoded: [String: CachedFile] = [:]
     private var lastTarget: Target?
@@ -142,7 +142,6 @@ public struct CompilationSession: ~Copyable {
         } else {
             names.append(source.name)
         }
-        dirty = true
         aggregateArtifact = nil
         sources[source.name] = source
         parsed[source.name] = nil
@@ -150,7 +149,6 @@ public struct CompilationSession: ~Copyable {
     }
 
     public mutating func remove(_ name: String) {
-        dirty = true
         aggregateArtifact = nil
         sources[name] = nil
         parsed[name] = nil
@@ -187,16 +185,14 @@ public struct CompilationSession: ~Copyable {
         // name, slot and signature is unchanged.
         if reusable {
             let current = index.declarations.map { Symbol(name: $0.symbol, signature: $0.signature) }
-            // Layouts, defaults and overloads can change without changing the
-            // flattened signature. Invalidate value modules on any source edit.
             let values = index.values != nil
-            if lastTarget != target || symbols != current || (dirty && (values || valueModule)) {
+            if lastTarget != target || symbols != current || values != valueModule {
                 lastTarget = target
                 encoded.removeAll(keepingCapacity: true)
+                valueCache = nil
                 symbols = current
             }
             valueModule = values
-            dirty = false
         }
         metrics.indexingNS = elapsed(start)
         return try assemble(trees, index, metrics)
@@ -205,12 +201,13 @@ public struct CompilationSession: ~Copyable {
     mutating func assemble(_ trees: [FileTree], _ index: Index, _ initial: Metrics) throws -> Artifact {
         var metrics = initial
         metrics.functions = index.declarations.count
-        let target = index.target
+        if let values = index.values {
+            return try assembleValues(trees, index, values, metrics)
+        }
         var start = ContinuousClock.now
         var encoder = ModuleEncoder(index)
         metrics.encodingNS = elapsed(start)
         var cursor = 0
-        var optimizer = ValueOptimizer()
         for tree in trees {
             let name = tree.file.name
             let end = cursor + tree.functions.count
@@ -222,18 +219,17 @@ public struct CompilationSession: ~Copyable {
                 metrics.functionsReused += tree.functions.count
             } else {
                 let offset = encoder.codeOffset
-                let partial = reusable && index.values == nil
                 start = .now
                 let unchanged = cache?.unchanged(in: tree) ?? []
                 var entries: [CachedFile.Entry] = []
-                if partial { entries.reserveCapacity(tree.functions.count) }
+                if reusable { entries.reserveCapacity(tree.functions.count) }
                 metrics.indexingNS += elapsed(start)
                 for slot in cursor..<end {
                     let decl = index.declarations[slot]
                     try Task.checkCancellation()
                     let first = encoder.codeOffset - offset
                     defer {
-                        if partial {
+                        if reusable {
                             let fn = decl.function
                             entries.append(.init(start: fn.offset, end: fn.endOffset,
                                                  code: first..<(encoder.codeOffset - offset)))
@@ -248,23 +244,14 @@ public struct CompilationSession: ~Copyable {
                         continue
                     }
                     start = .now
-                    let body: Body
-                    if let values = index.values {
-                        let checked = try ValueChecker(values, slot, compiler.configuration).check()
-                        if compiler.configuration.optimize {
-                            body = optimizer.optimize(checked, parameters: decl.signature.parameters.count,
-                                                      slot: slot, target: target)
-                        } else { body = checked }
-                    } else {
-                        body = try Checker(tree: tree, index: index, declaration: decl,
+                    let body = try Checker(tree: tree, index: index, declaration: decl,
                                            configuration: compiler.configuration).check()
-                    }
                     metrics.checkingAndIRNS += elapsed(start)
                     start = .now
                     try encoder.append(body, declaration: decl, file: tree.file)
                     metrics.encodingNS += elapsed(start)
                 }
-                if partial {
+                if reusable {
                     start = .now
                     encoded[name] = CachedFile(code: encoder.copyBodies(from: offset),
                                                source: tree.file.source, entries: entries)
@@ -276,8 +263,76 @@ public struct CompilationSession: ~Copyable {
         start = .now
         let bytes = try encoder.finish()
         metrics.encodingNS += elapsed(start)
+        return Artifact(bytes: bytes, metrics: metrics)
+    }
+
+    private mutating func assembleValues(_ trees: [FileTree], _ index: Index, _ values: ValueIndex,
+                                         _ initial: Metrics) throws -> Artifact {
+        var metrics = initial
+        let recording = reusable && valueModule
+        var start = ContinuousClock.now
+        let files = recording ? trees.map(ValueCache.File.init) : []
+        let imports = recording ? values.imports.map(\.name) : []
+        var same = valueCache?.compare(files, imports: imports) ?? []
+        var entries: [ValueCache.Entry] = []
+        if recording { entries.reserveCapacity(index.declarations.count) }
+        metrics.indexingNS += elapsed(start)
+        start = .now
+        var encoder = ModuleEncoder(index)
+        let offset = encoder.codeOffset
+        var optimizer = ValueOptimizer()
+        metrics.encodingNS = elapsed(start)
+        for (slot, declaration) in index.declarations.enumerated() {
+            try Task.checkCancellation()
+            start = .now
+            let first = encoder.codeOffset - offset
+            let budget = optimizer.remaining
+            var calls: [Int] = []
+            defer {
+                if recording {
+                    entries.append(.init(range: first..<(encoder.codeOffset - offset), calls: calls, budget: budget))
+                }
+            }
+            if let cache = valueCache, !same.isEmpty {
+                let previous = cache.entries[slot]
+                // A changed callee can become inlineable even when its old
+                // body was not. Track every backward edge before inlining.
+                if same[slot], previous.calls.allSatisfy({ same[$0] }),
+                   optimizer.restore(slot, from: cache.optimizer, budget: previous.budget) {
+                    calls = previous.calls
+                    encoder.reuse(cache.code, range: previous.range)
+                    metrics.functionsReused += 1
+                    metrics.encodingNS += elapsed(start)
+                    continue
+                }
+                same[slot] = false
+            }
+            let checked = try ValueChecker(values, slot, compiler.configuration).check()
+            let body: Body
+            if compiler.configuration.optimize {
+                if recording {
+                    for op in checked.code {
+                        if case .call(let callee) = op, callee < slot { calls.append(callee) }
+                    }
+                }
+                body = optimizer.optimize(checked, parameters: declaration.signature.parameters.count,
+                                          slot: slot, target: index.target)
+            } else { body = checked }
+            metrics.checkingAndIRNS += elapsed(start)
+            start = .now
+            try encoder.append(body, declaration: declaration, file: values.functions[slot].tree.file)
+            metrics.encodingNS += elapsed(start)
+        }
+        start = .now
+        let snapshot = recording ? ValueCache(files: files, imports: imports, code: encoder.copyBodies(from: offset),
+                                               entries: entries, optimizer: optimizer) : nil
+        let bytes = try encoder.finish()
+        metrics.encodingNS += elapsed(start)
         let artifact = Artifact(bytes: bytes, metrics: metrics)
-        if reusable && valueModule { aggregateArtifact = artifact }
+        if recording {
+            valueCache = snapshot
+            aggregateArtifact = artifact
+        }
         return artifact
     }
 }
