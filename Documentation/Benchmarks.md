@@ -1,3 +1,34 @@
+# Apple Silicon · Combined compiler and ThreeCore checks
+
+On a Nimbus macOS ARM64 VM with Xcode 27.2, FTLS compiled the generated
+5,000 functions (20,000 lines) to Mach-O in 16.75 ms in process on
+one thread, about 1.19 million lines per second. With four tasks it took
+12.20 ms. The first edit changed code size and took 0.920 ms. The next
+two took 0.267 and 0.270 ms. These are release builds of FTLS.
+[Timing samples and command](AppleSilicon.txt) include startup for the
+separate CLI comparisons below. Each column shows the median of three
+trials, except for the object size, which was constant.
+
+| Mode | CLI compile to object | Object bytes | Million-iteration recurrence |
+| --- | ---: | ---: | ---: |
+| FTLS Explicit --no-optimize | 27.09 ms | 314,203 | 3.154 ms |
+| FTLS Explicit default | 28.67 ms | 277,819 | 2.271 ms |
+| Swift -Onone | 2,531.90 ms | 648,520 | 5.495 ms |
+| Swift -O | 3,476.30 ms | 308,376 | 1.197 ms |
+| Clang -O0 | 177.08 ms | 517,944 | 3.318 ms |
+| Clang -O2 | 652.44 ms | 377,936 | 1.194 ms |
+
+For the 183-line ThreeCore subset, FTLS Fast took 0.886 ms clean and
+0.265 ms after a probe edit in memory. The one-shot CLI took 9.81 ms
+versus 218.73 ms for Swift -Onone. Swift's separate incremental driver
+took 168.23 ms for a one-file rebuild including startup and file I/O.
+The larger correctness workload exercised all 5,598 cases per mode
+including Rotation and geometry. Both FTLS modes agreed exactly with
+Swift -Onone. One timing of the transform kernel took 0.585 ms for
+FTLS default, 2.902 ms with optimization disabled and 0.213 ms with
+Swift -O. FTLS supports a much smaller language and uses a private
+aggregate convention. These timings do not predict app build times.
+
 # Linux ARM64 · Patching scalar object text
 
 FTLS Explicit with the default optimizer on a Nimbus Linux ARM64 lease

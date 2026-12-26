@@ -1,0 +1,79 @@
+Nimbus macOS ARM64 VM, xcode_27_2. Timings from the release build.
+Phase dictionaries omitted. The final three samples of each generated
+compilation mode include process startup. The kernel timings are internal.
+$ .build/release/Benchmarks --native-only --driver .build/release/swiftc --functions 5000 --jobs 4 --runs 3 --compare
+Range contracts, ordinary Swift type checking and server recovery passed
+swiftc -Onone execution_ms=0.6578029200000001
+swiftc -O execution_ms=0.10412458000000001
+arm64-macos optimize=true object_bytes=2161 integer_cases=7216 execution_ms=0.258960 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+arm64-macos optimize=false object_bytes=2169 integer_cases=7216 execution_ms=0.266780 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+ThreeCore swiftc -Onone cases=5598 max_abs_error=0.0 kernel_ms=27.049
+ThreeCore swiftc -O cases=5598 max_abs_error=8.940697e-08 kernel_ms=0.212625
+ThreeCore arm64-macos optimize=false bytes=59181 cases=5598 max_abs_error=0.0 kernel_ms=2.902000
+ThreeCore arm64-macos optimize=true bytes=44973 cases=5598 max_abs_error=0.0 kernel_ms=0.585000
+ThreeCore.clean ms=0.886167 lines/s=206507 bytes=25562
+ThreeCore.edit ms=0.265042 bytes=25562
+ThreeCore.clean ms=0.784583 lines/s=233244 bytes=25562
+ThreeCore.edit ms=0.24725 bytes=25562
+ThreeCore.clean ms=1.127 lines/s=162377 bytes=25562
+ThreeCore.edit ms=0.298459 bytes=25562
+compiler=.build/release/swiftc executable=swiftc file_bytes=2670232
+ThreeCore .build/release/swiftc --fast optimized ms=9.392833 object_bytes=25562 peak_kib=unavailable
+ThreeCore .build/release/swiftc --fast optimized ms=9.87 object_bytes=25562 peak_kib=unavailable
+ThreeCore .build/release/swiftc --fast optimized ms=9.808541 object_bytes=25562 peak_kib=unavailable
+compiler=swiftc executable=swiftc file_bytes=200560
+ThreeCore swiftc -Onone ms=216.599917 object_bytes=60032 peak_kib=unavailable
+ThreeCore swiftc -Onone ms=239.114125 object_bytes=60032 peak_kib=unavailable
+ThreeCore swiftc -Onone ms=218.726709 object_bytes=60032 peak_kib=unavailable
+ThreeCore.swiftc.incremental.initial ms=380.677834 peak_kib=unavailable
+ThreeCore.swiftc.incremental.edit ms=159.558083 peak_kib=unavailable touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=168.234917 peak_kib=unavailable touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=168.492208 peak_kib=unavailable touched=["Probes.swift.o"]
+runtime .build/release/swiftc --target arm64-macos --no-optimize executable_bytes=33528 ms=[3.201, 3.154, 3.051]
+runtime .build/release/swiftc --target arm64-macos executable_bytes=33528 ms=[2.269, 2.271, 2.412]
+runtime swiftc -parse-as-library -Onone -c executable_bytes=33672 ms=[5.302, 5.837, 5.495]
+runtime swiftc -parse-as-library -O -c executable_bytes=33672 ms=[1.227, 1.191, 1.197]
+runtime clang -O0 -c executable_bytes=33528 ms=[3.269, 3.318, 3.807]
+runtime clang -O2 -c executable_bytes=33528 ms=[1.194, 1.194, 1.195]
+target=arm64(FTLS.ARM64Platform.macOS) functions=5000 lines=20000 files=50 runs=3
+clean ms=20.439333 lines/s=978505 bytes=277819
+parallel(4) ms=14.614708 lines/s=1368484 bytes=277819
+edit ms=0.919958 bytes=277827
+clean ms=16.750125 lines/s=1194020 bytes=277819
+parallel(4) ms=12.202875 lines/s=1638958 bytes=277819
+edit ms=0.266667 bytes=277827
+clean ms=16.519958 lines/s=1210656 bytes=277819
+parallel(4) ms=12.061458 lines/s=1658174 bytes=277819
+edit ms=0.269875 bytes=277827
+compiler=.build/release/swiftc executable=swiftc file_bytes=2670232
+generated .build/release/swiftc --target arm64-macos --no-optimize ms=27.091042 object_bytes=314203 peak_kib=unavailable
+generated .build/release/swiftc --target arm64-macos --no-optimize ms=25.647041 object_bytes=314203 peak_kib=unavailable
+generated .build/release/swiftc --target arm64-macos --no-optimize ms=29.161375 object_bytes=314203 peak_kib=unavailable
+compiler=.build/release/swiftc executable=swiftc file_bytes=2670232
+generated .build/release/swiftc --target arm64-macos ms=27.681625 object_bytes=277819 peak_kib=unavailable
+generated .build/release/swiftc --target arm64-macos ms=28.671291 object_bytes=277819 peak_kib=unavailable
+generated .build/release/swiftc --target arm64-macos ms=31.061208 object_bytes=277819 peak_kib=unavailable
+compiler=swiftc executable=swiftc file_bytes=200560
+generated swiftc -parse-as-library -Onone -c ms=2599.296541 object_bytes=648520 peak_kib=unavailable
+generated swiftc -parse-as-library -Onone -c ms=2531.8990830000002 object_bytes=648520 peak_kib=unavailable
+generated swiftc -parse-as-library -Onone -c ms=2386.517 object_bytes=648520 peak_kib=unavailable
+compiler=swiftc executable=swiftc file_bytes=200560
+generated swiftc -parse-as-library -O -c ms=3198.627333 object_bytes=308376 peak_kib=unavailable
+generated swiftc -parse-as-library -O -c ms=3476.299417 object_bytes=308376 peak_kib=unavailable
+generated swiftc -parse-as-library -O -c ms=4146.741917 object_bytes=308376 peak_kib=unavailable
+compiler=clang executable=clang file_bytes=200560
+generated clang -O0 -c ms=177.082625 object_bytes=517944 peak_kib=unavailable
+generated clang -O0 -c ms=192.062959 object_bytes=517944 peak_kib=unavailable
+generated clang -O0 -c ms=167.074042 object_bytes=517944 peak_kib=unavailable
+compiler=clang executable=clang file_bytes=200560
+generated clang -O2 -c ms=676.642709 object_bytes=377936 peak_kib=unavailable
+generated clang -O2 -c ms=652.436625 object_bytes=377936 peak_kib=unavailable
+generated clang -O2 -c ms=629.675708 object_bytes=377936 peak_kib=unavailable
+unavailable: ftlc
+unavailable: ftlc
+unavailable: go
+unavailable: go
+unavailable: rustc
+unavailable: rustc
+unavailable: zig
+unavailable: zig

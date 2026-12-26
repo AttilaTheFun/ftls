@@ -338,3 +338,19 @@ with FTLS default optimization, median linking took 0.952 ms from
 resident data, 1.159 ms with mapping and 2.159 ms with a buffered
 read. These warm-input observations exclude compilation and output
 writes. See Documentation/CallTree.txt. The Linux lease was released.
+
+## Apple Silicon cross-check
+
+On Nimbus macOS the combined compiler passed 54 tests, 11 SwiftSyntax
+groups and the FTLS library cross-build for iOS 17. In both optimization
+modes 7,216 integer and trap cases passed and all 5,598 ThreeCore and
+value cases matched Swift -Onone exactly. This run exposed a macOS 15
+dependency in UTF-8 validation and debug worker stack exhaustion when
+checking long expressions. Exact UTF-8 round trips and separating the
+coalescing path restored the deployment target and stack test. A later
+test also covers a malformed name on an unselected link entry.
+
+The release compiler emitted Mach-O for 20,000 generated lines in a
+median 16.75 ms on one thread in memory. See Documentation/AppleSilicon.txt
+for samples and Documentation/Benchmarks.md for scope. The lease was
+released immediately after the iOS build.
