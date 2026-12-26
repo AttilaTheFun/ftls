@@ -63,6 +63,9 @@ func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: St
             throw Failure("edit ignored")
         }
     }
+    if target == .arm64(.linux), hostPlatform == .linux {
+        try measureLinks(files, count: count, runs: runs, temp: temp)
+    }
     if compare, case .arm64(let platform) = target {
         try nativeBuilds(temp, files: files, count: count, runs: runs, platform: platform, driver: driver)
     }
