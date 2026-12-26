@@ -212,6 +212,9 @@ private func verifyProofs(_ directory: URL, _ temp: URL, _ driver: String?) thro
     let policy = temp.appendingPathComponent("Reviewed.ftls")
     try """
         prove clampChannel(x: Int32 *) -> Int32 0...255
+        case clampChannel(x: Int32 -2147483648...-1) -> Int32 0...0
+        case clampChannel(x: Int32 0...255) -> Int32 == x
+        case clampChannel(x: Int32 256...2147483647) -> Int32 255...255
         prove brighten(x: Int32 0...255, amount: Int32 0...255) -> Int32 0...255
         prove fromSensor(x: Int32 *) -> Int32 0...255
         """.write(to: policy, atomically: true, encoding: .utf8)

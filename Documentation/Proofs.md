@@ -73,6 +73,36 @@ the specified conditions only. For example, returning a constant zero
 would satisfy a 0...255 bound even if it were the wrong channel value.
 No guarantee is made about unlisted functions or external callers.
 
+## Specify what a clamp actually returns
+
+The reviewed policy can test a stronger claim than the output bound.
+Add cases after the corresponding `prove` line, for example in place
+of the first line of the policy above.
+
+```text
+prove clampChannel(x: Int32 *) -> Int32 0...255
+case clampChannel(x: Int32 -2147483648...-1) -> Int32 0...0
+case clampChannel(x: Int32 0...255) -> Int32 == x
+case clampChannel(x: Int32 256...2147483647) -> Int32 255...255
+```
+
+These three intervals cover every Int32. A negative input must return zero,
+an in-range input must pass through unchanged and a larger input must return
+255. A constant-zero implementation fails the second case. The verifier
+checks each case for every input in its domain using abstract interpretation.
+It counts each case in `pluginChecks`. The author is responsible for covering
+the intended domain. Gaps and overlaps are allowed. An input outside the
+base contract is rejected.
+
+Equality here means the result equals the named original input. The analysis
+tracks unchanged values through copies and branches. At a join it keeps
+an input identity only if every reachable path agrees. It can also use a
+singleton input range and a matching singleton output. Arithmetic and calls
+discard identity, so an equivalent expression such as `x + 0` may fail.
+A case never changes the facts available to callers, which use only the
+base contract. These extra obligations belong to the reviewed policy.
+Inline directives still express one range contract per function.
+
 ## Embed or extend
 
 ```swift

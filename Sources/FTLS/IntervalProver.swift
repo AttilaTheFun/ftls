@@ -7,8 +7,12 @@ struct IntervalProver {
     let verified: [Int: RangeContract]
 
     private struct Operand {
-        let range: Interval
+        var range: Interval
+        // A local read can refine that slot on a branch. Its value may
+        // also be an unchanged copy of an original input, even after the
+        // slot that supplied the copy has been overwritten.
         var slot: Int?
+        var original: Int?
     }
 
     private enum Item {
@@ -16,7 +20,7 @@ struct IntervalProver {
         case predicate(Binary, Operand, Operand)
     }
 
-    private typealias State = [Interval?]
+    private typealias State = [Operand?]
 
     private struct Branch {
         var other: State?
@@ -55,7 +59,7 @@ struct IntervalProver {
             throw failure("requires integer locals and at most 1,024 slots and 16,384 instructions")
         }
         var initial = State(repeating: nil, count: body.locals.count)
-        for (i, input) in contract.inputs.enumerated() { initial[i] = input }
+        for (i, input) in contract.inputs.enumerated() { initial[i] = Operand(range: input, original: i) }
         var state: State? = initial
         var returns = 0
         for op in body.code {
@@ -95,11 +99,13 @@ struct IntervalProver {
                     }
                     stack.append(.number(Operand(range: n...n)))
                 case .get(let i):
-                    guard let value = state?[i] else { throw failure("unknown local") }
-                    stack.append(.number(Operand(range: value, slot: i)))
+                    guard var value = state?[i] else { throw failure("unknown local") }
+                    value.slot = i
+                    stack.append(.number(value))
                 case .set(let i):
-                    let value = try number().range
+                    var value = try number()
                     guard stack.isEmpty else { throw failure("unsupported store") }
+                    value.slot = nil
                     state?[i] = value
                 case .binary(let op, let type):
                     guard let domain = type.domain else { throw failure("requires integer operands") }
@@ -124,9 +130,13 @@ struct IntervalProver {
                     stack.append(.number(Operand(range: callee.output)))
                 case .drop: _ = try number()
                 case .exit:
-                    let result = try number().range
+                    let result = try number()
                     guard stack.isEmpty else { throw failure("unsupported return") }
-                    try check(result, inside: contract.output, "cannot establish result")
+                    try check(result.range, inside: contract.output, "cannot establish result")
+                    if let input = contract.equalToInput, result.original != input,
+                       contract.inputs[input].lowerBound != contract.inputs[input].upperBound {
+                        throw failure("cannot establish equality with input \(input + 1)")
+                    }
                     returns += 1
                     state = nil
                 default: throw failure("unsupported instruction \(op)")
@@ -170,7 +180,9 @@ struct IntervalProver {
         guard let a, let b else { return a ?? b }
         return zip(a, b).map { x, y in
             guard let x, let y else { return nil }
-            return min(x.lowerBound, y.lowerBound)...max(x.upperBound, y.upperBound)
+            let lo = min(x.range.lowerBound, y.range.lowerBound)
+            let hi = max(x.range.upperBound, y.range.upperBound)
+            return Operand(range: lo...hi, original: x.original == y.original ? x.original : nil)
         }
     }
 
@@ -195,22 +207,22 @@ struct IntervalProver {
                     guard let slot = variable.slot, excluded.lowerBound == excluded.upperBound else { continue }
                     let value = excluded.lowerBound
                     let r = variable.range
-                    if r.lowerBound == value { result[slot] = (value + 1)...r.upperBound }
-                    if r.upperBound == value { result[slot] = r.lowerBound...(value - 1) }
+                    if r.lowerBound == value { result[slot]?.range = (value + 1)...r.upperBound }
+                    if r.upperBound == value { result[slot]?.range = r.lowerBound...(value - 1) }
                 }
                 return result
             }
             let lo = max(x.lowerBound, y.lowerBound), hi = min(x.upperBound, y.upperBound)
             guard lo <= hi else { return nil }
-            if let i = a.slot { result[i] = lo...hi }
-            if let i = b.slot { result[i] = lo...hi }
+            if let i = a.slot { result[i]?.range = lo...hi }
+            if let i = b.slot { result[i]?.range = lo...hi }
         } else {
             let strict = op == .lt
             guard strict ? x.lowerBound < y.upperBound : x.lowerBound <= y.upperBound else { return nil }
             // Strict inequality above guarantees both endpoints can move.
             let delta: Int64 = strict ? 1 : 0
-            if let i = a.slot { result[i] = x.lowerBound...min(x.upperBound, y.upperBound - delta) }
-            if let i = b.slot { result[i] = max(y.lowerBound, x.lowerBound + delta)...y.upperBound }
+            if let i = a.slot { result[i]?.range = x.lowerBound...min(x.upperBound, y.upperBound - delta) }
+            if let i = b.slot { result[i]?.range = max(y.lowerBound, x.lowerBound + delta)...y.upperBound }
         }
         return result
     }

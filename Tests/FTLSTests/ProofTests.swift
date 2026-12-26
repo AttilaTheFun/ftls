@@ -226,3 +226,83 @@ private func reviewed(_ policy: String) -> Compiler {
         }
     }
 }
+
+@Test func exactClampPolicy() throws {
+    let base = "prove clamp(x: Int32 *) -> Int32 0...255"
+    let policy = """
+        \(base)
+        case clamp(x: Int32 -2147483648...-1) -> Int32 0...0
+        case clamp(x: Int32 0...255) -> Int32 == x
+        case clamp(x: Int32 256...2147483647) -> Int32 255...255
+        """
+    let good = """
+        func clamp(_ x: Int32) -> Int32 {
+            if x < 0 { return 0 }
+            if x > 255 { return 255 }
+            return x
+        }
+        """
+    let bad = [good.replacing("return 0", with: "return 1"),
+               good.replacing("return x", with: "return 0"),
+               good.replacing("return 255", with: "return 254")]
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        var session = reviewed(policy).makeSession()
+        let expected = try Compiler().compile(good, to: target)
+        for (i, source) in bad.enumerated() {
+            _ = try reviewed(base).compile(source, to: target)
+            session.update(SourceFile(name: "A", source: source))
+            do {
+                _ = try session.compile(to: target)
+                Issue.record("accepted incorrect clamp behavior")
+            } catch let issue as CompilerDiagnostic {
+                #expect(issue.file == "Rules")
+                #expect(issue.line == i + 2)
+            }
+            session.update(SourceFile(name: "A", source: good))
+            let fixed = try session.compile(to: target)
+            #expect(fixed.metrics.pluginChecks == 4)
+            #expect(fixed.bytes == expected)
+        }
+    }
+}
+
+@Test func inputIdentitySurvivesOnlyUnchangedCopies() throws {
+    let policy = """
+        prove pick(x: Int8 *, y: Int8 *) -> Int8 *
+        case pick(x: Int8 *, y: Int8 *) -> Int8 == x
+        """
+    let code = """
+        func pick(_ x: Int8, _ y: Int8) -> Int8 {
+            var a: Int8 = x
+            var b: Int8 = a
+            a = y
+            if x < y { b = x }
+            return b
+        }
+        """
+    _ = try reviewed(policy).compile(code)
+    for source in [code.replacing("return b", with: "return a"),
+                   code.replacing("b = x", with: "b = a"),
+                   code.replacing("b = x", with: "b = 0"),
+                   code.replacing("return b", with: "return y")] {
+        #expect(throws: CompilerDiagnostic.self) { try reviewed(policy).compile(source) }
+    }
+}
+
+@Test func proofCasesAreLocal() throws {
+    let code = "func f(_ x: Int8) -> Int8 { x }"
+    let rule = "prove f(x: Int8 0...10) -> Int8 0...10"
+    let example = "case f(x: Int8 0...0) -> Int8 0...0"
+    for policy in [example, rule + "\ncase f(x: Int8 *) -> Int8 == x",
+                   rule + "\ncase f(x: Int8 0...10) -> Int8 == y",
+                   rule + "\ncase f(x: Int8 0...10) -> Int16 == x"] {
+        #expect(throws: CompilerDiagnostic.self) { try reviewed(policy).compile(code) }
+    }
+    let valid = rule + "\n" + example
+    _ = try reviewed(valid + "\nprove use() -> Int8 0...10")
+        .compile(code + "\nfunc use() -> Int8 { f(9) }")
+    #expect(throws: CompilerDiagnostic.self) {
+        try reviewed(valid + "\nprove use() -> Int8 0...0")
+            .compile(code + "\nfunc use() -> Int8 { f(9) }")
+    }
+}

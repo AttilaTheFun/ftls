@@ -366,3 +366,17 @@ groups, SwiftPM, Bazel and native and Wasm execution. Seven edits to
 0.533 ms for ELF objects and 0.569 ms for Wasm. Each matched a clean
 build and each executable ran successfully. See Documentation/Incremental.csv
 for current trials. Superseded logs are linked at their original revision.
+
+## Proof cases over input subdomains
+
+A reviewed policy can additionally require an exact return value or
+preservation of an original parameter in specified subdomains. Copies
+preserve input identity. A branch merge keeps it only when both reachable
+paths agree. Callers see only the base contract. The clamp example covers
+every Int32 in three cases and rejects three incorrect implementations
+that satisfy the base output bound.
+
+Nimbus Linux passed Tools/CI.swift with 58 tests, 11 reference groups,
+SwiftPM, Bazel, WebAssembly and native execution. Edits to the clamp
+were tested for Wasm and both ARM64 object formats. The plugin left the
+successful build bytes unchanged. See Documentation/Proofs.md.

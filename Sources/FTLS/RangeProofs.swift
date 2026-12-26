@@ -10,6 +10,7 @@ public struct RangeProofs: CompilerPlugin {
     public init(policy: SourceFile? = nil) { self.policy = policy }
 
     public func validate(_ context: PluginContext) throws -> Int {
+        var checked = 0
         var verified: [Int: RangeContract] = [:]
         var owners: [Int] = []
         owners.reserveCapacity(context.index.declarations.count)
@@ -25,8 +26,19 @@ public struct RangeProofs: CompilerPlugin {
                 throw location.error("range proofs require a scalar module")
             }
             let parser = ContractParser(text: text, location: location, typed: owner == nil)
-            let (slot, contract) = try parser.parse(context, owners, owner)
-            guard verified[slot] == nil else { throw location.error("duplicate contract") }
+            let (slot, contract, isCase) = try parser.parse(context, owners, owner)
+            if isCase {
+                guard let base = verified[slot] else {
+                    throw location.error("case requires a preceding policy contract for \(contract.name)")
+                }
+                for (input, domain) in zip(contract.inputs, base.inputs) {
+                    guard domain.contains(input.lowerBound), domain.contains(input.upperBound) else {
+                        throw location.error("case inputs must be inside the declared contract")
+                    }
+                }
+            } else if verified[slot] != nil {
+                throw location.error("duplicate contract")
+            }
             let declaration = context.index.declarations[slot]
             let body = try Checker(tree: context.trees[owners[slot]], index: context.index, declaration: declaration,
                                    configuration: configuration).check()
@@ -35,7 +47,9 @@ public struct RangeProofs: CompilerPlugin {
                 var prover = IntervalProver(location: location, contract: contract, verified: verified)
                 try prover.verify(body)
             }
-            verified[slot] = contract
+            // A fact specific to one case must never become a call summary.
+            if !isCase { verified[slot] = contract }
+            checked += 1
         }
 
         if let policy {
@@ -59,7 +73,7 @@ public struct RangeProofs: CompilerPlugin {
             let file = context.trees.first?.file ?? SourceFile(name: "<module>", source: "")
             throw file.error(0, "proof mode requires at least one // ftls:prove contract")
         }
-        return verified.count
+        return checked
     }
 }
 
@@ -87,6 +101,7 @@ struct RangeContract {
     let name: String
     let inputs: [Interval]
     let output: Interval
+    var equalToInput: Int?
 }
 
 private struct ContractParser {
@@ -123,14 +138,15 @@ private struct ContractParser {
         return lo...hi
     }
 
-    func parse(_ context: PluginContext, _ owners: [Int], _ owner: Int?) throws -> (Int, RangeContract) {
+    func parse(_ context: PluginContext, _ owners: [Int], _ owner: Int?) throws -> (Int, RangeContract, isCase: Bool) {
         let line = trim(text[...])
-        guard line.hasPrefix("prove "), let open = line.firstIndex(of: "("),
+        let isCase = typed && line.hasPrefix("case ")
+        guard isCase || line.hasPrefix("prove "), let open = line.firstIndex(of: "("),
               let close = line.firstIndex(of: ")"), open < close else {
             throw location.error(typed ? "expected prove name(x: Type range) -> Type range"
                                        : "expected // ftls:prove name(x: low...high) -> low...high")
         }
-        let name = String(trim(line[..<open].dropFirst(6)))
+        let name = String(trim(line[..<open].dropFirst(isCase ? 5 : 6)))
         let tail = trim(line[line.index(after: close)...])
         guard tail.hasPrefix("->"), let slot = context.index.names[name] else {
             throw location.error("expected a declared function and an output range for '\(name)'")
@@ -155,7 +171,20 @@ private struct ContractParser {
             }
             inputs.append(try bounds(trim(pair[1]), signature.parameters[i]))
         }
-        let output = try bounds(trim(tail.dropFirst(2)), signature.result)
-        return (slot, RangeContract(name: name, inputs: inputs, output: output))
+        let result = trim(tail.dropFirst(2))
+        if isCase {
+            let parts = result.split(whereSeparator: \.isWhitespace)
+            if parts.count == 3, parts[1] == "==" {
+                guard parts[0] == signature.result.spelling,
+                      let input = fn.parameters.firstIndex(where: { tree.text($0) == parts[2] }),
+                      signature.parameters[input] == signature.result else {
+                    throw location.error("expected a parameter with the same type as the result")
+                }
+                let claim = RangeContract(name: name, inputs: inputs, output: inputs[input], equalToInput: input)
+                return (slot, claim, true)
+            }
+        }
+        let output = try bounds(result, signature.result)
+        return (slot, RangeContract(name: name, inputs: inputs, output: output), isCase)
     }
 }
