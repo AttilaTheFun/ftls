@@ -80,15 +80,9 @@ struct Index: Sendable {
                 guard Scalar(rawValue: f.name) == nil else {
                     throw tree.file.error(f.offset, "duplicate or reserved function name '\(f.name)'")
                 }
-                let parameters = try f.parameters.map { p in
-                    try tree.bindingType(p, target)
-                }
-                guard let result = Scalar.resolve(f.result, target) else {
-                    throw tree.file.error(f.offset, "unknown result type '\(f.result)'")
-                }
+                let signature = try tree.signature(of: f, for: target)
                 names[f.name] = declarations.count
-                declarations.append(Declaration(function: f,
-                    signature: Signature(parameters: parameters, result: result)))
+                declarations.append(Declaration(function: f, signature: signature))
             }
         }
     }
@@ -109,6 +103,14 @@ struct Index: Sendable {
 }
 
 extension FileTree {
+    func signature(of f: Function, for target: Target) throws -> Signature {
+        let parameters = try f.parameters.map { try bindingType($0, target) }
+        guard let result = Scalar.resolve(f.result, target) else {
+            throw file.error(f.offset, "unknown result type '\(f.result)'")
+        }
+        return Signature(parameters: parameters, result: result)
+    }
+
     func bindingType(_ id: NodeID, _ target: Target) throws -> Scalar {
         let name = text(children(id).first!)
         guard let type = Scalar.resolve(name, target), type != .void else {

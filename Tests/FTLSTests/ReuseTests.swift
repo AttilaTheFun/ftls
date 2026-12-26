@@ -87,3 +87,61 @@ private let targets: [Target] = [.wasm, .arm64(.linux), .arm64(.macOS)]
         }
     }
 }
+
+@Test func scalarIndexEdits() throws {
+    let compiler = Compiler()
+    var session = compiler.makeSession()
+    let caller = SourceFile(name: "B", source: "func use() -> Int { f(4) }")
+    let head = "func other() -> Int { 1 }"
+    let tail = "func f(_ x: Int) -> Int { x }"
+    let original = head + "\n" + tail
+    for target in targets {
+        let first = SourceFile(name: "A", source: original)
+        session.update(first)
+        session.update(caller)
+        let initial = try session.compile(to: target)
+        #expect(initial.metrics.declarationsReused == 0)
+        let edited = SourceFile(name: "A", source: """
+            func other() -> Int { 1 + 2 + 3 }
+            func f(_ y: Int) -> Int { y + other() }
+            """)
+        session.update(edited)
+        let result = try session.compile(to: target)
+        #expect(result.metrics.declarationsReused == 1)
+        #expect(result.metrics.functionsReused == 1)
+        #expect(try result.bytes == compiler.compile(sources: [edited, caller], to: target).bytes)
+
+        for change in ["func f(_ x: Int) -> Bool { true }", "func f(label x: Int) -> Int { x }",
+                       "func f(_ x: Int) -> Int { missing }", head] {
+            session.update(SourceFile(name: "A", source: head + "\n" + change))
+            do {
+                _ = try session.compile(to: target)
+                Issue.record("stale index accepted \(change)")
+            } catch is CompilerDiagnostic {}
+            session.update(first)
+            let restored = try session.compile(to: target)
+            #expect(restored.bytes == initial.bytes)
+        }
+
+        session.update(SourceFile(name: "A", source: head))
+        session.update(SourceFile(name: "B", source: tail + "\n" + caller.source))
+        let moved = try session.compile(to: target)
+        #expect(moved.bytes == initial.bytes)
+        session.remove("A")
+        session.update(caller)
+        session.update(first)
+        let reordered = try session.compile(to: target)
+        #expect(try reordered.bytes == compiler.compile(sources: [caller, first], to: target).bytes)
+        session.remove("B")
+    }
+}
+
+@Test func wasmExportSpelling() throws {
+    var session = Compiler().makeSession()
+    for name in ["é", "e\u{301}", "é"] {
+        let code = "func \(name)() -> Int32 { 1 }"
+        session.update(SourceFile(name: "A", source: code))
+        let artifact = try session.compile()
+        #expect(try artifact.bytes == Compiler().compile(code))
+    }
+}

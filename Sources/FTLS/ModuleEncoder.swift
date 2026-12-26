@@ -12,12 +12,13 @@ struct ModuleEncoder: ~Copyable {
     private var wasm: WebAssembly
     private var native: [MachineFunction] = []
 
-    init(_ index: Index, chunkSize: Int? = nil) {
+    init(_ index: Index, chunkSize: Int? = nil, wasmHeader: [UInt8]? = nil) {
         self.index = index
-        wasm = WebAssembly(index, includeHeader: chunkSize == nil)
+        wasm = WebAssembly(index, includeHeader: chunkSize == nil, cachedHeader: wasmHeader)
         if index.target != .wasm { native.reserveCapacity(chunkSize ?? index.declarations.count) }
     }
 
+    var wasmHeader: [UInt8] { wasm.header }
     var codeOffset: Int { index.target == .wasm ? wasm.codeOffset : native.count }
 
     func copyBodies(from offset: Int) -> EncodedFile {

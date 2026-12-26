@@ -123,10 +123,17 @@ struct WebAssembly: ~Copyable {
     private let definitionCount: Int
     private let importCount: Int
 
-    init(_ index: Index, includeHeader: Bool) {
+    var header: [UInt8] { module.bytes }
+
+    init(_ index: Index, includeHeader: Bool, cachedHeader: [UInt8]?) {
         definitionCount = index.declarations.count
         importCount = index.values?.imports.count ?? 0
         guard index.target == .wasm, includeHeader else { return }
+        code.unsigned(definitionCount)
+        if let cachedHeader {
+            module.bytes = cachedHeader
+            return
+        }
         module.bytes = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
         var types = Buffer(), functions = Buffer(), exports = Buffer()
         var signatures: [Signature: Int] = [:]
@@ -142,7 +149,6 @@ struct WebAssembly: ~Copyable {
         let count = index.declarations.count
         functions.unsigned(count)
         exports.unsigned(count)
-        code.unsigned(count)
         for (slot, decl) in index.declarations.enumerated() {
             functions.unsigned(types.register(decl.signature, in: &signatures))
             let name = decl.symbol.utf8
