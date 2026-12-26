@@ -32,6 +32,7 @@ private extension SyntaxProtocol {
 private struct Adapter: ~Copyable {
     var tree: FileTree
     var expressionDepth = 0
+    var blockDepth = 0
     var base = 0
 
     func error(_ node: some SyntaxProtocol, _ message: String) -> CompilerDiagnostic {
@@ -177,6 +178,9 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func block(_ statements: CodeBlockItemListSyntax, offset: Int) throws -> NodeID {
+        blockDepth += 1
+        defer { blockDepth -= 1 }
+        guard blockDepth <= 32 else { throw error(statements, "excessive block nesting") }
         var items: [NodeID] = []
         for item in statements {
             if let binding = item.item.as(VariableDeclSyntax.self) {
@@ -237,6 +241,82 @@ private struct Adapter: ~Copyable {
         return result
     }
 
+    mutating func selection(_ e: ExprSyntax) throws -> NodeID? {
+        if let s = e.as(SwitchExprSyntax.self) {
+            tree.needsValues = true
+            var parts = [try expr(s.subject)]
+            var fallback = false
+            for element in s.cases {
+                guard let arm = element.as(SwitchCaseSyntax.self), !fallback, arm.statements.count == 1,
+                      let value = arm.statements.first?.item.as(ExprSyntax.self) else { throw error(element, "expected arm") }
+                if let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count == 1,
+                   let pattern = label.caseItems.first?.pattern.as(ExpressionPatternSyntax.self) {
+                    let pair = try [expr(pattern.expression), expr(value)]
+                    parts.append(tree.append(.arm, at: base + arm.offset, children: pair))
+                } else if arm.label.is(SwitchDefaultLabelSyntax.self) {
+                    fallback = true
+                    parts.append(try expr(value))
+                } else { throw error(arm, "unsupported switch case") }
+            }
+            guard fallback else { throw error(s, "expected default") }
+            return tree.append(.selection, at: base + e.offset, children: parts)
+        }
+        return nil
+    }
+
+    mutating func application(_ e: ExprSyntax) throws -> NodeID? {
+        if let c = e.as(FunctionCallExprSyntax.self), c.trailingClosure == nil,
+           c.additionalTrailingClosures.isEmpty, let paren = c.leftParen {
+            let args = try arguments(c.arguments)
+            if let ref = c.calledExpression.as(DeclReferenceExprSyntax.self), ref.argumentNames == nil {
+                if ["SIMD2", "SIMD3", "SIMD4"].contains(ref.baseName.text) { tree.needsValues = true }
+                return tree.append(.call, at: base + e.offset, text: ref.baseName.text, children: args)
+            }
+            tree.needsValues = true
+            if let generic = c.calledExpression.as(GenericSpecializationExprSyntax.self) {
+                return tree.append(.call, at: base + e.offset, text: spelling(generic), children: args)
+            }
+            let callee = try expr(c.calledExpression)
+            return tree.append(.invoke, at: base + paren.offset, children: [callee] + args)
+        }
+        if let s = e.as(SubscriptCallExprSyntax.self) {
+            tree.needsValues = true
+            let parts = try [expr(s.calledExpression)] + arguments(s.arguments)
+            return tree.append(.subscriptCall, at: base + s.leftSquare.offset, children: parts)
+        }
+        if let m = e.as(MemberAccessExprSyntax.self) {
+            tree.needsValues = true
+            var parts: [NodeID] = []
+            if let parent = m.base { parts.append(try expr(parent)) }
+            return tree.append(.member, at: base + m.declName.offset, text: m.declName.baseName.text, children: parts)
+        }
+        return nil
+    }
+
+    mutating func additional(_ e: ExprSyntax) throws -> NodeID? {
+        if let a = e.as(ArrayExprSyntax.self) {
+            tree.needsValues = true
+            var elements: [NodeID] = []
+            for item in a.elements { elements.append(try expr(item.expression)) }
+            return tree.append(.array, at: base + e.offset, children: elements)
+        }
+        if let t = e.as(TernaryExprSyntax.self) {
+            tree.needsValues = true
+            let parts = try [expr(t.condition), expr(t.thenExpression), expr(t.elseExpression)]
+            return tree.append(.conditional, at: base + t.questionMark.offset, children: parts)
+        }
+        if let u = e.as(ForceUnwrapExprSyntax.self) {
+            tree.needsValues = true
+            let child = try expr(u.expression)
+            return tree.append(.unwrap, at: base + u.exclamationMark.offset, children: [child])
+        }
+        if e.is(NilLiteralExprSyntax.self) {
+            tree.needsValues = true
+            return tree.append(.reference, at: base + e.offset, text: "nil")
+        }
+        return nil
+    }
+
     mutating func expr(_ input: ExprSyntax) throws -> NodeID {
         // Bound flat chains before SwiftSyntax builds a deep left spine.
         // Fold on demand to avoid rewriting the entire source file.
@@ -259,7 +339,7 @@ private struct Adapter: ~Copyable {
             e = input
         }
         // A flat token sequence can become a deep tree after precedence folding.
-        guard expressionDepth < 64 else {
+        guard expressionDepth + 2 * (blockDepth - 1) < 64 else {
             // Skipping trivia asks SwiftSyntax for the first token recursively,
             // which can itself exhaust a worker thread's stack on this path.
             throw tree.file.error(base + e.position.utf8Offset,
@@ -288,70 +368,9 @@ private struct Adapter: ~Copyable {
             let value = try expr(p.expression)
             return tree.append(.prefix, at: base + e.offset, text: p.operator.text, children: [value])
         }
-        if let c = e.as(FunctionCallExprSyntax.self), c.trailingClosure == nil,
-           c.additionalTrailingClosures.isEmpty, let paren = c.leftParen {
-            let args = try arguments(c.arguments)
-            if let ref = c.calledExpression.as(DeclReferenceExprSyntax.self), ref.argumentNames == nil {
-                if ["SIMD2", "SIMD3", "SIMD4"].contains(ref.baseName.text) { tree.needsValues = true }
-                return tree.append(.call, at: base + e.offset, text: ref.baseName.text, children: args)
-            }
-            tree.needsValues = true
-            if let generic = c.calledExpression.as(GenericSpecializationExprSyntax.self) {
-                return tree.append(.call, at: base + e.offset, text: spelling(generic), children: args)
-            }
-            let callee = try expr(c.calledExpression)
-            return tree.append(.invoke, at: base + paren.offset, children: [callee] + args)
-        }
-        if let s = e.as(SubscriptCallExprSyntax.self) {
-            tree.needsValues = true
-            let parts = try [expr(s.calledExpression)] + arguments(s.arguments)
-            return tree.append(.subscriptCall, at: base + s.leftSquare.offset, children: parts)
-        }
-        if let m = e.as(MemberAccessExprSyntax.self) {
-            tree.needsValues = true
-            var parts: [NodeID] = []
-            if let parent = m.base { parts.append(try expr(parent)) }
-            return tree.append(.member, at: base + m.declName.offset, text: m.declName.baseName.text, children: parts)
-        }
-        if let a = e.as(ArrayExprSyntax.self) {
-            tree.needsValues = true
-            var elements: [NodeID] = []
-            for item in a.elements { elements.append(try expr(item.expression)) }
-            return tree.append(.array, at: base + e.offset, children: elements)
-        }
-        if let t = e.as(TernaryExprSyntax.self) {
-            tree.needsValues = true
-            let parts = try [expr(t.condition), expr(t.thenExpression), expr(t.elseExpression)]
-            return tree.append(.conditional, at: base + t.questionMark.offset, children: parts)
-        }
-        if let u = e.as(ForceUnwrapExprSyntax.self) {
-            tree.needsValues = true
-            let child = try expr(u.expression)
-            return tree.append(.unwrap, at: base + u.exclamationMark.offset, children: [child])
-        }
-        if e.is(NilLiteralExprSyntax.self) {
-            tree.needsValues = true
-            return tree.append(.reference, at: base + e.offset, text: "nil")
-        }
-        if let s = e.as(SwitchExprSyntax.self) {
-            tree.needsValues = true
-            var parts = [try expr(s.subject)]
-            var fallback = false
-            for element in s.cases {
-                guard let arm = element.as(SwitchCaseSyntax.self), !fallback, arm.statements.count == 1,
-                      let value = arm.statements.first?.item.as(ExprSyntax.self) else { throw error(element, "expected arm") }
-                if let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count == 1,
-                   let pattern = label.caseItems.first?.pattern.as(ExpressionPatternSyntax.self) {
-                    let pair = try [expr(pattern.expression), expr(value)]
-                    parts.append(tree.append(.arm, at: base + arm.offset, children: pair))
-                } else if arm.label.is(SwitchDefaultLabelSyntax.self) {
-                    fallback = true
-                    parts.append(try expr(value))
-                } else { throw error(arm, "unsupported switch case") }
-            }
-            guard fallback else { throw error(s, "expected default") }
-            return tree.append(.selection, at: base + e.offset, children: parts)
-        }
+        if let applicationID = try application(e) { return applicationID }
+        if let additionalID = try additional(e) { return additionalID }
+        if let selected = try selection(e) { return selected }
         if let t = e.as(TupleExprSyntax.self), t.elements.count == 1,
            let element = t.elements.first, element.label == nil {
             return try expr(element.expression)

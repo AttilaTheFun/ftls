@@ -115,3 +115,8 @@ func rejection(_ source: String) {
     try compare([SourceFile(name: "Values", source: String(contentsOf: url, encoding: .utf8))],
                 configuration: .init(typeChecking: .fast))
 }
+
+@Test func expressionAtLimit() throws {
+    let terms = Array(repeating: "1", count: 64).joined(separator: " + ")
+    try compare([SourceFile(name: "Chain", source: "func sum() -> Int32 { \(terms) }")])
+}

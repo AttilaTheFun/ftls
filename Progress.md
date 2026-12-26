@@ -82,3 +82,28 @@ Unicode punctuation and embedded no-break space in identifiers. ARM64 clears
 upper bits of Bool arguments, exercised from C with dirty register values.
 Nimbus Linux arm64 passed Tools/CI.swift, including 18 test groups, five
 reference groups, Bazel and both optimization modes on ARM64 and Node.
+
+## Value types and ThreeCore
+
+The native parser and the independent SwiftSyntax adapter now handle
+fixed-layout structs, extensions, overloads, SIMD and the control flow needed
+by Three's unmodified Matrix4.swift. The fixture includes vector and
+quaternion code from Rotation.swift. Euler angles and slerp still need
+additional language and math library support. The aggregate convention
+is private to FTLS. The compiler still needs the host Swift toolchain to build.
+
+On Nimbus Linux arm64, Tools/CI.swift passed SwiftPM (22 test groups),
+the opt-in reference package (8 groups), Bazel, driver and server checks,
+Node and linked ELF execution. Both optimization modes matched official
+Swift across 3,537 ThreeCore results plus 129 value-semantics probes.
+The scalar integer checks also passed. The first 100,000-transform loop
+took about 2.8 ms on FTLS Linux ARM64 and 0.25 ms with Swift -O in a
+single trial. Optimize redundant copies and packed arithmetic next.
+
+Apple Silicon verification exposed a debug worker stack overflow at the
+64-term boundary. Splitting expression dispatch and bounding combined
+recursion fixed the reproducer. Both native and reference parser boundary
+tests now pass on macOS and Linux. An Xcode 27.2 lease ran all 3,666 checks
+in both optimization modes with zero observed error and passed the scalar
+suite. The median of three release compiler runs on 20,000 generated lines
+was 16.57 ms for Mach-O. The macOS lease was released after verification.

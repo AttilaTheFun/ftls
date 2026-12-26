@@ -1,6 +1,6 @@
 # FTLS · Faster Than Light Swift
 
-FTLS compiles a small numeric subset of Swift to WebAssembly and ARM64.
+FTLS compiles a growing subset of Swift to WebAssembly and ARM64.
 The compiler is written in Swift. It builds a complete module in memory,
 or a relocatable Mach-O or ELF object, without invoking LLVM, an assembler or a linker.
 
@@ -9,8 +9,8 @@ The name and direct code generation approach pay homage to
 FTLS is a separate project with an independent implementation.
 
 The goal is fast feedback when developers and agents edit large Swift
-applications. The compiler covers numeric functions and control
-flow. It cannot yet compile itself, import the Swift standard library or
+applications. The compiler covers numeric functions, control flow, fixed-layout structs,
+methods, extensions, overloads and SIMD math. It cannot yet compile itself, import the Swift standard library or
 replace Apple's toolchain for an application.
 
 ## Try it
@@ -35,6 +35,22 @@ Wasm on stdout. Diagnostics and optional timing JSON go to stderr.
 `--no-optimize` disables the IR simplifications. Explicit is the default.
 Use `--fast` or `Compiler(configuration: .init(typeChecking: .fast))`
 to infer local types from their initializers, including in server mode.
+
+## Try the ThreeCore workload
+
+The [test fixture](Tests/ThreeCore) includes Three's original Matrix4.swift
+and a subset of Rotation.swift. Compile the three files together in Fast mode.
+
+```sh
+.build/debug/swiftc --fast Tests/ThreeCore/*.swift -o /tmp/Three.wasm
+node -e 'const bytes=require("fs").readFileSync("/tmp/Three.wasm"); WebAssembly.instantiate(bytes).then(({instance})=>console.log(instance.exports.cross(1,0,0,0,1,0)))'
+.build/debug/swiftc --fast --target arm64-macos Tests/ThreeCore/*.swift -o /tmp/Three.o
+```
+
+The Wasm call computes the cross product of the first two unit vectors
+and returns `[0, 0, 1]`. Use scalar wrappers such as `threeProbe` to call
+native code from a C host. The [aggregate convention](Documentation/Architecture.md)
+is internal to FTLS. The full ThreeCore module needs more Swift features.
 
 ## Emit ARM64 objects
 

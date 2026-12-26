@@ -9,33 +9,68 @@ integer and floating literals default to Int and Double. Later uses never
 change an established type, so `let n = 1` cannot satisfy an Int32 return.
 Use `let n: Int32 = 1` in that case. Function signatures stay explicit.
 
-A module consists of one or more source files containing top-level functions.
-A function can be public or unmarked. Both forms are exported by name. Names
-must be unique across the module. Cross-file calls, recursion and forward
-references work. Use unlabeled parameters such as `_ n: Int32`, a scalar
-return type or Void, and an explicit return or a single result expression.
+A module can contain multiple files. Functions can be public or unmarked.
+A unique top-level name is exported directly. Overloads and methods have
+compiler-generated symbols. Cross-file calls, recursion and forward references
+work. Use an explicit return or a single result expression.
 
 | Area | Supported |
 | --- | --- |
 | Integers | Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int and UInt (32-bit on wasm32, 64-bit on ARM64) |
 | Other values | Float, Double, Bool, Void results |
-| Bindings | Initialized let and var, one per declaration, lexical scopes, assignment to mutable locals |
+| Bindings | Initialized let and var, comma-separated bindings, lexical scopes, assignment to mutable locals |
 | Control flow | if with optional braced else, while, return, calls |
 | Arithmetic | Checked +, - and * for integers, /, integer %, wrapping &+, &-, &*, unary minus for signed and floating values |
 | Predicates | Numeric comparisons, Boolean equality, !, short-circuit && and \|\| |
 | Literals | Integer, floating and Boolean literals with type context from annotations, parameters, returns or concrete operands |
 | Conversions | Float and Double construction from numeric values |
 
-There is no overload search. The checker uses local context for literals
-and requires matching operand types. It reports the first error. This is a
-subset with its own acceptance rules. It does not implement Swift's full
-diagnostics, literal inference or definite initialization analysis. Explicit
-types avoid ambiguous literal expressions. The parser limits bracket nesting
-and the adapter limits flat operator chains to 64 terms and folded expression depth to 64 levels. Split deeper
-expressions into typed bindings. Unsupported features include
-imports, classes, structs, tuples, arrays, strings, generics, protocols,
-closures, macros, async functions, optional values, for loops, compound
-assignments and user-defined operators. Use `x = x + 1` for an increment.
+## Value types
+
+- Structs have nonempty, explicitly typed stored properties. Use one type
+  per declaration, as in `var x, y: Float`. The compiler synthesizes a
+  memberwise initializer when the struct body declares no initializers.
+  Explicit initializers can assign fields, assign self or delegate to another
+  initializer. Literal defaults and argument labels are supported.
+- Methods take a value receiver. Mutating methods also write back an updated
+  receiver. Extensions, static functions, read-only computed properties
+  (including static properties), getter subscripts, type aliases, Sendable
+  markers and structural Equatable comparisons cover the math fixture.
+- A separate index resolves overloads by owner, labels and concrete parameter
+  types. It prefers fewer defaults and rejects unresolved ties. Binary
+  operators can be overloaded. New infix symbols use default precedence.
+  Parenthesize mixed expressions with custom operators. There is no global
+  constraint search or user-defined precedence group support.
+- SIMD2, SIMD3 and SIMD4 support scalar and vector construction, repeating
+  values, contextual array literals, named components, checked dynamic indexing
+  and lane-wise arithmetic. Integer vector addition, subtraction and multiplication
+  use wrapping operators. Floating vectors also support sum. The current
+  backend lowers arithmetic to scalar lanes.
+- Additional constructs include compound assignments, conditional expressions,
+  guard with an exiting else, integer switch expressions with a default and
+  one expression per arm, floating squareRoot and isFinite, single-level
+  optionals, nil, optional promotion and forced unwrap.
+
+The index computes a fixed sequence of scalar lanes for each nominal value.
+Fields use declaration order. SIMD3 has three lanes. Optionals carry a leading
+presence flag. A projection refers to a range of locals and a value copy uses
+independent storage. The limit is 128 lanes per struct and 32 nested layouts.
+The internal calling convention flattens arguments. Wasm uses multiple results.
+ARM64 callers pass an indirect result buffer in x8 when returning multiple
+lanes, one eight-byte slot per lane. Non-leaf callees preserve that pointer.
+Mutating methods return self before the declared result. Use scalar entry
+points at ABI boundaries. Layouts and generated symbol names can change.
+
+This subset has its own acceptance rules. The first error stops compilation.
+The parser permits 64 terms in a flat chain and bounds recursive syntax
+nesting at 40. Checkers also limit combined block and expression depth,
+charging more for calls with aggregate argument checking. Unicode identifiers
+follow XID with underscore, so emoji names are unsupported. Other unsupported
+features include imports, classes, tuples, general arrays, strings, arbitrary
+generics and protocols, closures, macros, async, for loops, stored static
+properties, property observers and general pattern matching. The compiler
+does not implement Swift's complete initialization, exclusivity or access
+control analysis.
 
 ## Pipeline
 
@@ -51,11 +86,12 @@ assignments and user-defined operators. Use `x = x + 1` for an increment.
 2. **Store.** Each file owns contiguous nodes and child IDs. UInt32 IDs,
    offsets and string-table indices avoid per-node object identities.
    Only diagnostics compute line and column. Names are interned per file.
-3. **Index.** Ordered signatures define call indices. A duplicate name or
+3. **Index.** Ordered signatures define call indices. A duplicate signature or
    unsupported type fails before body emission. The index permits mutual
    recursion across files without reparsing.
 4. **Check and lower.** A noncopyable Checker tracks typed local slots and
-   lexical scopes per function. Expressions produce a typed stack IR. A
+   lexical scopes per scalar function. Modules using value features or
+   overloads use ValueChecker. Both paths produce typed stack IR. A
    local pass folds wrapping integer literals and removes integer identities
    without removing potentially trapping operands. Logical operators lower
    to result-bearing conditional blocks. IR storage dies after each body.
@@ -68,14 +104,16 @@ assignments and user-defined operators. Use `x = x + 1` for an increment.
    declaration index and compares the entire ordered list of names and
    signatures. A change invalidates every cached body because calls contain
    numeric indices. Stable signatures allow unchanged files to bypass
-   checking and code generation. The module is always reassembled. One-shot
+   checking and code generation in scalar modules. Value modules conservatively
+   invalidate all bodies on edits because field order, overloads and defaults
+   can change independently of scalar signatures. The module is always reassembled. One-shot
    compilation skips the persistent body cache.
 
 ## Wasm contract
 
 Output has no imports, start function, memory, runtime or WASI dependency.
 It is a callable core Wasm module. It does not yet supply Playground's
-Isomer reactor entry points. Each function takes and returns raw scalar
+Isomer reactor entry points. Functions exchange sequences of raw scalar
 values. Pass canonical sign- or zero-extended i32 inputs for narrow integers
 and 0 or 1 for Bool. Int64 and UInt64 use i64 (BigInt in JavaScript).
 JavaScript reads i32 and i64 results as signed bit patterns. Reinterpret
@@ -123,8 +161,7 @@ Only the verification and benchmark hosts link and execute objects.
   Isomer builds. Keep Explicit predictable. Explore Compatible with a bounded constraint solver and search diagnostics.
 - Expand the scalar interface toward Swift calling conventions and data
   layout, testing against official Swift before mixed-toolchain targets.
-- Extend the subset with structs, SIMD and operator resolution for Three's
-  Matrix4 tests. Add modules, ownership, ARC, generics and protocols for
+- Extend coverage to the rest of Three's Rotation.swift. Add modules, ownership, ARC, generics and protocols for
   ThreeCore and Isomer. Measure compiler size and startup for Playground.
 - Integrate the Wasm SDK and host exports for real Playground reactors.
   Add Bazel toolchain selection and self-hosting stages as the compiler and
