@@ -34,7 +34,7 @@ public struct NodeID: Sendable, Hashable {
 }
 
 public enum Operation: UInt8, Sendable {
-    case block, parameter, variable, constant, assign, branch, loop, exit, call
+    case block, parameter, variable, constant, assign, branch, loop, forRange, exit, call
     case reference, integer, floating, boolean, prefix, binary
     case tuple, destructure, localFunction, uninitialized
     case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm

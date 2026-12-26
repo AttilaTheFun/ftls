@@ -51,7 +51,11 @@ work. Use an explicit return or a single result expression.
 - Additional constructs include compound assignments, conditional expressions,
   guard with an exiting else, integer switch expressions with a default and
   one expression per arm, floating squareRoot and isFinite, single-level
-  optionals, nil, optional promotion and forced unwrap.
+  optionals, nil, optional promotion, forced unwrap and lazy nil coalescing
+  with a nonoptional fallback. Chained `??` associates to the right.
+- `for i in lower..<upper` accepts integer bounds of the same type.
+  Both are evaluated once before binding the immutable loop variable.
+  An inverted range traps. An empty range skips the body.
 - Payload-free enums support nested declarations, simple cases, computed
   properties and exhaustive expression switches. FTLS represents cases as
   zero-based integer tags. String and CaseIterable markers are accepted on
@@ -79,7 +83,7 @@ nesting at 40. Checkers also limit combined block and expression depth,
 charging more for calls with aggregate argument checking. Unicode identifiers
 follow XID with underscore, so emoji names are unsupported. Other unsupported
 features include general imports, classes, nested tuples, arrays, strings, arbitrary
-generics and protocols, closures, macros, async, for loops, stored static
+generics and protocols, closures, macros, async, arbitrary sequences, stored static
 properties, property observers and general pattern matching. The compiler
 does not implement Swift's complete initialization, exclusivity or access
 control analysis.

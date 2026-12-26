@@ -179,6 +179,30 @@ final class ValueChecker {
         body.code.append(.exit)
     }
 
+    private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
+        guard tree[range].kind == .binary, tree.text(range) == "..<" else {
+            throw error(range, "expected a half-open integer range")
+        }
+        let bounds = tree.children(range)
+        let low = bounds.first!, high = bounds.last!
+        let lower = snapshot(try expr(low, expected: hint(high)))
+        guard case .scalar(let s) = lower.type, s.integer else { throw error(range, "expected integer bounds") }
+        let upper = snapshot(try require(high, lower.type))
+        // Evaluate and freeze both bounds before the new binding is visible.
+        body.code += [.get(lower.first), .get(upper.first), .binary(.gt, s), .branch, .unreachable, .end]
+        body.code += [.loop, .get(lower.first), .get(upper.first), .binary(.lt, s), .test]
+        scopes.append([:])
+        loopDepth += 1
+        defer {
+            scopes.removeLast()
+            loopDepth -= 1
+        }
+        try bind(id, lower, mutable: false)
+        _ = try statements(block)
+        // The body runs only below the representable upper bound.
+        body.code += [.get(lower.first), .literal(s, 1), .binary(.wrapAdd, s), .set(lower.first), .repeatLoop]
+    }
+
     func statements(_ block: NodeID, localResult: Value? = nil) throws -> Bool {
         depth += 2
         defer { depth -= 2 }
@@ -279,6 +303,7 @@ final class ValueChecker {
                 body.code.append(.end)
                 initialized = before
                 possiblyInitialized = possibleBefore
+            case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:
                 body.code.append(.loop)
                 push(try require(first!, .bool))

@@ -121,10 +121,11 @@ func rejection(_ source: String) {
     try compare([SourceFile(name: "Chain", source: "func sum() -> Int32 { \(terms) }")])
 }
 
-@Test func rotation() throws {
+@Test func rotationAndGeometry() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests")
-    let inputs = try ["ThreeCore/Matrix4.swift", "Rotation/Rotation.swift", "Rotation/EulerProbes.swift"].map { file in
+    let inputs = try ["ThreeCore/Matrix4.swift", "Rotation/Rotation.swift", "Rotation/EulerProbes.swift",
+                      "Geometry/Ray.swift", "Geometry/Vertex.swift", "Geometry/GeometryProbes.swift"].map { file in
         SourceFile(name: file, source: try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8))
     }
     try compare(inputs, configuration: .init(typeChecking: .fast))

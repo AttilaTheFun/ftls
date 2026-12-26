@@ -109,3 +109,15 @@ func invalidValueProgram(_ source: String) {
         #expect(try !hasMultiply(plain.compile(source, to: target)))
     }
 }
+
+@Test(arguments: [
+    "func f() { for i in 0..<4 { i = 1 } }",
+    "func f() { for i in 0..<4 { }; let x: Int = i }",
+    "func f() { for i in 0.5..<2.5 { } }",
+    "func f(_ n: Int) { for i in n { } }",
+    "func f(_ n: Int?) -> Int { n ?? true }",
+    "func f(_ n: Int?) -> Int { n ?? 1.5 }",
+])
+func invalidRangesAndDefaults(_ input: String) {
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(input) }
+}

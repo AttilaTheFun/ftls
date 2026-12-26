@@ -287,3 +287,17 @@ Nimbus Linux passed the full suite with 50 tests and 10 parser tests,
 including exhaustive Swift Int8 operand comparisons for 100 range and
 arithmetic combinations, diagnostics after edits, SwiftPM and Bazel,
 CLI proof enforcement and execution on both backends.
+
+## Ray, Vertex and range iteration
+
+The new geometry fixtures use original Three Ray and Vertex declarations
+and the bounds method with a smaller receiver and its private modifier
+removed. FTLS supports half-open integer loops and lazy nil coalescing.
+SwiftSyntax differential tests caught a prefix precedence regression.
+Prefix parsing now binds above every infix operator.
+
+Nimbus Linux passed 51 SwiftPM tests and 10 reference tests, Bazel and
+5,598 comparisons per target and optimization mode, including parallel
+and oblique rays, empty ranges, changing bounds and a trapping fallback
+that must remain unevaluated. Native output matched Swift -Onone exactly.
+The full class-based Raycaster and array-backed geometry remain unsupported.

@@ -91,7 +91,7 @@ import Testing
     "func g<T>(_ a: T) -> T { a }",
     "func f() { print(\"hi\") }",
     "func f() { let x: Int32 = 1 *** 2 }",
-    "func f() { for i in 0..<5 {} }",
+    "func f() { for i in 0..<5 where i > 0 {} }",
 ])
 func invalidSource(_ source: String) {
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }

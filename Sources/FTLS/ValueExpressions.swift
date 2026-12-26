@@ -41,6 +41,7 @@ extension ValueChecker {
             return nil
         case .binary:
             if Binary(rawValue: name)?.comparison == true || name == "&&" || name == "||" { return .bool }
+            if name == "??" { return hint(parts.first!)?.payload ?? hint(parts.last!) }
             // A nominal operator may have a result unrelated to its operands.
             if index.overloads[name] != nil { return nil }
             return hint(parts.first!) ?? hint(parts.last!)
@@ -91,6 +92,7 @@ extension ValueChecker {
         case .member: return try memberExpr(id, expected)
         case .prefix: return try prefixExpr(id, expected)
         case .unwrap: return try unwrapExpr(id, expected)
+        case .binary where name == "??": return try coalesce(id, expected)
         case .binary: return try binaryExpr(id, expected)
         case .call, .invoke, .subscriptCall: return try call(id, expected)
         case .tuple: return try tupleExpr(id, expected)
@@ -175,6 +177,21 @@ extension ValueChecker {
         guard case .optional(let type) = value.type else { throw error(id, "expected an optional") }
         body.code += [.get(value.first), .not, .branch, .unreachable, .end]
         return Value(type: type, first: value.first + 1, count: value.count - 1)
+    }
+
+    private func coalesce(_ id: NodeID, _ expected: ValueType?) throws -> Value {
+        let parts = tree.children(id)
+        let lhs = parts.first!, rhs = parts.last!
+        let context = expected?.payload ?? hint(rhs)?.payload
+        let left = try expr(lhs, expected: context.map(ValueType.optional))
+        guard case .optional(let payload) = left.type else { throw error(id, "expected an optional") }
+        let result = allocate(payload)
+        body.code += [.get(left.first), .branch]
+        copy(Value(type: payload, first: left.first + 1, count: left.count - 1), to: result.first)
+        body.code.append(.alternate)
+        copy(try require(rhs, payload), to: result.first)
+        body.code.append(.end)
+        return result
     }
 
     private func binaryExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
