@@ -39,7 +39,13 @@ and call sites. A call stores a symbolic function index until layout is
 known. The linker rounds each body up to 16 bytes. When the slot boundaries
 are unchanged, it reuses unchanged functions and patches calls in rewritten
 bodies only. A layout change rebuilds the whole image so cold and incremental
-results remain byte-identical. The linker scans all slots on each edit.
+results remain byte-identical. For scalar edits with the same entry and a refreshed
+declaration index, the compiler sends only changed files to the linker.
+It checks each edited slot size before applying any updates. It rewrites
+changed calls even if the target changed without changing the opcodes.
+The metric `linkLayoutReused` distinguishes this path from scanning the
+complete module. Changes to the entry, symbol table or file list, and
+builds of value modules, still scan all slots.
 Keeping an earlier artifact alive may cause a whole-image copy on write.
 The metrics count rewritten functions and their call relocations, excluding
 the startup stub. Linking time is separate from object encoding.
@@ -111,7 +117,7 @@ byte file and includes opening it. Output stays in memory during timing.
 The harness compares every result with a clean build and executes each
 edited image outside the timer. The same file was visible in /proc/self/maps
 in an independent Foundation check. These results do not show that mapping
-beats a normal read on cold storage. [Raw trials](Links.txt) include
+beats a normal read on cold storage. [Raw trials](https://github.com/AttilaTheFun/ftls/blob/0f89f80216b8f6b2669ecdc7c4b4ae433ec57c7c/Documentation/Links.txt) include
 per-stage times and counts. Ignore the generic lines/s field for links.
 
 ```sh

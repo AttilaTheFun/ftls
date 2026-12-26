@@ -38,6 +38,7 @@ public enum Operation: UInt8, Sendable {
     case reference, integer, floating, boolean, prefix, binary
     case tuple, destructure, localFunction, uninitialized
     case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm
+    case breakStmt, continueStmt
 }
 
 /// Variable length payloads live in flat side tables. IDs belong to one file.

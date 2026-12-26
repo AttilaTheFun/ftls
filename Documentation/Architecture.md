@@ -55,7 +55,11 @@ work. Use an explicit return or a single result expression.
   with a nonoptional fallback. Chained `??` associates to the right.
 - `for i in lower..<upper` accepts integer bounds of the same type.
   Both are evaluated once before binding the immutable loop variable.
-  An inverted range traps. An empty range skips the body.
+  An inverted range traps. An empty range skips the body. Unlabeled
+  `break` and `continue` target the nearest enclosing `while` or `for`.
+  A range loop advances on both the ordinary back edge and `continue`.
+  The checker conservatively rejects initialization of an uninitialized
+  let inside a loop, including just before a break.
 - Payload-free enums support nested declarations, simple cases, computed
   properties and exhaustive expression switches. FTLS represents cases as
   zero-based integer tags. String and CaseIterable markers are accepted on

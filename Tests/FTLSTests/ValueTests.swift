@@ -121,3 +121,17 @@ func invalidValueProgram(_ source: String) {
 func invalidRangesAndDefaults(_ input: String) {
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(input) }
 }
+
+@Test(arguments: [
+    "func f() { break }",
+    "func f(_ yes: Bool) { if yes { continue } }",
+    "func f() { for i in 0..<2 { break outer } }",
+    "func f() { while true { continue outer } }",
+    "func f() -> Int { for i in 0..<2 { continue } }",
+    "func f() -> Int { while true { break } }",
+    "func f(_ n: Int) -> Int { let x: Int; for i in 0..<n { x = i; break }; return x }",
+    "func f(_ b: Bool) -> Int { let x: Int; while b { x = 2; break }; return x }"
+])
+func rejectedLoopJumps(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
+}

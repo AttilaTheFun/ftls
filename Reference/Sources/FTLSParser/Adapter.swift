@@ -272,6 +272,14 @@ private struct Adapter: ~Copyable {
                     items.append(tree.append(binding.bindingSpecifier.text == "let" ? .constant : .variable,
                                              at: base + name.offset, text: name.identifier.text, children: [type, rhs]))
                 }
+            } else if let b = item.item.as(BreakStmtSyntax.self) {
+                guard b.label == nil else { throw error(b, "unsupported loop label") }
+                tree.needsValues = true
+                items.append(tree.append(.breakStmt, at: base + b.offset))
+            } else if let c = item.item.as(ContinueStmtSyntax.self) {
+                guard c.label == nil else { throw error(c, "unsupported loop label") }
+                tree.needsValues = true
+                items.append(tree.append(.continueStmt, at: base + c.offset))
             } else if let g = item.item.as(GuardStmtSyntax.self) {
                 tree.needsValues = true
                 var parts: [NodeID] = []

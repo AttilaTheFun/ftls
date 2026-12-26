@@ -112,13 +112,21 @@ private func serverCheck(_ driver: String) throws {
     print("CLI and streaming session passed")
 }
 
-let integerProbeOperations = ["+", "-", "*", "/", "%", "&+", "&-", "&*", "choose", "guarded", "scale"]
+let integerProbeOperations = ["+", "-", "*", "/", "%", "&+", "&-", "&*", "choose", "guarded", "scale", "selectedCall"]
 
 func integerProbeDefinition(_ name: String, _ type: String, _ op: String) -> String {
     let signature = "func \(name)(_ a: \(type), _ b: \(type)) -> \(type)"
     let code: String
     switch op {
     case "choose": code = "var x: \(type) = a; if a > b { x = a &+ b }; return x"
+    case "selectedCall":
+        // Both candidate values are live over a short-circuit condition
+        // containing a call. The call must never run for a zero divisor.
+        return """
+        func test\(name)(_ n: \(type)) -> Bool { 1 / n > 0 }
+        \(signature) { var x: \(type) = a; if b != 0 && test\(name)(b) { x = a &+ b }; return x }
+
+        """
     case "scale": code = "a &* 33 &- 11 &+ 17"
     case "guarded": code = "var x: \(type) = a; if a < b { x = a + 1 }; return x"
     default: code = "a \(op) b"
@@ -180,7 +188,7 @@ private func arithmeticChecks(_ temp: URL) throws {
         for (const a of values) for (const b of values) for (let i=0;i<\(integerProbeOperations.count);i++) {
             const name = 'op'+(signed?'':'U')+'Int'+width+'_'+i;
             const call = () => e[name](arg(a),arg(b));
-            const v = [a+b,a-b,a*b,b?a/b:0n,b?a%b:0n,a+b,a-b,a*b,a>b?a+b:a,a<b?a+1n:a,a*33n-11n+17n][i];
+            const v = [a+b,a-b,a*b,b?a/b:0n,b?a%b:0n,a+b,a-b,a*b,a>b?a+b:a,a<b?a+1n:a,a*33n-11n+17n,b===1n?a+b:a][i];
             const invalid = (i===3||i===4) && (!b || (signed && a===min && b===-1n));
             if (invalid || (i<5 && (v<min || v>max))) assert.throws(call,WebAssembly.RuntimeError,name);
             else assert.equal(BigInt(call()),BigInt.asIntN(Math.max(width,32),wrap(width,v)),name);
@@ -212,6 +220,9 @@ private func verifyProofs(_ directory: URL, _ temp: URL, _ driver: String?) thro
     let policy = temp.appendingPathComponent("Reviewed.ftls")
     try """
         prove clampChannel(x: Int32 *) -> Int32 0...255
+        case clampChannel(x: Int32 -2147483648...-1) -> Int32 0...0
+        case clampChannel(x: Int32 0...255) -> Int32 == x
+        case clampChannel(x: Int32 256...2147483647) -> Int32 255...255
         prove brighten(x: Int32 0...255, amount: Int32 0...255) -> Int32 0...255
         prove fromSensor(x: Int32 *) -> Int32 0...255
         """.write(to: policy, atomically: true, encoding: .utf8)

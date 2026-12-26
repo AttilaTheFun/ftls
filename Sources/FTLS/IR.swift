@@ -140,7 +140,7 @@ enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
     case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), absolute(Scalar), not
     case select(Scalar)
-    case branch, booleanBranch, alternate, end, loop, test, repeatLoop
+    case branch, booleanBranch, alternate, end, loop, test, repeatLoop, breakLoop, continueLoop
     case exit, drop, unreachable, packed(PackedOperation)
 }
 

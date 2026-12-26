@@ -136,6 +136,7 @@ struct ARM64: ~Copyable {
         var kind: Kind
         var jump: Int
         var start = 0
+        var breaks: [Int] = []
     }
 
     private let platform: ARM64Platform
@@ -259,6 +260,12 @@ struct ARM64: ~Copyable {
             code.move(register(first, callee.result), 0, callee.result)
             push(callee.result)
         }
+    }
+
+    private mutating func backEdge(to start: Int) throws {
+        let delta = start - code.words.count
+        guard delta >= -(1 << 25) else { throw file.error(offset, "loop branch out of range") }
+        code.emit(0x14000000 | (UInt32(truncatingIfNeeded: delta) & 0x03ffffff))
     }
 
     private mutating func patch(_ site: Int) throws {
@@ -485,13 +492,18 @@ struct ARM64: ~Copyable {
                 let cond = pop()
                 controls[controls.count - 1].jump = code.words.count
                 code.emit(0x34000000 | cond)
+            case .breakLoop:
+                let index = controls.lastIndex { $0.kind == .loop }!
+                controls[index].breaks.append(code.words.count)
+                code.emit(0x14000000)
+            case .continueLoop:
+                try backEdge(to: controls.last { $0.kind == .loop }!.start)
             case .repeatLoop:
                 loopInputs.removeAll(keepingCapacity: true)
                 let loop = controls.removeLast()
-                let delta = loop.start - code.words.count
-                guard delta >= -(1 << 25) else { throw file.error(offset, "loop branch out of range") }
-                code.emit(0x14000000 | (UInt32(truncatingIfNeeded: delta) & 0x03ffffff))
+                try backEdge(to: loop.start)
                 try patch(loop.jump)
+                for site in loop.breaks { try patch(site) }
             }
         }
         if signature.result == .void { epilogue() }
