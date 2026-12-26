@@ -2,15 +2,15 @@
 /// MachineFunction until the complete layout is known. No object files
 /// or temporary files are involved.
 struct NativeLinker {
-    private static let headerSize = 64 + 2 * 56
-    private static let startSize = 16
+    static let headerSize = 64 + 2 * 56
+    static let startSize = 16
     private static let base = 0x400000
 
-    private var image: [UInt8] = []
+    private(set) var image: [UInt8] = []
     private var previous: [MachineFunction] = []
     private var offsets: [Int] = []
 
-    private func error(_ message: String) -> CompilerDiagnostic {
+    func error(_ message: String) -> CompilerDiagnostic {
         SourceFile(name: "<link>", source: "").error(0, message)
     }
 
@@ -19,12 +19,16 @@ struct NativeLinker {
         guard index.values?.imports.isEmpty != false else {
             throw error("freestanding images cannot import system math functions")
         }
-        guard let slot = index.declarations.firstIndex(where: { $0.symbol == entry }),
-              index.declarations[slot].function.kind == .free,
-              index.declarations[slot].signature == Signature(parameters: [], result: .i32),
-              index.values?.functions[slot].result == nil || index.values?.functions[slot].result == .scalar(.i32)
-        else { throw error("expected a unique top-level func \(entry)() -> Int32") }
+        guard let slot = index.declarations.indices.first(where: { entryName(index, $0) == entry }) else { throw error("expected a unique top-level func \(entry)() -> Int32") }
         return try link(bodies, entry: slot, metrics: &metrics)
+    }
+
+    func entryName(_ index: Index, _ slot: Int) -> String? {
+        let decl = index.declarations[slot]
+        guard decl.function.kind == .free, decl.function.name == decl.symbol,
+              decl.signature == Signature(parameters: [], result: .i32) else { return nil }
+        if let values = index.values, values.functions[slot].result != .scalar(.i32) { return nil }
+        return decl.symbol
     }
 
     mutating func link(_ bodies: [MachineFunction], entry: Int, metrics: inout Metrics) throws -> [UInt8] {
@@ -71,6 +75,16 @@ struct NativeLinker {
         previous = bodies
         metrics.linkingNS = elapsed(start)
         return image
+    }
+
+    mutating func load(_ text: UnsafeRawBufferPointer, entryOffset: Int) {
+        image = header(size: text.count + Self.headerSize + Self.startSize)
+        image.append(contentsOf: text)
+        write(branch(from: Self.headerSize, to: entryOffset), at: Self.headerSize)
+    }
+
+    mutating func patch(_ from: Int, to destination: Int) {
+        write(branch(from: from, to: destination), at: from)
     }
 
     private func branch(from pc: Int, to destination: Int) -> UInt32 {

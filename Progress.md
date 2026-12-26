@@ -253,3 +253,14 @@ Nimbus Linux passed 43 test groups, 10 reference groups and the complete
 SwiftPM and Bazel checks. Both verifiers executed linked images, including
 recursion and server edits. A two-function image was 256 bytes, had
 separate RX load and RW stack flags in readelf and exited with status 42.
+
+## Deferred linking
+
+FTLI stores a module's Linux ARM64 instructions and unresolved call sites.
+The driver maps a trusted file for a later link. The library borrows its
+buffer. SwiftPM, Bazel and differential suites passed on Linux, including
+44 test groups, 10 parser groups, truncated and malformed inputs and
+executable identity with a direct link. The 25,001-function map and link
+took 0.253 ms median with only two call relocations. Each stable edit
+rewrote one function. See Documentation/Linking.md for the limits and
+raw observations. All active leases were released.

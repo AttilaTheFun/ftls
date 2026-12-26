@@ -48,6 +48,10 @@ struct ModuleEncoder: ~Copyable {
         return .arm64(native)
     }
 
+    consuming func linkInput() throws -> [UInt8] {
+        try LinkInput.encode(index, native)
+    }
+
     consuming func link(_ entry: String, using linker: inout NativeLinker, metrics: inout Metrics) throws -> [UInt8] {
         try linker.link(index, native, entry: entry, metrics: &metrics)
     }

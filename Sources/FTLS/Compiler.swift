@@ -83,6 +83,12 @@ public struct Compiler: Sendable {
         return try session.link(entry: entry)
     }
 
+    /// Emit a target-specific intermediate for a later Linux ARM64 link.
+    public func compileLinkInput(sources: [SourceFile]) throws -> Artifact {
+        var session = try prepare(sources)
+        return try session.build(to: .arm64(.linux), product: .linkInput)
+    }
+
     private func prepare(_ sources: [SourceFile]) throws -> CompilationSession {
         var session = CompilationSession(compiler: self, reusable: false)
         for source in sources {
@@ -140,7 +146,10 @@ public struct CompilationSession: ~Copyable {
     private let compiler: Compiler
     private let reusable: Bool
     private var linker = NativeLinker()
-    private var entry: String?
+    fileprivate enum Product: Equatable {
+        case module, executable(String), linkInput
+    }
+    private var product = Product.module
     private var valueCache: ValueCache?
     private var aggregateArtifact: Artifact?
     private var valueModule = false
@@ -178,22 +187,22 @@ public struct CompilationSession: ~Copyable {
     }
 
     public mutating func compile(to target: Target = .wasm) throws -> Artifact {
-        try build(to: target, entry: nil)
+        try build(to: target, product: .module)
     }
 
     /// Link an ELF executable. A stable layout preserves unchanged functions
     /// and calls across edits. The returned bytes are an immutable snapshot.
     public mutating func link(entry: String = "main") throws -> Artifact {
-        try build(to: .arm64(.linux), entry: entry)
+        try build(to: .arm64(.linux), product: .executable(entry))
     }
 
-    private mutating func build(to target: Target, entry: String?) throws -> Artifact {
+    fileprivate mutating func build(to target: Target, product: Product) throws -> Artifact {
         var metrics = Metrics()
         try Task.checkCancellation()
-        if self.entry != entry {
+        if self.product != product {
             aggregateArtifact = nil
-            self.entry = entry
-            if entry == nil { linker = NativeLinker() }
+            self.product = product
+            if case .module = product { linker = NativeLinker() }
         }
         if let aggregateArtifact, lastTarget == target {
             metrics.pluginChecks = aggregateArtifact.metrics.pluginChecks
@@ -234,6 +243,19 @@ public struct CompilationSession: ~Copyable {
         metrics.indexingNS = elapsed(start)
         try compiler.validate(trees, index, &metrics)
         return try assemble(trees, index, metrics)
+    }
+
+    private mutating func finish(_ encoder: consuming ModuleEncoder, metrics: inout Metrics) throws -> [UInt8] {
+        let start = ContinuousClock.now
+        let bytes: [UInt8]
+        switch product {
+        case .module: bytes = try encoder.finish()
+        case .linkInput: bytes = try encoder.linkInput()
+        case .executable(let entry):
+            return try encoder.link(entry, using: &linker, metrics: &metrics)
+        }
+        metrics.encodingNS += elapsed(start)
+        return bytes
     }
 
     mutating func assemble(_ trees: [FileTree], _ index: Index, _ initial: Metrics) throws -> Artifact {
@@ -299,14 +321,8 @@ public struct CompilationSession: ~Copyable {
             cursor = end
         }
         start = .now
-        let bytes: [UInt8]
-        if let entry {
-            metrics.encodingNS += elapsed(start)
-            bytes = try encoder.link(entry, using: &linker, metrics: &metrics)
-        } else {
-            bytes = try encoder.finish()
-            metrics.encodingNS += elapsed(start)
-        }
+        metrics.encodingNS += elapsed(start)
+        let bytes = try finish(encoder, metrics: &metrics)
         return Artifact(bytes: bytes, metrics: metrics)
     }
 
@@ -370,14 +386,8 @@ public struct CompilationSession: ~Copyable {
         start = .now
         let snapshot = recording ? ValueCache(files: files, imports: imports, code: encoder.copyBodies(from: offset),
                                                entries: entries, optimizer: optimizer) : nil
-        let bytes: [UInt8]
-        if let entry {
-            metrics.encodingNS += elapsed(start)
-            bytes = try encoder.link(entry, using: &linker, metrics: &metrics)
-        } else {
-            bytes = try encoder.finish()
-            metrics.encodingNS += elapsed(start)
-        }
+        metrics.encodingNS += elapsed(start)
+        let bytes = try finish(encoder, metrics: &metrics)
         let artifact = Artifact(bytes: bytes, metrics: metrics)
         if recording {
             valueCache = snapshot
