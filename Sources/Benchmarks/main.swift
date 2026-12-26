@@ -71,4 +71,9 @@ struct Benchmarks: AsyncParsableCommand {
     }
 }
 
-await Benchmarks.main()
+do {
+    let command = try await Benchmarks.asyncParse()
+    try await command.run()
+} catch {
+    Benchmarks.exit(withError: error)
+}

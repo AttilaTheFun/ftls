@@ -130,7 +130,8 @@ private struct Parser: ~Copyable {
                     guard mutable, names.count == 1 else { throw error("expected one computed var") }
                     let body = try block()
                     tree.functions.append(Function(name: names[0].text, offset: names[0].offset, parameters: [],
-                        result: tree.text(fieldType), body: body, owner: owner, kind: isStatic ? .typeGetter : .getter))
+                        result: tree.text(fieldType), body: body, owner: owner, kind: isStatic ? .typeGetter : .getter,
+                        endOffset: blockEnd))
                 } else {
                     guard !ext, !isStatic else { throw error("expected a computed property") }
                     for field in names {

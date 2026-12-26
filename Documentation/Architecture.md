@@ -122,6 +122,16 @@ control analysis.
    rebuilding these modules even if flattened signatures match. One-shot
    compilation skips the persistent body cache.
 
+## Concurrency
+
+The asynchronous compiler partitions source files and then scalar function
+indices into contiguous ranges. Each task owns its output buffer and reads
+the immutable index. Joining in source order keeps diagnostics, function
+indices and object relocations deterministic. Value module checking remains
+serial so inlining sees the same earlier functions. The `parallelBodyWallNS`
+metric measures elapsed time for the parallel phase. Checking and encoding
+metrics include the sum of worker durations and may exceed wall time.
+
 ## Wasm contract
 
 Output has no imports, start function, memory, runtime or WASI dependency.
