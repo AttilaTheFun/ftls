@@ -48,6 +48,7 @@ private func compare(_ files: [SourceFile]) throws {
 }
 
 @Test(arguments: [
+    "\u{FEFF}func bom() -> Int32 { 22 }",
     "/* a /* b */ c */ public func f(_ λ: Int32) -> Int32 { λ &* 0b10 &+ 0o77 &- 0xAB_CD }",
     "func f(_ x: Bool) -> Bool { !x || x && (x == false) }",
     "func f(_ x: Double) -> Double { -x / 0x1.8p+1 + 1.0e-2 }",
@@ -75,7 +76,7 @@ func language(_ source: String) throws {
 }
 
 @Test(arguments: [
-    "func f() -> Int32 { return 4 + }", "func f() -> Bool { 1 < 2 < 3 }",
+    "func f() { var x: Int32= 1 }", "func f() -> Int32 { return 4 + }", "func f() -> Bool { 1 < 2 < 3 }",
     "func f() { let x = 1 }", "func f() -> Int32 { 0x }",
     "func f() -> Int32 { return 1 2 }", "func bad(_ x: Int32) -> Int32 { x+ 1 }",
     "func f() { /* unterminated }", "func f() { return 1 + missing }",

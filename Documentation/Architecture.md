@@ -32,12 +32,15 @@ assignments and user-defined operators. Use `x = x + 1` for an increment.
 
 ## Pipeline
 
-1. **Parse.** The FTLSParser target alone imports SwiftSyntax. SwiftParser
-   builds syntax once per changed file. SwiftOperators folds standard
-   precedence before the adapter copies supported constructs into FTLSCore.
-   The adapter discards the full-fidelity tree. A replacement SourceParser
-   can build the same FileTree. Parser implementations are trusted to
-   produce well-formed nodes with valid children.
+1. **Parse.** NativeParser scans a contiguous UTF-8 view in a scoped
+   withUTF8 closure. Its lexer has one token of lookahead, skips nested
+   comments and scans long line comments in 16-byte chunks. Recursive
+   descent parses functions and statements. Precedence climbing appends
+   expressions directly into the file arena. Per-expression depth and
+   statement nesting bounds protect worker stacks. The separate Reference
+   package preserves the SwiftSyntax adapter and uses SwiftOperators
+   to fold precedence. Parser implementations are trusted to produce
+   well-formed FileTree nodes with valid children.
 2. **Store.** Each file owns contiguous nodes and child IDs. UInt32 IDs,
    offsets and string-table indices avoid per-node object identities.
    Only diagnostics compute line and column. Names are interned per file.
@@ -81,8 +84,7 @@ guest execution time. There is no execution sandbox in the compiler library.
 
 ## Next steps
 
-- Measure and reduce SwiftSyntax parsing and tree conversion time. Use the
-  current adapter as a conformance oracle for a future native parser.
+- Extend native/reference parser coverage with each language feature.
 - Explore smaller invalidation units and parallel file checking for large
   Isomer builds. Keep Explicit predictable. Add Fast with forward inference
   and Compatible with a bounded constraint solver and search diagnostics.

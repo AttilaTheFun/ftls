@@ -117,6 +117,9 @@ private struct Parser: ~Copyable {
             let binding = try name()
             guard try take(":") else { throw error("Explicit requires a type annotation") }
             let type = try typeNode()
+            if token.text == "=" && token.leadingSpace != token.trailingSpace {
+                throw error("inconsistent whitespace around '='")
+            }
             try require("=")
             let rhs = try expression().id
             return tree.append(first.text == "var" ? .variable : .constant, at: binding.offset,
@@ -156,6 +159,7 @@ private struct Parser: ~Copyable {
         var result = try primary()
         var compared = false
         while token.kind == .oper {
+            if token.newline && !token.trailingSpace && (token.text == "-" || token.text == "!") { break }
             let op = token
             let rank = precedence(op.text)
             guard rank != 0 else { throw error("unsupported operator '\(op.text)'") }

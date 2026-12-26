@@ -1,3 +1,25 @@
+# Native parser · Milestone 2A
+
+On a Nimbus Linux arm64 lease (8 virtual CPUs, 16 GiB, Swift 6.4.2),
+the release build took a median **17.38 ms** for a fresh compilation of
+the original 20,000-line workload on a single thread, or **1.15 million
+lines/second**. A one-file edit took a median **2.23 ms**. The clean run
+at the median spent 7.98 ms parsing into arenas, 1.25 ms indexing,
+5.84 ms checking and building IR, and 1.55 ms encoding. Output was 148,728
+bytes. The unstripped CLI was 4,576,928 bytes including ArgumentParser.
+This workload consists of repetitive numeric functions. It cannot predict
+performance on an application with frameworks and generic code.
+
+```sh
+swift build -c release
+.build/release/Benchmarks --driver .build/release/swiftc --functions 5000 --runs 7
+```
+
+| Build | Seven observations (ms) |
+| --- | --- |
+| Clean | 18.35, 16.66, 17.11, 16.25, 18.86, 17.38, 17.59 |
+| Edited | 2.13, 2.18, 2.17, 2.82, 2.23, 2.43, 2.36 |
+
 # Milestone 1 measurements
 
 These are baseline measurements of the first merged version (`0bc7262`),

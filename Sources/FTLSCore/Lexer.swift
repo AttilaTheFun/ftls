@@ -49,6 +49,9 @@ struct Lexer: ~Copyable {
     }
 
     private mutating func trivia() throws -> Bool {
+        if position == 0 && peek() == 0xef && peek(1) == 0xbb && peek(2) == 0xbf {
+            position = 3
+        }
         var newline = false
         while position < bytes.count {
             let c = peek()

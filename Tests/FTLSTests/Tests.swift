@@ -163,3 +163,30 @@ func foldedLocation(_ expression: String) throws {
         #expect(diagnostic.message.contains(token))
     }
 }
+
+@Test func commentVectorTailAndUnicodeLocation() throws {
+    for size in 0...48 {
+        let padding = String(repeating: "X", count: size)
+        let start = "//\(padding)\r\nfunc λ() -> Int32 { /* one /* two */ */ return "
+        do {
+            _ = try Compiler().compile(start + "missing }")
+            Issue.record("missing diagnostic")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.offset == start.utf8.count)
+            #expect(error.line == 2)
+        }
+    }
+}
+
+@Test(arguments: ["0b102", "1e+", "1.2.3", "0x1.2", "0o8", "1é", "0x", "1__a"])
+func invalidNumber(_ text: String) {
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile("func f() -> Int32 { \(text) }") }
+}
+
+@Test func truncatedInput() {
+    let sample = "func f(_ n: Int32) -> Int32 { if n > 1 { return n * f(n - 1) }; return 1 }"
+    for end in 1..<sample.count {
+        let prefix = String(sample.prefix(end))
+        #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(prefix) }
+    }
+}

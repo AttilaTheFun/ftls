@@ -19,8 +19,8 @@ The tested development environment uses Swift 6.4.2 on Linux arm64 and
 Node 18.19.1. On macOS, both build systems were also tested with Xcode
 27.2. To cross-compile just the library from a Mac, use
 `swift build --target FTLS --triple arm64-apple-ios17.0 --sdk "$(xcrun --sdk iphoneos --show-sdk-path)"`.
-Run from the repository root. The first build compiles
-SwiftSyntax, which can take several minutes in release mode.
+Run from the repository root. Native builds need only Swift Argument Parser for the command-line tools.
+SwiftSyntax is isolated in the optional [reference package](Reference).
 
 ```sh
 swift build
@@ -68,6 +68,15 @@ An error throws a `CompilerDiagnostic` with file, zero-based UTF-8 byte
 offset, one-based line and UTF-8 column, and message. Cancellation is checked
 between files and functions. Source and tree data stay in the session until
 updated, removed or discarded.
+
+## Choose a parser
+
+`Compiler()` uses the native streaming lexer and precedence-climbing parser.
+To compare against SwiftSyntax, depend on the separate package in
+`Reference/`, import `FTLSParser` alongside `FTLS` and pass
+`Compiler(parser: SwiftSyntaxParser())`. The parser injection API is unchanged.
+Run `swift test --package-path Reference` to compare ASTs, locations, rejection
+cases and generated Wasm. Neither the root package nor Bazel resolves SwiftSyntax.
 
 ## Stream edits
 
