@@ -94,26 +94,33 @@ extension MachineFunction {
         }
     }
 
+    mutating func compare(_ op: Binary, _ type: Scalar, _ a: Reg, _ b: Reg) -> Condition {
+        let wide = type.bits == 64
+        let sf: UInt32 = wide ? 0x80000000 : 0
+        if type.floating {
+            rrr(wide ? 0x1e602000 : 0x1e202000, 0, a, b) // fcmp
+        } else {
+            rrr(sf | 0x6b000000, 31, a, b)
+        }
+        // For unordered FCMP the flags are NZCV=0011. LO/LS and GT/GE
+        // all evaluate false, unlike the signed integer LT/LE conditions.
+        switch op {
+        case .eq: return .equal
+        case .ne: return .unequal
+        case .lt: return type.signed ? .less : .borrow
+        case .le: return type.signed ? .lessEqual : .lowerOrSame
+        case .gt: return type.signed || type.floating ? .greater : .higher
+        case .ge: return type.signed || type.floating ? .greaterEqual : .carry
+        default: preconditionFailure("invalid comparison")
+        }
+    }
+
     mutating func binary(_ op: Binary, _ type: Scalar, _ a: Reg, _ b: Reg, _ dest: Reg) {
         let wide = type.bits == 64
         let sf: UInt32 = wide ? 0x80000000 : 0
         if op.comparison {
-            if type.floating {
-                rrr(wide ? 0x1e602000 : 0x1e202000, 0, a, b) // fcmp
-            } else {
-                rrr(sf | 0x6b000000, 31, a, b)
-            }
-            // For unordered FCMP the flags are NZCV=0011. LO/LS and GT/GE
-            // all evaluate false, unlike the signed integer LT/LE conditions.
-            switch op {
-            case .eq: set(dest, if: .equal)
-            case .ne: set(dest, if: .unequal)
-            case .lt: set(dest, if: type.signed ? .less : .borrow)
-            case .le: set(dest, if: type.signed ? .lessEqual : .lowerOrSame)
-            case .gt: set(dest, if: type.signed || type.floating ? .greater : .higher)
-            case .ge: set(dest, if: type.signed || type.floating ? .greaterEqual : .carry)
-            default: preconditionFailure("invalid comparison")
-            }
+            let condition = compare(op, type, a, b)
+            set(dest, if: condition)
             return
         }
         if type.floating {

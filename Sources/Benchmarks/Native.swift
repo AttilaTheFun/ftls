@@ -30,10 +30,10 @@ private struct IntegerProbes {
         let unsigned = "uint\(T.bitWidth)_t"
         let values: [T] = [.min, .min + 1, 0, 1, 2, .max / 2, .max - 1, .max]
             + (T.isSigned ? [-2, -1] : [])
-        let ops = ["+", "-", "*", "/", "%", "&+", "&-", "&*"]
+        let ops = integerProbeOperations
         for (i, op) in ops.enumerated() {
             let name = "op\(T.self)_\(i)"
-            source += "func \(name)(_ a: \(T.self), _ b: \(T.self)) -> \(T.self) { a \(op) b }\n"
+            source += integerProbeDefinition(name, "\(T.self)", op)
             header += """
             extern \(c) \(name)(\(c),\(c));
             static uint64_t wrap_\(name)(uint64_t a,uint64_t b) {
@@ -51,6 +51,8 @@ private struct IntegerProbes {
                     case "-", "&-": result = lhs.subtractingReportingOverflow(rhs)
                     case "*", "&*": result = lhs.multipliedReportingOverflow(by: rhs)
                     case "/": result = lhs.dividedReportingOverflow(by: rhs)
+                    case "choose": result = (lhs > rhs ? lhs &+ rhs : lhs, false)
+                    case "guarded": result = (lhs < rhs ? lhs + 1 : lhs, false)
                     default: result = lhs.remainderReportingOverflow(dividingBy: rhs)
                     }
                     let expected = UInt64(truncatingIfNeeded: T.Magnitude(truncatingIfNeeded: result.partialValue))
