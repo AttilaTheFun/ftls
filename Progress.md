@@ -185,3 +185,10 @@ to FTLS with explicit symbol names in both optimization modes. It checks
 a narrow register calling convention only. The official Swift Linux linker
 warned about a writable executable segment on its own reference program.
 The linked FTLS probe had separate executable and writable segments.
+
+Xcode 27.2 on Nimbus passed 31 test groups, 9 parser differential groups
+and 5,330 linked Mach-O comparisons per mode. Both FTLS modes agreed
+exactly with Swift -Onone. The maximum deviation of Swift -O from -Onone
+was 8.95e-8 or less. The full Mach-O object was 50,449 bytes unoptimized
+and 38,169 optimized. The VM was released. The first 34-group test of
+value-module caching, under development separately, also passed there.

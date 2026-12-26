@@ -1,3 +1,39 @@
+# Apple Silicon · ThreeCore and generated modules
+
+On an Xcode 27.2 Nimbus VM with six virtual CPUs and 16 GiB, both FTLS
+modes matched all 5,330 results of Swift -Onone on the complete Matrix4,
+Rotation and value tests. The approximate maximum absolute difference
+between Swift -O and -Onone was 8.94e-8. The 100,000-transform loop took
+2.73 ms unoptimized, 0.57 ms optimized and 0.21 ms with Swift -O in one
+sample. FTLS emitted 50,449 and 38,169 bytes of Mach-O respectively.
+
+The following are medians of three release runs, in milliseconds. Each CLI
+measurement includes launch, input, compilation and object output. The
+library receives the same Swift source in memory. Generated builds have
+5,000 functions, 20,000 Swift lines. The smaller 183-line compilation
+fixture is Matrix4, RotationSubset and Probes. It was measured before
+body-level reuse for value modules. Both rows use the same input for FTLS
+and the official Swift compiler. Clang gets equivalent C arithmetic.
+
+| Workload | Library | 4 tasks | Library edit | FTLS CLI | Apple swiftc -Onone | Apple Clang -O0 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Generated | 17.92 | 11.74 | 2.29 | 29.58 | 2,426.19 | 196.64 |
+| ThreeCore subset | 0.97 | — | 0.87 | 10.99 | 222.36 | — |
+
+The generated edit reused 4,999 bodies. The ThreeCore edit rechecked all
+20 functions at this revision. With a three-file incremental output map,
+Apple swiftc took 393.54 ms initially and a median of 172.64 ms per edit,
+rewriting only Probes.swift.o. This includes process startup and filesystem
+work. The library edit metric excludes those costs. The one-file ThreeCore
+object sizes were 25,562 bytes for FTLS and 60,032 for Apple Swift. The
+release FTLS driver was 2,466,328 bytes excluding dynamic libraries. Apple
+tool shims on PATH do not represent compiler footprint.
+
+```sh
+swift build -c release
+.build/release/Benchmarks --native-only --driver .build/release/swiftc --functions 5000 --runs 3 --jobs 4 --compare
+```
+
 # Native ARM64 · Milestone 2B
 
 On a Nimbus Apple Silicon VM with Xcode 27.2 (six virtual CPUs and 16 GiB),
