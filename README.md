@@ -105,3 +105,7 @@ Node. It also uses WABT's `wasm-validate` when installed. Keep the official
 `swiftc` on PATH and invoke FTLS by its explicit path. See
 [benchmarks](Documentation/Benchmarks.md), [language and design](Documentation/Architecture.md)
 and [progress](Progress.md).
+
+## License
+
+FTLS is licensed under [Apache-2.0](LICENSE).
