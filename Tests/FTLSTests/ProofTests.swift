@@ -99,3 +99,25 @@ func unproved(_ text: String) {
     _ = try checked.compile(input, to: .arm64(.macOS))
     #expect(throws: CompilerDiagnostic.self) { try checked.compile(input) }
 }
+
+@Test(arguments: ["/// ftls:prove", "// FTLS:prove", "// FtLs : prove", "//// ftls:prove", "// ftls prove"])
+func malformedClaimBesideValidClaim(_ prefix: String) throws {
+    let input = clamped + "\n\(prefix) g(x: *) -> 0...1\nfunc g(_ x: Int8) -> Int8 { x }"
+    _ = try Compiler().compile(input)
+    do {
+        _ = try checked.compile(input)
+        Issue.record("ignored an apparent claim")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.message.contains("expected // ftls:prove"))
+        #expect(diagnostic.line == 6)
+    }
+}
+
+@Test func literalDomainEndpoints() throws {
+    _ = try checked.compile("""
+        // ftls:prove minByte() -> -128...-128
+        func minByte() -> Int8 { -128 }
+        // ftls:prove maxWord() -> 4294967295...4294967295
+        func maxWord() -> UInt32 { 4294967295 }
+        """)
+}

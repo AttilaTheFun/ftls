@@ -72,8 +72,8 @@ struct Lexer: ~Copyable {
                 }
                 while position < bytes.count && peek() != 10 && peek() != 13 { position += 1 }
                 var p = start + 2
-                while p < position && (bytes[p] == 32 || bytes[p] == 9) { p += 1 }
-                if p < position && bytes[p] == 102,
+                while p < position && (bytes[p] == 32 || bytes[p] == 9 || bytes[p] == 47) { p += 1 }
+                if p < position && (bytes[p] | 32 == 102 || bytes[p] >= 128),
                    let directive = Directive(offset: start, comment: String(decoding: bytes[start..<position], as: UTF8.self)) {
                     directives.append(directive)
                 }

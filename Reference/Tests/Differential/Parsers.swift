@@ -142,3 +142,19 @@ func rejection(_ source: String) {
     let artifact = try compiler.compile(sources: [file])
     #expect(artifact.metrics.pluginChecks == 1)
 }
+
+@Test func malformedProofComments() throws {
+    for prefix in ["/// ftls:prove", "// FTLS:prove", "//// ftls:prove", "// ftls :prove"] {
+        let input = """
+            // ftls:prove f() -> 1...1
+            func f() -> Int32 { 1 }
+            \(prefix) g() -> 2...2
+            func g() -> Int32 { 1 }
+            """
+        try compare([SourceFile(name: "Proof.swift", source: input)])
+        for parser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
+            let compiler = Compiler(parser: parser, plugins: [RangeProofs()])
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(input) }
+        }
+    }
+}
