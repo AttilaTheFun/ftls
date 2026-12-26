@@ -72,3 +72,13 @@ and the official Swift example comparison. The Mac passed Apple's linker
 with fatal warnings. Linux passed Tools/CI.swift, SwiftPM and Bazel.
 The release Mach-O benchmark and commands are in Documentation/Benchmarks.md.
 Next are value semantics and the ThreeCore matrix workload.
+
+## Fast inference and ARM64 follow-up
+
+Added Fast forward inference for initialized local variables. Explicit remains
+the default. Compared output with typed sources for all three targets and
+exercised Fast through the JSON server. The native lexer now rejects unsupported
+Unicode punctuation and embedded no-break space in identifiers. ARM64 clears
+upper bits of Bool arguments, exercised from C with dirty register values.
+Nimbus Linux arm64 passed Tools/CI.swift, including 18 test groups, five
+reference groups, Bazel and both optimization modes on ARM64 and Node.

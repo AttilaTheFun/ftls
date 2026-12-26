@@ -1,6 +1,6 @@
 # FTLS · Faster Than Light Swift
 
-FTLS compiles a small, explicitly typed subset of Swift to WebAssembly and ARM64.
+FTLS compiles a small numeric subset of Swift to WebAssembly and ARM64.
 The compiler is written in Swift. It builds a complete module in memory,
 or a relocatable Mach-O or ELF object, without invoking LLVM, an assembler or a linker.
 
@@ -32,7 +32,9 @@ This prints `6765`. The same module exports `primeCount(1000)` → 168,
 `factorial(10)` → 3628800 and `mandelbrot(64)` → 61156. See
 [Examples](Examples) for their source. Use `-` for stdin or `-o -` for raw
 Wasm on stdout. Diagnostics and optional timing JSON go to stderr.
-`--no-optimize` disables the IR simplifications.
+`--no-optimize` disables the IR simplifications. Explicit is the default.
+Use `--fast` or `Compiler(configuration: .init(typeChecking: .fast))`
+to infer local types from their initializers, including in server mode.
 
 ## Emit ARM64 objects
 

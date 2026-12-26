@@ -18,17 +18,18 @@ enum OutputTarget: String, ExpressibleByArgument, Decodable {
 
 struct Driver: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "swiftc",
-        abstract: "Compile the FTLS Explicit subset to WebAssembly or an ARM64 object.")
+        abstract: "Compile the FTLS subset to WebAssembly or an ARM64 object.")
 
     @Argument(help: "Swift source paths, or - for stdin.") var files: [String] = []
     @Option(name: .short, help: "Output path, or - for stdout.") var o: String?
     @Option(help: "Output target.") var target: OutputTarget = .wasm
     @Flag(help: "Read one JSON request per line on stdin.") var server = false
     @Flag(help: "Print phase metrics as JSON on stderr.") var timings = false
+    @Flag(help: "Infer local binding types from their initializers.") var fast = false
     @Flag(help: "Disable IR optimizations.") var noOptimize = false
 
     func run() throws {
-        let compiler = Compiler(configuration: .init(optimize: !noOptimize))
+        let compiler = Compiler(configuration: .init(typeChecking: fast ? .fast : .explicit, optimize: !noOptimize))
         if server {
             guard files.isEmpty else { throw ValidationError("--server takes no source paths") }
             try serve(compiler, defaultTarget: target)

@@ -193,7 +193,8 @@ struct ARM64: ~Copyable {
                 reg = 16
                 code.access(reg, type, 16 + offset, load: true, base: 29, argument: true)
             }
-            code.normalize(reg, type, checked: false)
+            // Linux AAPCS64 leaves bits above the argument width unspecified.
+            code.normalize(reg, type == .bool ? .u8 : type, checked: false)
             if let home = frame.homes[i] { code.move(home, reg, type) }
             else { code.access(reg, type, frame.local(i), load: false) }
         }

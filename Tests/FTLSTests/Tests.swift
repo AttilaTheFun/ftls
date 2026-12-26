@@ -190,3 +190,15 @@ func invalidNumber(_ text: String) {
         #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(prefix) }
     }
 }
+
+@Test func forwardInference() throws {
+    let fast = Compiler(configuration: .init(typeChecking: .fast))
+    let annotated = "func f(_ n: Int32) -> Bool { let x: Int32 = 2 * n; var b: Bool = x > 1; b = !b; return b }"
+    let inferred = "func f(_ n: Int32) -> Bool { let x = 2 * n; var b = x > 1; b = !b; return b }"
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        #expect(try fast.compile(inferred, to: target) == Compiler().compile(annotated, to: target))
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(inferred) }
+    #expect(throws: CompilerDiagnostic.self) { try fast.compile("func f() -> Int32 { let n = 1; return n }") }
+    #expect(throws: CompilerDiagnostic.self) { try fast.compile("func f() { let n = f() }") }
+}

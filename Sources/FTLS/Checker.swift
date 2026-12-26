@@ -11,15 +11,15 @@ struct Checker: ~Copyable {
     let tree: FileTree
     let index: Index
     let declaration: Declaration
-    let optimize: Bool
+    let configuration: Configuration
     private var scopes: [[String: Binding]] = [[:]]
     private var body = Body()
 
-    init(tree: FileTree, index: Index, declaration: Declaration, optimize: Bool) {
+    init(tree: FileTree, index: Index, declaration: Declaration, configuration: Configuration) {
         self.tree = tree
         self.index = index
         self.declaration = declaration
-        self.optimize = optimize
+        self.configuration = configuration
     }
 
     private func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
@@ -64,8 +64,17 @@ struct Checker: ~Copyable {
             let result = declaration.signature.result
             switch tree[id].kind {
             case .variable, .constant:
-                let type = try tree.bindingType(id, index.target)
-                try value(children.last!, as: type)
+                let type: Scalar
+                if tree.text(children.first!).isEmpty {
+                    guard configuration.typeChecking == .fast else {
+                        throw error(id, "Explicit requires a type annotation")
+                    }
+                    type = try expr(children.last!)
+                    guard type != .void else { throw error(id, "expected a non-Void initializer") }
+                } else {
+                    type = try tree.bindingType(id, index.target)
+                    try value(children.last!, as: type)
+                }
                 try bind(id, type, mutable: tree[id].kind == .variable)
                 body.code.append(.set(body.locals.count - 1))
             case .assign:
@@ -186,7 +195,7 @@ struct Checker: ~Copyable {
                   (type.floating && (op.comparison || [.add, .sub, .mul, .div].contains(op))) else {
                 throw error(id, "'\(name)' unavailable for \(type.spelling)")
             }
-            body.emit(op, type, optimize: optimize)
+            body.emit(op, type, optimize: configuration.optimize)
             return op.comparison ? .bool : type
         case .call:
             guard lookup(name) == nil else { throw error(id, "'\(name)' is not callable") }

@@ -36,3 +36,4 @@ func compareFloat(_ x: Double, _ y: Double) -> Int32 {
     if x >= y { flags = flags + 32 }
     return flags
 }
+func invertFlag(_ flag: Bool) -> Bool { !flag }

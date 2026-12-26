@@ -21,7 +21,7 @@ private func snapshot(_ tree: FileTree) -> [String] {
     return nodes
 }
 
-private func compare(_ files: [SourceFile]) throws {
+private func compare(_ files: [SourceFile], configuration: Configuration = .init()) throws {
     let native = NativeParser()
     let reference = SwiftSyntaxParser()
     for file in files {
@@ -29,8 +29,8 @@ private func compare(_ files: [SourceFile]) throws {
         let rhs = snapshot(try reference.parse(file))
         #expect(lhs == rhs)
     }
-    let bytes = try Compiler(parser: native).compile(sources: files).bytes
-    let expected = try Compiler(parser: reference).compile(sources: files).bytes
+    let bytes = try Compiler(configuration: configuration, parser: native).compile(sources: files).bytes
+    let expected = try Compiler(configuration: configuration, parser: reference).compile(sources: files).bytes
     #expect(bytes == expected)
 }
 
@@ -79,9 +79,15 @@ func language(_ source: String) throws {
     "func f() { var x: Int32= 1 }", "func f() -> Int32 { return 4 + }", "func f() -> Bool { 1 < 2 < 3 }",
     "func f() { let x = 1 }", "func f() -> Int32 { 0x }",
     "func f() -> Int32 { return 1 2 }", "func bad(_ x: Int32) -> Int32 { x+ 1 }",
+    "func bad\u{a0}name() {}", "func \u{201c}name\u{201d}() {}",
     "func f() { /* unterminated }", "func f() { return 1 + missing }",
 ])
 func rejection(_ source: String) {
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
     #expect(throws: CompilerDiagnostic.self) { try Compiler(parser: SwiftSyntaxParser()).compile(source) }
+}
+
+@Test func inferredLocals() throws {
+    let source = "func f(_ a: Float) -> Float { var b = 2 * a; let c = b / 3; b = c; return b }"
+    try compare([SourceFile(name: "infer.swift", source: source)], configuration: .init(typeChecking: .fast))
 }
