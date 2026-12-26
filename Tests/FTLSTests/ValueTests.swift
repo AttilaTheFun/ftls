@@ -1,0 +1,75 @@
+import FTLS
+import Testing
+
+private let fast = Compiler(configuration: .init(typeChecking: .fast))
+
+@Test(arguments: [
+    "struct A { var x: A }",
+    "struct A { var x: B }\nstruct B { var x: A }",
+    "struct A { var x: NoSuchType }",
+    "struct A { var x, x: Int }",
+    "struct A { var x: Int; init() {} }",
+    "struct A { let x: Int; init() { self.x = x } }",
+    "struct A { let x: Int; init() { x = 1; x = 2 } }",
+    "struct A { var x: Int; init(_ b: Bool) { if b { x = 1 } } }",
+    "struct A { var x: Int; func bad() { x = 1 } }",
+    "struct A { let x: Int; mutating func bad() { x = 2 } }",
+    "struct A { var x: Int; mutating func f() { x = 2 } }\nfunc g(_ a: A) { a.f() }",
+    "struct A { var x: Int }\nfunc f() -> A { A(y: 2) }",
+    "struct A { var x: Int }\nfunc f(_ a: A) -> Int { a.y }",
+    "struct A { var x: Int }\nstruct B { var x: Int }\nfunc f(_ a: A) -> B { a }",
+    "typealias A = B\ntypealias B = A",
+    "func f(_ x: Float) {}\nfunc f(_ y: Float) {}",
+    "func f(_ x: Float) {}\nfunc f(_ y: Double) {}\nfunc g() { f(1) }",
+    "func f(a: Float) {}\nfunc g() { f(2) }",
+    "func f() -> SIMD3<Float> { [1, 2] }",
+    "func f(_ v: SIMD2<Float>) -> Float { v.z }",
+    "func f(_ v: SIMD2<Float>) { v.x = 1 }",
+    "func f(_ v: SIMD2<Float>) -> Float { v[1.0] }",
+    "func f(_ v: SIMD2<Float>, _ w: SIMD3<Float>) -> SIMD2<Float> { v * w }",
+    "func f() -> SIMD2<Int32> { SIMD2<Int32>(1, 2) + SIMD2<Int32>(3, 4) }",
+    "func f(_ v: SIMD2<Float>) -> Float { v.sum()! }",
+    "struct S { var x: Float; static func <+> (a: S, b: S) -> S { a } }",
+    "func f(_ x: Int) -> Int { guard x > 0 else { x }; return x }",
+])
+func invalidValueProgram(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) { try fast.compile(source) }
+}
+
+@Test func layoutChangeInvalidatesProjections() throws {
+    var session = fast.makeSession()
+    let use = SourceFile(name: "Use", source: "func f(_ p: Pair) -> Int { p.x }")
+    let first = SourceFile(name: "Type", source: "struct Pair { var x, y: Int }")
+    let second = SourceFile(name: "Type", source: "struct Pair { var y, x: Int }")
+    session.update(first)
+    session.update(use)
+    let initial = try session.compile()
+    let same = try session.compile()
+    #expect(same.metrics.functionsReused == 1)
+    session.update(second)
+    let changed = try session.compile()
+    #expect(changed.metrics.functionsReused == 0)
+    #expect(changed.bytes != initial.bytes)
+    #expect(try changed.bytes == fast.compile(sources: [second, use]).bytes)
+}
+
+@Test func valuesAcrossFiles() throws {
+    let declaration = SourceFile(name: "A", source: """
+        struct Pair { var x, y: Float }
+        extension Pair {
+            init(_ x: Float, y: Float = 1) { self.x = x; self.y = y }
+            func sum() -> Float { x + y }
+        }
+        """)
+    let use = SourceFile(name: "B", source: """
+        func f(_ x: Float) -> Float {
+            var p: Pair = Pair(x)
+            p.x *= 2
+            return p.sum()
+        }
+        """)
+    for target in [Target.wasm, .arm64(.macOS), .arm64(.linux)] {
+        let bytes = try Compiler().compile(sources: [use, declaration], to: target).bytes
+        #expect(try bytes == fast.compile(sources: [use, declaration], to: target).bytes)
+    }
+}

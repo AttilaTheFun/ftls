@@ -108,3 +108,10 @@ func rejection(_ source: String) {
     }
     try compare(inputs, configuration: .init(typeChecking: .fast))
 }
+
+@Test func values() throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests/Values/Operations.swift")
+    try compare([SourceFile(name: "Values", source: String(contentsOf: url, encoding: .utf8))],
+                configuration: .init(typeChecking: .fast))
+}

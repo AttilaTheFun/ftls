@@ -13,6 +13,7 @@ for test in 0..<13 {
         }
     }
 }
+for i: Int32 in -64...64 { print(valueProbe(i)) }
 let begin = ContinuousClock.now
 let checksum = threeKernel(100000, 0.375)
 let elapsed = begin.duration(to: .now).components
@@ -26,12 +27,14 @@ private let nativeHost = """
 #include <time.h>
 float threeProbe(int32_t, float, int64_t, int64_t);
 float threeKernel(int32_t, float);
+int32_t valueProbe(int32_t);
 int main(void) {
     for (int test = 0; test < 13; test++)
         for (int seed = -8; seed <= 8; seed++)
             for (int row = 0; row < 4; row++)
                 for (int col = 0; col < 4; col++)
                     printf("%.9g\\n", threeProbe(test, seed / 4.0f, row, col));
+    for (int i = -64; i <= 64; i++) printf("%d\\n", valueProbe(i));
     struct timespec begin, end;
     clock_gettime(CLOCK_MONOTONIC, &begin);
     float checksum = threeKernel(100000, 0.375f);
@@ -48,6 +51,7 @@ for (let test = 0; test < 13; test++)
         for (let row = 0; row < 4; row++)
             for (let col = 0; col < 4; col++)
                 console.log(e.threeProbe(test, seed / 4, row, col));
+for (let i = -64; i <= 64; i++) console.log(e.valueProbe(i));
 const begin = performance.now();
 const checksum = e.threeKernel(100000, 0.375);
 const elapsed = performance.now() - begin;
@@ -57,7 +61,7 @@ console.log(elapsed);
 
 private func compareThree(_ output: String, _ label: String, expected: [Float] = []) throws -> [Float] {
     var lines = output.split(separator: "\n")
-    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 1 else {
+    guard let time = lines.popLast(), Double(time) != nil, lines.count == 13 * 17 * 16 + 129 + 1 else {
         throw Failure("invalid ThreeCore output from \(label)")
     }
     var values: [Float] = []
@@ -79,6 +83,7 @@ private func compareThree(_ output: String, _ label: String, expected: [Float] =
 func verifyThree(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws {
     let directory = root.appendingPathComponent("Tests/ThreeCore")
     let paths = ["Matrix4.swift", "RotationSubset.swift", "Probes.swift"].map { directory.appendingPathComponent($0) }
+        + [root.appendingPathComponent("Tests/Values/Operations.swift")]
     let files = try paths.map { SourceFile(name: $0.lastPathComponent, source: try String(contentsOf: $0, encoding: .utf8)) }
     let main = temp.appendingPathComponent("main.swift")
     let binary = temp.appendingPathComponent("ThreeCheck")
