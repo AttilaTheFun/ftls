@@ -77,3 +77,14 @@ func invalidValueProgram(_ source: String) {
         #expect(try bytes == fast.compile(sources: [use, declaration], to: target).bytes)
     }
 }
+
+@Test func workerStackBounds() throws {
+    let chain = Array(repeating: "1", count: 64).joined(separator: " + ")
+    let rich = "struct S { let x: Int }\n"
+    _ = try fast.compile(rich + "func sum() -> Int { \(chain) }")
+    for prefix in ["", rich] {
+        let calls = String(repeating: "f(", count: 100) + "1" + String(repeating: ")", count: 100)
+        let input = prefix + "func f(_ x: Int) -> Int { x }\nfunc g() -> Int { \(calls) }"
+        #expect(throws: CompilerDiagnostic.self) { try fast.compile(input) }
+    }
+}

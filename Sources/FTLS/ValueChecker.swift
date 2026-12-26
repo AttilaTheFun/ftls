@@ -29,6 +29,7 @@ final class ValueChecker {
     var initialized: Set<Int> = []
     var possiblyInitialized: Set<Int> = []
     var activeWrites: [Range<Int>] = []
+    var depth = 0
     var loopDepth = 0
     var inDefault = false
 
@@ -164,6 +165,9 @@ final class ValueChecker {
     }
 
     func statements(_ block: NodeID) throws -> Bool {
+        depth += 2
+        defer { depth -= 2 }
+        guard depth <= 64 else { throw error(block, "value block is too deeply nested") }
         scopes.append([:])
         defer { scopes.removeLast() }
         let statements = tree.children(block)

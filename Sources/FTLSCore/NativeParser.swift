@@ -233,7 +233,7 @@ private struct Parser: ~Copyable {
 
     mutating func block() throws -> NodeID {
         let start = token.offset
-        guard nesting < 64 else { throw error("block nesting exceeds 64 levels") }
+        guard nesting < 40 else { throw error("block nesting exceeds 40 levels") }
         nesting += 1
         defer { nesting -= 1 }
         try require("{")
@@ -323,7 +323,7 @@ private struct Parser: ~Copyable {
     }
 
     mutating func expression(_ minimum: Int = 1) throws -> Expression {
-        guard nesting < 65 else { throw error("expression exceeds 64 levels") }
+        guard nesting < 41 else { throw error("expression nesting exceeds 40 levels") }
         nesting += 1
         defer { nesting -= 1 }
         var result = try postfix()
