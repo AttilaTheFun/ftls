@@ -49,11 +49,13 @@ func verify(_ root: URL, _ temp: URL, driver: String?) throws {
 }
 
 private func serverCheck(_ driver: String) throws {
+    let deep = Array(repeating: "1", count: 1500).joined(separator: " + ")
     let requests = """
     {"id":"a","sources":{"A":"func f() -> Int32 { g() }","B":"func g() -> Int32 { 1 }"}}
     {"id":"b","sources":{"B":"func g() -> Int32 { 2 }"}}
     {"id":"c","remove":["B"]}
     broken
+    {"id":"deep","reset":true,"sources":{"A":"func f() -> Int32 { \(deep) }"}}
     {"id":"d","reset":true,"sources":{"B":"func h() -> Int32 { 3 }"}}
     """
     struct Reply: Decodable {
@@ -66,10 +68,11 @@ private func serverCheck(_ driver: String) throws {
     let replies = try run([driver, "--server"], input: requests + "\n").split(separator: "\n").map {
         try JSONDecoder().decode(Reply.self, from: Data($0.utf8))
     }
-    guard replies.count == 5, replies[0].metrics?.filesParsed == 2,
+    guard replies.count == 6, replies[0].metrics?.filesParsed == 2,
           replies[1].metrics?.filesParsed == 1, replies[0].wasm != replies[1].wasm,
           replies[2].diagnostic?.file == "A", replies[3].error != nil,
-          replies[4].id == "d", replies[4].metrics?.functions == 1 else {
+          replies[4].diagnostic?.message.contains("64 levels") == true,
+          replies[5].id == "d", replies[5].metrics?.functions == 1 else {
         throw Failure("server did not invalidate or recover")
     }
     print("CLI and streaming session passed")

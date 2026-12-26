@@ -23,7 +23,9 @@ There is no overload search. The checker uses local context for literals
 and requires matching operand types. It reports the first error. This is a
 subset with its own acceptance rules. It does not implement Swift's full
 diagnostics, literal inference or definite initialization analysis. Explicit
-types avoid ambiguous literal expressions. Unsupported features include
+types avoid ambiguous literal expressions. The parser limits bracket nesting
+and the adapter limits folded expression depth to 64 levels. Split deeper
+expressions into typed bindings. Unsupported features include
 imports, classes, structs, tuples, arrays, strings, generics, protocols,
 closures, macros, async functions, optional values, for loops, compound
 assignments and user-defined operators. Use `x = x + 1` for an increment.

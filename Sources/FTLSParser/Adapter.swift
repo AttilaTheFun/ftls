@@ -11,7 +11,8 @@ public struct SwiftSyntaxParser: SourceParser {
         guard file.source.utf8.count < Int(UInt32.max) else {
             throw file.error(0, "source exceeds 32-bit offset limit")
         }
-        let syntax = Parser.parse(source: file.source)
+        var parser = Parser(file.source, maximumNestingLevel: 64)
+        let syntax = SourceFileSyntax.parse(from: &parser)
         if syntax.hasError, let first = ParseDiagnosticsGenerator.diagnostics(for: syntax).first {
             throw file.error(first.position.utf8Offset, first.message)
         }
@@ -35,6 +36,7 @@ private extension SyntaxProtocol {
 
 private struct Adapter: ~Copyable {
     var tree: FileTree
+    var expressionDepth = 0
 
     func error(_ node: some SyntaxProtocol, _ message: String) -> CompilerDiagnostic {
         tree.file.error(node.offset, message)
@@ -100,6 +102,12 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func expr(_ e: ExprSyntax) throws -> NodeID {
+        // A flat token sequence can become a deep tree after precedence folding.
+        guard expressionDepth < 64 else {
+            throw error(e, "expression exceeds 64 levels. Split it into typed local bindings")
+        }
+        expressionDepth += 1
+        defer { expressionDepth -= 1 }
         if let i = e.as(IfExprSyntax.self) {
             var parts = try [condition(i.conditions), block(i.body)]
             if let other = i.elseBody {

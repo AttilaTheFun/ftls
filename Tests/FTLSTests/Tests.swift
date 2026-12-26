@@ -116,3 +116,27 @@ private struct AlternateParser: SourceParser {
     let file = SourceFile(name: "Test", source: "")
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(sources: [file, file]) }
 }
+
+@Test func indexChangesInvalidateCalls() throws {
+    var session = Compiler().makeSession()
+    let caller = SourceFile(name: "A", source: "func g() -> Int32 { f() }")
+    let callee = SourceFile(name: "B", source: "func f() -> Int32 { 1 }")
+    session.update(caller)
+    session.update(callee)
+    _ = try session.compile()
+    let new = SourceFile(name: "B", source: "func h() -> Int32 { 2 }\nfunc f() -> Int32 { 1 }")
+    session.update(new)
+    let artifact = try session.compile()
+    #expect(artifact.metrics.functionsReused == 0)
+    #expect(try Compiler().compile(sources: [caller, new]).bytes == artifact.bytes)
+}
+
+@Test func deepExpression() throws {
+    let terms = Array(repeating: "1", count: 1500).joined(separator: " + ")
+    do {
+        _ = try Compiler().compile("func deep() -> Int32 { \(terms) }")
+        Issue.record("expected a depth diagnostic")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.message.contains("64 levels"))
+    }
+}
