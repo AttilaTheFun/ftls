@@ -1,0 +1,194 @@
+$ .build/release/Benchmarks --driver .build/release/swiftc --functions 5000 --runs 5 --jobs 4 --compare
+swiftc -Onone execution_ms=0.62326125
+swiftc -O execution_ms=0.11355459
+arm64-linux optimize=true object_bytes=2656 integer_cases=5248 execution_ms=0.252893 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+arm64-linux optimize=false object_bytes=2656 integer_cases=5248 execution_ms=0.269139 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+examples optimize=false bytes=1143 execution_ms=0.1683475000000908 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+examples optimize=true bytes=1143 execution_ms=0.19082374999998136 results=["6765", "3628800", "168", "61156", "128", "1", "7", "0"]
+CLI and streaming session passed
+integer cases=5248 optimize=true
+integer cases=5248 optimize=false
+ThreeCore swiftc -Onone cases=5330 max_abs_error=0.0 kernel_ms=29.392292
+ThreeCore swiftc -O cases=5330 max_abs_error=0.0 kernel_ms=0.237291
+ThreeCore wasm optimize=false bytes=18205 cases=5330 max_abs_error=8.940697e-08 kernel_ms=1.2295829999784473
+ThreeCore wasm optimize=true bytes=13775 cases=5330 max_abs_error=8.940697e-08 kernel_ms=0.685708999983035
+ThreeCore arm64-linux optimize=false bytes=54560 cases=5330 max_abs_error=0.0 kernel_ms=2.885542
+ThreeCore arm64-linux optimize=true bytes=41336 cases=5330 max_abs_error=0.0 kernel_ms=0.572709
+ThreeCore.clean ms=0.987583 lines/s=185300 bytes=26984 {"indexingNS":58667,"functions":20,"parallelBodyWallNS":0,"encodingNS":125378,"functionsReused":0,"filesParsed":3,"checkingAndIRNS":504663,"parsingNS":279666}
+ThreeCore.edit ms=0.304417 lines/s=601149 bytes=26984 {"parsingNS":67458,"functionsReused":19,"parallelBodyWallNS":0,"indexingNS":52042,"checkingAndIRNS":120458,"functions":20,"filesParsed":1,"encodingNS":53834}
+ThreeCore.clean ms=0.797792 lines/s=229383 bytes=26984 {"indexingNS":37707,"functions":20,"parallelBodyWallNS":0,"encodingNS":107083,"functionsReused":0,"filesParsed":3,"checkingAndIRNS":423792,"parsingNS":215583}
+ThreeCore.edit ms=0.274459 lines/s=666766 bytes=26984 {"parsingNS":61958,"functionsReused":19,"parallelBodyWallNS":0,"indexingNS":45125,"checkingAndIRNS":104917,"functions":20,"filesParsed":1,"encodingNS":53166}
+ThreeCore.clean ms=0.768834 lines/s=238022 bytes=26984 {"indexingNS":36958,"functions":20,"parallelBodyWallNS":0,"encodingNS":102707,"functionsReused":0,"filesParsed":3,"checkingAndIRNS":405458,"parsingNS":211500}
+ThreeCore.edit ms=0.268667 lines/s=681140 bytes=26984 {"parsingNS":60542,"functionsReused":19,"parallelBodyWallNS":0,"indexingNS":44625,"checkingAndIRNS":102000,"functions":20,"filesParsed":1,"encodingNS":51374}
+ThreeCore.clean ms=0.763041 lines/s=239829 bytes=26984 {"indexingNS":37417,"functions":20,"parallelBodyWallNS":0,"encodingNS":101668,"functionsReused":0,"filesParsed":3,"checkingAndIRNS":398413,"parsingNS":214625}
+ThreeCore.edit ms=0.262125 lines/s=698140 bytes=26984 {"parsingNS":59625,"functionsReused":19,"parallelBodyWallNS":0,"indexingNS":42542,"checkingAndIRNS":100042,"functions":20,"filesParsed":1,"encodingNS":50876}
+ThreeCore.clean ms=0.867917 lines/s=210849 bytes=26984 {"indexingNS":37125,"functions":20,"parallelBodyWallNS":0,"encodingNS":111998,"functionsReused":0,"filesParsed":3,"checkingAndIRNS":489334,"parsingNS":211833}
+ThreeCore.edit ms=0.27275 lines/s=670944 bytes=26984 {"parsingNS":66000,"functionsReused":19,"parallelBodyWallNS":0,"indexingNS":47042,"checkingAndIRNS":100000,"functions":20,"filesParsed":1,"encodingNS":49750}
+compiler=.build/release/swiftc executable=swiftc file_bytes=6388048
+ThreeCore .build/release/swiftc ms=7.672083 object_bytes=26984 peak_kib=20776
+ThreeCore .build/release/swiftc ms=9.098334 object_bytes=26984 peak_kib=20776
+ThreeCore .build/release/swiftc ms=8.372291 object_bytes=26984 peak_kib=20776
+ThreeCore .build/release/swiftc ms=8.080792 object_bytes=26984 peak_kib=20840
+ThreeCore .build/release/swiftc ms=20.382833 object_bytes=26984 peak_kib=20900
+compiler=swiftc executable=swift-driver file_bytes=35036392
+ThreeCore swiftc ms=153.002791 object_bytes=80448 peak_kib=132644
+ThreeCore swiftc ms=143.38675 object_bytes=80448 peak_kib=132604
+ThreeCore swiftc ms=148.395792 object_bytes=80448 peak_kib=132616
+ThreeCore swiftc ms=143.84475 object_bytes=80448 peak_kib=132624
+ThreeCore swiftc ms=163.038666 object_bytes=80448 peak_kib=132612
+ThreeCore.swiftc.incremental.initial ms=257.118917 peak_kib=128372
+ThreeCore.swiftc.incremental.edit ms=87.619 peak_kib=123920 touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=83.600834 peak_kib=123988 touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=81.41675 peak_kib=124020 touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=93.053833 peak_kib=123988 touched=["Probes.swift.o"]
+ThreeCore.swiftc.incremental.edit ms=93.788625 peak_kib=124016 touched=["Probes.swift.o"]
+runtime .build/release/swiftc --target arm64-linux executable_bytes=69816 ms=[3.193041, 3.216167, 3.143708, 3.068791, 3.091333]
+runtime swiftc -parse-as-library -Onone -c executable_bytes=73400 ms=[5.392083, 5.35625, 5.378916, 5.387084, 5.377666]
+runtime swiftc -parse-as-library -O -c executable_bytes=73400 ms=[1.23425, 1.18825, 1.163917, 1.163917, 1.192459]
+runtime clang -O0 -c executable_bytes=69896 ms=[3.395166, 3.221583, 3.112583, 3.5325, 3.317542]
+runtime ftlc -O0 executable_bytes=6208 ms=[3.392083, 2.975375, 2.989792, 2.974666, 2.971875]
+runtime rustc --crate-type=lib --emit=obj -C overflow-checks=off executable_bytes=70008 ms=[3.373375, 3.235625, 3.476542, 3.338791, 3.340875]
+runtime zig build-obj -O Debug executable_bytes=72248 ms=[3.115333, 3.130666, 3.483708, 3.363375, 3.392875]
+runtime go build -gcflags=-N -l executable_bytes=1953247 ms=[3.595791, 3.641, 3.599833, 3.593083, 3.637834]
+target=wasm functions=5000 lines=20000 files=50 runs=5
+clean ms=22.699375 lines/s=881081 bytes=148728 {"indexingNS":1984665,"functions":5000,"parallelBodyWallNS":0,"encodingNS":2182100,"functionsReused":0,"filesParsed":50,"parsingNS":10274083,"checkingAndIRNS":6917403}
+parallel(4) ms=10.66175 lines/s=1875864 bytes=148728 {"encodingNS":2631662,"functionsReused":0,"parallelBodyWallNS":4158917,"indexingNS":2180667,"checkingAndIRNS":12494314,"functions":5000,"filesParsed":50,"parsingNS":3571917}
+edit ms=2.968875 lines/s=6736558 bytes=148732 {"indexingNS":1997125,"functions":5000,"parallelBodyWallNS":0,"encodingNS":503673,"functionsReused":4999,"filesParsed":1,"parsingNS":262125,"checkingAndIRNS":11292}
+clean ms=19.238667 lines/s=1039573 bytes=148728 {"encodingNS":1618238,"functionsReused":0,"parallelBodyWallNS":0,"indexingNS":1832417,"checkingAndIRNS":5612807,"functions":5000,"filesParsed":50,"parsingNS":9325541}
+parallel(4) ms=9.26575 lines/s=2158486 bytes=148728 {"filesParsed":50,"indexingNS":1928792,"checkingAndIRNS":11267745,"parsingNS":2776542,"encodingNS":2247162,"parallelBodyWallNS":3780959,"functions":5000,"functionsReused":0}
+edit ms=2.895041 lines/s=6908365 bytes=148732 {"indexingNS":1936916,"parsingNS":235000,"checkingAndIRNS":12750,"parallelBodyWallNS":0,"functions":5000,"encodingNS":512164,"functionsReused":4999,"filesParsed":1}
+clean ms=20.55375 lines/s=973058 bytes=148728 {"filesParsed":50,"indexingNS":1842752,"checkingAndIRNS":6630259,"parsingNS":9319459,"encodingNS":1782876,"parallelBodyWallNS":0,"functions":5000,"functionsReused":0}
+parallel(4) ms=9.601917 lines/s=2082917 bytes=148728 {"encodingNS":2425952,"indexingNS":1627459,"functionsReused":0,"parallelBodyWallNS":4116250,"checkingAndIRNS":11331621,"functions":5000,"parsingNS":2936958,"filesParsed":50}
+edit ms=3.050959 lines/s=6555315 bytes=148732 {"parallelBodyWallNS":0,"checkingAndIRNS":6666,"functionsReused":4999,"parsingNS":232959,"indexingNS":2099083,"encodingNS":501249,"filesParsed":1,"functions":5000}
+clean ms=20.484209 lines/s=976361 bytes=148728 {"encodingNS":1806723,"indexingNS":1908829,"functionsReused":0,"parallelBodyWallNS":0,"checkingAndIRNS":6625206,"functions":5000,"parsingNS":9188083,"filesParsed":50}
+parallel(4) ms=10.589166 lines/s=1888722 bytes=148728 {"parallelBodyWallNS":4691584,"checkingAndIRNS":13787906,"functionsReused":0,"parsingNS":3513333,"indexingNS":1645750,"filesParsed":50,"encodingNS":2847298,"functions":5000}
+edit ms=3.011125 lines/s=6642035 bytes=148732 {"encodingNS":527957,"indexingNS":2042166,"functionsReused":4999,"parallelBodyWallNS":0,"checkingAndIRNS":7500,"functions":5000,"parsingNS":236250,"filesParsed":1}
+clean ms=21.404167 lines/s=934397 bytes=148728 {"parallelBodyWallNS":0,"checkingAndIRNS":6938947,"functionsReused":0,"parsingNS":9716333,"indexingNS":1851497,"filesParsed":50,"encodingNS":1919529,"functions":5000}
+parallel(4) ms=10.496958 lines/s=1905313 bytes=148728 {"parsingNS":3630042,"indexingNS":1897334,"checkingAndIRNS":12077737,"parallelBodyWallNS":4182666,"functions":5000,"encodingNS":2584249,"functionsReused":0,"filesParsed":50}
+edit ms=3.09675 lines/s=6458383 bytes=148732 {"filesParsed":1,"parallelBodyWallNS":0,"indexingNS":2131791,"parsingNS":233542,"encodingNS":504833,"checkingAndIRNS":8708,"functions":5000,"functionsReused":4999}
+target=arm64(FTLS.ARM64Platform.linux) functions=5000 lines=20000 files=50 runs=5
+clean ms=20.094875 lines/s=995278 bytes=349480 {"parsingNS":8880250,"indexingNS":1619876,"checkingAndIRNS":5884962,"parallelBodyWallNS":0,"functions":5000,"encodingNS":2585971,"functionsReused":0,"filesParsed":50}
+parallel(4) ms=11.724458 lines/s=1705835 bytes=349480 {"checkingAndIRNS":12914043,"functionsReused":0,"indexingNS":1656542,"parsingNS":2684583,"parallelBodyWallNS":6441750,"filesParsed":50,"functions":5000,"encodingNS":9909927}
+edit ms=3.25825 lines/s=6138264 bytes=349488 {"functionsReused":4999,"indexingNS":2085042,"encodingNS":667296,"checkingAndIRNS":12000,"functions":5000,"parsingNS":244666,"parallelBodyWallNS":0,"filesParsed":1}
+clean ms=21.74325 lines/s=919825 bytes=349480 {"checkingAndIRNS":6707309,"functionsReused":0,"indexingNS":1921001,"parsingNS":9260417,"parallelBodyWallNS":0,"filesParsed":50,"functions":5000,"encodingNS":2793546}
+parallel(4) ms=12.936 lines/s=1546072 bytes=349480 {"indexingNS":1758500,"encodingNS":11400928,"functionsReused":0,"parallelBodyWallNS":7351584,"checkingAndIRNS":13949562,"functions":5000,"parsingNS":2817750,"filesParsed":50}
+edit ms=3.205583 lines/s=6239114 bytes=349488 {"parallelBodyWallNS":0,"checkingAndIRNS":7375,"functionsReused":4999,"parsingNS":235667,"indexingNS":2116917,"encodingNS":602327,"filesParsed":1,"functions":5000}
+clean ms=22.206375 lines/s=900642 bytes=349480 {"indexingNS":1979460,"encodingNS":2869431,"functionsReused":0,"parallelBodyWallNS":0,"checkingAndIRNS":6888408,"functions":5000,"parsingNS":9434041,"filesParsed":50}
+parallel(4) ms=12.829042 lines/s=1558962 bytes=349480 {"parallelBodyWallNS":7041750,"checkingAndIRNS":14204658,"functionsReused":0,"parsingNS":3043084,"indexingNS":1868084,"filesParsed":50,"encodingNS":11123945,"functions":5000}
+edit ms=3.218416 lines/s=6214237 bytes=349488 {"encodingNS":560131,"indexingNS":2161917,"functionsReused":4999,"parallelBodyWallNS":0,"checkingAndIRNS":7541,"functions":5000,"parsingNS":242375,"filesParsed":1}
+clean ms=22.205708 lines/s=900669 bytes=349480 {"parallelBodyWallNS":0,"checkingAndIRNS":6859841,"functionsReused":0,"parsingNS":9407042,"indexingNS":2105711,"filesParsed":50,"encodingNS":2798803,"functions":5000}
+parallel(4) ms=10.987875 lines/s=1820188 bytes=349480 {"functionsReused":0,"indexingNS":1685750,"checkingAndIRNS":10518459,"encodingNS":7993521,"functions":5000,"parsingNS":3039209,"parallelBodyWallNS":5374709,"filesParsed":50}
+edit ms=2.768417 lines/s=7224345 bytes=349488 {"checkingAndIRNS":5708,"functionsReused":4999,"indexingNS":1779542,"parsingNS":212292,"parallelBodyWallNS":0,"filesParsed":1,"functions":5000,"encodingNS":568083}
+clean ms=21.689208 lines/s=922117 bytes=349480 {"functionsReused":0,"indexingNS":2341455,"checkingAndIRNS":6118039,"encodingNS":2699537,"functions":5000,"parsingNS":9593917,"parallelBodyWallNS":0,"filesParsed":50}
+parallel(4) ms=13.036125 lines/s=1534198 bytes=349480 {"checkingAndIRNS":14272258,"functionsReused":0,"indexingNS":1621792,"parsingNS":3047250,"parallelBodyWallNS":7066584,"filesParsed":50,"functions":5000,"encodingNS":11243474}
+edit ms=3.111417 lines/s=6427939 bytes=349488 {"functionsReused":4999,"indexingNS":2070374,"encodingNS":556126,"checkingAndIRNS":11000,"functions":5000,"parsingNS":240500,"parallelBodyWallNS":0,"filesParsed":1}
+compiler=.build/release/swiftc executable=swiftc file_bytes=6388048
+generated .build/release/swiftc ms=33.0355 object_bytes=349480 peak_kib=25268
+generated .build/release/swiftc ms=33.070041 object_bytes=349480 peak_kib=25332
+generated .build/release/swiftc ms=32.460667 object_bytes=349480 peak_kib=25268
+generated .build/release/swiftc ms=31.688625 object_bytes=349480 peak_kib=25268
+generated .build/release/swiftc ms=29.214459 object_bytes=349480 peak_kib=25268
+compiler=swiftc executable=swift-driver file_bytes=35036392
+generated swiftc ms=4405.147585 object_bytes=1293752 peak_kib=270424
+generated swiftc ms=3331.286501 object_bytes=1293752 peak_kib=270388
+generated swiftc ms=3928.464752 object_bytes=1293752 peak_kib=270412
+generated swiftc ms=3485.9962100000002 object_bytes=1293752 peak_kib=270444
+generated swiftc ms=4351.447668 object_bytes=1293752 peak_kib=270440
+compiler=clang executable=clang-21 file_bytes=166416784
+generated clang ms=227.652084 object_bytes=593528 peak_kib=85832
+generated clang ms=252.177167 object_bytes=593528 peak_kib=85832
+generated clang ms=198.364708 object_bytes=593528 peak_kib=85840
+generated clang ms=208.330292 object_bytes=593528 peak_kib=85836
+generated clang ms=272.585584 object_bytes=593528 peak_kib=85832
+compiler=ftlc executable=ftlc file_bytes=20969168
+generated ftlc ms=19.166708 object_bytes=407672 peak_kib=39668
+generated ftlc ms=13.221792 object_bytes=407672 peak_kib=39668
+generated ftlc ms=17.356958 object_bytes=407672 peak_kib=39668
+generated ftlc ms=16.912791 object_bytes=407672 peak_kib=39668
+generated ftlc ms=18.804666 object_bytes=407672 peak_kib=39796
+compiler=go executable=go file_bytes=11136528
+generated go ms=221.107167 object_bytes=6049458 peak_kib=126824
+generated go ms=225.447334 object_bytes=6049458 peak_kib=128488
+generated go ms=222.34125 object_bytes=6049458 peak_kib=127052
+generated go ms=220.864458 object_bytes=6049458 peak_kib=127820
+generated go ms=218.622542 object_bytes=6049458 peak_kib=129232
+compiler=rustc executable=rustc file_bytes=67592
+generated rustc ms=615.903417 object_bytes=1082280 peak_kib=190704
+generated rustc ms=429.640666 object_bytes=1082280 peak_kib=190448
+generated rustc ms=421.297292 object_bytes=1082280 peak_kib=190432
+generated rustc ms=600.833125 object_bytes=1082280 peak_kib=190448
+generated rustc ms=491.615042 object_bytes=1082280 peak_kib=190448
+compiler=zig executable=zig file_bytes=158849208
+generated zig ms=658.4545 object_bytes=1923176 peak_kib=176680
+generated zig ms=554.802708 object_bytes=1923176 peak_kib=174364
+generated zig ms=545.209625 object_bytes=1923176 peak_kib=174684
+generated zig ms=513.792542 object_bytes=1923176 peak_kib=175044
+generated zig ms=684.546417 object_bytes=1923176 peak_kib=175032
+
+$ /usr/bin/time -f 'peak_kib=%M' .build/release/Benchmarks --generated-only --functions 5000 --runs 7
+target=wasm functions=5000 lines=20000 files=50 runs=7
+clean ms=20.336708 lines/s=983443 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":9120000,"checkingAndIRNS":5985871,"filesParsed":50,"encodingNS":1947936,"indexingNS":2153957}
+edit ms=2.238542 lines/s=8934386 bytes=148732 {"indexingNS":1433500,"encodingNS":481543,"parsingNS":181167,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":3875}
+clean ms=18.137209 lines/s=1102705 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":8074541,"checkingAndIRNS":5814530,"filesParsed":50,"encodingNS":1700460,"indexingNS":1503374}
+edit ms=2.202417 lines/s=9080932 bytes=148732 {"indexingNS":1401208,"encodingNS":472084,"parsingNS":181958,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":3833}
+clean ms=17.725416 lines/s=1128323 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":7918209,"checkingAndIRNS":5836329,"filesParsed":50,"encodingNS":1665031,"indexingNS":1263961}
+edit ms=2.187292 lines/s=9143726 bytes=148732 {"indexingNS":1362624,"encodingNS":491626,"parsingNS":180334,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":3500}
+clean ms=17.893458 lines/s=1117726 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":7872000,"checkingAndIRNS":5924898,"filesParsed":50,"encodingNS":1780564,"indexingNS":1259668}
+edit ms=2.2255 lines/s=8986744 bytes=148732 {"indexingNS":1376250,"encodingNS":511959,"parsingNS":183291,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":3750}
+clean ms=17.753667 lines/s=1126527 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":7964042,"checkingAndIRNS":5774627,"filesParsed":50,"encodingNS":1692090,"indexingNS":1258206}
+edit ms=2.199833 lines/s=9091599 bytes=148732 {"indexingNS":1365625,"encodingNS":502706,"parsingNS":176625,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":3417}
+clean ms=18.111875 lines/s=1104247 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":8164833,"checkingAndIRNS":5759245,"filesParsed":50,"encodingNS":1643046,"indexingNS":1453085}
+edit ms=2.201458 lines/s=9084888 bytes=148732 {"indexingNS":1380042,"encodingNS":477793,"parsingNS":187333,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":3500}
+clean ms=17.946416 lines/s=1114428 bytes=148728 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":8174959,"checkingAndIRNS":5766001,"filesParsed":50,"encodingNS":1699313,"indexingNS":1242834}
+edit ms=2.182542 lines/s=9163626 bytes=148732 {"indexingNS":1347001,"encodingNS":489791,"parsingNS":190875,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":3834}
+target=arm64(FTLS.ARM64Platform.linux) functions=5000 lines=20000 files=50 runs=7
+clean ms=40.148625 lines/s=498149 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":8190833,"checkingAndIRNS":26551226,"filesParsed":50,"encodingNS":2819328,"indexingNS":1357084}
+edit ms=2.813375 lines/s=7108899 bytes=349488 {"indexingNS":1781249,"encodingNS":602164,"parsingNS":210083,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":10417}
+clean ms=20.533709 lines/s=974008 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":9068792,"checkingAndIRNS":5987478,"filesParsed":50,"encodingNS":2476852,"indexingNS":1875627}
+edit ms=2.3425 lines/s=8537886 bytes=349488 {"indexingNS":1449959,"encodingNS":530082,"parsingNS":206084,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":5250}
+clean ms=54.60325 lines/s=366278 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":8546500,"checkingAndIRNS":7010311,"filesParsed":50,"encodingNS":2943841,"indexingNS":34892128}
+edit ms=2.784041 lines/s=7183802 bytes=349488 {"indexingNS":1811167,"encodingNS":539465,"parsingNS":220000,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":5583}
+clean ms=22.434083 lines/s=891500 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":9303167,"checkingAndIRNS":7166684,"filesParsed":50,"encodingNS":2777402,"indexingNS":1942415}
+edit ms=2.822125 lines/s=7086858 bytes=349488 {"indexingNS":1815792,"encodingNS":558535,"parsingNS":222458,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":6041}
+clean ms=22.453708 lines/s=890721 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":9422042,"checkingAndIRNS":7145969,"filesParsed":50,"encodingNS":2782728,"indexingNS":1921918}
+edit ms=2.786667 lines/s=7177032 bytes=349488 {"indexingNS":1811625,"encodingNS":550574,"parsingNS":214125,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":5750}
+clean ms=22.465333 lines/s=890260 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":9470875,"checkingAndIRNS":7113276,"filesParsed":50,"encodingNS":2725436,"indexingNS":1952248}
+edit ms=2.78225 lines/s=7188426 bytes=349488 {"indexingNS":1825916,"encodingNS":533208,"parsingNS":213083,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":6000}
+clean ms=22.44975 lines/s=890878 bytes=349480 {"functions":5000,"functionsReused":0,"parallelBodyWallNS":0,"parsingNS":9408625,"checkingAndIRNS":7073631,"filesParsed":50,"encodingNS":2873704,"indexingNS":1879998}
+edit ms=2.818959 lines/s=7094817 bytes=349488 {"indexingNS":1842333,"encodingNS":547665,"parsingNS":215416,"filesParsed":1,"functions":5000,"parallelBodyWallNS":0,"functionsReused":4999,"checkingAndIRNS":6000}
+peak_kib=60396
+
+$ /usr/bin/time -f 'peak_kib=%M' .build/release/Benchmarks --generated-only --functions 25000 --runs 5 --jobs 4
+target=wasm functions=25000 lines=100000 files=250 runs=5
+clean ms=95.732583 lines/s=1044576 bytes=789156 {"parallelBodyWallNS":0,"functions":25000,"functionsReused":0,"indexingNS":8684876,"parsingNS":45988167,"encodingNS":8025975,"checkingAndIRNS":27445803,"filesParsed":250}
+parallel(4) ms=45.145292 lines/s=2215070 bytes=789156 {"filesParsed":250,"checkingAndIRNS":49540486,"parsingNS":13314833,"encodingNS":10900831,"parallelBodyWallNS":17850375,"indexingNS":10235625,"functions":25000,"functionsReused":0}
+edit ms=22.944583 lines/s=4358327 bytes=789161 {"parallelBodyWallNS":0,"functions":25000,"functionsReused":24999,"indexingNS":18644541,"parsingNS":901875,"encodingNS":2453843,"checkingAndIRNS":12917,"filesParsed":1}
+clean ms=143.334 lines/s=697671 bytes=789156 {"filesParsed":250,"checkingAndIRNS":34123479,"parsingNS":78589458,"encodingNS":9192290,"parallelBodyWallNS":0,"indexingNS":16498029,"functions":25000,"functionsReused":0}
+parallel(4) ms=43.369834 lines/s=2305750 bytes=789156 {"functions":25000,"functionsReused":0,"filesParsed":250,"encodingNS":10962804,"indexingNS":8200500,"parallelBodyWallNS":18666500,"parsingNS":12466833,"checkingAndIRNS":56180482}
+edit ms=16.364834 lines/s=6110663 bytes=789161 {"checkingAndIRNS":12042,"encodingNS":2631205,"filesParsed":1,"indexingNS":12221292,"parsingNS":329208,"parallelBodyWallNS":0,"functionsReused":24999,"functions":25000}
+clean ms=93.520875 lines/s=1069279 bytes=789156 {"functions":25000,"functionsReused":0,"filesParsed":250,"encodingNS":8141312,"indexingNS":8249164,"parallelBodyWallNS":0,"parsingNS":44381458,"checkingAndIRNS":28473963}
+parallel(4) ms=48.875208 lines/s=2046027 bytes=789156 {"functionsReused":0,"indexingNS":10446583,"checkingAndIRNS":56538498,"parallelBodyWallNS":19813875,"filesParsed":250,"parsingNS":15419916,"encodingNS":11243810,"functions":25000}
+edit ms=12.410375 lines/s=8057774 bytes=789161 {"functionsReused":24999,"parallelBodyWallNS":0,"indexingNS":8818708,"encodingNS":2535246,"filesParsed":1,"parsingNS":283792,"checkingAndIRNS":7000,"functions":25000}
+clean ms=89.489959 lines/s=1117443 bytes=789156 {"functionsReused":0,"indexingNS":8349498,"checkingAndIRNS":28293128,"parallelBodyWallNS":0,"filesParsed":250,"parsingNS":40533292,"encodingNS":8157558,"functions":25000}
+parallel(4) ms=46.328666 lines/s=2158490 bytes=789156 {"parallelBodyWallNS":20707750,"functions":25000,"functionsReused":0,"parsingNS":13310875,"encodingNS":13029519,"checkingAndIRNS":58990944,"filesParsed":250,"indexingNS":8166208}
+edit ms=14.212167 lines/s=7036224 bytes=789161 {"indexingNS":10252042,"parallelBodyWallNS":0,"functionsReused":24999,"parsingNS":334958,"checkingAndIRNS":12125,"encodingNS":2579995,"filesParsed":1,"functions":25000}
+clean ms=97.192917 lines/s=1028881 bytes=789156 {"parallelBodyWallNS":0,"functions":25000,"functionsReused":0,"parsingNS":47439625,"encodingNS":8255425,"checkingAndIRNS":28655180,"filesParsed":250,"indexingNS":8444377}
+parallel(4) ms=45.800333 lines/s=2183390 bytes=789156 {"checkingAndIRNS":62073299,"encodingNS":12480765,"filesParsed":250,"indexingNS":9666833,"parsingNS":11736916,"parallelBodyWallNS":20820125,"functionsReused":0,"functions":25000}
+edit ms=15.473833 lines/s=6462522 bytes=789161 {"functions":25000,"functionsReused":24999,"filesParsed":1,"encodingNS":2620253,"indexingNS":11574958,"parallelBodyWallNS":0,"parsingNS":323666,"checkingAndIRNS":10167}
+target=arm64(FTLS.ARM64Platform.linux) functions=25000 lines=100000 files=250 runs=5
+clean ms=95.777833 lines/s=1044082 bytes=1764480 {"checkingAndIRNS":27911295,"encodingNS":11761815,"filesParsed":250,"indexingNS":8525792,"parsingNS":42320042,"parallelBodyWallNS":0,"functionsReused":0,"functions":25000}
+parallel(4) ms=59.799375 lines/s=1672258 bytes=1764480 {"functions":25000,"functionsReused":0,"filesParsed":250,"encodingNS":56662867,"indexingNS":10147250,"parallelBodyWallNS":31710792,"checkingAndIRNS":64895991,"parsingNS":13380917}
+edit ms=15.669417 lines/s=6381858 bytes=1764488 {"checkingAndIRNS":13666,"encodingNS":2800780,"filesParsed":1,"indexingNS":11346833,"parsingNS":409833,"parallelBodyWallNS":0,"functionsReused":24999,"functions":25000}
+clean ms=110.119542 lines/s=908104 bytes=1764480 {"functions":25000,"functionsReused":0,"filesParsed":250,"encodingNS":16061827,"indexingNS":9224758,"parallelBodyWallNS":0,"checkingAndIRNS":35354879,"parsingNS":44134916}
+parallel(4) ms=55.90225 lines/s=1788836 bytes=1764480 {"filesParsed":250,"encodingNS":50811236,"functions":25000,"parallelBodyWallNS":28597917,"parsingNS":12223958,"checkingAndIRNS":59417345,"indexingNS":11222250,"functionsReused":0}
+edit ms=15.719875 lines/s=6361373 bytes=1764488 {"functions":25000,"filesParsed":1,"functionsReused":24999,"parsingNS":329542,"checkingAndIRNS":13666,"indexingNS":11180334,"parallelBodyWallNS":0,"encodingNS":3146705}
+clean ms=95.291208 lines/s=1049414 bytes=1764480 {"filesParsed":250,"encodingNS":11689856,"functions":25000,"parallelBodyWallNS":0,"parsingNS":42075375,"checkingAndIRNS":28388261,"indexingNS":8881420,"functionsReused":0}
+parallel(4) ms=57.984333 lines/s=1724603 bytes=1764480 {"functionsReused":0,"parallelBodyWallNS":31067250,"indexingNS":10458375,"encodingNS":55872267,"filesParsed":250,"parsingNS":11903375,"checkingAndIRNS":62835334,"functions":25000}
+edit ms=15.914375 lines/s=6283627 bytes=1764488 {"functionsReused":24999,"filesParsed":1,"parallelBodyWallNS":0,"checkingAndIRNS":8125,"indexingNS":11628042,"parsingNS":344958,"encodingNS":2885077,"functions":25000}
+clean ms=104.588959 lines/s=956123 bytes=1764480 {"functionsReused":0,"parallelBodyWallNS":0,"indexingNS":8765137,"encodingNS":12801562,"filesParsed":250,"parsingNS":48144792,"checkingAndIRNS":30269622,"functions":25000}
+parallel(4) ms=50.586709 lines/s=1976803 bytes=1764480 {"indexingNS":9826500,"parallelBodyWallNS":24487917,"functionsReused":0,"parsingNS":12322792,"checkingAndIRNS":53683868,"filesParsed":250,"encodingNS":39271693,"functions":25000}
+edit ms=13.065916 lines/s=7653500 bytes=1764488 {"parallelBodyWallNS":0,"functions":25000,"functionsReused":24999,"parsingNS":287875,"encodingNS":2790087,"filesParsed":1,"checkingAndIRNS":7584,"indexingNS":9094959}
+clean ms=103.078416 lines/s=970135 bytes=1764480 {"indexingNS":8744463,"parallelBodyWallNS":0,"functionsReused":0,"parsingNS":44076875,"checkingAndIRNS":32238290,"filesParsed":250,"encodingNS":13179727,"functions":25000}
+parallel(4) ms=57.8615 lines/s=1728264 bytes=1764480 {"parallelBodyWallNS":30317833,"functions":25000,"functionsReused":0,"parsingNS":13815666,"encodingNS":52819351,"filesParsed":250,"checkingAndIRNS":61286434,"indexingNS":9988167}
+edit ms=14.138292 lines/s=7072990 bytes=1764488 {"indexingNS":9929208,"parallelBodyWallNS":0,"functionsReused":24999,"parsingNS":282167,"checkingAndIRNS":13250,"filesParsed":1,"encodingNS":2797241,"functions":25000}
+peak_kib=203768

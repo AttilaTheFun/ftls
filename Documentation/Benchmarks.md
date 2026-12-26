@@ -1,3 +1,115 @@
+# Linux ARM64 · Function reuse and native comparisons
+
+The release compiler ran on a shared Nimbus Linux arm64 lease with eight
+virtual CPUs, 10 GiB RAM, Swift 6.4.2, Node 18.19.1 and WABT 1.0.34.
+[Raw observations](LinuxARM64.txt) include all trials, including outliers.
+Times are milliseconds. These measurements precede the proof plugin and
+integrated linker experiments.
+
+## Library builds
+
+The generator writes 100 four-line functions per source file. Each uses
+a UInt32 parameter, local and two wrapping operations. A clean build
+includes parsing, indexing, checking, optimizing and emitting all bytes.
+An edit changes a single literal. The session reparses one file, reuses
+all but one function, reindexes and returns a complete module. Each
+parallel trial checks byte equality with the serial output.
+
+| Lines | Output | Serial | Four tasks | Edit | Bodies reused |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 20,000 | Wasm | 20.55 | 10.50 | 3.01 | 4,999 |
+| 20,000 | ELF | 21.74 | 12.83 | 3.21 | 4,999 |
+| 100,000 | Wasm | 95.73 | 45.80 | 15.47 | 24,999 |
+| 100,000 | ELF | 103.08 | 57.86 | 15.67 | 24,999 |
+
+These are medians of five. In a separate seven-run serial trial of
+20,000 lines, Wasm reached 1.11 million lines/s. ELF reached 0.89 million.
+The table below shows the phase counters from the median latency samples.
+The remainder includes harness, teardown and timing costs. RSS peaked at
+60,396 KiB for the serial harness and 203,768 KiB for the 100,000-line
+harness, including source generation, caches, multiple outputs and the
+native verification subprocesses. These figures do not isolate library RSS.
+
+| Output | Parse | Index | Check and IR | Encode | Total | Edit total |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Wasm | 8.17 | 1.24 | 5.77 | 1.70 | 17.95 | 2.20 |
+| ELF | 9.42 | 1.92 | 7.15 | 2.78 | 22.45 | 2.79 |
+
+## Native command-line builds
+
+Each process reads one file with 5,000 similar functions and writes its
+compile-only output. Five warm-filesystem runs per tool, new process each
+time, no final link. Wall times include GNU time, process launch and file
+I/O. Peak RSS is the median of GNU time's maximum resident set readings.
+The language, frontend work, debug info, optimization defaults and output
+formats differ. No tool is forced to use a single worker.
+
+| Tool | Mode | Median ms | Peak KiB | Output bytes |
+| --- | --- | ---: | ---: | ---: |
+| FTLS | default | 32.46 | 25,268 | 349,480 |
+| Swift 6.4.2 | -Onone | 3,928.46 | 270,424 | 1,293,752 |
+| Clang 21 | C -O0 | 227.65 | 85,832 | 593,528 |
+| FTLC 0.4.24 | C++ -O0 | 17.36 | 39,668 | 407,672 |
+| Go 1.22.2 | tool compile -N -l | 221.11 | 127,820 | 6,049,458 |
+| Rust 1.75.0 | lib, overflow checks off | 491.62 | 190,448 | 1,082,280 |
+| Zig 0.15.2 | Debug | 554.80 | 175,032 | 1,923,176 |
+
+**FTLC's -c file contains a private .ftlc.tu intermediate** inside ELF.
+It has no native text or linkable function symbols in this test. Go emits
+a package archive. These rows measure the respective compile-only commands
+and should not be used to rank native code generation speed. Swift's
+general-purpose compiler handles much more of the language than FTLS.
+
+The FTLS CLI measured 6,388,048 bytes, 1,448,024 after strip. FTLC was
+20,969,168 bytes and the Swift frontend was 208,646,736 bytes in addition
+to its 35,036,392-byte driver. These exclude libraries, SDKs, other tools
+and caches. The raw executable sizes on PATH sometimes measure only a shim.
+
+## Runtime
+
+One million iterations of a wrapping UInt32 recurrence with an
+input-dependent branch. Each implementation checks every result against
+an independent Swift calculation, discards seed zero as warm-up and times
+five more seeds. Timing excludes process launch and linking. The C host
+calls a separately compiled function, except that FTLC compiles and links
+its own host from the same C source. Go uses its own noinline function and
+clock. Executable sizes include the timing host and vary with linkage.
+
+| Implementation | Median ms | Executable bytes |
+| --- | ---: | ---: |
+| FTLS | 3.144 | 69,816 |
+| Swift -Onone | 5.379 | 73,400 |
+| Swift -O | 1.188 | 73,400 |
+| Clang -O0 | 3.318 | 69,896 |
+| FTLC -O0 | 2.975 | 6,208 |
+| Go -N -l | 3.600 | 1,953,247 |
+| Rust, overflow checks off | 3.341 | 70,008 |
+| Zig Debug | 3.363 | 72,248 |
+
+## Real Swift source
+
+The 183-line Matrix4, RotationSubset and Probes build took 0.798 ms in
+memory. A body edit took 0.273 ms, reusing 19 of 20 bodies. Every edited
+object was compared byte for byte with a clean build. The one-file FTLS
+CLI median was 8.37 ms and Swift -Onone took 148.40 ms. Incremental Swift
+with three files and an output file map took 257.12 ms on its first build
+and 87.62 ms per edit, touching only Probes.swift.o. Only CLI measurements
+include process launch and disk I/O.
+
+In the larger full Rotation workload, FTLS completed 100,000 transforms
+in 0.57 ms on ARM64 and 0.69 ms in Node, versus 2.89 and 1.23 ms with
+FTLS optimizations disabled. Swift -O took 0.24 ms. Those are single
+observations, including JavaScript engine warm-up for Wasm. Both FTLS
+modes passed all 5,330 checks on both targets. See the
+[Wasm rounding experiment](../Tests/Rotation/README.md).
+
+```sh
+swift build -c release
+.build/release/Benchmarks --driver .build/release/swiftc --functions 5000 --runs 5 --jobs 4 --compare
+/usr/bin/time -f 'peak_kib=%M' .build/release/Benchmarks --generated-only --functions 5000 --runs 7
+/usr/bin/time -f 'peak_kib=%M' .build/release/Benchmarks --generated-only --functions 25000 --runs 5 --jobs 4
+```
+
 # Apple Silicon · ThreeCore and generated modules
 
 On an Xcode 27.2 Nimbus VM with six virtual CPUs and 16 GiB, both FTLS
