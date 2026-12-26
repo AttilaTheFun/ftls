@@ -315,3 +315,16 @@ release timing of a million recurrence iterations took median 3.204 ms
 with FTLS --no-optimize and 2.278 ms with default optimization. Swift -O
 took 1.196 ms. Disassembly confirmed CSEL and the shifted ADD. See
 Documentation/Benchmarks.md for all samples. The lease was released.
+
+## Stable native object layouts
+
+Scalar sessions patch the cached Mach-O or ELF text only when declarations,
+function sizes and call relocations remain stable. All other cases use
+the complete object writer. Nimbus Linux passed Tools/CI.swift, 54 tests
+and 11 parser groups, including target changes, partial failure recovery,
+relocation changes and retained snapshots.
+
+On 100,000 generated lines, FTLS Explicit with default optimization
+took 3.122 ms to recompile an edit that grew the text, then 0.462 to
+0.509 ms for six more edits with stable layouts. Each object matched
+a clean build. See Documentation/ObjectEdits.txt.

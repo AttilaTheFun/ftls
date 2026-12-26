@@ -57,10 +57,14 @@ struct ModuleEncoder: ~Copyable {
         try linker.link(index, native, entry: entry, metrics: &metrics)
     }
 
+    consuming func object(_ platform: ARM64Platform, keepOffsets: Bool) throws -> ObjectFile.Image {
+        try ObjectFile(index: index, bodies: native).emit(platform, keepOffsets: keepOffsets)
+    }
+
     consuming func finish() throws -> [UInt8] {
         switch index.target {
         case .wasm: return wasm.finish()
-        case .arm64(let platform): return try ObjectFile(index: index, bodies: native).emit(platform)
+        case .arm64(let platform): return try object(platform, keepOffsets: false).bytes
         }
     }
 }

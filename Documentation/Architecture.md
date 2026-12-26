@@ -132,7 +132,11 @@ control analysis.
    exact UTF-8 comparisons from each function name through its closing brace
    permit reuse inside a changed file. Unchanged files reuse one contiguous
    buffer. Native code keeps relocations relative to each function. The
-   module is reassembled after each edit. Parser plug-ins can leave
+   scalar object writer can patch Mach-O and ELF text directly when all
+   sizes and relocations remain identical under a refreshed index.
+   Changes to a call target, call offset or function size rebuild the
+   whole object. The returned byte arrays preserve earlier snapshots by
+   copy-on-write. Parser plug-ins can leave
    Function.endOffset at zero to opt out of reuse within edited files.
    All modules cache the last complete artifact until the first edit,
    target change or product change. Value modules compare UTF-8 outside all function bodies, file order and imported math
