@@ -64,7 +64,7 @@ private struct Frame {
             case .exit: depth -= signature.resultCount
             case .call(let slot):
                 savesLink = true
-                let callee = index.declarations[slot].signature
+                let callee = index.signature(slot)
                 outgoing = max(outgoing, Arguments(callee, platform).stackBytes)
                 depth -= callee.parameters.count
                 depth += callee.resultCount
@@ -218,7 +218,7 @@ struct ARM64: ~Copyable {
     }
 
     private mutating func call(_ slot: Int) {
-        let callee = index.declarations[slot].signature
+        let callee = index.signature(slot)
         let arguments = Arguments(callee, platform)
         let first = stack.count - callee.parameters.count
         let live = min(first, Frame.registers)
@@ -387,6 +387,10 @@ struct ARM64: ~Copyable {
                 code.rr(0x71000000, 31, reg)
                 code.set(reg, if: .equal)
                 push(.bool)
+            case .absolute(let type):
+                let reg = pop()
+                code.rr(type == .f32 ? 0x1e20c000 : 0x1e60c000, reg, reg)
+                push(type)
             case .squareRoot(let type):
                 let reg = pop()
                 code.rr(type == .f32 ? 0x1e21c000 : 0x1e61c000, reg, reg)

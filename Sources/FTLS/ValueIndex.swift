@@ -70,6 +70,15 @@ struct Callable: Sendable {
     var initializer: Bool { function.kind == .initializer }
 }
 
+/// Narrow runtime imports. The platform or Wasm host supplies Float math.
+struct MathImport: Sendable {
+    let name: String
+    var symbol: String { name + "f" }
+    var signature: Signature {
+        Signature(parameters: name == "atan2" ? [.f32, .f32] : [.f32], result: .f32)
+    }
+}
+
 /// Builds a fixed lane layout before checking any bodies. Lanes are the unit
 /// of storage in locals and in the private multi-result convention. There
 /// are no heap objects or pointers into another value.
@@ -80,6 +89,7 @@ struct ValueIndex: Sendable {
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
     private(set) var layouts: [ValueType: Layout] = [:]
+    private(set) var imports: [MathImport] = []
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
 
@@ -113,6 +123,16 @@ struct ValueIndex: Sendable {
         }
         for tree in trees {
             for fn in tree.functions { try declare(tree, fn) }
+        }
+        var calls: Set<String> = []
+        for tree in trees where tree.importsFoundation { calls.formUnion(tree.calledNames) }
+        for name in ["sin", "cos", "asin", "acos", "atan2"] where calls.contains(name) && overloads[name] == nil {
+            let item = MathImport(name: name)
+            if let slot = overloads[item.symbol]?.first {
+                let fn = functions[slot]
+                throw fn.tree.file.error(fn.function.offset, "symbol conflicts with runtime import '\(item.symbol)'")
+            }
+            imports.append(item)
         }
     }
 

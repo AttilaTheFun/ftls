@@ -93,6 +93,13 @@ struct Index: Sendable {
         }
     }
 
+    // The IR numbers imports after definitions. Wasm remaps them to
+    // leading indices, while native relocation slots preserve this order.
+    func signature(_ slot: Int) -> Signature {
+        if slot < declarations.count { return declarations[slot].signature }
+        return values!.imports[slot - declarations.count].signature
+    }
+
     private mutating func indexValues(_ trees: [FileTree]) throws {
         let index = try ValueIndex(trees, target: target)
         values = index
@@ -129,7 +136,7 @@ enum Binary: String {
 /// a Boolean produced by a short-circuiting conditional.
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
-    case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), not
+    case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), absolute(Scalar), not
     case branch, booleanBranch, alternate, end, loop, test, repeatLoop
     case exit, drop, unreachable, packed(PackedOperation)
 }

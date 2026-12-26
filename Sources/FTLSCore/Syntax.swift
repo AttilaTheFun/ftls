@@ -97,7 +97,14 @@ public struct FileTree: Sendable {
     public var records: [Record] = []
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
+    public var importsFoundation = false
     public var needsValues = false
+
+    public var calledNames: Set<String> {
+        var result: Set<String> = []
+        for node in nodes where node.kind == .call { result.insert(strings[Int(node.text)]) }
+        return result
+    }
     private var nodes: [Node] = []
     private var edges: [NodeID] = []
     private var strings: [String] = []

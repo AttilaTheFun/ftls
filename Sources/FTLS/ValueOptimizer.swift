@@ -15,7 +15,7 @@ struct ValueOptimizer {
             let code = body.code.prefix(end - 1)
             for instruction in code {
                 switch instruction {
-                case .literal, .get, .binary, .convert, .negate, .squareRoot, .not, .drop: break
+                case .literal, .get, .binary, .convert, .negate, .squareRoot, .absolute, .not, .drop: break
                 case .set(let i) where i >= parameters: break
                 default: return nil
                 }

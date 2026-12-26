@@ -62,6 +62,11 @@ private struct Parser: ~Copyable {
         while token.kind != .end {
             _ = try take("public")
             switch token.text {
+            case "import":
+                try advance()
+                try require("Foundation")
+                tree.importsFoundation = true
+                tree.needsValues = true
             case "struct", "extension":
                 tree.needsValues = true
                 try record()

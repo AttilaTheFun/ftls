@@ -34,6 +34,40 @@ extension ValueChecker {
         case .call:
             let name = tree.text(id)
             guard local(name) == nil else { throw error(id, "'\(name)' is not callable") }
+            if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
+                if tree.importsFoundation, let slot = index.imports.firstIndex(where: { $0.name == name }) {
+                    let signature = index.imports[slot].signature
+                    guard args.count == signature.parameters.count else {
+                        throw error(id, "invalid math argument count")
+                    }
+                    for arg in args { push(try require(arg.value, .scalar(.f32))) }
+                    body.code.append(.call(index.functions.count + slot))
+                    return scalar(.f32)
+                }
+                if name == "abs", args.count == 1 {
+                    let value = try expr(args[0].value, expected: context)
+                    guard case .scalar(let type) = value.type, type.floating else {
+                        throw error(id, "expected floating operand")
+                    }
+                    push(value)
+                    body.code.append(.absolute(type))
+                    return scalar(type)
+                }
+                if (name == "min" || name == "max"), args.count == 2 {
+                    let lhs = try expr(args[0].value, expected: context ?? hint(args[1].value))
+                    let rhs = try require(args[1].value, lhs.type)
+                    guard case .scalar(let type) = lhs.type, type.integer || type.floating else {
+                        throw error(id, "expected numeric operands")
+                    }
+                    let result = snapshot(lhs)
+                    push(rhs)
+                    push(lhs)
+                    body.code += [.binary(name == "min" ? .lt : .ge, type), .branch]
+                    copy(rhs, to: result.first)
+                    body.code.append(.end)
+                    return result
+                }
+            }
             if let type = resolve(name) {
                 switch type {
                 case .scalar(let s) where s.floating && args.count == 1 && args[0].label == "_":

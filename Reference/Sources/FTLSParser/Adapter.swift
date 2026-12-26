@@ -47,7 +47,9 @@ private struct Adapter: ~Copyable {
             return
         }
         tree.needsValues = true
-        if let record = item.item.as(StructDeclSyntax.self) {
+        if let module = item.item.as(ImportDeclSyntax.self), module.path.trimmedDescription == "Foundation" {
+            tree.importsFoundation = true
+        } else if let record = item.item.as(StructDeclSyntax.self) {
             let name = record.name.text
             let fields = try members(record.memberBlock, owner: name)
             let inherited = record.inheritanceClause?.inheritedTypes.map { $0.type.trimmedDescription } ?? []

@@ -39,6 +39,10 @@ struct ObjectFile {
                 table.calls.append(.init(offset: start + site.offset, symbol: site.symbol))
             }
         }
+        for item in index.values?.imports ?? [] {
+            let symbol = table.strings.string(platform == .macOS ? "_" + item.symbol : item.symbol)
+            table.entries.append(Entry(offset: 0, size: 0, name: symbol))
+        }
         // Mach-O's r_symbolnum is 24 bits and r_address is signed. Keep
         // every file offset representable, including tables and alignment.
         let bound = table.text.count + table.strings.count + table.calls.count * 24
@@ -72,7 +76,7 @@ struct ObjectFile {
         out.words(text, 2, table.calls.isEmpty ? 0 : relocations, table.calls.count, 0x80000400, 0, 0, 0)
         out.words(0x32, 24, 1, 14 << 16, 0, 0) // LC_BUILD_VERSION, macOS 14
         out.words(2, 24, symbols, table.entries.count, strings, table.strings.count) // LC_SYMTAB
-        out.words(0xb, 80, 0, 0, 0, table.entries.count, table.entries.count, 0) // LC_DYSYMTAB
+        out.words(0xb, 80, 0, 0, 0, bodies.count, bodies.count, table.entries.count - bodies.count) // LC_DYSYMTAB
         out.zeroes(48)
         out.append(table.text)
         out.align(8)
@@ -80,8 +84,8 @@ struct ObjectFile {
         for call in table.calls.reversed() {
             out.words(call.offset, 0x2d000000 | call.symbol)
         }
-        for entry in table.entries {
-            out.words(entry.name, 0x010f) // N_SECT | N_EXT, section 1
+        for (slot, entry) in table.entries.enumerated() {
+            out.words(entry.name, slot < bodies.count ? 0x010f : 0x01) // N_SECT or N_UNDF, N_EXT
             out.quads(entry.offset)
         }
         out.append(table.strings)
@@ -114,8 +118,8 @@ struct ObjectFile {
             out.quads(call.offset, ((call.symbol + 1) << 32) | 283, 0) // R_AARCH64_CALL26
         }
         out.zeroes(24) // STN_UNDEF
-        for entry in table.entries {
-            out.words(entry.name, 0x00010012) // STB_GLOBAL, STT_FUNC, section 1
+        for (slot, entry) in table.entries.enumerated() {
+            out.words(entry.name, slot < bodies.count ? 0x00010012 : 0x12) // STB_GLOBAL, STT_FUNC
             out.quads(entry.offset, entry.size)
         }
         out.append(table.strings)
