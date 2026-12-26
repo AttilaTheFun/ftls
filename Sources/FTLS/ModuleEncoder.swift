@@ -9,25 +9,25 @@ enum EncodedFile {
 
 struct ModuleEncoder: ~Copyable {
     let index: Index
-    private var wasm: WebAssembly?
+    private var wasm: WebAssembly
     private var native: [MachineFunction] = []
 
     init(_ index: Index) {
         self.index = index
-        if index.target == .wasm { wasm = WebAssembly(index) }
-        else { native.reserveCapacity(index.declarations.count) }
+        wasm = WebAssembly(index)
+        if index.target != .wasm { native.reserveCapacity(index.declarations.count) }
     }
 
-    var codeOffset: Int { wasm?.codeOffset ?? native.count }
+    var codeOffset: Int { index.target == .wasm ? wasm.codeOffset : native.count }
 
     func copyBodies(from offset: Int) -> EncodedFile {
-        if let bytes = wasm?.copyBodies(from: offset) { return .wasm(bytes) }
+        if index.target == .wasm { return .wasm(wasm.copyBodies(from: offset)) }
         return .arm64(Array(native[offset...]))
     }
 
     mutating func reuse(_ code: EncodedFile) {
         switch code {
-        case .wasm(let bytes): wasm?.reuse(bytes)
+        case .wasm(let bytes): wasm.reuse(bytes)
         case .arm64(let bodies): native.append(contentsOf: bodies)
         }
     }
@@ -35,7 +35,7 @@ struct ModuleEncoder: ~Copyable {
     mutating func append(_ body: borrowing Body, declaration: Declaration, file: SourceFile) throws {
         switch index.target {
         case .wasm:
-            wasm?.append(body, parameters: declaration.signature.parameters.count)
+            wasm.append(body, parameters: declaration.signature.parameters.count)
         case .arm64(let platform):
             var generator = try ARM64(platform: platform, index: index, declaration: declaration,
                                       file: file, body: body)
@@ -45,7 +45,7 @@ struct ModuleEncoder: ~Copyable {
 
     consuming func finish() throws -> [UInt8] {
         switch index.target {
-        case .wasm: return (consume wasm)!.finish()
+        case .wasm: return wasm.finish()
         case .arm64(let platform): return try ObjectFile(index: index, bodies: native).emit(platform)
         }
     }

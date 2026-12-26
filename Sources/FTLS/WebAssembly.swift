@@ -74,6 +74,7 @@ struct WebAssembly: ~Copyable {
     private var code = Buffer()
 
     init(_ index: Index) {
+        guard index.target == .wasm else { return }
         module.bytes = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
         var types = Buffer(), functions = Buffer(), exports = Buffer()
         var signatures: [Signature: Int] = [:]
