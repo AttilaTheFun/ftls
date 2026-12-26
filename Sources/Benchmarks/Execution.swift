@@ -117,7 +117,6 @@ func compareExecution(_ temp: URL, driver: String?, runs: Int, platform: ARM64Pl
     let exposed = "@_cdecl(\"numericLoop\")\n" + swiftLoop
     var commands = [
         ("swift", exposed, ["swiftc", "-parse-as-library", "-Onone", "-c"]),
-        ("swift", exposed, ["swiftc", "-parse-as-library", "-O", "-c"]),
         ("c", cLoop, ["clang", "-O0", "-c"]),
         // FTLC -c emits a private intermediate that the system linker
         // cannot consume. Compile the same timing host with FTLC.
@@ -129,7 +128,7 @@ func compareExecution(_ temp: URL, driver: String?, runs: Int, platform: ARM64Pl
     if let driver { commands.insert(("swift", swiftLoop, [driver, "--target", platform.flag]), at: 0) }
     let binary = temp.appendingPathComponent("numeric")
     let object = temp.appendingPathComponent("numeric.o")
-    for (ext, source, command) in commands {
+    for (ext, source, command) in commands.flatMap({ optimizationModes($0, driver: driver) }) {
         let tool = command[0]
         guard tool == driver || available(tool) else { continue }
         let input = temp.appendingPathComponent("numeric." + ext)
@@ -157,4 +156,25 @@ func compareExecution(_ temp: URL, driver: String?, runs: Int, platform: ARM64Pl
         print("runtime \(command.joined(separator: " ")) executable_bytes=\(size) ms=\(times)")
         try FileManager.default.removeItem(at: binary)
     }
+}
+
+/// Use the same compilation modes for object builds and the execution
+/// probe. Go's standalone object benchmark uses tool compile, while its
+/// timing host needs go build to link against the standard library.
+typealias NativeWorkload = (String, String, [String])
+
+func optimizationModes(_ workload: NativeWorkload, driver: String?) -> [NativeWorkload] {
+    let (ext, source, debug) = workload
+    let optimized: [String]
+    switch debug[0] {
+    case "swiftc": optimized = debug.map { $0 == "-Onone" ? "-O" : $0 }
+    case "clang": optimized = debug.map { $0 == "-O0" ? "-O2" : $0 }
+    case "rustc": optimized = debug + ["-C", "opt-level=3"]
+    case "zig": optimized = debug.map { $0 == "Debug" ? "ReleaseFast" : $0 }
+    case "go": optimized = debug[1] == "build" ? ["go", "build"] : ["go", "tool", "compile"]
+    default:
+        guard debug[0] == driver else { return [workload] }
+        return [(ext, source, debug + ["--no-optimize"]), workload]
+    }
+    return [workload, (ext, source, optimized)]
 }
