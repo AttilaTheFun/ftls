@@ -1,6 +1,13 @@
 # Language and design
 
-## Explicit profile
+## Explicit and Fast profiles
+
+Both profiles use the same syntax tree. Explicit requires annotations on
+local bindings. Fast can infer a binding from its initializer in one forward
+pass. A concrete operand supplies context for a literal. Unconstrained
+integer and floating literals default to Int and Double. Later uses never
+change an established type, so `let n = 1` cannot satisfy an Int32 return.
+Use `let n: Int32 = 1` in that case. Function signatures stay explicit.
 
 A module consists of one or more source files containing top-level functions.
 A function can be public or unmarked. Both forms are exported by name. Names
@@ -12,7 +19,7 @@ return type or Void, and an explicit return or a single result expression.
 | --- | --- |
 | Integers | Int8, UInt8, Int16, UInt16, Int32, UInt32, Int64, UInt64, Int and UInt (32-bit on wasm32, 64-bit on ARM64) |
 | Other values | Float, Double, Bool, Void results |
-| Bindings | Initialized, explicitly typed let and var, one per declaration, lexical scopes, assignment to mutable locals |
+| Bindings | Initialized let and var, one per declaration, lexical scopes, assignment to mutable locals |
 | Control flow | if with optional braced else, while, return, calls |
 | Arithmetic | Checked +, - and * for integers, /, integer %, wrapping &+, &-, &*, unary minus for signed and floating values |
 | Predicates | Numeric comparisons, Boolean equality, !, short-circuit && and \|\| |
@@ -113,8 +120,7 @@ Only the verification and benchmark hosts link and execute objects.
 
 - Extend native/reference parser coverage with each language feature.
 - Explore smaller invalidation units and parallel file checking for large
-  Isomer builds. Keep Explicit predictable. Add Fast with forward inference
-  and Compatible with a bounded constraint solver and search diagnostics.
+  Isomer builds. Keep Explicit predictable. Explore Compatible with a bounded constraint solver and search diagnostics.
 - Expand the scalar interface toward Swift calling conventions and data
   layout, testing against official Swift before mixed-toolchain targets.
 - Extend the subset with structs, SIMD and operator resolution for Three's

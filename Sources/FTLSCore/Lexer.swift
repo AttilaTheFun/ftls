@@ -149,6 +149,16 @@ struct Lexer: ~Copyable {
             kind = .symbol
         }
         let text = String(decoding: bytes[start..<position], as: UTF8.self)
+        if kind == .identifier && !text.utf8.allSatisfy({ $0 < 128 }) {
+            var offset = start
+            for scalar in text.unicodeScalars {
+                let valid = offset == start ? scalar.properties.isXIDStart : scalar.properties.isXIDContinue
+                if !valid && scalar != "_" {
+                    throw file.error(offset, "unsupported character in identifier")
+                }
+                offset += scalar.utf8.count
+            }
+        }
         let after = peek()
         let trailing = space(after) || after == 47 && (peek(1) == 47 || peek(1) == 42)
         return Token(kind: kind, text: text, offset: start, newline: newline,

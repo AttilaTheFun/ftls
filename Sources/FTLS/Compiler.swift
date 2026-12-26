@@ -18,8 +18,7 @@ public enum Target: Sendable, Hashable {
 }
 
 public struct Configuration: Sendable {
-    /// Future inference policies belong at the checker boundary.
-    public enum TypeChecking: Sendable { case explicit }
+    public enum TypeChecking: String, Sendable { case explicit, fast }
     public var typeChecking: TypeChecking
     public var optimize: Bool
 
@@ -163,12 +162,8 @@ public struct CompilationSession: ~Copyable {
                 for decl in index.declarations[cursor..<end] {
                     try Task.checkCancellation()
                     start = .now
-                    let body: Body
-                    switch compiler.configuration.typeChecking {
-                    case .explicit:
-                        body = try Checker(tree: tree, index: index, declaration: decl,
-                                           optimize: compiler.configuration.optimize).check()
-                    }
+                    let body = try Checker(tree: tree, index: index, declaration: decl,
+                                           configuration: compiler.configuration).check()
                     metrics.checkingAndIRNS += elapsed(start)
                     start = .now
                     try encoder.append(body, declaration: decl, file: tree.file)

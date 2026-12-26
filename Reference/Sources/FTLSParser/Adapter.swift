@@ -68,11 +68,11 @@ private struct Adapter: ~Copyable {
                 guard binding.attributes.isEmpty, binding.modifiers.isEmpty,
                       binding.bindings.count == 1, let b = binding.bindings.first,
                       let name = b.pattern.as(IdentifierPatternSyntax.self),
-                      b.accessorBlock == nil, let value = b.initializer?.value,
-                      let t = b.typeAnnotation?.type else {
-                    throw error(binding, "Explicit requires one initialized binding with a type annotation")
+                      b.accessorBlock == nil, let value = b.initializer?.value else {
+                    throw error(binding, "expected an initialized binding")
                 }
-                let type = tree.append(.reference, at: base + t.offset, text: t.trimmedDescription)
+                let t = b.typeAnnotation?.type
+                let type = tree.append(.reference, at: base + (t?.offset ?? name.offset), text: t?.trimmedDescription ?? "")
                 let rhs = try expr(value)
                 items.append(tree.append(binding.bindingSpecifier.text == "let" ? .constant : .variable,
                                          at: base + name.offset, text: name.identifier.text, children: [type, rhs]))

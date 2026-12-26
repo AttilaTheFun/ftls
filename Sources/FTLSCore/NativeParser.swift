@@ -115,8 +115,7 @@ private struct Parser: ~Copyable {
         case "var", "let":
             try advance()
             let binding = try name()
-            guard try take(":") else { throw error("Explicit requires a type annotation") }
-            let type = try typeNode()
+            let type = try take(":") ? typeNode() : tree.append(.reference, at: binding.offset)
             if token.text == "=" && token.leadingSpace != token.trailingSpace {
                 throw error("inconsistent whitespace around '='")
             }
