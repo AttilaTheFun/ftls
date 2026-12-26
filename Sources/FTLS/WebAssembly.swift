@@ -1,0 +1,294 @@
+private extension Scalar {
+    var wasm: UInt8 {
+        switch self {
+        case .f32: 0x7d
+        case .f64: 0x7c
+        case .i64, .u64: 0x7e
+        case .void: 0x40
+        default: 0x7f
+        }
+    }
+}
+
+private struct Buffer: ~Copyable {
+    var bytes: [UInt8] = []
+
+    mutating func byte(_ byte: UInt8) { bytes.append(byte) }
+
+    mutating func unsigned(_ value: Int) {
+        var n = value
+        while n >= 128 {
+            byte(UInt8(truncatingIfNeeded: n) | 0x80)
+            n >>= 7
+        }
+        byte(UInt8(n))
+    }
+
+    mutating func signed(_ value: Int64) {
+        var n = value
+        while n < -64 || n > 63 {
+            byte(UInt8(truncatingIfNeeded: n) | 0x80)
+            n >>= 7
+        }
+        byte(UInt8(truncatingIfNeeded: n) & 0x7f)
+    }
+
+    mutating func chunk(_ buffer: borrowing Buffer) {
+        unsigned(buffer.bytes.count)
+        bytes.append(contentsOf: buffer.bytes)
+    }
+
+    mutating func section(_ tag: UInt8, _ buffer: borrowing Buffer) {
+        byte(tag)
+        chunk(buffer)
+    }
+
+    mutating func literal(_ type: Scalar, _ bits: UInt64) {
+        switch type {
+        case .f32, .f64:
+            byte(type == .f32 ? 0x43 : 0x44)
+            var value = bits.littleEndian
+            withUnsafeBytes(of: &value) { bytes.append(contentsOf: $0.prefix(type.bits / 8)) }
+        case .i64, .u64:
+            byte(0x42)
+            signed(Int64(bitPattern: bits))
+        default:
+            byte(0x41)
+            signed(Int64(Int32(truncatingIfNeeded: bits)))
+        }
+    }
+
+    mutating func local(_ opcode: UInt8, _ index: Int) {
+        byte(opcode)
+        unsigned(index)
+    }
+
+    mutating func trapIf() {
+        // if { unreachable }
+        bytes.append(contentsOf: [0x04, 0x40, 0x00, 0x0b])
+    }
+}
+
+struct WebAssembly: ~Copyable {
+    private var module = Buffer()
+    private var code = Buffer()
+
+    init(_ index: Index) {
+        module.bytes = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
+        var types = Buffer(), functions = Buffer(), exports = Buffer()
+        var signatures: [Signature: Int] = [:]
+        let count = index.declarations.count
+        functions.unsigned(count)
+        exports.unsigned(count)
+        code.unsigned(count)
+        for (slot, decl) in index.declarations.enumerated() {
+            let s = decl.signature
+            if signatures[s] == nil {
+                signatures[s] = signatures.count
+                types.byte(0x60)
+                types.unsigned(s.parameters.count)
+                for type in s.parameters { types.byte(type.wasm) }
+                types.byte(s.result == .void ? 0 : 1)
+                if s.result != .void { types.byte(s.result.wasm) }
+            }
+            functions.unsigned(signatures[s]!)
+            let name = decl.function.name.utf8
+            exports.unsigned(name.count)
+            exports.bytes.append(contentsOf: name)
+            exports.byte(0)
+            exports.unsigned(slot)
+        }
+        var table = Buffer()
+        table.unsigned(signatures.count)
+        table.bytes.append(contentsOf: types.bytes)
+        module.section(1, table)
+        module.section(3, functions)
+        module.section(7, exports)
+    }
+
+    mutating func append(_ body: borrowing Body, parameters: Int) {
+        var instructions = Buffer()
+        // Lazily allocate three reusable scratch slots per integer width.
+        var slots: [UInt8: Int] = [:]
+        var locals = body.locals
+        for op in body.code {
+            switch op {
+            case .literal(let type, let value): instructions.literal(type, value)
+            case .get(let i): instructions.local(0x20, i)
+            case .set(let i): instructions.local(0x21, i)
+            case .call(let i): instructions.local(0x10, i)
+            case .exit: instructions.byte(0x0f)
+            case .drop: instructions.byte(0x1a)
+            case .unreachable: instructions.byte(0)
+            case .not: instructions.byte(0x45)
+            case .branch: instructions.bytes += [0x04, 0x40]
+            case .booleanBranch: instructions.bytes += [0x04, 0x7f]
+            case .alternate: instructions.byte(0x05)
+            case .end: instructions.byte(0x0b)
+            case .loop: instructions.bytes += [0x02, 0x40, 0x03, 0x40]
+            case .test: instructions.bytes += [0x45, 0x0d, 1]
+            case .repeatLoop: instructions.bytes += [0x0c, 0, 0x0b, 0x0b]
+            case .convert(let from, let to):
+                if from.floating {
+                    instructions.byte(to == .f32 ? 0xb6 : 0xbb)
+                } else {
+                    var opcode: UInt8 = to == .f32 ? 0xb2 : 0xb7
+                    if from.bits == 64 { opcode += 2 }
+                    if !from.signed { opcode += 1 }
+                    instructions.byte(opcode)
+                }
+            case .negate(let type):
+                if type.floating {
+                    instructions.byte(type == .f32 ? 0x8c : 0x9a)
+                } else {
+                    instructions.literal(type, UInt64.max)
+                    instructions.checked(.mul, type, scratch(type, &slots, &locals))
+                }
+            case .binary(let op, let type):
+                if type.floating || op.comparison {
+                    instructions.byte(op.opcode(type))
+                } else if [.wrapAdd, .wrapSub, .wrapMul].contains(op) {
+                    instructions.byte(op.opcode(type))
+                    instructions.narrow(type)
+                } else if op == .div && type.bits >= 32 || op == .rem && !type.signed {
+                    instructions.byte(op.opcode(type))
+                } else {
+                    instructions.checked(op, type, scratch(type, &slots, &locals))
+                }
+            }
+        }
+        var function = Buffer()
+        function.unsigned(locals.count - parameters)
+        for type in locals.dropFirst(parameters) {
+            function.byte(1)
+            function.byte(type.wasm)
+        }
+        function.bytes.append(contentsOf: instructions.bytes)
+        function.byte(0x0b)
+        code.chunk(function)
+    }
+
+    private func scratch(_ type: Scalar, _ slots: inout [UInt8: Int], _ locals: inout [Scalar]) -> Int {
+        if let slot = slots[type.wasm] { return slot }
+        let slot = locals.count
+        slots[type.wasm] = slot
+        locals.append(contentsOf: repeatElement(type, count: 3))
+        return slot
+    }
+
+    consuming func finish() -> [UInt8] {
+        module.section(10, code)
+        return module.bytes
+    }
+}
+
+private extension Binary {
+    func opcode(_ type: Scalar) -> UInt8 {
+        if type.floating {
+            let base: UInt8 = type == .f32 ? 0x5b : 0x61
+            switch self {
+            case .eq: return base
+            case .ne: return base + 1
+            case .lt: return base + 2
+            case .gt: return base + 3
+            case .le: return base + 4
+            case .ge: return base + 5
+            case .add: return type == .f32 ? 0x92 : 0xa0
+            case .sub: return type == .f32 ? 0x93 : 0xa1
+            case .mul: return type == .f32 ? 0x94 : 0xa2
+            case .div: return type == .f32 ? 0x95 : 0xa3
+            default: preconditionFailure("invalid floating operation")
+            }
+        }
+        let comparison: UInt8 = type.bits == 64 ? 0x51 : 0x46
+        let ordered = comparison + (type.signed ? 2 : 3)
+        let arithmetic: UInt8 = type.bits == 64 ? 0x7c : 0x6a
+        switch self {
+        case .eq: return comparison
+        case .ne: return comparison + 1
+        case .lt: return ordered
+        case .gt: return ordered + 2
+        case .le: return ordered + 4
+        case .ge: return ordered + 6
+        case .add, .wrapAdd: return arithmetic
+        case .sub, .wrapSub: return arithmetic + 1
+        case .mul, .wrapMul: return arithmetic + 2
+        case .div: return arithmetic + (type.signed ? 3 : 4)
+        case .rem: return arithmetic + (type.signed ? 5 : 6)
+        default: preconditionFailure("logical operators must be lowered to control flow")
+        }
+    }
+}
+
+private extension Buffer {
+    mutating func narrow(_ type: Scalar) {
+        guard type.bits < 32 else { return }
+        if type.signed { byte(type.bits == 8 ? 0xc0 : 0xc1) }
+        else {
+            literal(type, (1 << type.bits) - 1)
+            byte(0x71)
+        }
+    }
+
+    /// Stack input [a, b], output [r]. Preserve left-to-right evaluation,
+    /// including trapping expressions and nested calls.
+    mutating func checked(_ op: Binary, _ t: Scalar, _ a: Int) {
+        let b = a + 1, r = a + 2
+        local(0x21, b)
+        local(0x22, a)
+        local(0x20, b)
+        byte(op.opcode(t))
+        local(0x21, r)
+        if op == .rem {
+            // Wasm rem_s returns zero on min % -1. Swift traps.
+            local(0x20, a)
+            literal(t, UInt64.max << (t.bits - 1))
+            byte(Binary.eq.opcode(t))
+            local(0x20, b)
+            literal(t, UInt64.max)
+            byte(Binary.eq.opcode(t))
+            byte(0x71)
+            trapIf()
+        } else if t.bits < 32 {
+            // The full product of two narrow values fits the i32 bit pattern.
+            local(0x20, r)
+            narrow(t)
+            local(0x20, r)
+            byte(Binary.ne.opcode(t))
+            trapIf()
+        } else if op == .mul {
+            // For nonzero b, division must recover a. Signed min / -1
+            // traps directly, covering the one overflowing inverse.
+            local(0x20, b)
+            byte(t.bits == 64 ? 0x50 : 0x45)
+            bytes += [0x04, 0x40, 0x05]
+            local(0x20, r)
+            local(0x20, b)
+            byte(Binary.div.opcode(t))
+            local(0x20, a)
+            byte(Binary.ne.opcode(t))
+            trapIf()
+            byte(0x0b)
+        } else if t.signed {
+            // Overflow when the sign bit of (a ^ r) & (b ^ r) is set
+            // for addition, or (a ^ r) & (a ^ b) for subtraction.
+            let xor: UInt8 = t.bits == 64 ? 0x85 : 0x73
+            local(0x20, a)
+            local(0x20, r)
+            byte(xor)
+            local(0x20, b)
+            local(0x20, op == .add ? r : a)
+            byte(xor)
+            byte(t.bits == 64 ? 0x83 : 0x71)
+            literal(t, 0)
+            byte(Binary.lt.opcode(t))
+            trapIf()
+        } else {
+            local(0x20, op == .add ? r : a)
+            local(0x20, op == .add ? a : b)
+            byte(Binary.lt.opcode(t))
+            trapIf()
+        }
+        local(0x20, r)
+    }
+}

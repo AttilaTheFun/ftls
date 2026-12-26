@@ -1,0 +1,125 @@
+import FTLSCore
+
+enum Scalar: String, Hashable {
+    case i8 = "Int8", i16 = "Int16", i32 = "Int32", i64 = "Int64", int = "Int"
+    case u8 = "UInt8", u16 = "UInt16", u32 = "UInt32", u64 = "UInt64", uint = "UInt"
+    case f32 = "Float", f64 = "Double", bool = "Bool", void = "Void"
+
+    var floating: Bool { self == .f32 || self == .f64 }
+    var integer: Bool { !floating && self != .bool && self != .void }
+    var signed: Bool {
+        switch self {
+        case .i8, .i16, .i32, .i64, .int: true
+        default: false
+        }
+    }
+    var bits: Int {
+        switch self {
+        case .i8, .u8: 8
+        case .i16, .u16: 16
+        case .i64, .u64, .f64: 64
+        default: 32
+        }
+    }
+}
+
+struct Signature: Hashable {
+    let parameters: [Scalar]
+    let result: Scalar
+}
+
+struct Declaration {
+    let file: Int
+    let function: Function
+    let signature: Signature
+}
+
+struct Index {
+    var names: [String: Int] = [:]
+    var declarations: [Declaration] = []
+
+    init(_ trees: [FileTree]) throws {
+        for (file, tree) in trees.enumerated() {
+            for f in tree.functions {
+                guard names[f.name] == nil, Scalar(rawValue: f.name) == nil else {
+                    throw tree.file.error(f.offset, "duplicate or reserved function name '\(f.name)'")
+                }
+                let parameters = try f.parameters.map { p in
+                    try tree.bindingType(p)
+                }
+                guard let result = Scalar(rawValue: f.result) else {
+                    throw tree.file.error(f.offset, "unknown result type '\(f.result)'")
+                }
+                names[f.name] = declarations.count
+                declarations.append(Declaration(file: file, function: f,
+                    signature: Signature(parameters: parameters, result: result)))
+            }
+        }
+    }
+}
+
+extension FileTree {
+    func bindingType(_ id: NodeID) throws -> Scalar {
+        let name = text(children(id).first!)
+        guard let type = Scalar(rawValue: name), type != .void else {
+            throw file.error(Int(self[id].offset), "unknown value type '\(name)'")
+        }
+        return type
+    }
+}
+
+enum Binary: String {
+    case add = "+", sub = "-", mul = "*", div = "/", rem = "%"
+    case wrapAdd = "&+", wrapSub = "&-", wrapMul = "&*"
+    case eq = "==", ne = "!=", lt = "<", le = "<=", gt = ">", ge = ">="
+    case and = "&&", or = "||"
+
+    var comparison: Bool {
+        switch self {
+        case .eq, .ne, .lt, .le, .gt, .ge: true
+        default: false
+        }
+    }
+}
+
+/// Typed stack instructions. Control boundaries carry no live values except
+/// a Boolean produced by a short-circuiting conditional.
+enum Instruction {
+    case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
+    case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), not
+    case branch, booleanBranch, alternate, end, loop, test, repeatLoop
+    case exit, drop, unreachable
+}
+
+struct Body {
+    var locals: [Scalar] = []
+    var code: [Instruction] = []
+
+    /// Only remove operations with identical overflow and evaluation behavior.
+    mutating func emit(_ op: Binary, _ type: Scalar, optimize: Bool) {
+        if optimize, type.integer, case .literal(_, let rhs) = code.last {
+            if (rhs == 0 && [.add, .sub, .wrapAdd, .wrapSub].contains(op)) ||
+               (rhs == 1 && [.mul, .wrapMul, .div].contains(op)) {
+                code.removeLast()
+                return
+            }
+            if code.count >= 2, case .literal(_, let lhs) = code[code.count - 2] {
+                let bits: UInt64
+                switch op {
+                case .wrapAdd: bits = lhs &+ rhs
+                case .wrapSub: bits = lhs &- rhs
+                case .wrapMul: bits = lhs &* rhs
+                default: code.append(.binary(op, type)); return
+                }
+                code.removeLast(2)
+                let shift = 64 - type.bits
+                let value = type.signed
+                    ? UInt64(bitPattern: Int64(bitPattern: bits << shift) >> shift)
+                    : (bits << shift) >> shift
+                code.append(.literal(type, value))
+                return
+            }
+        }
+        code.append(.binary(op, type))
+    }
+}
