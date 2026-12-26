@@ -145,3 +145,30 @@ private let targets: [Target] = [.wasm, .arm64(.linux), .arm64(.macOS)]
         #expect(try artifact.bytes == Compiler().compile(code))
     }
 }
+
+private struct NoBodyRanges: SourceParser {
+    func parse(_ file: SourceFile) throws -> FileTree {
+        var tree = try NativeParser().parse(file)
+        tree.functions = tree.functions.map {
+            Function(name: $0.name, offset: $0.offset, parameters: $0.parameters, result: $0.result,
+                     body: $0.body, owner: $0.owner, kind: $0.kind)
+        }
+        return tree
+    }
+}
+
+@Test func indexRefreshWithoutBodyRanges() throws {
+    let compiler = Compiler(parser: NoBodyRanges())
+    var session = compiler.makeSession()
+    let other = SourceFile(name: "B", source: "func g() -> Int32 { f() }")
+    session.update(other)
+    for text in ["1", "1 + 2", "3"] {
+        let source = SourceFile(name: "A", source:
+            "func first() -> Int32 { \(text) }\nfunc f() -> Int32 { first() }")
+        session.update(source)
+        let result = try session.compile()
+        #expect(result.metrics.declarationsReused == (text == "1" ? 0 : 1))
+        #expect(result.metrics.functionsReused == (text == "1" ? 0 : 1))
+        #expect(try result.bytes == compiler.compile(sources: [other, source]).bytes)
+    }
+}
