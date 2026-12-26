@@ -43,6 +43,7 @@ struct Checker: ~Copyable {
     }
 
     consuming func check() throws -> Body {
+        body.optimizeSelection = configuration.optimize
         for (id, type) in zip(declaration.function.parameters, declaration.signature.parameters) {
             try bind(id, type, mutable: false)
         }

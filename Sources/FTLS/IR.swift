@@ -145,6 +145,7 @@ enum Instruction {
 }
 
 struct Body {
+    var optimizeSelection = false
     var locals: [Scalar] = []
     var code: [Instruction] = []
     var packed: [Int: PackedLane] = [:]

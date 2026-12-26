@@ -346,13 +346,45 @@ struct ARM64: ~Copyable {
         }
     }
 
+    // Wrapping arithmetic can use the native shift-and-add and immediate
+    // forms without changing overflow behavior. Keep checked operations
+    // on the flag- and width-checking path, even for constant operands.
+    private mutating func immediate(_ type: Scalar, _ bits: UInt64, _ next: Instruction) -> Bool {
+        guard case .binary(let op, let operand) = next, operand == type else { return false }
+        let sf: Reg = type.bits == 64 ? 0x80000000 : 0
+        let value: Reg
+        switch op {
+        case .wrapAdd, .wrapSub:
+            guard bits <= 4095 else { return false }
+            value = pop()
+            let opcode: Reg = op == .wrapAdd ? 0x11000000 : 0x51000000
+            code.rr(sf | opcode | (Reg(bits) << 10), value, value)
+        case .wrapMul:
+            let delta = bits &- 1
+            guard delta.nonzeroBitCount == 1, delta.trailingZeroBitCount < type.bits else { return false }
+            value = pop()
+            code.rrr(sf | 0x0b000000 | (Reg(delta.trailingZeroBitCount) << 10), value, value, value)
+        default: return false
+        }
+        code.normalize(value, type, checked: false)
+        push(type)
+        return true
+    }
+
     mutating func generate(_ body: borrowing Body) throws -> MachineFunction {
         code.words.reserveCapacity(body.code.count * 2)
         prologue()
         var selection: Condition?
-        for (pc, op) in body.code.enumerated() {
+        var pc = 0
+        while pc < body.code.count {
+            defer { pc += 1 }
+            let op = body.code[pc]
             switch op {
             case .literal(let type, let bits):
+                if body.optimizeSelection, pc + 1 < body.code.count, immediate(type, bits, body.code[pc + 1]) {
+                    pc += 1
+                    continue
+                }
                 code.literal(type, bits, register(stack.count, type))
                 push(type)
             case .get(let i):

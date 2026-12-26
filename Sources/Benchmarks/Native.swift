@@ -52,6 +52,7 @@ private struct IntegerProbes {
                     case "*", "&*": result = lhs.multipliedReportingOverflow(by: rhs)
                     case "/": result = lhs.dividedReportingOverflow(by: rhs)
                     case "choose": result = (lhs > rhs ? lhs &+ rhs : lhs, false)
+                    case "scale": result = (lhs &* 33 &- 11 &+ 17, false)
                     case "guarded": result = (lhs < rhs ? lhs + 1 : lhs, false)
                     default: result = lhs.remainderReportingOverflow(dividingBy: rhs)
                     }
