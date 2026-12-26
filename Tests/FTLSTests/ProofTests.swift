@@ -186,3 +186,43 @@ private func reviewed(_ policy: String) -> Compiler {
             """)
     }
 }
+
+@Test func compareRangeArithmeticWithInt8Oracle() throws {
+    // Enumerate every pair of inputs in each rectangle independently of
+    // the verifier's corner arithmetic. Include signed overflow and zero.
+    let ranges: [ClosedRange<Int8>] = [-128 ... -124, -4 ... -1, -1...2, 1...5, 123...127]
+    for lhs in ranges {
+        for rhs in ranges {
+            for op in ["+", "-", "*", "/"] {
+                var lo = Int8.max, hi = Int8.min
+                var trap = false
+                for a in lhs {
+                    for b in rhs {
+                        let value: (partialValue: Int8, overflow: Bool)
+                        switch op {
+                        case "+": value = a.addingReportingOverflow(b)
+                        case "-": value = a.subtractingReportingOverflow(b)
+                        case "*": value = a.multipliedReportingOverflow(by: b)
+                        default: value = a.dividedReportingOverflow(by: b)
+                        }
+                        trap = trap || value.overflow
+                        lo = min(lo, value.partialValue)
+                        hi = max(hi, value.partialValue)
+                    }
+                }
+                let source = "func f(_ x: Int8, _ y: Int8) -> Int8 { x \(op) y }"
+                let claim = "prove f(x: Int8 \(lhs), y: Int8 \(rhs)) -> Int8 "
+                if trap {
+                    #expect(throws: CompilerDiagnostic.self) { try reviewed(claim + "*").compile(source) }
+                } else {
+                    _ = try reviewed(claim + "\(lo)...\(hi)").compile(source)
+                    if lo < hi {
+                        #expect(throws: CompilerDiagnostic.self) {
+                            try reviewed(claim + "\(lo)...\(hi - 1)").compile(source)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
