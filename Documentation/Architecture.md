@@ -177,6 +177,17 @@ emits .text and .rela.text, using [R_AARCH64_CALL26](https://github.com/ARM-soft
 Compiler errors never invoke a fallback assembler, compiler or linker.
 Only the verification and benchmark hosts link and execute objects.
 
+## Swift caller experiment
+
+[SwiftCaller.swift](../Tests/ABI/SwiftCaller.swift) links Swift-compiled
+calls directly to FTLS-generated code. The declarations use explicit
+linkage names through the underscored `@_silgen_name` attribute and pass
+integers, Float and Double in registers. The harness covers six functions,
+including mixed arguments, recursion and a call across functions.
+This establishes a small overlap with the native Swift calling convention.
+It does not cover Swift mangling, aggregate passing, error results, type
+metadata, resilience, reference counting or witness tables.
+
 ## Next steps
 
 - Extend native/reference parser coverage with each language feature.
