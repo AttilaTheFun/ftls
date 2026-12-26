@@ -1,0 +1,327 @@
+import FTLSCore
+
+/// Scalar C ABI for AAPCS64 and Apple's arm64 variant. Integer and floating
+/// arguments have separate banks. Apple packs stack arguments by alignment.
+private struct Arguments {
+    enum Location { case register(Reg), stack(Int) }
+    var locations: [Location] = []
+    var stackBytes = 0
+
+    init(_ signature: Signature, _ platform: ARM64Platform) {
+        var gp: Reg = 0, fp: Reg = 0
+        locations.reserveCapacity(signature.parameters.count)
+        for type in signature.parameters {
+            if type.floating && fp < 8 {
+                locations.append(.register(fp))
+                fp += 1
+            } else if !type.floating && gp < 8 {
+                locations.append(.register(gp))
+                gp += 1
+            } else {
+                let size = platform == .linux ? 8 : type.storageBytes
+                stackBytes = (stackBytes + size - 1) & ~(size - 1)
+                locations.append(.stack(stackBytes))
+                stackBytes += size
+            }
+        }
+        stackBytes = (stackBytes + 15) & ~15
+    }
+}
+
+private extension Scalar {
+    var storageBytes: Int { self == .bool ? 1 : bits / 8 }
+}
+
+/// Allocates parameters and locals to registers for leaf functions. Other
+/// functions keep locals in stack slots across calls. Evaluation stack depth
+/// maps directly to volatile registers, spilling just the excess and values
+/// live across BL. x16/x17 are scratch, x18 and callee-saved registers untouched.
+private struct Frame {
+    static let registers = 5
+    var homes: [Reg?] = []
+    var localCount = 0
+    var outgoing = 0
+    var frameBytes = 0
+    var savesLink = false
+    var incoming: Arguments
+
+    init(_ body: borrowing Body, signature: Signature, index: Index, platform: ARM64Platform) {
+        incoming = Arguments(signature, platform)
+        localCount = body.locals.count
+        var depth = 0, peak = 0
+        var controls: [Bool] = []
+        for op in body.code {
+            switch op {
+            case .literal, .get: depth += 1
+            case .drop, .set, .binary, .test: depth -= 1
+            case .branch, .booleanBranch:
+                depth -= 1
+                if case .booleanBranch = op { controls.append(true) }
+                else { controls.append(false) }
+            case .alternate: if controls.last == true { depth -= 1 }
+            case .end: controls.removeLast()
+            case .exit: if signature.result != .void { depth -= 1 }
+            case .call(let slot):
+                savesLink = true
+                let callee = index.declarations[slot].signature
+                outgoing = max(outgoing, Arguments(callee, platform).stackBytes)
+                depth -= callee.parameters.count
+                if callee.result != .void { depth += 1 }
+            default: break
+            }
+            peak = max(peak, depth)
+        }
+        var gp: Reg = 0, fp: Reg = 0
+        var stacked = false
+        for type in body.locals {
+            if !savesLink && type.floating && fp < 8 {
+                homes.append(fp)
+                fp += 1
+            } else if !savesLink && !type.floating && gp < 8 {
+                homes.append(gp)
+                gp += 1
+            } else {
+                homes.append(nil)
+                stacked = true
+            }
+        }
+        let spill = savesLink || peak > Frame.registers
+        if stacked || spill {
+            frameBytes = (outgoing + 8 * (localCount + (spill ? peak : 0)) + 15) & ~15
+        }
+        savesLink = savesLink || incoming.stackBytes > 0
+    }
+
+    func local(_ slot: Int) -> Int { outgoing + slot * 8 }
+    func spill(_ position: Int) -> Int { local(localCount + position) }
+}
+
+private extension MachineFunction {
+    mutating func adjustStack(_ amount: Int, allocate: Bool) {
+        let opcode: UInt32 = allocate ? 0xd10003ff : 0x910003ff
+        if amount >= 4096 { emit(opcode | 0x00400000 | UInt32(amount >> 12) << 10) }
+        if amount & 4095 != 0 { emit(opcode | UInt32(amount & 4095) << 10) }
+    }
+
+    /// Local and spill slots always use 8 bytes. Only ABI arguments have
+    /// narrower loads and stores. They are extended after loading.
+    mutating func access(_ reg: Reg, _ type: Scalar, _ byteOffset: Int, load: Bool,
+                         base: Reg = 31, argument: Bool = false) {
+        let width = argument ? type.storageBytes : 8
+        let opcode: UInt32
+        switch width {
+        case 1: opcode = 0x39000000
+        case 2: opcode = 0x79000000
+        case 4: opcode = type.floating ? 0xbd000000 : 0xb9000000
+        default: opcode = type.floating ? 0xfd000000 : 0xf9000000
+        }
+        let imm = UInt32(byteOffset / width) << 10
+        rr(opcode | imm | (load ? 0x00400000 : 0), reg, base)
+    }
+}
+
+struct ARM64: ~Copyable {
+    private struct Control {
+        enum Kind { case branch, boolean, loop }
+        var kind: Kind
+        var jump: Int
+        var start = 0
+    }
+
+    private let platform: ARM64Platform
+    private let index: Index
+    private let signature: Signature
+    private let file: SourceFile
+    private let offset: Int
+    private let frame: Frame
+    private var code = MachineFunction()
+    private var stack: [Scalar] = []
+    private var controls: [Control] = []
+
+    init(platform: ARM64Platform, index: Index, declaration: Declaration, file: SourceFile,
+         body: borrowing Body) throws {
+        self.platform = platform
+        self.index = index
+        self.signature = declaration.signature
+        self.file = file
+        self.offset = declaration.function.offset
+        frame = Frame(body, signature: signature, index: index, platform: platform)
+        guard frame.frameBytes <= 32768, frame.incoming.stackBytes <= 4080, frame.outgoing <= 4080 else {
+            throw file.error(offset, "function exceeds ARM64 frame or stack-argument limit")
+        }
+    }
+
+    /// Slots beyond the fast register window alternate scratch registers so
+    /// two consecutive spilled operands can be read together.
+    private func register(_ position: Int, _ type: Scalar) -> Reg {
+        let i = position < Frame.registers ? position : Frame.registers + (position & 1)
+        return Reg(i + (type.floating ? 16 : 9))
+    }
+
+    private mutating func push(_ type: Scalar) {
+        if stack.count >= Frame.registers {
+            code.access(register(stack.count, type), type, frame.spill(stack.count), load: false)
+        }
+        stack.append(type)
+    }
+
+    private mutating func read(_ position: Int) -> Reg {
+        let type = stack[position]
+        let reg = register(position, type)
+        if position >= Frame.registers { code.access(reg, type, frame.spill(position), load: true) }
+        return reg
+    }
+
+    private mutating func pop() -> Reg {
+        let reg = read(stack.count - 1)
+        stack.removeLast()
+        return reg
+    }
+
+    private mutating func prologue() {
+        if frame.savesLink {
+            code.emit(0xa9bf7bfd) // stp x29,x30,[sp,#-16]!
+            code.emit(0x910003fd) // mov x29,sp
+        }
+        code.adjustStack(frame.frameBytes, allocate: true)
+        for (i, location) in frame.incoming.locations.enumerated() {
+            let type = signature.parameters[i]
+            let reg: Reg
+            switch location {
+            case .register(let source): reg = source
+            case .stack(let offset):
+                reg = 16
+                code.access(reg, type, 16 + offset, load: true, base: 29, argument: true)
+            }
+            code.normalize(reg, type, checked: false)
+            if let home = frame.homes[i] { code.move(home, reg, type) }
+            else { code.access(reg, type, frame.local(i), load: false) }
+        }
+    }
+
+    private mutating func epilogue() {
+        code.adjustStack(frame.frameBytes, allocate: false)
+        if frame.savesLink { code.emit(0xa8c17bfd) } // ldp x29,x30,[sp],#16
+        code.emit(0xd65f03c0) // ret
+    }
+
+    private mutating func call(_ slot: Int) {
+        let callee = index.declarations[slot].signature
+        let arguments = Arguments(callee, platform)
+        let first = stack.count - callee.parameters.count
+        let live = min(first, Frame.registers)
+        for i in 0..<live {
+            code.access(register(i, stack[i]), stack[i], frame.spill(i), load: false)
+        }
+        for (i, location) in arguments.locations.enumerated() {
+            let type = callee.parameters[i]
+            let reg = read(first + i)
+            switch location {
+            case .register(let dest): code.move(dest, reg, type)
+            case .stack(let offset): code.access(reg, type, offset, load: false, argument: true)
+            }
+        }
+        stack.removeLast(callee.parameters.count)
+        code.calls.append(.init(offset: code.words.count * 4, symbol: slot))
+        code.emit(0x94000000)
+        for i in 0..<live {
+            code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
+        }
+        if callee.result != .void {
+            code.move(register(first, callee.result), 0, callee.result)
+            push(callee.result)
+        }
+    }
+
+    private mutating func patch(_ site: Int) throws {
+        let delta = code.words.count - site
+        if code.words[site] == 0x14000000 {
+            guard delta < 1 << 25 else { throw file.error(offset, "branch out of range") }
+            code.words[site] |= UInt32(delta)
+        } else {
+            guard delta < 1 << 18 else { throw file.error(offset, "conditional branch out of range") }
+            code.words[site] |= UInt32(delta) << 5
+        }
+    }
+
+    mutating func generate(_ body: borrowing Body) throws -> MachineFunction {
+        code.words.reserveCapacity(body.code.count * 2)
+        prologue()
+        for op in body.code {
+            switch op {
+            case .literal(let type, let bits):
+                code.literal(type, bits, register(stack.count, type))
+                push(type)
+            case .get(let i):
+                let type = body.locals[i]
+                let reg = register(stack.count, type)
+                if let home = frame.homes[i] { code.move(reg, home, type) }
+                else { code.access(reg, type, frame.local(i), load: true) }
+                push(type)
+            case .set(let i):
+                let type = body.locals[i]
+                let reg = pop()
+                if let home = frame.homes[i] { code.move(home, reg, type) }
+                else { code.access(reg, type, frame.local(i), load: false) }
+            case .call(let slot): call(slot)
+            case .exit:
+                if signature.result != .void {
+                    let result = pop()
+                    code.move(0, result, signature.result)
+                }
+                epilogue()
+            case .drop: stack.removeLast()
+            case .unreachable: code.trap()
+            case .not:
+                let reg = pop()
+                code.rr(0x71000000, 31, reg)
+                code.set(reg, if: .equal)
+                push(.bool)
+            case .negate(let type):
+                let reg = pop()
+                code.negate(reg, type)
+                push(type)
+            case .convert(let from, let to):
+                let reg = pop()
+                code.convert(register(stack.count, to), reg, from, to)
+                push(to)
+            case .binary(let op, let type):
+                let rhs = pop()
+                let lhs = pop()
+                let result = op.comparison ? Scalar.bool : type
+                code.binary(op, type, lhs, rhs, register(stack.count, result))
+                push(result)
+            case .branch, .booleanBranch:
+                let cond = pop()
+                let kind: Control.Kind
+                if case .booleanBranch = op { kind = .boolean } else { kind = .branch }
+                controls.append(Control(kind: kind, jump: code.words.count))
+                code.emit(0x34000000 | cond)
+            case .alternate:
+                var control = controls.removeLast()
+                if control.kind == .boolean { stack.removeLast() }
+                let jump = code.words.count
+                code.emit(0x14000000)
+                try patch(control.jump)
+                control.jump = jump
+                controls.append(control)
+            case .end:
+                try patch(controls.removeLast().jump)
+            case .loop:
+                controls.append(Control(kind: .loop, jump: 0, start: code.words.count))
+            case .test:
+                let cond = pop()
+                controls[controls.count - 1].jump = code.words.count
+                code.emit(0x34000000 | cond)
+            case .repeatLoop:
+                let loop = controls.removeLast()
+                let delta = loop.start - code.words.count
+                guard delta >= -(1 << 25) else { throw file.error(offset, "loop branch out of range") }
+                code.emit(0x14000000 | (UInt32(truncatingIfNeeded: delta) & 0x03ffffff))
+                try patch(loop.jump)
+            }
+        }
+        if signature.result == .void { epilogue() }
+        return code
+    }
+}

@@ -5,11 +5,29 @@ enum Scalar: String, Hashable {
     case u8 = "UInt8", u16 = "UInt16", u32 = "UInt32", u64 = "UInt64", uint = "UInt"
     case f32 = "Float", f64 = "Double", bool = "Bool", void = "Void"
 
+    case nativeInt = "<Int>", nativeUInt = "<UInt>"
+
+    static func resolve(_ name: String, _ target: Target) -> Scalar? {
+        if case .arm64 = target {
+            if name == "Int" { return .nativeInt }
+            if name == "UInt" { return .nativeUInt }
+        }
+        return Scalar(rawValue: name)
+    }
+
+    var spelling: String {
+        switch self {
+        case .nativeInt: "Int"
+        case .nativeUInt: "UInt"
+        default: rawValue
+        }
+    }
+
     var floating: Bool { self == .f32 || self == .f64 }
     var integer: Bool { !floating && self != .bool && self != .void }
     var signed: Bool {
         switch self {
-        case .i8, .i16, .i32, .i64, .int: true
+        case .i8, .i16, .i32, .i64, .int, .nativeInt: true
         default: false
         }
     }
@@ -17,7 +35,7 @@ enum Scalar: String, Hashable {
         switch self {
         case .i8, .u8: 8
         case .i16, .u16: 16
-        case .i64, .u64, .f64: 64
+        case .i64, .u64, .f64, .nativeInt, .nativeUInt: 64
         default: 32
         }
     }
@@ -37,16 +55,19 @@ struct Index {
     var names: [String: Int] = [:]
     var declarations: [Declaration] = []
 
-    init(_ trees: [FileTree]) throws {
+    let target: Target
+
+    init(_ trees: [FileTree], target: Target) throws {
+        self.target = target
         for tree in trees {
             for f in tree.functions {
                 guard names[f.name] == nil, Scalar(rawValue: f.name) == nil else {
                     throw tree.file.error(f.offset, "duplicate or reserved function name '\(f.name)'")
                 }
                 let parameters = try f.parameters.map { p in
-                    try tree.bindingType(p)
+                    try tree.bindingType(p, target)
                 }
-                guard let result = Scalar(rawValue: f.result) else {
+                guard let result = Scalar.resolve(f.result, target) else {
                     throw tree.file.error(f.offset, "unknown result type '\(f.result)'")
                 }
                 names[f.name] = declarations.count
@@ -58,9 +79,9 @@ struct Index {
 }
 
 extension FileTree {
-    func bindingType(_ id: NodeID) throws -> Scalar {
+    func bindingType(_ id: NodeID, _ target: Target) throws -> Scalar {
         let name = text(children(id).first!)
-        guard let type = Scalar(rawValue: name), type != .void else {
+        guard let type = Scalar.resolve(name, target), type != .void else {
             throw file.error(Int(self[id].offset), "unknown value type '\(name)'")
         }
         return type

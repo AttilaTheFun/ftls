@@ -8,7 +8,14 @@ public typealias Function = FTLSCore.Function
 public typealias SourceParser = FTLSCore.SourceParser
 public typealias NativeParser = FTLSCore.NativeParser
 
-public enum Target: Sendable { case wasm }
+public enum ARM64Platform: Sendable, Hashable {
+    case macOS, linux
+}
+
+public enum Target: Sendable, Hashable {
+    case wasm
+    case arm64(ARM64Platform)
+}
 
 public struct Configuration: Sendable {
     /// Future inference policies belong at the checker boundary.
@@ -79,7 +86,8 @@ public struct CompilationSession: ~Copyable {
     private let compiler: Compiler
     private let reusable: Bool
     private var symbols: [Symbol] = []
-    private var encoded: [String: [UInt8]] = [:]
+    private var encoded: [String: EncodedFile] = [:]
+    private var lastTarget: Target?
     private var names: [String] = []
     private var sources: [String: SourceFile] = [:]
     private var parsed: [String: FileTree] = [:]
@@ -125,12 +133,13 @@ public struct CompilationSession: ~Copyable {
         }
         metrics.parsingNS = elapsed(start)
         start = .now
-        let index = try Index(trees)
+        let index = try Index(trees, target: target)
         // Calls encode function indices. Only reuse code when every exported
         // name, slot and signature is unchanged. File edits evict their bodies.
         if reusable {
             let current = index.declarations.map { Symbol(name: $0.function.name, signature: $0.signature) }
-            if symbols != current {
+            if lastTarget != target || symbols != current {
+                lastTarget = target
                 encoded.removeAll(keepingCapacity: true)
                 symbols = current
             }
@@ -138,7 +147,7 @@ public struct CompilationSession: ~Copyable {
         metrics.indexingNS = elapsed(start)
         metrics.functions = index.declarations.count
         start = .now
-        var encoder = WebAssembly(index)
+        var encoder = ModuleEncoder(index)
         metrics.encodingNS = elapsed(start)
         var cursor = 0
         for tree in trees {
@@ -162,7 +171,7 @@ public struct CompilationSession: ~Copyable {
                     }
                     metrics.checkingAndIRNS += elapsed(start)
                     start = .now
-                    encoder.append(body, parameters: decl.signature.parameters.count)
+                    try encoder.append(body, declaration: decl, file: tree.file)
                     metrics.encodingNS += elapsed(start)
                 }
                 if reusable {
@@ -174,7 +183,7 @@ public struct CompilationSession: ~Copyable {
             cursor = end
         }
         start = .now
-        let bytes = encoder.finish()
+        let bytes = try encoder.finish()
         metrics.encodingNS += elapsed(start)
         return Artifact(bytes: bytes, metrics: metrics)
     }
