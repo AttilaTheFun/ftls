@@ -61,7 +61,9 @@ public enum LinkInput {
             offsets.append(size)
             if nameSize > 0 {
                 let end = cursor + nameSize
-                guard let name = String(validating: bytes[cursor..<end], as: UTF8.self) else { throw invalid }
+                let encoded = bytes[cursor..<end]
+                let name = String(decoding: encoded, as: UTF8.self)
+                guard name.utf8.elementsEqual(encoded) else { throw invalid }
                 if name == entry {
                     guard entryOffset == nil else { throw invalid }
                     entryOffset = size
