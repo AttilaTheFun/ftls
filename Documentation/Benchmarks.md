@@ -1,3 +1,25 @@
+# Linux ARM64 · Patching scalar object text
+
+FTLS Explicit with the default optimizer on a Nimbus Linux ARM64 lease
+using Swift 6.4.2, six virtual CPUs and 8 GiB. Release build, serial
+workload on a shared machine. Times are milliseconds. The session
+recompiled exactly one function from the first file in each trial. It
+returned a complete ELF object and checked it against a clean build
+outside the timer. [Raw observations](ObjectEdits.txt) include the
+`objectLayoutReused` counter. Other verification work ran concurrently.
+
+| Generated lines | Clean median | First edit | Six subsequent edits | Overall edit median |
+| ---: | ---: | ---: | --- | ---: |
+| 20,000 | 20.84 | 0.933 | 0.292, 0.288, 0.401, 0.284, 0.286, 0.284 | 0.288 |
+| 100,000 | 111.07 | 3.122 | 0.462, 0.498, 0.495, 0.486, 0.509, 0.484 | 0.495 |
+
+The first edit replaces a wrapping addition of zero, eliminated in the
+clean build. The function grows and the writer rebuilds the entire
+layout. Subsequent immediate changes keep sizes and relocations stable
+and require only a text update. An outstanding snapshot can impose a
+copy of the entire byte array. The harness discards each edited artifact
+before the next iteration. These are in-memory latency observations.
+
 # Linux ARM64 · Conditional assignment and immediate arithmetic
 
 On the same recurrence as the paired mode trial below, FTLS now emits
