@@ -16,21 +16,24 @@ enum OutputTarget: String, ExpressibleByArgument, Decodable {
     }
 }
 
-struct Driver: ParsableCommand {
+struct Driver: AsyncParsableCommand {
     static let configuration = CommandConfiguration(commandName: "swiftc",
         abstract: "Compile the FTLS subset to WebAssembly or an ARM64 object.")
 
     @Argument(help: "Swift source paths, or - for stdin.") var files: [String] = []
     @Option(name: .short, help: "Output path, or - for stdout.") var o: String?
     @Option(help: "Output target.") var target: OutputTarget = .wasm
+    @Option(name: .shortAndLong, help: "Maximum concurrent tasks for a one-shot build.") var jobs = 1
     @Flag(help: "Read one JSON request per line on stdin.") var server = false
     @Flag(help: "Print phase metrics as JSON on stderr.") var timings = false
     @Flag(help: "Infer local binding types from their initializers.") var fast = false
     @Flag(help: "Disable IR optimizations.") var noOptimize = false
 
-    func run() throws {
+    func run() async throws {
+        guard (1...64).contains(jobs) else { throw ValidationError("use 1...64 jobs") }
         let compiler = Compiler(configuration: .init(typeChecking: fast ? .fast : .explicit, optimize: !noOptimize))
         if server {
+            guard jobs == 1 else { throw ValidationError("--server requires one job") }
             guard files.isEmpty else { throw ValidationError("--server takes no source paths") }
             try serve(compiler, defaultTarget: target)
             return
@@ -44,7 +47,7 @@ struct Driver: ParsableCommand {
             }
             return SourceFile(name: path, source: source)
         }
-        let artifact = try compiler.compile(sources: inputs, to: target.backend)
+        let artifact = try await compiler.compileConcurrently(sources: inputs, to: target.backend, parallelism: jobs)
         if timings {
             FileHandle.standardError.write(try JSONEncoder().encode(artifact.metrics) + Data([10]))
         }
@@ -100,4 +103,9 @@ private func serve(_ compiler: Compiler, defaultTarget: OutputTarget) throws {
     }
 }
 
-Driver.main()
+do {
+    let command = try await Driver.asyncParse()
+    try await command.run()
+} catch {
+    Driver.exit(withError: error)
+}
