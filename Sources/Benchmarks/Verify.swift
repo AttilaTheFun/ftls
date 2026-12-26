@@ -194,7 +194,8 @@ private func verifyProofs(_ directory: URL, _ temp: URL, _ driver: String?) thro
     try run([driver, "--prove", good.path, "-o", output.path])
     let expected = try Compiler().compile(code)
     guard try Data(contentsOf: output) == Data(expected) else { throw Failure("proofs changed code") }
-    let inputs = try [code, invalid, code].map { text in
+    let typo = code.replacingOccurrences(of: "// ftls:prove brighten", with: "/// ftls:prove brighten")
+    let inputs = try [code, invalid, code, typo, code].map { text in
         String(decoding: try JSONEncoder().encode(["sources": ["Test.swift": text]]), as: UTF8.self)
     }.joined(separator: "\n")
     struct Reply: Decodable {
@@ -204,8 +205,10 @@ private func verifyProofs(_ directory: URL, _ temp: URL, _ driver: String?) thro
     }
     let replies = try run([driver, "--server", "--prove"], input: inputs + "\n")
         .split(separator: "\n").map { try JSONDecoder().decode(Reply.self, from: Data($0.utf8)) }
-    guard replies.count == 3, replies[0].metrics?.pluginChecks == 3, replies[0].wasm == Data(expected),
+    guard replies.count == 5, replies[0].metrics?.pluginChecks == 3, replies[0].wasm == Data(expected),
           replies[1].diagnostic?.message.contains("overflow") == true, replies[1].wasm == nil,
-          replies[2].wasm == Data(expected) else { throw Failure("invalid proof session") }
+          replies[2].wasm == Data(expected), replies[3].wasm == nil,
+          replies[3].diagnostic?.message.contains("expected // ftls:prove") == true,
+          replies[4].wasm == Data(expected) else { throw Failure("invalid proof session") }
     print("Range contracts, ordinary Swift type checking and server recovery passed")
 }
