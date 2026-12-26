@@ -68,7 +68,7 @@ func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: St
     }
 }
 
-private func report(_ mode: String, _ start: ContinuousClock.Instant, _ artifact: Artifact, _ lines: Int) throws {
+func report(_ mode: String, _ start: ContinuousClock.Instant, _ artifact: Artifact, _ lines: Int) throws {
     let ms = milliseconds(start)
     let timing = String(decoding: try JSONEncoder().encode(artifact.metrics), as: UTF8.self)
     print("\(mode) ms=\(ms) lines/s=\(Int(Double(lines) * 1000 / ms)) bytes=\(artifact.bytes.count) \(timing)")
@@ -103,19 +103,6 @@ private func nativeBuilds(_ temp: URL, files: [SourceFile], count: Int, runs: In
         let object = temp.appendingPathComponent("generated.o")
         try source.write(to: input, atomically: true, encoding: .utf8)
         let args = ext == "zig" ? [input.path, "-femit-bin=" + object.path] : ["-o", object.path, input.path]
-        for _ in 0..<runs {
-            let rss = temp.appendingPathComponent("rss.txt")
-            let start = ContinuousClock.now
-            if platform == .linux && FileManager.default.isExecutableFile(atPath: "/usr/bin/time") {
-                try run(["/usr/bin/time", "-f", "%M", "-o", rss.path] + command + args)
-            } else {
-                try run(command + args)
-            }
-            let elapsed = milliseconds(start)
-            let size = try object.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            let peak = (try? String(contentsOf: rss, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)) ?? "unavailable"
-            print("\(name) ms=\(elapsed) object_bytes=\(size) peak_kib=\(peak)")
-            try FileManager.default.removeItem(at: object)
-        }
+        try measureCommand("generated", command + args, output: object, platform: platform, runs: runs)
     }
 }

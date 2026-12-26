@@ -98,6 +98,11 @@ func verifyARM64(_ root: URL, _ temp: URL, _ platform: ARM64Platform, files: [So
             try run([driver, "--target", platform.flag, "-o", cli.path] + paths.map(\.path))
             guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("ARM64 CLI output differs") }
         }
+        try run(["swiftc", optimize ? "-O" : "-Onone", abi.appendingPathComponent("SwiftCaller.swift").path,
+                 examples.path, tests.path, "-o", binary.path])
+        guard try run([binary.path]) == "Swift scalar calls passed" else {
+            throw Failure("Swift scalar call probe failed")
+        }
         try run(["clang", caller.path, examples.path, tests.path, "-o", binary.path])
         var output = try run([binary.path, input.path]).components(separatedBy: "\n")
         guard output.count >= 2 else { throw Failure("no native output") }

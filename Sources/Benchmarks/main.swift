@@ -16,13 +16,15 @@ func run(_ command: [String], input: String? = nil) throws -> String {
     process.standardOutput = output
     let pipe = Pipe()
     if input != nil { process.standardInput = pipe }
+    let done = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in done.signal() }
     try process.run()
     if let input {
         pipe.fileHandleForWriting.write(Data(input.utf8))
         pipe.fileHandleForWriting.closeFile()
     }
     let data = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
+    done.wait()
     guard process.terminationStatus == 0 else { throw Failure("\(command[0]) failed") }
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 }
@@ -63,6 +65,10 @@ struct Benchmarks: AsyncParsableCommand {
         if !generatedOnly {
             try verify(root, temp, driver: driver, nativeOnly: nativeOnly)
             try verifyThree(root, temp, driver: driver, nativeOnly: nativeOnly)
+            if compare, let platform = hostPlatform {
+                try threeBuilds(root, temp, driver: driver, runs: runs, platform: platform)
+                try compareExecution(temp, driver: driver, runs: runs, platform: platform)
+            }
         }
         if !nativeOnly { try await measure(temp, count: functions, runs: runs, target: .wasm, driver: driver, compare: compare, jobs: jobs) }
         if let platform = hostPlatform {

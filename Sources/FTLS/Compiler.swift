@@ -100,6 +100,9 @@ public struct CompilationSession: ~Copyable {
             let code: Range<Int>
         }
 
+        // A scalar body depends only on this slice, the target and the
+        // ordered symbol table. Revisit this if globals or code-affecting
+        // attributes outside the slice become legal on the scalar path.
         func unchanged(in tree: FileTree) -> [Bool] {
             var old = source, new = tree.file.source
             return old.withUTF8 { a in

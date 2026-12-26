@@ -150,3 +150,19 @@ and ELF. Four concurrent tasks produced the same bytes as serial compilation
 in all five release trials. Tests also compare Mach-O, exercise one and many
 files and check deterministic diagnostics. Value module edits still require
 rechecking the module and only their parsing is parallel.
+
+## Native comparisons and direct Swift calls
+
+The comparison harness now times new-process object builds, real-source
+clean and incremental work and a verified million-iteration recurrence. The
+Swift driver receives an output file map and a body edit after a timestamp
+tick outside the timer. The test checks the edited object's content and
+modification time. On Apple platforms URL resource values could return
+stale sizes and dates across unlink and recreate. The harness now reads
+fresh attributes on each sample.
+
+Nimbus Linux verified the scalar Swift caller with both optimization
+modes through SwiftPM and Bazel. An Xcode 27.2 run with the subsequent
+Rotation change passed the same caller and the updated measurements.
+This is a register-level interoperability probe. Swift mangling, resilient
+data layout and runtime metadata are still open.
