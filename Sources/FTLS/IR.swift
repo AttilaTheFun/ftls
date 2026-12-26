@@ -54,6 +54,8 @@ struct Signature: Hashable {
 struct Declaration {
     let function: Function
     let signature: Signature
+    var linkName: String?
+    var symbol: String { linkName ?? function.name }
 }
 
 struct Index {
@@ -61,12 +63,21 @@ struct Index {
     var declarations: [Declaration] = []
 
     let target: Target
+    var values: ValueIndex?
 
     init(_ trees: [FileTree], target: Target) throws {
         self.target = target
+        if trees.contains(where: { $0.needsValues }) {
+            try indexValues(trees)
+            return
+        }
         for tree in trees {
             for f in tree.functions {
-                guard names[f.name] == nil, Scalar(rawValue: f.name) == nil else {
+                if names[f.name] != nil {
+                    try indexValues(trees)
+                    return
+                }
+                guard Scalar(rawValue: f.name) == nil else {
                     throw tree.file.error(f.offset, "duplicate or reserved function name '\(f.name)'")
                 }
                 let parameters = try f.parameters.map { p in
@@ -80,6 +91,13 @@ struct Index {
                     signature: Signature(parameters: parameters, result: result)))
             }
         }
+    }
+
+    private mutating func indexValues(_ trees: [FileTree]) throws {
+        let index = try ValueIndex(trees, target: target)
+        values = index
+        names.removeAll()
+        declarations = try index.functions.indices.map(index.declaration)
     }
 }
 

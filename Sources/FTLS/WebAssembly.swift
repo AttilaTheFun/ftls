@@ -93,7 +93,7 @@ struct WebAssembly: ~Copyable {
                 for i in 0..<s.resultCount { types.byte(s.resultType(i).wasm) }
             }
             functions.unsigned(signatures[s]!)
-            let name = decl.function.name.utf8
+            let name = decl.symbol.utf8
             exports.unsigned(name.count)
             exports.bytes.append(contentsOf: name)
             exports.byte(0)

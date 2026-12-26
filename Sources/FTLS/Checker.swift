@@ -218,26 +218,33 @@ struct Checker: ~Copyable {
     }
 
     private mutating func literal(_ id: NodeID, _ expected: Scalar?, negative: Bool) throws -> Scalar {
-        let type = expected ?? (tree[id].kind == .floating ? .f64 : (index.target == .wasm ? .int : .nativeInt))
-        let digits = tree.text(id).filter { $0 != "_" }
+        let (type, bits) = try tree.literal(id, expected, negative: negative, target: index.target)
+        body.code.append(.literal(type, bits))
+        return type
+    }
+}
+
+extension FileTree {
+    func literal(_ id: NodeID, _ expected: Scalar?, negative: Bool, target: Target) throws -> (Scalar, UInt64) {
+        let type = expected ?? (self[id].kind == .floating ? .f64 : (target == .wasm ? .int : .nativeInt))
+        let digits = self.text(id).filter { $0 != "_" }
         let text = (negative ? "-" : "") + digits
         let bits: UInt64
         if type == .f32, let number = Float(text), number.isFinite {
             bits = UInt64(number.bitPattern)
         } else if type == .f64, let number = Double(text), number.isFinite {
             bits = number.bitPattern
-        } else if type.integer && tree[id].kind == .integer {
+        } else if type.integer && self[id].kind == .integer {
             let radix = ["0x": 16, "0o": 8, "0b": 2][String(digits.prefix(2))] ?? 10
             let max = UInt64.max >> (64 - type.bits + (type.signed ? 1 : 0))
             guard let magnitude = UInt64(digits.dropFirst(radix == 10 ? 0 : 2), radix: radix),
                   (!negative || type.signed), magnitude <= max + (negative ? 1 : 0) else {
-                throw error(id, "literal out of range for \(type.spelling)")
+                throw file.error(Int(self[id].offset), "literal out of range for \(type.spelling)")
             }
             bits = negative ? 0 &- magnitude : magnitude
         } else {
-            throw error(id, "invalid \(type.spelling) literal '\(text)'")
+            throw file.error(Int(self[id].offset), "invalid \(type.spelling) literal '\(text)'")
         }
-        body.code.append(.literal(type, bits))
-        return type
+        return (type, bits)
     }
 }

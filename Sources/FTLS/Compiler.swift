@@ -84,6 +84,8 @@ public struct CompilationSession: ~Copyable {
 
     private let compiler: Compiler
     private let reusable: Bool
+    private var valueModule = false
+    private var dirty = true
     private var symbols: [Symbol] = []
     private var encoded: [String: EncodedFile] = [:]
     private var lastTarget: Target?
@@ -103,12 +105,14 @@ public struct CompilationSession: ~Copyable {
         } else {
             names.append(source.name)
         }
+        dirty = true
         sources[source.name] = source
         parsed[source.name] = nil
         encoded[source.name] = nil
     }
 
     public mutating func remove(_ name: String) {
+        dirty = true
         sources[name] = nil
         parsed[name] = nil
         encoded[name] = nil
@@ -136,12 +140,17 @@ public struct CompilationSession: ~Copyable {
         // Calls encode function indices. Only reuse code when every exported
         // name, slot and signature is unchanged. File edits evict their bodies.
         if reusable {
-            let current = index.declarations.map { Symbol(name: $0.function.name, signature: $0.signature) }
-            if lastTarget != target || symbols != current {
+            let current = index.declarations.map { Symbol(name: $0.symbol, signature: $0.signature) }
+            // Layouts, defaults and overloads can change without changing the
+            // flattened signature. Invalidate value modules on any source edit.
+            let values = index.values != nil
+            if lastTarget != target || symbols != current || (dirty && (values || valueModule)) {
                 lastTarget = target
                 encoded.removeAll(keepingCapacity: true)
                 symbols = current
             }
+            valueModule = values
+            dirty = false
         }
         metrics.indexingNS = elapsed(start)
         metrics.functions = index.declarations.count
@@ -159,11 +168,17 @@ public struct CompilationSession: ~Copyable {
                 metrics.functionsReused += tree.functions.count
             } else {
                 let offset = encoder.codeOffset
-                for decl in index.declarations[cursor..<end] {
+                for slot in cursor..<end {
+                    let decl = index.declarations[slot]
                     try Task.checkCancellation()
                     start = .now
-                    let body = try Checker(tree: tree, index: index, declaration: decl,
+                    let body: Body
+                    if let values = index.values {
+                        body = try ValueChecker(values, slot, compiler.configuration).check()
+                    } else {
+                        body = try Checker(tree: tree, index: index, declaration: decl,
                                            configuration: compiler.configuration).check()
+                    }
                     metrics.checkingAndIRNS += elapsed(start)
                     start = .now
                     try encoder.append(body, declaration: decl, file: tree.file)

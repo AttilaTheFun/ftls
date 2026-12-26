@@ -1,0 +1,270 @@
+import FTLSCore
+
+/// Every value occupies a contiguous range of scalar locals. A projection
+/// borrows a subrange. A binding or a call makes a value copy.
+struct Value {
+    let type: ValueType
+    let first: Int
+    let count: Int
+    var slots: Range<Int> { first..<(first + count) }
+    static let void = Value(type: .void, first: 0, count: 0)
+}
+
+struct Place {
+    let value: Value
+    let mutable: Bool
+}
+
+/// Check one function against a complete module index. This path is used for
+/// modules with aggregates or overloads. The common numeric path can emit
+/// directly to the evaluation stack without materializing temporaries.
+final class ValueChecker {
+    let index: ValueIndex
+    let info: Callable
+    let configuration: Configuration
+    var tree: FileTree
+    var body = Body()
+    var scopes: [[String: Place]] = [[:]]
+    var receiver: Place?
+    var initialized: Set<Int> = []
+    var loopDepth = 0
+    var inDefault = false
+
+    init(_ index: ValueIndex, _ slot: Int, _ configuration: Configuration) {
+        self.index = index
+        self.info = index.functions[slot]
+        self.configuration = configuration
+        self.tree = info.tree
+    }
+
+    func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
+        tree.file.error(Int(tree[id].offset), message)
+    }
+
+    func resolve(_ name: String) -> ValueType? { index.resolve(name, owner: info.owner) }
+
+    func allocate(_ type: ValueType) -> Value {
+        let first = body.locals.count
+        let lanes = index.lanes(type)
+        body.locals += lanes
+        return Value(type: type, first: first, count: lanes.count)
+    }
+
+    func project(_ value: Value, _ field: Field) -> Value {
+        Value(type: field.type, first: value.first + field.first, count: index.lanes(field.type).count)
+    }
+
+    func push(_ value: Value) {
+        for i in value.slots { body.code.append(.get(i)) }
+    }
+
+    func pop(_ value: Value) {
+        for i in value.slots.reversed() { body.code.append(.set(i)) }
+    }
+
+    func copy(_ from: Value, to first: Int) {
+        if from.first == first { return }
+        for i in 0..<from.count {
+            body.code.append(.get(from.first + i))
+            body.code.append(.set(first + i))
+        }
+    }
+
+    func snapshot(_ value: Value) -> Value {
+        let result = allocate(value.type)
+        copy(value, to: result.first)
+        return result
+    }
+
+    func bind(_ id: NodeID, _ value: Value, mutable: Bool) throws {
+        let name = tree.text(id)
+        let i = scopes.count - 1
+        guard scopes[i][name] == nil, name != "self" else { throw error(id, "duplicate binding '\(name)'") }
+        scopes[i][name] = Place(value: value, mutable: mutable)
+    }
+
+    func local(_ name: String) -> Place? {
+        for scope in scopes.reversed() {
+            if let place = scope[name] { return place }
+        }
+        if name == "self" { return receiver }
+        if let receiver, let field = index.field(name, in: receiver.value.type) {
+            return Place(value: project(receiver.value, field), mutable: receiver.mutable && field.mutable)
+        }
+        return nil
+    }
+
+    func place(_ id: NodeID) -> Place? {
+        let name = tree.text(id)
+        if tree[id].kind == .reference { return local(name) }
+        if tree[id].kind == .member, let base = tree.children(id).first,
+           let parent = place(base), let field = index.field(name, in: parent.value.type) {
+            return Place(value: project(parent.value, field), mutable: parent.mutable && field.mutable)
+        }
+        return nil
+    }
+
+    func checkRead(_ value: Value, at id: NodeID) throws {
+        if info.initializer, let root = receiver?.value, root.slots.contains(value.first),
+           !initialized.isSuperset(of: value.slots) {
+            throw error(id, "read before initialization")
+        }
+    }
+
+    func read(_ place: Place, at id: NodeID) throws -> Value {
+        try checkRead(place.value, at: id)
+        // A later argument may mutate this storage.
+        return place.mutable ? snapshot(place.value) : place.value
+    }
+
+    func check() throws -> Body {
+        let fn = info.function
+        if let owner = info.receiver {
+            receiver = Place(value: allocate(owner), mutable: info.mutates)
+        }
+        for (id, parameter) in zip(fn.parameters, info.parameters) {
+            try bind(id, allocate(parameter.type), mutable: false)
+        }
+        if info.initializer { receiver = Place(value: allocate(info.result), mutable: true) }
+        let returns = try statements(fn.body)
+        if !returns {
+            if info.initializer || info.result == .void {
+                try finish(nil, at: fn.body)
+            } else {
+                throw error(fn.body, "missing return in '\(fn.name)'")
+            }
+        }
+        if info.result != .void || info.mutates { body.code.append(.unreachable) }
+        return body
+    }
+
+    func finish(_ id: NodeID?, at location: NodeID) throws {
+        if info.initializer {
+            guard id == nil, let value = receiver?.value, initialized.isSuperset(of: value.slots) else {
+                throw error(location, "initializer must initialize every stored property")
+            }
+            push(value)
+        } else {
+            let result: Value
+            if let id { result = try require(id, info.result) }
+            else if info.result == .void { result = .void }
+            else { throw error(location, "expected return value") }
+            if info.mutates { push(receiver!.value) }
+            push(result)
+        }
+        body.code.append(.exit)
+    }
+
+    func statements(_ block: NodeID) throws -> Bool {
+        scopes.append([:])
+        defer { scopes.removeLast() }
+        let statements = tree.children(block)
+        var returned = false
+        for id in statements {
+            let parts = tree.children(id)
+            let first = parts.first
+            switch tree[id].kind {
+            case .variable, .constant:
+                let type = tree.text(first!)
+                let value: Value
+                if type.isEmpty {
+                    guard configuration.typeChecking == .fast else {
+                        throw error(id, "Explicit requires a type annotation")
+                    }
+                    value = try expr(parts.last!)
+                } else {
+                    guard let t = resolve(type) else { throw error(id, "unknown type '\(type)'") }
+                    value = try require(parts.last!, t)
+                }
+                guard value.type != .void else { throw error(id, "expected a non-Void initializer") }
+                try bind(id, snapshot(value), mutable: tree[id].kind == .variable)
+            case .assign:
+                try assign(first!, tree.text(id), parts.last!)
+            case .exit:
+                try finish(first, at: id)
+                returned = true
+            case .branch:
+                push(try require(first!, .bool))
+                body.code.append(.branch)
+                let before = initialized
+                let yes = try self.statements(parts[parts.startIndex + 1])
+                let afterYes = initialized
+                initialized = before
+                var no = false
+                if parts.count == 3 {
+                    body.code.append(.alternate)
+                    no = try self.statements(parts.last!)
+                }
+                if !yes { initialized = no ? afterYes : initialized.intersection(afterYes) }
+                returned = returned || (yes && no)
+                body.code.append(.end)
+            case .guardStmt:
+                let before = initialized
+                let conditions = parts.dropLast()
+                for (i, condition) in conditions.enumerated() {
+                    if i > 0 { body.code.append(.booleanBranch) }
+                    push(try require(condition, .bool))
+                }
+                for _ in conditions.dropFirst() {
+                    body.code += [.alternate, .literal(.bool, 0), .end]
+                }
+                body.code += [.not, .branch]
+                guard try self.statements(parts.last!) else { throw error(id, "guard must exit") }
+                body.code.append(.end)
+                initialized = before
+            case .loop:
+                body.code.append(.loop)
+                push(try require(first!, .bool))
+                body.code.append(.test)
+                loopDepth += 1
+                _ = try self.statements(parts.last!)
+                loopDepth -= 1
+                body.code.append(.repeatLoop)
+            default:
+                if block == info.function.body && statements.count == 1 &&
+                   info.result != .void && !info.initializer {
+                    try finish(id, at: id)
+                    returned = true
+                } else {
+                    _ = try expr(id)
+                }
+            }
+            if body.locals.count > 40_000 || body.code.count > 500_000 {
+                throw error(id, "function exceeds lowering limits")
+            }
+        }
+        return returned
+    }
+
+    func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
+        if tree[lhs].kind == .subscriptCall {
+            try vectorWrite(lhs, op, rhs)
+            return
+        }
+        guard let target = place(lhs) else { throw error(lhs, "expected stored property or local") }
+        let value = target.value
+        let root = receiver?.value
+        let initializing = info.initializer && root?.slots.contains(value.first) == true
+            && initialized.isDisjoint(with: value.slots)
+        if initializing {
+            let direct = value.first == root?.first && value.count == root?.count ||
+                index.layouts[root!.type]?.fields.contains { project(root!, $0).slots == value.slots } == true
+            guard direct, op == "=", loopDepth == 0 else {
+                throw error(lhs, "initialize the complete stored property before use")
+            }
+        } else {
+            guard target.mutable else { throw error(lhs, "assignment requires mutable storage") }
+            try checkRead(value, at: lhs)
+        }
+        let result: Value
+        if op == "=" { result = try require(rhs, value.type) }
+        else {
+            let old = snapshot(value)
+            let right = try expr(rhs, expected: value.type)
+            result = try binary(String(op.dropLast()), old, right, at: lhs)
+            guard result.type == value.type else { throw error(lhs, "compound assignment type mismatch") }
+        }
+        copy(result, to: value.first)
+        if initializing { initialized.formUnion(value.slots) }
+    }
+}

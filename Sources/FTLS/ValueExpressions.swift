@@ -1,0 +1,224 @@
+import FTLSCore
+
+extension ValueChecker {
+    func require(_ id: NodeID, _ type: ValueType) throws -> Value {
+        let value = try expr(id, expected: type)
+        if value.type == type { return value }
+        if case .optional(let payload) = type, payload == value.type {
+            let result = allocate(type)
+            body.code += [.literal(.bool, 1), .set(result.first)]
+            copy(value, to: result.first + 1)
+            return result
+        }
+        throw error(id, "expected \(type.name), got \(value.type.name)")
+    }
+
+    /// Hints never execute code or search alternative constraint solutions.
+    /// Unknowns are contextualized once at their use site.
+    func hint(_ id: NodeID) -> ValueType? {
+        let name = tree.text(id)
+        let parts = tree.children(id)
+        switch tree[id].kind {
+        case .boolean: return .bool
+        case .reference: return local(name)?.value.type
+        case .prefix, .argument: return hint(parts.first!)
+        case .member:
+            guard let base = parts.first, let type = hint(base) else { return nil }
+            return index.field(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
+        case .call:
+            if let type = resolve(name) { return type }
+            if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
+            return nil
+        case .binary:
+            if Binary(rawValue: name)?.comparison == true || name == "&&" || name == "||" { return .bool }
+            // A nominal operator may have a result unrelated to its operands.
+            if index.overloads[name] != nil { return nil }
+            return hint(parts.first!) ?? hint(parts.last!)
+        default: return nil
+        }
+    }
+
+    func zero(_ type: ValueType) -> Value {
+        let result = allocate(type)
+        for i in result.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
+        return result
+    }
+
+    func scalar(_ type: Scalar) -> Value {
+        let result = allocate(.scalar(type))
+        pop(result)
+        return result
+    }
+
+    func literal(_ id: NodeID, _ context: ValueType?, negative: Bool = false) throws -> Value {
+        let (type, bits) = try tree.literal(id, context?.payload.element, negative: negative, target: index.target)
+        body.code.append(.literal(type, bits))
+        return scalar(type)
+    }
+
+    func expr(_ id: NodeID, expected: ValueType? = nil) throws -> Value {
+        let name = tree.text(id)
+        let parts = tree.children(id)
+        let first = parts.first
+        switch tree[id].kind {
+        case .integer, .floating: return try literal(id, expected)
+        case .boolean:
+            body.code.append(.literal(.bool, name == "true" ? 1 : 0))
+            return scalar(.bool)
+        case .reference:
+            if name == "nil", let expected, case .optional = expected { return zero(expected) }
+            if let value = local(name) { return try read(value, at: id) }
+            if let receiver, let slot = getter(name, owner: receiver.value.type, static: false) {
+                return try emitCall(slot, try read(receiver, at: id), [], at: id)
+            }
+            throw error(id, "unknown local '\(name)'")
+        case .member:
+            if let location = place(id) { return try read(location, at: id) }
+            let type = first.map { staticBase($0) } ?? expected?.payload
+            if let type {
+                if name == "zero", case .vector = type { return zero(type) }
+                if let slot = getter(name, owner: type, static: true) {
+                    return try emitCall(slot, nil, [], at: id)
+                }
+                throw error(id, "unknown static property '\(name)' on \(type.name)")
+            }
+            guard let first else { throw error(id, "member requires a type context") }
+            let value = try expr(first)
+            if let field = index.field(name, in: value.type) { return project(value, field) }
+            if name == "isFinite", case .scalar(let s) = value.type, s.floating {
+                push(value)
+                push(value)
+                body.code += [.binary(.sub, s), .literal(s, 0), .binary(.eq, s)]
+                return scalar(.bool)
+            }
+            if let slot = getter(name, owner: value.type, static: false) {
+                return try emitCall(slot, value, [], at: id)
+            }
+            throw error(id, "unknown member '\(name)' on \(value.type.name)")
+        case .prefix:
+            let child = first!
+            if name == "!" {
+                push(try require(child, .bool))
+                body.code.append(.not)
+                return scalar(.bool)
+            }
+            if tree[child].kind == .integer || tree[child].kind == .floating {
+                return try literal(child, expected, negative: true)
+            }
+            let value = try expr(child, expected: expected)
+            guard let element = value.type.element, element.signed || element.floating else {
+                throw error(id, "cannot negate \(value.type.name)")
+            }
+            let result = allocate(value.type)
+            for i in 0..<result.count {
+                body.code += [.get(value.first + i), .negate(element), .set(result.first + i)]
+            }
+            return result
+        case .unwrap:
+            let value = try expr(first!)
+            guard case .optional(let type) = value.type else { throw error(id, "expected an optional") }
+            body.code += [.get(value.first), .not, .branch, .unreachable, .end]
+            return Value(type: type, first: value.first + 1, count: value.count - 1)
+        case .binary:
+            let lhs = first!, rhs = parts.last!
+            if name == "&&" || name == "||" {
+                push(try require(lhs, .bool))
+                body.code.append(.booleanBranch)
+                if name == "&&" { push(try require(rhs, .bool)) }
+                else { body.code.append(.literal(.bool, 1)) }
+                body.code.append(.alternate)
+                if name == "||" { push(try require(rhs, .bool)) }
+                else { body.code.append(.literal(.bool, 0)) }
+                body.code.append(.end)
+                return scalar(.bool)
+            }
+            let comparison = Binary(rawValue: name)?.comparison == true
+            let context = comparison ? nil : expected
+            let left = try expr(lhs, expected: hint(rhs) ?? context)
+            let right = try expr(rhs, expected: left.type)
+            return try binary(name, left, right, at: id)
+        case .call, .invoke, .subscriptCall: return try call(id, expected)
+        case .array:
+            guard let type = expected?.payload, case .vector(let count, let s) = type,
+                  count == parts.count else { throw error(id, "expected a matching SIMD literal context") }
+            let result = allocate(type)
+            for (i, child) in parts.enumerated() {
+                copy(try require(child, .scalar(s)), to: result.first + i)
+            }
+            return result
+        case .conditional:
+            push(try require(first!, .bool))
+            body.code.append(.branch)
+            let yes = try expr(parts[parts.startIndex + 1], expected: expected)
+            let result = snapshot(yes)
+            body.code.append(.alternate)
+            copy(try require(parts.last!, result.type), to: result.first)
+            body.code.append(.end)
+            return result
+        case .selection:
+            guard let expected else { throw error(id, "switch requires a result type") }
+            let subject = try expr(first!)
+            guard case .scalar(let s) = subject.type, s.integer else { throw error(id, "expected integer switch") }
+            let result = allocate(expected)
+            let cases = parts.dropFirst().dropLast()
+            for arm in cases {
+                let pair = tree.children(arm)
+                let pattern = try require(pair.first!, subject.type)
+                push(subject)
+                push(pattern)
+                body.code += [.binary(.eq, s), .branch]
+                copy(try require(pair.last!, expected), to: result.first)
+                body.code.append(.alternate)
+            }
+            copy(try require(parts.last!, expected), to: result.first)
+            for _ in cases { body.code.append(.end) }
+            return result
+        default: throw error(id, "expected a value expression")
+        }
+    }
+
+    func binary(_ name: String, _ lhs: Value, _ rhs: Value, at id: NodeID) throws -> Value {
+        if let slots = index.overloads[name] {
+            let matches = slots.filter { slot in
+                let f = index.functions[slot]
+                return f.parameters.count == 2 && f.parameters[0].type == lhs.type && f.parameters[1].type == rhs.type
+            }
+            if matches.count > 1 { throw error(id, "ambiguous operator '\(name)'") }
+            if let slot = matches.first { return try emitCall(slot, nil, [lhs, rhs], at: id) }
+        }
+        guard let op = Binary(rawValue: name) else { throw error(id, "unknown operator '\(name)'") }
+        if lhs.type == rhs.type && (op == .eq || op == .ne) {
+            if case .record = lhs.type, index.layouts[lhs.type]?.equatable != true {
+                throw error(id, "expected Equatable operands")
+            }
+            guard lhs.count > 0 else { throw error(id, "cannot compare Void") }
+            for i in 0..<lhs.count {
+                if i > 0 { body.code.append(.booleanBranch) }
+                let lane = lhs.first + i
+                body.code += [.get(lane), .get(rhs.first + i), .binary(.eq, body.locals[lane])]
+                if i > 0 { body.code += [.alternate, .literal(.bool, 0), .end] }
+            }
+            if op == .ne { body.code.append(.not) }
+            return scalar(.bool)
+        }
+        guard let s = lhs.type.element, s == rhs.type.element, s.floating || s.integer,
+              s.integer || op.comparison || [.add, .sub, .mul, .div].contains(op) else {
+            throw error(id, "cannot apply '\(name)' to \(lhs.type.name) and \(rhs.type.name)")
+        }
+        if max(lhs.count, rhs.count) > 1 {
+            guard !op.comparison, lhs.count == 1 || rhs.count == 1 || lhs.count == rhs.count,
+                  s.floating || [.wrapAdd, .wrapSub, .wrapMul, .div, .rem].contains(op) else {
+                throw error(id, "unavailable SIMD operation '\(name)'")
+            }
+        }
+        let type = lhs.count > rhs.count ? lhs.type : rhs.type
+        let result = allocate(op.comparison ? .bool : type)
+        for i in 0..<result.count {
+            body.code.append(.get(lhs.first + (lhs.count == 1 ? 0 : i)))
+            body.code.append(.get(rhs.first + (rhs.count == 1 ? 0 : i)))
+            body.emit(op, s, optimize: configuration.optimize)
+            body.code.append(.set(result.first + i))
+        }
+        return result
+    }
+}

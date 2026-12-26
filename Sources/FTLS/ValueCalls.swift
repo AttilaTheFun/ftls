@@ -1,0 +1,247 @@
+import FTLSCore
+
+private struct Argument {
+    let label: String
+    let value: NodeID
+}
+
+extension ValueChecker {
+    func staticBase(_ id: NodeID) -> ValueType? {
+        guard tree[id].kind == .reference, local(tree.text(id)) == nil else { return nil }
+        return resolve(tree.text(id))
+    }
+
+    func getter(_ name: String, owner: ValueType, static isStatic: Bool) -> Int? {
+        index.overloads[name]?.first {
+            let f = index.functions[$0]
+            return f.owner == owner && f.function.kind == (isStatic ? .typeGetter : .getter)
+        }
+    }
+
+    private func arguments(_ nodes: ArraySlice<NodeID>) -> [Argument] {
+        nodes.map { id in
+            if tree[id].kind == .argument {
+                return Argument(label: tree.text(id), value: tree.children(id).first!)
+            }
+            return Argument(label: "_", value: id)
+        }
+    }
+
+    func call(_ id: NodeID, _ context: ValueType?) throws -> Value {
+        let parts = tree.children(id)
+        let args = arguments(tree[id].kind == .call ? parts : parts.dropFirst())
+        switch tree[id].kind {
+        case .call:
+            let name = tree.text(id)
+            guard local(name) == nil else { throw error(id, "'\(name)' is not callable") }
+            if let type = resolve(name) {
+                switch type {
+                case .scalar(let s) where s.floating && args.count == 1 && args[0].label == "_":
+                    let child = args[0].value
+                    let value = try expr(child, expected: hint(child) ?? type)
+                    guard case .scalar(let from) = value.type, from.integer || from.floating else {
+                        throw error(id, "expected numeric argument")
+                    }
+                    if s == from { return value }
+                    push(value)
+                    body.code.append(.convert(from, s))
+                    return scalar(s)
+                case .vector(let n, let s): return try vector(n, s, args, at: id)
+                case .record: return try construct(type, args, at: id)
+                default: throw error(id, "unsupported constructor '\(name)'")
+                }
+            }
+            if ["SIMD2", "SIMD3", "SIMD4"].contains(name), let count = Int(name.suffix(1)) {
+                let element = context?.payload.element ?? args.lazy.compactMap { self.hint($0.value)?.element }.first
+                return try vector(count, element, args, at: id)
+            }
+            if let owner = info.owner, let slots = index.overloads[name],
+               slots.contains(where: { index.functions[$0].owner == owner }) {
+                let base = try receiver.map { try read($0, at: id) }
+                return try invoke(name, owner, base, receiver, args, at: id)
+            }
+            return try invoke(name, nil, nil, nil, args, at: id)
+        case .invoke:
+            let member = parts.first!
+            guard tree[member].kind == .member, let base = tree.children(member).first else {
+                throw error(id, "expected a method")
+            }
+            let name = tree.text(member)
+            if let type = staticBase(base) {
+                return try invoke(name, type, nil, nil, args, at: id)
+            }
+            if name == "init", tree.text(base) == "self", info.initializer, let receiver {
+                guard initialized.isEmpty, loopDepth == 0 else { throw error(id, "self already initialized") }
+                let value = try construct(receiver.value.type, args, at: id)
+                copy(value, to: receiver.value.first)
+                initialized.formUnion(receiver.value.slots)
+                return .void
+            }
+            let value = try expr(base)
+            if args.isEmpty {
+                if case .scalar(let s) = value.type, s.floating, name == "squareRoot" {
+                    push(value)
+                    body.code.append(.squareRoot(s))
+                    return scalar(s)
+                }
+                if case .vector(let count, let s) = value.type, name == "sum", s.floating {
+                    body.code.append(.get(value.first))
+                    for i in 1..<count { body.code += [.get(value.first + i), .binary(.add, s)] }
+                    return scalar(s)
+                }
+            }
+            return try invoke(name, value.type, value, place(base), args, at: id)
+        case .subscriptCall:
+            let base = try expr(parts.first!)
+            if case .vector(_, let type) = base.type, args.count == 1, args[0].label == "_" {
+                let index = try require(args[0].value, intType)
+                let output = allocate(.scalar(type))
+                selectLane(base, index) { lane in self.copy(lane, to: output.first) }
+                return output
+            }
+            return try invoke("subscript", base.type, base, nil, args, at: id)
+        default: throw error(id, "expected a call")
+        }
+    }
+
+    private func construct(_ type: ValueType, _ args: [Argument], at id: NodeID) throws -> Value {
+        if let layout = index.layouts[type], layout.memberwise,
+           args.elementsEqual(layout.fields, by: { $0.label == $1.name }) {
+            let result = allocate(type)
+            for (arg, field) in zip(args, layout.fields) {
+                copy(try require(arg.value, field.type), to: result.first + field.first)
+            }
+            return result
+        }
+        return try invoke("init", type, nil, nil, args, at: id)
+    }
+
+    private func vector(_ n: Int, _ element: Scalar?, _ args: [Argument], at id: NodeID) throws -> Value {
+        if args.isEmpty, let element { return zero(.vector(n, element)) }
+        if args.count == 1 && args[0].label == "repeating" {
+            let seed = try expr(args[0].value, expected: element.map(ValueType.scalar))
+            guard case .scalar(let s) = seed.type, s.integer || s.floating, element == nil || s == element else {
+                throw error(id, "expected a matching SIMD scalar")
+            }
+            let result = allocate(.vector(n, s))
+            for i in result.slots { copy(seed, to: i) }
+            return result
+        }
+        var components: [Value] = []
+        var scalar = element
+        var width = 0
+        for arg in args {
+            let part = try expr(arg.value, expected: scalar.map(ValueType.scalar))
+            guard arg.label == "_", let s = part.type.element, s.integer || s.floating,
+                  scalar == nil || scalar == s else { throw error(id, "incompatible SIMD components") }
+            scalar = s
+            width += part.count
+            components.append(part)
+        }
+        guard width == n, let scalar else { throw error(id, "expected \(n) SIMD lanes") }
+        let result = allocate(.vector(n, scalar))
+        var next = result.first
+        for value in components {
+            copy(value, to: next)
+            next += value.count
+        }
+        return result
+    }
+
+    /// Resolve labels and concrete types without evaluating an argument more
+    /// than once. Prefer the candidate using the fewest default arguments.
+    private func invoke(_ name: String, _ owner: ValueType?, _ base: Value?, _ location: Place?,
+                        _ args: [Argument], at id: NodeID) throws -> Value {
+        let candidates = index.overloads[name] ?? []
+        var matches: [(Int, [NodeID?])] = []
+        for slot in candidates {
+            let fn = index.functions[slot]
+            guard fn.owner == owner, (fn.receiver == nil) == (base == nil),
+                  fn.function.kind != .getter, fn.function.kind != .typeGetter else { continue }
+            var next = 0
+            var bindings: [NodeID?] = []
+            for parameter in fn.parameters {
+                if next < args.count, args[next].label == parameter.label {
+                    let value = args[next].value
+                    if candidates.count > 1, let type = hint(value),
+                       type != parameter.type && type != parameter.type.payload { break }
+                    bindings.append(value)
+                    next += 1
+                } else if parameter.defaultValue != nil { bindings.append(nil) }
+                else { break }
+            }
+            if next == args.count && bindings.count == fn.parameters.count { matches.append((slot, bindings)) }
+        }
+        guard let best = matches.map({ $0.1.count }).min() else { throw error(id, "no matching '\(name)'") }
+        matches.removeAll { $0.1.count != best }
+        guard matches.count == 1 else { throw error(id, "ambiguous call to '\(name)'") }
+        let (slot, bindings) = matches[0]
+        let fn = index.functions[slot]
+        if fn.mutates && location?.mutable != true {
+            throw error(id, "mutating method requires mutable storage")
+        }
+        var inputs: [Value] = []
+        for (parameter, node) in zip(fn.parameters, bindings) {
+            if let node {
+                inputs.append(try require(node, parameter.type))
+            } else {
+                inputs.append(try defaultArgument(fn, parameter, at: id))
+            }
+        }
+        return try emitCall(slot, base, inputs, writeback: location?.value, at: id)
+    }
+
+    private func defaultArgument(_ callee: Callable, _ p: Parameter, at id: NodeID) throws -> Value {
+        guard !inDefault else { throw error(id, "nested default arguments are unsupported") }
+        // Defaults are resolved in the declaring file without caller locals.
+        let previous = (tree, scopes, receiver)
+        defer { (tree, scopes, receiver) = previous; inDefault = false }
+        inDefault = true
+        tree = callee.tree
+        scopes = [[:]]
+        receiver = nil
+        return try require(p.defaultValue!, p.type)
+    }
+
+    func emitCall(_ slot: Int, _ base: Value?, _ inputs: [Value], writeback: Value? = nil,
+                  at id: NodeID) throws -> Value {
+        let callee = index.functions[slot]
+        guard callee.receiver == base?.type,
+              inputs.elementsEqual(callee.parameters, by: { $0.type == $1.type }),
+              !callee.mutates || writeback?.type == callee.receiver else {
+            throw error(id, "invalid operands for '\(callee.function.name)'")
+        }
+        if let base { push(base) }
+        for value in inputs { push(value) }
+        body.code.append(.call(slot))
+        let result = allocate(callee.result)
+        pop(result)
+        if callee.mutates { pop(writeback!) }
+        return result
+    }
+
+    private var intType: ValueType { .scalar(index.target == .wasm ? .int : .nativeInt) }
+
+    /// Lower a dynamic lane to bounded branches. No unchecked host indexing
+    /// and no need for a Wasm linear memory or an address-taken local.
+    private func selectLane(_ vector: Value, _ index: Value, perform: (Value) -> Void) {
+        let s = body.locals[index.first]
+        for i in 0..<vector.count {
+            body.code += [.get(index.first), .literal(s, UInt64(i)), .binary(.eq, s), .branch]
+            perform(Value(type: .scalar(body.locals[vector.first]), first: vector.first + i, count: 1))
+            body.code.append(.alternate)
+        }
+        body.code.append(.unreachable)
+        for _ in vector.slots { body.code.append(.end) }
+    }
+
+    func vectorWrite(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
+        let parts = tree.children(lhs)
+        guard op == "=", parts.count == 2, let place = place(parts.first!), place.mutable,
+              case .vector(_, let s) = place.value.type else { throw error(lhs, "expected writable SIMD lane") }
+        try checkRead(place.value, at: lhs)
+        let index = try require(parts.last!, intType)
+        let newValue = try require(rhs, .scalar(s))
+        selectLane(place.value, index) { lane in self.copy(newValue, to: lane.first) }
+    }
+}
