@@ -177,7 +177,8 @@ public struct CompilationSession: ~Copyable {
                     if let values = index.values {
                         let checked = try ValueChecker(values, slot, compiler.configuration).check()
                         if compiler.configuration.optimize {
-                            body = optimizer.optimize(checked, parameters: decl.signature.parameters.count, slot: slot)
+                            body = optimizer.optimize(checked, parameters: decl.signature.parameters.count,
+                                                      slot: slot, target: target)
                         } else { body = checked }
                     } else {
                         body = try Checker(tree: tree, index: index, declaration: decl,

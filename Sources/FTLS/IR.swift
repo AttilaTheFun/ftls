@@ -131,12 +131,14 @@ enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
     case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), not
     case branch, booleanBranch, alternate, end, loop, test, repeatLoop
-    case exit, drop, unreachable
+    case exit, drop, unreachable, packed(PackedOperation)
 }
 
 struct Body {
     var locals: [Scalar] = []
     var code: [Instruction] = []
+    var packed: [Int: PackedLane] = [:]
+    var packedCount = 0
 
     /// Only remove operations with identical overflow and evaluation behavior.
     mutating func emit(_ op: Binary, _ type: Scalar, optimize: Bool) {

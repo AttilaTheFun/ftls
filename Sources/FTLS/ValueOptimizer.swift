@@ -53,7 +53,7 @@ struct ValueOptimizer {
     private var leaves: [Int: Leaf] = [:]
     private var remaining = 32_768
 
-    mutating func optimize(_ input: consuming Body, parameters: Int, slot: Int) -> Body {
+    mutating func optimize(_ input: consuming Body, parameters: Int, slot: Int, target: Target) -> Body {
         var result = Body()
         result.locals = input.locals
         result.code.reserveCapacity(input.code.count)
@@ -70,6 +70,7 @@ struct ValueOptimizer {
             leaves[slot] = leaf
             remaining -= max(1, leaf.code.count)
         }
+        result.packFloats(for: target, parameters: parameters)
         return result
     }
 }

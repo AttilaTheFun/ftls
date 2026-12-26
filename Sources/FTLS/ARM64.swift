@@ -74,7 +74,11 @@ private struct Frame {
         }
         var gp: Reg = 0, fp: Reg = 0
         var stacked = false
-        for type in body.locals {
+        for (i, type) in body.locals.enumerated() {
+            if body.packedCount != 0, body.packed[i] != nil {
+                homes.append(nil)
+                continue
+            }
             if !savesLink && type.floating && fp < 8 {
                 homes.append(fp)
                 fp += 1
@@ -266,6 +270,52 @@ struct ARM64: ~Copyable {
         }
     }
 
+    /// Make a vector operand from an existing packed value, a broadcast,
+    /// or four scalar locations. The result register is still dead here
+    /// and can be used to load scalar spills without clobbering either input.
+    private mutating func vector(_ first: Int, broadcast: Bool, temp: Reg, scratch: Reg,
+                                 body: borrowing Body) -> Reg {
+        if !broadcast, let p = body.packed[first], p.lane == 0 { return 25 + Reg(p.group) }
+        for i in 0..<(broadcast ? 1 : 4) {
+            let slot = first + i
+            let reg: Reg
+            let lane: Reg
+            if let p = body.packed[slot] {
+                reg = 25 + Reg(p.group)
+                lane = Reg(p.lane)
+            } else if let home = frame.homes[slot] {
+                reg = home
+                lane = 0
+            } else {
+                code.access(scratch, .f32, frame.local(slot), load: true)
+                reg = scratch
+                lane = 0
+            }
+            if broadcast {
+                code.rr(0x4e040400 | (lane << 19), temp, reg) // dup Vd.4s,Vn.s[lane]
+            } else {
+                let op: UInt32 = 0x6e040400 | (Reg(i) << 19) | (lane << 13)
+                code.rr(op, temp, reg) // ins Vd.s[i],Vn.s[lane]
+            }
+        }
+        return temp
+    }
+
+    private mutating func packed(_ op: PackedOperation, _ body: borrowing Body) {
+        let dest = 25 + Reg(op.group)
+        let a = vector(Int(op.left), broadcast: op.broadcastLeft, temp: 23, scratch: dest, body: body)
+        let b = vector(Int(op.right), broadcast: op.broadcastRight, temp: 24, scratch: dest, body: body)
+        let instruction: UInt32
+        switch op.op {
+        case .add: instruction = 0x4e20d400 // fadd Vd.4s,Vn.4s,Vm.4s
+        case .sub: instruction = 0x4ea0d400
+        case .mul: instruction = 0x6e20dc00
+        case .div: instruction = 0x6e20fc00
+        default: preconditionFailure("invalid packed operation")
+        }
+        code.rrr(instruction, dest, a, b)
+    }
+
     mutating func generate(_ body: borrowing Body) throws -> MachineFunction {
         code.words.reserveCapacity(body.code.count * 2)
         prologue()
@@ -277,7 +327,9 @@ struct ARM64: ~Copyable {
             case .get(let i):
                 let type = body.locals[i]
                 let reg = register(stack.count, type)
-                if let home = frame.homes[i] { code.move(reg, home, type) }
+                if body.packedCount != 0, let lane = body.packed[i] {
+                    code.rr(0x5e040400 | Reg(lane.lane) << 19, reg, 25 + Reg(lane.group)) // dup Sd,Vn.s[lane]
+                } else if let home = frame.homes[i] { code.move(reg, home, type) }
                 else { code.access(reg, type, frame.local(i), load: true) }
                 push(type)
             case .set(let i):
@@ -285,6 +337,7 @@ struct ARM64: ~Copyable {
                 let reg = pop()
                 if let home = frame.homes[i] { code.move(home, reg, type) }
                 else { code.access(reg, type, frame.local(i), load: false) }
+            case .packed(let op): packed(op, body)
             case .call(let slot): call(slot)
             case .exit:
                 if signature.resultCount > 1 {
