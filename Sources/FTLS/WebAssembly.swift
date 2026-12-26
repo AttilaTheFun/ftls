@@ -188,6 +188,7 @@ struct WebAssembly: ~Copyable {
             case .set(let i): instructions.local(0x21, i)
             case .call(let i): instructions.local(0x10, i < definitionCount ? i + importCount : i - definitionCount)
             case .exit: instructions.byte(0x0f)
+            case .select: instructions.byte(0x1b)
             case .drop: instructions.byte(0x1a)
             case .unreachable: instructions.byte(0)
             case .not: instructions.byte(0x45)

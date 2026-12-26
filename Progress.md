@@ -301,3 +301,17 @@ Nimbus Linux passed 51 SwiftPM tests and 10 reference tests, Bazel and
 and oblique rays, empty ranges, changing bounds and a trapping fallback
 that must remain unevaluated. Native output matched Swift -Onone exactly.
 The full class-based Raycaster and array-backed geometry remain unsupported.
+
+## Conditional assignments and immediate arithmetic
+
+Short scalar assignments composed of reads, literals and wrapping integer
+arithmetic can use Wasm select and ARM64 CSEL. ARM64 also uses ADD/SUB
+immediates and ADD with a shifted operand where wrapping semantics permit.
+The checked path remains conditional.
+
+On Nimbus Linux SwiftPM and Bazel passed 7,216 integer comparisons per
+target and mode, plus 5,598 original math, geometry and value cases. A
+release timing of a million recurrence iterations took median 3.204 ms
+with FTLS --no-optimize and 2.278 ms with default optimization. Swift -O
+took 1.196 ms. Disassembly confirmed CSEL and the shifted ADD. See
+Documentation/Benchmarks.md for all samples. The lease was released.

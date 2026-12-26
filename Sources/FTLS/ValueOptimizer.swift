@@ -67,7 +67,7 @@ struct ValueOptimizer {
     }
 
     mutating func optimize(_ input: consuming Body, parameters: Int, slot: Int, target: Target) -> Body {
-        var result = Body()
+        var result = Body(optimizeSelection: true)
         result.locals = input.locals
         result.code.reserveCapacity(input.code.count)
         var growth = min(1024, 128 + input.code.count)

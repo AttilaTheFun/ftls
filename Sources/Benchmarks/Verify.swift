@@ -112,6 +112,20 @@ private func serverCheck(_ driver: String) throws {
     print("CLI and streaming session passed")
 }
 
+let integerProbeOperations = ["+", "-", "*", "/", "%", "&+", "&-", "&*", "choose", "guarded", "scale"]
+
+func integerProbeDefinition(_ name: String, _ type: String, _ op: String) -> String {
+    let signature = "func \(name)(_ a: \(type), _ b: \(type)) -> \(type)"
+    let code: String
+    switch op {
+    case "choose": code = "var x: \(type) = a; if a > b { x = a &+ b }; return x"
+    case "scale": code = "a &* 33 &- 11 &+ 17"
+    case "guarded": code = "var x: \(type) = a; if a < b { x = a + 1 }; return x"
+    default: code = "a \(op) b"
+    }
+    return "\(signature) { \(code) }\n"
+}
+
 /// BigInt supplies an exact oracle for integer wrapping and overflow, even for UInt64.
 private func arithmeticChecks(_ temp: URL) throws {
     var source = """
@@ -134,8 +148,8 @@ private func arithmeticChecks(_ temp: URL) throws {
     for width in [8,16,32,64] {
         for prefix in ["Int", "UInt"] {
             let type = "\(prefix)\(width)"
-            for (i, op) in ["+", "-", "*", "/", "%", "&+", "&-", "&*"].enumerated() {
-                source += "func op\(type)_\(i)(_ a: \(type), _ b: \(type)) -> \(type) { a \(op) b }\n"
+            for (i, op) in integerProbeOperations.enumerated() {
+                source += integerProbeDefinition("op\(type)_\(i)", type, op)
             }
         }
     }
@@ -163,10 +177,10 @@ private func arithmeticChecks(_ temp: URL) throws {
         if (signed) values.push(-2n,-1n);
         const arg = width === 64 ? x=>x : Number;
         const wrap = signed ? BigInt.asIntN : BigInt.asUintN;
-        for (const a of values) for (const b of values) for (let i=0;i<8;i++) {
+        for (const a of values) for (const b of values) for (let i=0;i<\(integerProbeOperations.count);i++) {
             const name = 'op'+(signed?'':'U')+'Int'+width+'_'+i;
             const call = () => e[name](arg(a),arg(b));
-            const v = [a+b,a-b,a*b,b?a/b:0n,b?a%b:0n][i%5];
+            const v = [a+b,a-b,a*b,b?a/b:0n,b?a%b:0n,a+b,a-b,a*b,a>b?a+b:a,a<b?a+1n:a,a*33n-11n+17n][i];
             const invalid = (i===3||i===4) && (!b || (signed && a===min && b===-1n));
             if (invalid || (i<5 && (v<min || v>max))) assert.throws(call,WebAssembly.RuntimeError,name);
             else assert.equal(BigInt(call()),BigInt.asIntN(Math.max(width,32),wrap(width,v)),name);

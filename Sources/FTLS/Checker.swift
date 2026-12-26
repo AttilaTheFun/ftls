@@ -43,6 +43,7 @@ struct Checker: ~Copyable {
     }
 
     consuming func check() throws -> Body {
+        body.optimizeSelection = configuration.optimize
         for (id, type) in zip(declaration.function.parameters, declaration.signature.parameters) {
             try bind(id, type, mutable: false)
         }
@@ -97,7 +98,9 @@ struct Checker: ~Copyable {
                 body.code.append(.exit)
                 returns = true
             case .branch:
+                let condition = body.code.count
                 try value(children.first!, as: .bool)
+                let branch = body.code.count, locals = body.locals.count
                 body.code.append(.branch)
                 let yes = try statements(children[children.startIndex + 1])
                 if children.count == 3 {
@@ -106,6 +109,9 @@ struct Checker: ~Copyable {
                     returns = returns || (yes && no)
                 }
                 body.code.append(.end)
+                if configuration.optimize && children.count == 2 {
+                    body.selectAssignment(condition: condition, branch: branch, outerLocals: locals)
+                }
             case .loop:
                 body.code.append(.loop)
                 try value(children.first!, as: .bool)

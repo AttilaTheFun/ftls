@@ -139,15 +139,43 @@ enum Binary: String {
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
     case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), absolute(Scalar), not
+    case select(Scalar)
     case branch, booleanBranch, alternate, end, loop, test, repeatLoop
     case exit, drop, unreachable, packed(PackedOperation)
 }
 
 struct Body {
+    var optimizeSelection = false
     var locals: [Scalar] = []
     var code: [Instruction] = []
     var packed: [Int: PackedLane] = [:]
     var packedCount = 0
+
+    /// A short, pure, nontrapping assignment can run speculatively.
+    /// The scalar subset has no address-taken locals or inout parameters.
+    /// Keep all effects, including checked arithmetic, behind the branch.
+    mutating func selectAssignment(condition: Int, branch: Int, outerLocals: Int) {
+        let end = code.count - 2
+        guard branch - condition <= 12, end > branch + 1, end - branch <= 6,
+              case .set(let slot) = code[end], slot < outerLocals, locals[slot].integer else { return }
+        for i in (branch + 1)..<end {
+            switch code[i] {
+            case .literal, .get, .binary(.wrapAdd, _), .binary(.wrapSub, _), .binary(.wrapMul, _):
+                continue
+            default: return
+            }
+        }
+        // Wasm select consumes the true value, false value and predicate
+        // in that order. ARM64 can reuse the flags from a final comparison.
+        let predicate = Array(code[condition..<branch])
+        let count = end - branch - 1
+        for i in 0..<count { code[condition + i] = code[branch + 1 + i] }
+        code.removeLast(code.count - condition - count)
+        code.append(.get(slot))
+        code.append(contentsOf: predicate)
+        code.append(.select(locals[slot]))
+        code.append(.set(slot))
+    }
 
     /// Only remove operations with identical overflow and evaluation behavior.
     mutating func emit(_ op: Binary, _ type: Scalar, optimize: Bool) {
