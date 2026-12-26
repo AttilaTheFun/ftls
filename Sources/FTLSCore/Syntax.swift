@@ -71,7 +71,14 @@ public struct FileTree: Sendable {
     private var strings: [String] = []
     private var symbols: [String: UInt32] = [:]
 
-    public init(file: SourceFile) { self.file = file }
+    public init(file: SourceFile) {
+        self.file = file
+        // Avoid repeated arena growth on typical files without overallocating
+        // for large comment blocks or invalid input.
+        let estimate = min(16_384, file.source.utf8.count / 8)
+        nodes.reserveCapacity(estimate)
+        edges.reserveCapacity(estimate)
+    }
 
     public subscript(_ id: NodeID) -> Node { nodes[Int(id.index)] }
     public func text(_ id: NodeID) -> String { strings[Int(self[id].text)] }

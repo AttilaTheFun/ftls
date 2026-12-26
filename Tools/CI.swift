@@ -25,6 +25,7 @@ if path.split(separator: ":").contains(where: {
 }
 
 try check("swift", "test")
+try check("swift", "test", "--package-path", "Reference")
 try check("swift", "build")
 try check(".build/debug/Benchmarks", "--driver", ".build/debug/swiftc", "--functions", "200", "--runs", "1")
 // A long-lived Bazel server can inherit Foundation.Process descriptors on Linux.

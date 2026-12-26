@@ -9,24 +9,11 @@ swift_library(
 )
 
 swift_library(
-    name = "FTLSParser",
-    srcs = glob(["Sources/FTLSParser/*.swift"]),
-    features = FEATURES,
-    deps = [
-        ":FTLSCore",
-        "@swiftpkg_swift_syntax//:SwiftOperators",
-        "@swiftpkg_swift_syntax//:SwiftParser",
-        "@swiftpkg_swift_syntax//:SwiftParserDiagnostics",
-        "@swiftpkg_swift_syntax//:SwiftSyntax",
-    ],
-)
-
-swift_library(
     name = "FTLS",
     srcs = glob(["Sources/FTLS/*.swift"]),
     features = FEATURES,
     visibility = ["//visibility:public"],
-    deps = [":FTLSCore", ":FTLSParser"],
+    deps = [":FTLSCore"],
 )
 
 swift_binary(

@@ -1,1 +1,1 @@
-ignore_directories([".build", ".swiftpm"])
+ignore_directories([".build", ".swiftpm", "Reference/.build", "Reference/.swiftpm"])

@@ -1,0 +1,87 @@
+import Foundation
+import FTLS
+import FTLSParser
+import Testing
+
+/// Compare structural order, interned payloads and source offsets independently
+/// of allocation order. Byte comparison alone cannot detect location defects.
+private func snapshot(_ tree: FileTree) -> [String] {
+    var nodes: [String] = []
+    func visit(_ id: NodeID) {
+        let n = tree[id]
+        let children = tree.children(id)
+        nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
+        for child in children { visit(child) }
+    }
+    for f in tree.functions {
+        nodes.append("\(f.name) \(f.offset) \(f.result)")
+        for p in f.parameters { visit(p) }
+        visit(f.body)
+    }
+    return nodes
+}
+
+private func compare(_ files: [SourceFile]) throws {
+    let native = NativeParser()
+    let reference = SwiftSyntaxParser()
+    for file in files {
+        let lhs = snapshot(try native.parse(file))
+        let rhs = snapshot(try reference.parse(file))
+        #expect(lhs == rhs)
+    }
+    let bytes = try Compiler(parser: native).compile(sources: files).bytes
+    let expected = try Compiler(parser: reference).compile(sources: files).bytes
+    #expect(bytes == expected)
+}
+
+@Test func examples() throws {
+    let directory = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .appendingPathComponent("Examples")
+    let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    let inputs = try urls.filter { $0.pathExtension == "swift" }.map {
+        SourceFile(name: $0.lastPathComponent, source: try String(contentsOf: $0, encoding: .utf8))
+    }
+    #expect(inputs.count >= 4)
+    try compare(inputs)
+}
+
+@Test(arguments: [
+    "\u{FEFF}func bom() -> Int32 { 22 }",
+    "/* a /* b */ c */ public func f(_ λ: Int32) -> Int32 { λ &* 0b10 &+ 0o77 &- 0xAB_CD }",
+    "func f(_ x: Bool) -> Bool { !x || x && (x == false) }",
+    "func f(_ x: Double) -> Double { -x / 0x1.8p+1 + 1.0e-2 }",
+    "func a() {} \n func b() { a(); return }",
+    "func f() -> Int32 { return 10 - 3 - 2 * 4 + 9 / 3 % 2 }",
+    "func f() -> Int32 { // a sufficiently long comment to use a vector load\n return 7 }",
+    "func f() -> Int32 { let α: Int32 = 3; return α + (α - 1) }",
+    "func f(_ n: Int32) -> Int32 { if n != 1 { return 2 } else { return -1 } }",
+    "func f(_ n: Int32) -> Int32 { return (n+1)*(n-1) }",
+    "func f(_ x: Int32) -> Int32 { var n: Int32 = x; while n > 0 { n = n - 1 }; return n }",
+])
+func language(_ source: String) throws {
+    try compare([SourceFile(name: "probe.swift", source: source)])
+}
+
+@Test func generated() throws {
+    let operators = ["+", "-", "*", "&+", "&-", "&*", "%", "/"]
+    var lines = [String]()
+    for (i, first) in operators.enumerated() {
+        for (j, second) in operators.enumerated() {
+            lines.append("func f\(i)_\(j)(_ x: Int32) -> Int32 { x \(first) 3 \(second) 2 }")
+        }
+    }
+    try compare([SourceFile(name: "operators.swift", source: lines.joined(separator: "\n"))])
+}
+
+@Test(arguments: [
+    "func f() { var x: Int32= 1 }", "func f() -> Int32 { return 4 + }", "func f() -> Bool { 1 < 2 < 3 }",
+    "func f() { let x = 1 }", "func f() -> Int32 { 0x }",
+    "func f() -> Int32 { return 1 2 }", "func bad(_ x: Int32) -> Int32 { x+ 1 }",
+    "func f() { /* unterminated }", "func f() { return 1 + missing }",
+])
+func rejection(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler(parser: SwiftSyntaxParser()).compile(source) }
+}

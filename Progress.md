@@ -44,3 +44,20 @@ Three of four new cases reproduced wrong locations before the fix. Restoring
 the parent offset after each fold and rebasing the detached syntax corrected
 line, column and UTF-8 offsets in all four. All 11 SwiftPM groups passed on
 Linux with this change.
+
+# Milestones 2A, 2B and 3
+
+## Native parser
+
+Implemented the streaming UTF-8 lexer, native precedence parser and bounded
+arena reservation. SwiftSyntax is opt-in through Reference. The root SwiftPM
+checkout contains only swift-argument-parser. On a Nimbus Linux arm64
+lease, Tools/CI.swift passed SwiftPM and Bazel, the separate reference
+suite, both driver checks, official Swift vs Node and all integer cases.
+The release benchmark reached a median 1.15 million generated lines/s
+with a 2.23 ms edit. See Documentation/Benchmarks.md for measurements.
+
+## Next steps
+
+Implement a target-aware encoder and cache, Apple arm64 Mach-O emission,
+native execution, then value types, overloads and the ThreeCore workload.
