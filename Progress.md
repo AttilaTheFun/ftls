@@ -199,7 +199,15 @@ Value edits now compare the declarations outside function bodies and the
 runtime import list. The session replays earlier inline candidates and
 invalidates transitive callers. Nimbus Linux Tools/CI.swift passed. The
 ThreeCore subset reused 19/20 bodies and each edited output matched a clean
-rebuild. FTLS Fast with optimization enabled took 0.798 ms clean and 0.273 ms edited.
+rebuild. FTLS Fast with optimization enabled took 0.798 ms clean and
+0.273 ms edited.
+
+The review follow-up added single-call loop snapshots, nested calls to
+the same local function and delayed SIMD constants across a call. On
+Nimbus Linux, SwiftPM and Bazel passed with 34 test groups and the
+reference package passed 9 groups. Both optimization modes passed all
+5,334 cases, including the optional vector loop. Native values matched
+Swift -Onone exactly. Wasm stayed within 8.95e-8 absolute error.
 
 [Benchmarks](Documentation/Benchmarks.md) includes five native build
 trials per tool, seven serial phase samples, memory, output sizes and
@@ -209,5 +217,5 @@ serial and 45.80 ms on four tasks for Wasm, and 103.08 ms and 57.86 ms
 respectively for ELF. A second lease ran paired build and runtime modes
 including Clang -O2, Rust opt-level=3, Go defaults, Zig ReleaseFast,
 Swift -O, FTLC -O3 and FTLS --no-optimize. FTLC -O0 and -O3 compile-only
-output was confirmed to contain .ftlc.tu and no native text. The runtime test uses FTLC's own
-linker. The disposable toolchain lease was released.
+output was confirmed to contain .ftlc.tu and no native text. The runtime
+test uses FTLC's own linker. The disposable toolchain lease was released.
