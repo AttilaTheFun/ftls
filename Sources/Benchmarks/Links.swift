@@ -5,6 +5,7 @@ import Foundation
 /// to call direction, recursion and the result of an edited callee.
 func verifyLinks(_ temp: URL, _ driver: String?) throws {
     guard hostPlatform == .linux else { return }
+    try measureCallTree(count: 37, runs: 1, temp: temp)
     let entry = SourceFile(name: "Entry", source: """
         func after(_ n: Int32) -> Int32 { fib(n) }
         func entry() -> Int32 { after(10) - 55 }
@@ -99,5 +100,74 @@ func measureLinks(_ files: [SourceFile], count: Int, runs: Int, temp: URL) throw
             throw Failure("incremental link mismatch")
         }
         try execute(result, as: exe)
+    }
+}
+
+/// Each node returns its input plus its index plus both children's
+/// results. All functions run once, with logarithmic stack depth. The
+/// oracle computes the sum iteratively in breadth-first order.
+private func callTree(_ count: Int) -> [SourceFile] {
+    var arguments = [UInt32(7)]
+    var total: UInt32 = 0
+    var files: [SourceFile] = []
+    for start in stride(from: 0, to: count, by: 100) {
+        var source = ""
+        for i in start..<min(start + 100, count) {
+            total &+= arguments[i] &+ UInt32(i)
+            source += "func node\(i)(_ x: UInt32) -> UInt32 { x &+ \(i)"
+            for j in 1...2 where 2 * i + j < count {
+                arguments.append(arguments[i] &+ UInt32(j))
+                source += " &+ node\(2 * i + j)(x &+ \(j))"
+            }
+            source += " }\n"
+        }
+        files.append(SourceFile(name: "Tree\(start).swift", source: source))
+    }
+    files.append(SourceFile(name: "Entry.swift", source:
+        "func main() -> Int32 { if node0(7) == \(total) { return 0 }; return 1 }"))
+    return files
+}
+
+func measureCallTree(count: Int, runs: Int, temp: URL) throws {
+    let compiler = Compiler()
+    let files = callTree(count)
+    let direct = try compiler.link(sources: files)
+    let input = try compiler.compileLinkInput(sources: files)
+    let url = temp.appendingPathComponent("Tree.ftli")
+    try Data(input.bytes).write(to: url)
+    print("tree definitions=\(count + 1) calls=\(count) input_bytes=\(input.bytes.count)")
+    enum Mode: String, CaseIterable { case resident, mapped, buffered }
+    func link(_ mode: Mode) throws -> Artifact {
+        switch mode {
+        case .resident:
+            return try input.bytes.withUnsafeBytes { try LinkInput.link($0) }
+        case .mapped:
+            let data = try Data(contentsOf: url, options: .alwaysMapped)
+            return try data.withUnsafeBytes { try LinkInput.link($0) }
+        case .buffered:
+            let handle = try FileHandle(forReadingFrom: url)
+            defer { try? handle.close() }
+            guard let data = try handle.readToEnd() else { throw Failure("empty link input") }
+            return try data.withUnsafeBytes { try LinkInput.link($0) }
+        }
+    }
+    // Warm every path once and rotate which method goes first.
+    let modes = Mode.allCases
+    for trial in 0...runs {
+        for i in modes.indices {
+            let mode = modes[(trial + i) % modes.count]
+            let start = ContinuousClock.now
+            let product = try link(mode)
+            let time = milliseconds(start)
+            guard product.metrics.relocationsApplied == count, product.bytes == direct.bytes else {
+                throw Failure("incorrect call tree link in \(mode.rawValue)")
+            }
+            if trial == 0, hostPlatform == .linux {
+                try execute(product, as: temp.appendingPathComponent("Tree"))
+            }
+            if trial > 0 {
+                print("tree.\(mode.rawValue) ms=\(time) bytes=\(product.bytes.count) linking_ns=\(product.metrics.linkingNS)")
+            }
+        }
     }
 }
