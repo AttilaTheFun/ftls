@@ -36,6 +36,7 @@ public struct NodeID: Sendable, Hashable {
 public enum Operation: UInt8, Sendable {
     case block, parameter, variable, constant, assign, branch, loop, exit, call
     case reference, integer, floating, boolean, prefix, binary
+    case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm
 }
 
 /// Variable length payloads live in flat side tables. IDs belong to one file.
@@ -47,14 +48,38 @@ public struct Node: Sendable {
     fileprivate let count: UInt32
 }
 
+public struct Record: Sendable {
+    public let name: String
+    public let offset: Int
+    public let fields: [NodeID]
+    public let equatable: Bool
+    public let hasInitializer: Bool
+
+    public init(name: String, offset: Int, fields: [NodeID], equatable: Bool, hasInitializer: Bool) {
+        self.name = name
+        self.offset = offset
+        self.fields = fields
+        self.equatable = equatable
+        self.hasInitializer = hasInitializer
+    }
+}
+
 public struct Function: Sendable {
+    public enum Kind: Sendable {
+        case free, method, mutatingMethod, typeMethod, initializer, getter, typeGetter, subscriptGetter
+    }
+    public let owner: String
+    public let kind: Kind
     public let name: String
     public let offset: Int
     public let parameters: [NodeID]
     public let result: String
     public let body: NodeID
 
-    public init(name: String, offset: Int, parameters: [NodeID], result: String, body: NodeID) {
+    public init(name: String, offset: Int, parameters: [NodeID], result: String, body: NodeID,
+                owner: String = "", kind: Kind = .free) {
+        self.owner = owner
+        self.kind = kind
         self.name = name
         self.offset = offset
         self.parameters = parameters
@@ -66,6 +91,10 @@ public struct Function: Sendable {
 public struct FileTree: Sendable {
     public let file: SourceFile
     public var functions: [Function] = []
+    public var records: [Record] = []
+    public var aliases: [NodeID] = []
+    public var operators: [NodeID] = []
+    public var needsValues = false
     private var nodes: [Node] = []
     private var edges: [NodeID] = []
     private var strings: [String] = []
