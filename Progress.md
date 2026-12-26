@@ -328,3 +328,13 @@ On 100,000 generated lines, FTLS Explicit with default optimization
 took 3.122 ms to recompile an edit that grew the text, then 0.462 to
 0.509 ms for six more edits with stable layouts. Each object matched
 a clean build. See Documentation/ObjectEdits.txt.
+
+## Link inputs with many relocations
+
+Nimbus Linux passed Tools/CI.swift, SwiftPM, 54 tests and 11 parser
+groups, Bazel, and direct execution of the three balanced call-tree
+images. For 100,000 calls and a 9,200,096-byte intermediate generated
+with FTLS default optimization, median linking took 0.952 ms from
+resident data, 1.159 ms with mapping and 2.159 ms with a buffered
+read. These warm-input observations exclude compilation and output
+writes. See Documentation/CallTree.txt. The Linux lease was released.
