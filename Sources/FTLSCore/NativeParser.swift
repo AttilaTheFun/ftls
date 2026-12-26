@@ -16,7 +16,7 @@ public struct NativeParser: SourceParser {
 }
 
 private struct Expression {
-    let id: NodeID
+    var id: NodeID
     var height = 1
 }
 
@@ -60,27 +60,163 @@ private struct Parser: ~Copyable {
         try advance()
         while token.kind != .end {
             _ = try take("public")
-            try require("func")
-            let fn = try name()
-            try require("(")
-            var parameters: [NodeID] = []
-            if try !take(")") {
-                repeat {
-                    try require("_")
-                    let parameter = try name()
-                    try require(":")
-                    let type = try typeNode()
-                    parameters.append(tree.append(.parameter, at: parameter.offset, text: parameter.text,
-                                                  children: [type]))
-                } while try take(",") && token.text != ")"
-                try require(")")
+            switch token.text {
+            case "struct", "extension":
+                tree.needsValues = true
+                try record()
+            case "typealias":
+                tree.needsValues = true
+                try advance()
+                let alias = try name()
+                try require("=")
+                let type = try typeNode()
+                tree.aliases.append(tree.append(.reference, at: alias.offset, text: alias.text, children: [type]))
+            case "infix":
+                tree.needsValues = true
+                try advance()
+                try require("operator")
+                let op = token
+                guard op.kind == .oper, precedence(op.text) == 0 else {
+                    throw error("expected a new infix operator")
+                }
+                try advance()
+                // DefaultPrecedence is non-associative. Only accept an explicit
+                // precedence if the parser can resolve it without a second pass.
+                if try take(":") { try require("DefaultPrecedence") }
+                tree.operators.append(tree.append(.reference, at: op.offset, text: op.text))
+            default: try function(owner: "", kind: .free)
             }
-            let result = try take("->") ? name().text : "Void"
-            let body = try block()
-            tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
-                                           result: result, body: body))
             try separator(atTopLevel: true)
         }
+    }
+
+    mutating func record() throws {
+        let ext = token.text == "extension"
+        try advance()
+        let type = try name()
+        var owner = type.text
+        var equatable = false
+        if ext, try take("where") {
+            guard ["SIMD2", "SIMD3", "SIMD4"].contains(owner) else {
+                throw error("only SIMD scalar constraints are supported")
+            }
+            try require("Scalar")
+            try require("==")
+            owner += "<" + (try name().text) + ">"
+        } else if !ext, try take(":") {
+            repeat {
+                if try take("Equatable") { equatable = true }
+                else { try require("Sendable") }
+            } while try take(",")
+        }
+        try require("{")
+        var fields: [NodeID] = []
+        var hasInitializer = false
+        while try !take("}") {
+            _ = try take("public")
+            let isStatic = try take("static")
+            let mutates = !isStatic && token.text == "mutating"
+            if mutates { try advance() }
+            if token.text == "let" || token.text == "var" {
+                let mutable = token.text == "var"
+                guard !mutates else { throw error("unexpected mutating modifier") }
+                try advance()
+                var names = [try name()]
+                while try take(",") { names.append(try name()) }
+                try require(":")
+                let fieldType = try typeNode()
+                if token.text == "{" {
+                    guard mutable, names.count == 1 else { throw error("expected one computed var") }
+                    let body = try block()
+                    tree.functions.append(Function(name: names[0].text, offset: names[0].offset, parameters: [],
+                        result: tree.text(fieldType), body: body, owner: owner, kind: isStatic ? .typeGetter : .getter))
+                } else {
+                    guard !ext, !isStatic else { throw error("expected a computed property") }
+                    for field in names {
+                        fields.append(tree.append(mutable ? .variable : .constant, at: field.offset,
+                                                  text: field.text, children: [fieldType]))
+                    }
+                }
+            } else {
+                let kind: Function.Kind
+                if token.text == "init" && !isStatic && !mutates {
+                    hasInitializer = true
+                    kind = .initializer
+                } else if token.text == "subscript" && !isStatic && !mutates {
+                    kind = .subscriptGetter
+                } else {
+                    kind = isStatic ? .typeMethod : mutates ? .mutatingMethod : .method
+                }
+                try function(owner: owner, kind: kind)
+            }
+            try separator()
+        }
+        if !ext {
+            tree.records.append(Record(name: owner, offset: type.offset, fields: fields,
+                                       equatable: equatable, hasInitializer: hasInitializer))
+        }
+    }
+
+    mutating func function(owner: String, kind: Function.Kind) throws {
+        let fn: Token
+        if kind == .initializer || kind == .subscriptGetter {
+            fn = token
+            try advance()
+        } else {
+            try require("func")
+            if token.kind == .oper {
+                tree.needsValues = true
+                fn = token
+                try advance()
+            } else {
+                fn = try name()
+            }
+        }
+        try require("(")
+        var parameters: [NodeID] = []
+        if try !take(")") {
+            repeat {
+                let label = token
+                let parameter: Token
+                if try take("_") {
+                    parameter = try name()
+                } else {
+                    _ = try name()
+                    parameter = token.text == ":" ? label : try name()
+                }
+                try require(":")
+                var parts = [try typeNode()]
+                let implicit = fn.kind == .oper || kind == .subscriptGetter && label.offset == parameter.offset
+                if !implicit && label.text != "_" || token.text == "=" {
+                    tree.needsValues = true
+                    parts.append(tree.append(.reference, at: label.offset, text: implicit ? "_" : label.text))
+                    if try take("=") { parts.append(try expression().id) }
+                }
+                parameters.append(tree.append(.parameter, at: parameter.offset, text: parameter.text, children: parts))
+            } while try take(",") && token.text != ")"
+            try require(")")
+        }
+        let result: String
+        if kind == .initializer { result = "Self" }
+        else { result = try take("->") ? typeName() : "Void" }
+        let body = try block()
+        tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
+                                       result: result, body: body, owner: owner, kind: kind))
+    }
+
+    mutating func typeName() throws -> String {
+        var text = try name().text
+        if try take("<") {
+            tree.needsValues = true
+            text += "<" + (try name().text) + ">"
+            if try take(">?") { return text + "?" }
+            try require(">")
+        }
+        if try take("?") {
+            tree.needsValues = true
+            text += "?"
+        }
+        return text
     }
 
     mutating func separator(atTopLevel: Bool = false) throws {
@@ -90,39 +226,73 @@ private struct Parser: ~Copyable {
     }
 
     mutating func typeNode() throws -> NodeID {
-        let type = try name()
-        return tree.append(.reference, at: type.offset, text: type.text)
+        let offset = token.offset
+        let type = try typeName()
+        return tree.append(.reference, at: offset, text: type)
     }
 
     mutating func block() throws -> NodeID {
         let start = token.offset
-        guard nesting < 64 else { throw error("block nesting exceeds 64 levels") }
+        guard nesting < 40 else { throw error("block nesting exceeds 40 levels") }
         nesting += 1
         defer { nesting -= 1 }
         try require("{")
         var statements: [NodeID] = []
         while try !take("}") {
             guard token.kind != .end else { throw error("expected '}'") }
-            statements.append(try statement())
+            if token.text == "var" || token.text == "let" {
+                let mutable = token.text == "var"
+                try advance()
+                repeat { statements.append(try binding(mutable)) } while try take(",")
+            } else {
+                statements.append(try statement())
+            }
             try separator()
         }
         return tree.append(.block, at: start, children: statements)
     }
 
+    mutating func binding(_ mutable: Bool) throws -> NodeID {
+        let binding = try name()
+        let type = try take(":") ? typeNode() : tree.append(.reference, at: binding.offset)
+        if token.text == "=" && token.leadingSpace != token.trailingSpace {
+            throw error("inconsistent whitespace around '='")
+        }
+        try require("=")
+        let rhs = try expression().id
+        return tree.append(mutable ? .variable : .constant, at: binding.offset,
+                           text: binding.text, children: [type, rhs])
+    }
+
     mutating func statement() throws -> NodeID {
         let first = token
         switch first.text {
-        case "var", "let":
+        case "guard":
+            tree.needsValues = true
             try advance()
-            let binding = try name()
-            let type = try take(":") ? typeNode() : tree.append(.reference, at: binding.offset)
-            if token.text == "=" && token.leadingSpace != token.trailingSpace {
-                throw error("inconsistent whitespace around '='")
+            var parts: [NodeID] = []
+            repeat { parts.append(try expression().id) } while try take(",")
+            try require("else")
+            parts.append(try block())
+            return tree.append(.guardStmt, at: first.offset, children: parts)
+        case "switch":
+            tree.needsValues = true
+            try advance()
+            var parts = [try expression().id]
+            try require("{")
+            while token.text == "case" {
+                let offset = token.offset
+                try advance()
+                let pattern = try expression().id
+                try require(":")
+                let value = try expression().id
+                parts.append(tree.append(.arm, at: offset, children: [pattern, value]))
             }
-            try require("=")
-            let rhs = try expression().id
-            return tree.append(first.text == "var" ? .variable : .constant, at: binding.offset,
-                               text: binding.text, children: [type, rhs])
+            try require("default")
+            try require(":")
+            parts.append(try expression().id)
+            try require("}")
+            return tree.append(.selection, at: first.offset, children: parts)
         case "return":
             try advance()
             var values: [NodeID] = []
@@ -141,34 +311,47 @@ private struct Parser: ~Copyable {
 
     private func precedence(_ text: String) -> Int {
         switch text {
-        case "=": 1
-        case "||": 2
-        case "&&": 3
-        case "==", "!=", ">", "<", ">=", "<=": 4
-        case "+", "-", "&+", "&-": 5
-        case "*", "/", "%", "&*": 6
+        case "=", "+=", "-=", "*=", "/=", "%=", "&+=", "&-=", "&*=": 1
+        case "?": 2
+        case "||": 3
+        case "&&": 4
+        case "==", "!=", ">", "<", ">=", "<=": 5
+        case "+", "-", "&+", "&-": 6
+        case "*", "/", "%", "&*": 7
         default: 0
         }
     }
 
     mutating func expression(_ minimum: Int = 1) throws -> Expression {
-        guard nesting < 65 else { throw error("expression exceeds 64 levels") }
+        guard nesting < 41 else { throw error("expression nesting exceeds 40 levels") }
         nesting += 1
         defer { nesting -= 1 }
-        var result = try primary()
+        var result = try postfix()
         var compared = false
         while token.kind == .oper {
             if token.newline && !token.trailingSpace && (token.text == "-" || token.text == "!") { break }
             let op = token
-            let rank = precedence(op.text)
-            guard rank != 0 else { throw error("unsupported operator '\(op.text)'") }
+            let precedenceValue = precedence(op.text)
+            let rank = precedenceValue == 0 ? 5 : precedenceValue
             if rank < minimum { break }
             if op.leadingSpace != op.trailingSpace {
                 throw error("inconsistent whitespace around '\(op.text)'")
             }
-            if rank == 4 && compared { throw error("comparison operators are non-associative") }
-            compared = rank == 4
+            if rank == 5 && compared { throw error("comparison operators are non-associative") }
+            compared = rank == 5
             try advance()
+            if rank == 2 {
+                tree.needsValues = true
+                let yes = try expression()
+                try require(":")
+                let no = try expression(rank)
+                let height = max(result.height, yes.height, no.height) + 1
+                guard height <= 64 else { throw error("expression exceeds 64 levels") }
+                result = Expression(id: tree.append(.conditional, at: op.offset, children: [result.id, yes.id, no.id]),
+                                    height: height)
+                continue
+            }
+            if rank == 1 && op.text != "=" { tree.needsValues = true }
             let rhs = try expression(rank + 1)
             let height = max(result.height, rhs.height) + 1
             guard height <= 64 else { throw error("expression exceeds 64 levels") }
@@ -176,6 +359,55 @@ private struct Parser: ~Copyable {
                                                 text: op.text, children: [result.id, rhs.id]), height: height)
         }
         return result
+    }
+
+    mutating func arguments(_ close: String, height: inout Int) throws -> [NodeID] {
+        var args: [NodeID] = []
+        if try !take(close) {
+            repeat {
+                let first = try expression()
+                var value = first
+                let label = tree[first.id]
+                if label.kind == .reference, try take(":") {
+                    tree.needsValues = true
+                    value = try expression()
+                    let id = tree.append(.argument, at: Int(label.offset), text: tree.text(first.id), children: [value.id])
+                    args.append(id)
+                } else {
+                    args.append(first.id)
+                }
+                height = max(height, value.height + 1)
+            } while try take(",") && token.text != close
+            try require(close)
+        }
+        guard height <= 64 else { throw error("expression exceeds 64 levels") }
+        return args
+    }
+
+    mutating func postfix() throws -> Expression {
+        var e = try primary()
+        while true {
+            let whereAt = token.offset
+            if try take(".") {
+                tree.needsValues = true
+                let member = try name()
+                e.id = tree.append(.member, at: member.offset, text: member.text, children: [e.id])
+            } else if !token.newline && (token.text == "[" || token.text == "(") {
+                tree.needsValues = true
+                let subscripted = token.text == "["
+                try advance()
+                var height = e.height
+                let args = try arguments(subscripted ? "]" : ")", height: &height)
+                e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
+                e.height = max(e.height, height - 1)
+            } else if !token.leadingSpace, try take("!") {
+                tree.needsValues = true
+                e.id = tree.append(.unwrap, at: whereAt, children: [e.id])
+            } else { break }
+            e.height += 1
+            guard e.height <= 64 else { throw error("expression exceeds 64 levels") }
+        }
+        return e
     }
 
     mutating func primary() throws -> Expression {
@@ -187,25 +419,37 @@ private struct Parser: ~Copyable {
         case .identifier:
             if first.text == "true" || first.text == "false" {
                 kind = .boolean
+            } else if first.text == "nil" {
+                tree.needsValues = true
+                kind = .reference
             } else {
                 _ = try name()
-                if !token.newline, try take("(") {
-                    var args: [NodeID] = []
-                    var height = 1
-                    if try !take(")") {
-                        repeat {
-                            let arg = try expression()
-                            height = max(height, arg.height + 1)
-                            args.append(arg.id)
-                        } while try take(",") && token.text != ")"
-                        try require(")")
-                    }
-                    guard height <= 64 else { throw error("expression exceeds 64 levels") }
-                    return Expression(id: tree.append(.call, at: first.offset, text: first.text,
-                                                      children: args), height: height)
+                var text = first.text
+                if !token.leadingSpace && token.text == "<" && ["SIMD2","SIMD3","SIMD4"].contains(text) {
+                    try advance()
+                    text += "<" + (try name().text) + ">"
+                    try require(">")
+                    tree.needsValues = true
                 }
-                return Expression(id: tree.append(.reference, at: first.offset, text: first.text))
+                if !token.newline, try take("(") {
+                    var height = 1
+                    let args = try arguments(")", height: &height)
+                    if text == "SIMD2" || text == "SIMD3" || text == "SIMD4" { tree.needsValues = true }
+                    return Expression(id: tree.append(.call, at: first.offset, text: text, children: args), height: height)
+                }
+                return Expression(id: tree.append(.reference, at: first.offset, text: text))
             }
+        case .symbol where first.text == ".":
+            tree.needsValues = true
+            try advance()
+            let member = try name()
+            return Expression(id: tree.append(.member, at: member.offset, text: member.text))
+        case .symbol where first.text == "[":
+            tree.needsValues = true
+            try advance()
+            var height = 1
+            let args = try arguments("]", height: &height)
+            return Expression(id: tree.append(.array, at: first.offset, children: args), height: height)
         case .symbol where first.text == "(":
             try advance()
             let inner = try expression()
@@ -214,7 +458,7 @@ private struct Parser: ~Copyable {
         case .oper where first.text == "-" || first.text == "!":
             guard !first.trailingSpace else { throw error("unexpected space after prefix operator") }
             try advance()
-            let rhs = try expression(7)
+            let rhs = try expression(8)
             guard rhs.height < 64 else { throw error("expression exceeds 64 levels") }
             return Expression(id: tree.append(.prefix, at: first.offset, text: first.text, children: [rhs.id]),
                               height: rhs.height + 1)

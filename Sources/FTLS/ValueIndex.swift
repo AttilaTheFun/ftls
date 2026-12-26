@@ -1,0 +1,253 @@
+import FTLSCore
+
+/// Nominal equality is independent of the machine representation. In
+/// particular, two structs with identical fields remain distinct types.
+enum ValueType: Hashable, Sendable {
+    case scalar(Scalar)
+    case vector(Int, Scalar)
+    case record(String)
+    indirect case optional(ValueType)
+
+    static let void = Self.scalar(.void)
+    static let bool = Self.scalar(.bool)
+
+    var name: String {
+        switch self {
+        case .scalar(let type): type.spelling
+        case .record(let name): name
+        case .vector(let count, let type): "SIMD\(count)<\(type.spelling)>"
+        case .optional(let value): value.name + "?"
+        }
+    }
+
+    var element: Scalar? {
+        switch self {
+        case .scalar(let s), .vector(_, let s): s
+        default: nil
+        }
+    }
+
+    var payload: ValueType {
+        if case .optional(let value) = self { return value }
+        return self
+    }
+}
+
+struct Field {
+    let name: String
+    let type: ValueType
+    let first: Int
+    let mutable: Bool
+}
+
+struct Layout {
+    var fields: [Field] = []
+    var lanes: [Scalar] = []
+    var memberwise: Bool
+    var equatable: Bool
+}
+
+struct Parameter {
+    let label: String
+    let type: ValueType
+    let defaultValue: NodeID?
+}
+
+struct Callable {
+    let tree: FileTree
+    let function: Function
+    let owner: ValueType?
+    let parameters: [Parameter]
+    let result: ValueType
+
+    var receiver: ValueType? {
+        switch function.kind {
+        case .method, .mutatingMethod, .getter, .subscriptGetter: owner
+        default: nil
+        }
+    }
+    var mutates: Bool { function.kind == .mutatingMethod }
+    var initializer: Bool { function.kind == .initializer }
+}
+
+/// Builds a fixed lane layout before checking any bodies. Lanes are the unit
+/// of storage in locals and in the private multi-result convention. There
+/// are no heap objects or pointers into another value.
+final class ValueIndex {
+    let target: Target
+    private var types: [String: ValueType] = [:]
+    private var records: [String: (FileTree, Record)] = [:]
+    private var aliases: [String: (FileTree, NodeID)] = [:]
+    private var operators: Set<String> = []
+    private(set) var layouts: [ValueType: Layout] = [:]
+    private(set) var functions: [Callable] = []
+    private(set) var overloads: [String: [Int]] = [:]
+
+    init(_ trees: [FileTree], target: Target) throws {
+        self.target = target
+        for tree in trees {
+            for op in tree.operators {
+                guard operators.insert(tree.text(op)).inserted else {
+                    throw tree.file.error(Int(tree[op].offset), "duplicate operator")
+                }
+            }
+            for record in tree.records {
+                try reserve(record.name, tree.file, record.offset)
+                records[record.name] = (tree, record)
+                types[record.name] = .record(record.name)
+            }
+            for alias in tree.aliases {
+                try reserve(tree.text(alias), tree.file, Int(tree[alias].offset))
+                aliases[tree.text(alias)] = (tree, alias)
+            }
+        }
+        for tree in trees {
+            for alias in tree.aliases {
+                let name = tree.text(alias)
+                guard let type = resolve(name), type != .void else {
+                    throw tree.file.error(Int(tree[alias].offset), "unknown or recursive alias '\(name)'")
+                }
+                types[name] = type
+            }
+            for record in tree.records { try layout(record.name, path: []) }
+        }
+        for tree in trees {
+            for fn in tree.functions { try declare(tree, fn) }
+        }
+    }
+
+    private func reserve(_ name: String, _ file: SourceFile, _ offset: Int) throws {
+        guard Scalar.resolve(name, target) == nil, records[name] == nil, aliases[name] == nil,
+              !["Self", "SIMD2", "SIMD3", "SIMD4"].contains(name) else {
+            throw file.error(offset, "duplicate or reserved type '\(name)'")
+        }
+    }
+
+    func resolve(_ name: String, owner: ValueType? = nil, depth: Int = 0) -> ValueType? {
+        if name == "Self" { return owner }
+        if let type = types[name] { return type }
+        if let s = Scalar.resolve(name, target) { return .scalar(s) }
+        guard depth < 32 else { return nil }
+        if let (tree, id) = aliases[name] {
+            return resolve(tree.text(tree.children(id).first!), depth: depth + 1)
+        }
+        if name.last == "?", let type = resolve(String(name.dropLast()), owner: owner, depth: depth + 1),
+           type != .void, type.payload == type { return .optional(type) }
+        if name.hasPrefix("SIMD"), name.hasSuffix(">"), let split = name.firstIndex(of: "<"),
+           let count = Int(name[..<split].dropFirst(4)), (2...4).contains(count),
+           let scalar = Scalar.resolve(String(name[name.index(after: split)...].dropLast()), target),
+           scalar.floating || scalar.integer {
+            return .vector(count, scalar)
+        }
+        return nil
+    }
+
+    func lanes(_ type: ValueType) -> [Scalar] {
+        switch type {
+        case .scalar(let s): s == .void ? [] : [s]
+        case .vector(let n, let s): Array(repeating: s, count: n)
+        case .record: layouts[type]!.lanes
+        case .optional(let t): [.bool] + lanes(t)
+        }
+    }
+
+    func field(_ name: String, in type: ValueType) -> Field? {
+        if case .vector(let count, let element) = type,
+           let i = ["x", "y", "z", "w"].firstIndex(of: name), i < count {
+            return Field(name: name, type: .scalar(element), first: i, mutable: true)
+        }
+        return layouts[type]?.fields.first { $0.name == name }
+    }
+
+    private func layout(_ name: String, path: [String]) throws {
+        let type = ValueType.record(name)
+        guard layouts[type] == nil, let (tree, record) = records[name] else { return }
+        guard path.count < 32, !path.contains(name), !record.fields.isEmpty else {
+            throw tree.file.error(record.offset, "recursive, empty or excessively nested struct '\(name)'")
+        }
+        var layout = Layout(memberwise: !record.hasInitializer, equatable: record.equatable)
+        for id in record.fields {
+            let fieldName = tree.text(id)
+            let spelling = tree.text(tree.children(id).first!)
+            guard let fieldType = resolve(spelling, owner: type), fieldType != .void,
+                  !layout.fields.contains(where: { $0.name == fieldName }) else {
+                throw tree.file.error(Int(tree[id].offset), "invalid or duplicate field '\(fieldName): \(spelling)'")
+            }
+            if case .record(let other) = fieldType.payload {
+                try self.layout(other, path: path + [name])
+                if record.equatable && layouts[fieldType.payload]?.equatable != true {
+                    throw tree.file.error(Int(tree[id].offset), "field does not conform to Equatable")
+                }
+            }
+            layout.fields.append(Field(name: fieldName, type: fieldType, first: layout.lanes.count,
+                                       mutable: tree[id].kind == .variable))
+            layout.lanes += lanes(fieldType)
+            guard layout.lanes.count <= 128 else {
+                throw tree.file.error(record.offset, "struct exceeds 128 scalar lanes")
+            }
+        }
+        layouts[type] = layout
+    }
+
+    private func declare(_ tree: FileTree, _ fn: Function) throws {
+        let owner = resolve(fn.owner)
+        func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
+        if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }
+        if fn.kind == .free && resolve(fn.name) != nil { throw error("reserved function name '\(fn.name)'") }
+        if fn.kind == .initializer, let owner, layouts[owner] == nil {
+            throw error("only struct initializers are supported")
+        }
+        if fn.kind == .getter, let owner, field(fn.name, in: owner) != nil {
+            throw error("duplicate property '\(fn.name)'")
+        }
+        let parameters = try fn.parameters.map { p -> Parameter in
+            let parts = tree.children(p)
+            let name = tree.text(parts.first!)
+            guard let type = resolve(name, owner: owner), type != .void else {
+                throw error("unknown value type '\(name)'")
+            }
+            let label = parts.count > 1 ? tree.text(parts[parts.startIndex + 1]) : "_"
+            return Parameter(label: label, type: type, defaultValue: parts.count > 2 ? parts.last : nil)
+        }
+        guard let result = resolve(fn.result, owner: owner) else {
+            throw error("unknown result type '\(fn.result)'")
+        }
+        let info = Callable(tree: tree, function: fn, owner: owner, parameters: parameters, result: result)
+        let isOperator = fn.name.first.map { "+-*/%&!=<>^|~?".contains($0) } ?? false
+        if isOperator {
+            guard parameters.count == 2, result != .void, info.receiver == nil,
+                  Binary(rawValue: fn.name) != nil || operators.contains(fn.name),
+                  parameters.contains(where: { p in
+                      if let owner { return p.type == owner }
+                      if case .record = p.type { return true }
+                      return false
+                  }) else { throw error("invalid or undeclared binary operator '\(fn.name)'") }
+        }
+        for slot in overloads[fn.name] ?? [] {
+            let other = functions[slot]
+            if owner == other.owner, info.receiver == other.receiver,
+               parameters.elementsEqual(other.parameters, by: { $0.type == $1.type && $0.label == $1.label }) {
+                throw error("duplicate declaration '\(fn.name)'")
+            }
+        }
+        overloads[fn.name, default: []].append(functions.count)
+        functions.append(info)
+    }
+
+    func declaration(_ slot: Int) throws -> Declaration {
+        let info = functions[slot]
+        var args = info.receiver.map(lanes) ?? []
+        for p in info.parameters { args += lanes(p.type) }
+        let results = (info.mutates ? lanes(info.receiver!) : []) + lanes(info.result)
+        guard args.count <= 512, results.count <= 256 else {
+            throw info.tree.file.error(info.function.offset, "function exceeds value calling convention limits")
+        }
+        let signature = Signature(parameters: args, result: results.first ?? .void,
+                                  moreResults: Array(results.dropFirst()))
+        let name = info.function.name
+        let freeCount = overloads[name]?.count { functions[$0].owner == nil }
+        let exported = info.owner == nil && freeCount == 1 && (name.first?.isLetter == true || name.first == "_")
+        return Declaration(function: info.function, signature: signature,
+                           linkName: exported ? nil : "$ftls\(slot)_\(info.owner?.name ?? "global")_\(name)")
+    }
+}

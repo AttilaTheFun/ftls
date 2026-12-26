@@ -44,11 +44,18 @@ enum Scalar: String, Hashable {
 struct Signature: Hashable {
     let parameters: [Scalar]
     let result: Scalar
+    var moreResults: [Scalar] = []
+
+    var resultCount: Int { result == .void ? 0 : 1 + moreResults.count }
+
+    func resultType(_ i: Int) -> Scalar { i == 0 ? result : moreResults[i - 1] }
 }
 
 struct Declaration {
     let function: Function
     let signature: Signature
+    var linkName: String?
+    var symbol: String { linkName ?? function.name }
 }
 
 struct Index {
@@ -56,12 +63,21 @@ struct Index {
     var declarations: [Declaration] = []
 
     let target: Target
+    var values: ValueIndex?
 
     init(_ trees: [FileTree], target: Target) throws {
         self.target = target
+        if trees.contains(where: { $0.needsValues }) {
+            try indexValues(trees)
+            return
+        }
         for tree in trees {
             for f in tree.functions {
-                guard names[f.name] == nil, Scalar(rawValue: f.name) == nil else {
+                if names[f.name] != nil {
+                    try indexValues(trees)
+                    return
+                }
+                guard Scalar(rawValue: f.name) == nil else {
                     throw tree.file.error(f.offset, "duplicate or reserved function name '\(f.name)'")
                 }
                 let parameters = try f.parameters.map { p in
@@ -75,6 +91,13 @@ struct Index {
                     signature: Signature(parameters: parameters, result: result)))
             }
         }
+    }
+
+    private mutating func indexValues(_ trees: [FileTree]) throws {
+        let index = try ValueIndex(trees, target: target)
+        values = index
+        names.removeAll()
+        declarations = try index.functions.indices.map(index.declaration)
     }
 }
 
@@ -106,7 +129,7 @@ enum Binary: String {
 /// a Boolean produced by a short-circuiting conditional.
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
-    case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), not
+    case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), not
     case branch, booleanBranch, alternate, end, loop, test, repeatLoop
     case exit, drop, unreachable
 }

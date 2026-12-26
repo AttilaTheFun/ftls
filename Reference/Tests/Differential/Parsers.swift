@@ -13,8 +13,13 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
         for child in children { visit(child) }
     }
+    for record in tree.records {
+        nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
+        for field in record.fields { visit(field) }
+    }
+    for id in tree.aliases + tree.operators { visit(id) }
     for f in tree.functions {
-        nodes.append("\(f.name) \(f.offset) \(f.result)")
+        nodes.append("\(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.result)")
         for p in f.parameters { visit(p) }
         visit(f.body)
     }
@@ -27,7 +32,10 @@ private func compare(_ files: [SourceFile], configuration: Configuration = .init
     for file in files {
         let lhs = snapshot(try native.parse(file))
         let rhs = snapshot(try reference.parse(file))
-        #expect(lhs == rhs)
+        if lhs != rhs {
+            let mismatch = zip(lhs, rhs).first { $0 != $1 }
+            Issue.record("\(file.name) first mismatch \(String(describing: mismatch)), counts \(lhs.count) and \(rhs.count)")
+        }
     }
     let bytes = try Compiler(configuration: configuration, parser: native).compile(sources: files).bytes
     let expected = try Compiler(configuration: configuration, parser: reference).compile(sources: files).bytes
@@ -90,4 +98,25 @@ func rejection(_ source: String) {
 @Test func inferredLocals() throws {
     let source = "func f(_ a: Float) -> Float { var b = 2 * a; let c = b / 3; b = c; return b }"
     try compare([SourceFile(name: "infer.swift", source: source)], configuration: .init(typeChecking: .fast))
+}
+
+@Test func matrices() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests/ThreeCore")
+    let inputs = try ["Matrix4.swift", "RotationSubset.swift", "Probes.swift"].map { file in
+        SourceFile(name: file, source: try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8))
+    }
+    try compare(inputs, configuration: .init(typeChecking: .fast))
+}
+
+@Test func values() throws {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests/Values/Operations.swift")
+    try compare([SourceFile(name: "Values", source: String(contentsOf: url, encoding: .utf8))],
+                configuration: .init(typeChecking: .fast))
+}
+
+@Test func expressionAtLimit() throws {
+    let terms = Array(repeating: "1", count: 64).joined(separator: " + ")
+    try compare([SourceFile(name: "Chain", source: "func sum() -> Int32 { \(terms) }")])
 }

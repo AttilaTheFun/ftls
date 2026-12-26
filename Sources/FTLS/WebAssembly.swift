@@ -89,11 +89,11 @@ struct WebAssembly: ~Copyable {
                 types.byte(0x60)
                 types.unsigned(s.parameters.count)
                 for type in s.parameters { types.byte(type.wasm) }
-                types.byte(s.result == .void ? 0 : 1)
-                if s.result != .void { types.byte(s.result.wasm) }
+                types.unsigned(s.resultCount)
+                for i in 0..<s.resultCount { types.byte(s.resultType(i).wasm) }
             }
             functions.unsigned(signatures[s]!)
-            let name = decl.function.name.utf8
+            let name = decl.symbol.utf8
             exports.unsigned(name.count)
             exports.bytes.append(contentsOf: name)
             exports.byte(0)
@@ -148,6 +148,7 @@ struct WebAssembly: ~Copyable {
                     if !from.signed { opcode += 1 }
                     instructions.byte(opcode)
                 }
+            case .squareRoot(let type): instructions.byte(type == .f32 ? 0x91 : 0x9f)
             case .negate(let type):
                 if type.floating {
                     instructions.byte(type == .f32 ? 0x8c : 0x9a)

@@ -31,7 +31,7 @@ struct ObjectFile {
         table.strings.zeroes(1)
         for (decl, body) in zip(index.declarations, bodies) {
             let start = table.text.count
-            let name = decl.function.name
+            let name = decl.symbol
             let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
             table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol))
             for word in body.words { table.text.u32(word) }

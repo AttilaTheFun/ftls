@@ -14,6 +14,7 @@ struct Checker: ~Copyable {
     let configuration: Configuration
     private var scopes: [[String: Binding]] = [[:]]
     private var body = Body()
+    private var depth = 0
 
     init(tree: FileTree, index: Index, declaration: Declaration, configuration: Configuration) {
         self.tree = tree
@@ -56,6 +57,9 @@ struct Checker: ~Copyable {
     }
 
     private mutating func statements(_ block: NodeID) throws -> Bool {
+        depth += 2
+        defer { depth -= 2 }
+        guard depth <= 72 else { throw error(block, "block nesting exceeds checking limit") }
         scopes.append([:])
         defer { scopes.removeLast() }
         var returns = false
@@ -147,8 +151,10 @@ struct Checker: ~Copyable {
     }
 
     private mutating func expr(_ id: NodeID, expected: Scalar? = nil) throws -> Scalar {
+        depth += 1
+        defer { depth -= 1 }
+        guard depth <= 72 else { throw error(id, "expression nesting exceeds checking limit") }
         let name = tree.text(id)
-        let children = tree.children(id)
         switch tree[id].kind {
         case .integer, .floating:
             return try literal(id, expected, negative: false)
@@ -159,85 +165,107 @@ struct Checker: ~Copyable {
             guard let binding = lookup(name) else { throw error(id, "unknown local '\(name)'") }
             body.code.append(.get(binding.slot))
             return binding.type
-        case .prefix:
-            let child = children.first!
-            if name == "!" {
-                try value(child, as: .bool)
-                body.code.append(.not)
-                return .bool
-            }
-            guard name == "-" else { throw error(id, "unsupported prefix '\(name)'") }
-            if [.integer, .floating].contains(tree[child].kind) {
-                return try literal(child, expected, negative: true)
-            }
-            let type = try expr(child, expected: expected)
-            guard type.signed || type.floating else { throw error(id, "cannot negate \(type.spelling)") }
-            body.code.append(.negate(type))
-            return type
-        case .binary:
-            guard let op = Binary(rawValue: name) else { throw error(id, "unsupported operator '\(name)'") }
-            let lhs = children.first!, rhs = children.last!
-            if op == .and || op == .or {
-                try value(lhs, as: .bool)
-                body.code.append(.booleanBranch)
-                if op == .and { try value(rhs, as: .bool) }
-                else { body.code.append(.literal(.bool, 1)) }
-                body.code.append(.alternate)
-                if op == .or { try value(rhs, as: .bool) }
-                else { body.code.append(.literal(.bool, 0)) }
-                body.code.append(.end)
-                return .bool
-            }
-            let context = op.comparison ? nil : expected
-            let type = try expr(lhs, expected: context ?? hint(rhs))
-            try value(rhs, as: type)
-            guard type.integer || (type == .bool && [.eq, .ne].contains(op)) ||
-                  (type.floating && (op.comparison || [.add, .sub, .mul, .div].contains(op))) else {
-                throw error(id, "'\(name)' unavailable for \(type.spelling)")
-            }
-            body.emit(op, type, optimize: configuration.optimize)
-            return op.comparison ? .bool : type
-        case .call:
-            guard lookup(name) == nil else { throw error(id, "'\(name)' is not callable") }
-            if let target = Scalar.resolve(name, index.target), target.floating, let arg = children.first, children.count == 1 {
-                let from = try expr(arg, expected: hint(arg) ?? target)
-                guard from.integer || from.floating else { throw error(id, "expected numeric argument") }
-                if target != from { body.code.append(.convert(from, target)) }
-                return target
-            }
-            guard let slot = index.names[name] else { throw error(id, "unknown function '\(name)'") }
-            let signature = index.declarations[slot].signature
-            guard signature.parameters.count == children.count else {
-                throw error(id, "'\(name)' expects \(signature.parameters.count) arguments")
-            }
-            for (arg, type) in zip(children, signature.parameters) { try value(arg, as: type) }
-            body.code.append(.call(slot))
-            return signature.result
+        case .prefix: return try prefix(id, expected)
+        case .binary: return try infix(id, expected)
+        case .call: return try call(id)
         default: throw error(id, "expected a value expression")
         }
     }
 
+    private mutating func prefix(_ id: NodeID, _ expected: Scalar?) throws -> Scalar {
+        let name = tree.text(id)
+        let children = tree.children(id)
+        let child = children.first!
+        if name == "!" {
+            try value(child, as: .bool)
+            body.code.append(.not)
+            return .bool
+        }
+        guard name == "-" else { throw error(id, "unsupported prefix '\(name)'") }
+        if [.integer, .floating].contains(tree[child].kind) {
+            return try literal(child, expected, negative: true)
+        }
+        let type = try expr(child, expected: expected)
+        guard type.signed || type.floating else { throw error(id, "cannot negate \(type.spelling)") }
+        body.code.append(.negate(type))
+        return type
+    }
+
+    private mutating func infix(_ id: NodeID, _ expected: Scalar?) throws -> Scalar {
+        let name = tree.text(id)
+        let children = tree.children(id)
+        guard let op = Binary(rawValue: name) else { throw error(id, "unsupported operator '\(name)'") }
+        let lhs = children.first!, rhs = children.last!
+        if op == .and || op == .or {
+            try value(lhs, as: .bool)
+            body.code.append(.booleanBranch)
+            if op == .and { try value(rhs, as: .bool) }
+            else { body.code.append(.literal(.bool, 1)) }
+            body.code.append(.alternate)
+            if op == .or { try value(rhs, as: .bool) }
+            else { body.code.append(.literal(.bool, 0)) }
+            body.code.append(.end)
+            return .bool
+        }
+        let context = op.comparison ? nil : expected
+        let type = try expr(lhs, expected: context ?? hint(rhs))
+        try value(rhs, as: type)
+        guard type.integer || (type == .bool && [.eq, .ne].contains(op)) ||
+              (type.floating && (op.comparison || [.add, .sub, .mul, .div].contains(op))) else {
+            throw error(id, "'\(name)' unavailable for \(type.spelling)")
+        }
+        body.emit(op, type, optimize: configuration.optimize)
+        return op.comparison ? .bool : type
+    }
+
+    private mutating func call(_ id: NodeID) throws -> Scalar {
+        let name = tree.text(id)
+        let children = tree.children(id)
+        guard lookup(name) == nil else { throw error(id, "'\(name)' is not callable") }
+        if let target = Scalar.resolve(name, index.target), target.floating, let arg = children.first, children.count == 1 {
+            let from = try expr(arg, expected: hint(arg) ?? target)
+            guard from.integer || from.floating else { throw error(id, "expected numeric argument") }
+            if target != from { body.code.append(.convert(from, target)) }
+            return target
+        }
+        guard let slot = index.names[name] else { throw error(id, "unknown function '\(name)'") }
+        let signature = index.declarations[slot].signature
+        guard signature.parameters.count == children.count else {
+            throw error(id, "'\(name)' expects \(signature.parameters.count) arguments")
+        }
+        for (arg, type) in zip(children, signature.parameters) { try value(arg, as: type) }
+        body.code.append(.call(slot))
+        return signature.result
+    }
+
     private mutating func literal(_ id: NodeID, _ expected: Scalar?, negative: Bool) throws -> Scalar {
-        let type = expected ?? (tree[id].kind == .floating ? .f64 : (index.target == .wasm ? .int : .nativeInt))
-        let digits = tree.text(id).filter { $0 != "_" }
+        let (type, bits) = try tree.literal(id, expected, negative: negative, target: index.target)
+        body.code.append(.literal(type, bits))
+        return type
+    }
+}
+
+extension FileTree {
+    func literal(_ id: NodeID, _ expected: Scalar?, negative: Bool, target: Target) throws -> (Scalar, UInt64) {
+        let type = expected ?? (self[id].kind == .floating ? .f64 : (target == .wasm ? .int : .nativeInt))
+        let digits = self.text(id).filter { $0 != "_" }
         let text = (negative ? "-" : "") + digits
         let bits: UInt64
         if type == .f32, let number = Float(text), number.isFinite {
             bits = UInt64(number.bitPattern)
         } else if type == .f64, let number = Double(text), number.isFinite {
             bits = number.bitPattern
-        } else if type.integer && tree[id].kind == .integer {
+        } else if type.integer && self[id].kind == .integer {
             let radix = ["0x": 16, "0o": 8, "0b": 2][String(digits.prefix(2))] ?? 10
             let max = UInt64.max >> (64 - type.bits + (type.signed ? 1 : 0))
             guard let magnitude = UInt64(digits.dropFirst(radix == 10 ? 0 : 2), radix: radix),
                   (!negative || type.signed), magnitude <= max + (negative ? 1 : 0) else {
-                throw error(id, "literal out of range for \(type.spelling)")
+                throw file.error(Int(self[id].offset), "literal out of range for \(type.spelling)")
             }
             bits = negative ? 0 &- magnitude : magnitude
         } else {
-            throw error(id, "invalid \(type.spelling) literal '\(text)'")
+            throw file.error(Int(self[id].offset), "invalid \(type.spelling) literal '\(text)'")
         }
-        body.code.append(.literal(type, bits))
-        return type
+        return (type, bits)
     }
 }
