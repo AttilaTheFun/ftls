@@ -63,6 +63,11 @@ provide those functions when instantiating the Wasm module.
 node -e 'const env={sinf:Math.sin,cosf:Math.cos,asinf:Math.asin,acosf:Math.acos,atan2f:Math.atan2};WebAssembly.instantiate(require("fs").readFileSync("/tmp/Rotation.wasm"),{env}).then(({instance})=>console.log(instance.exports.rotationProbe(3,0.375,4)))'
 ```
 
+Add `Tests/Geometry/*.swift` to the Rotation command to exercise
+[ray and vertex math](Tests/Geometry). Ray and Vertex are unmodified
+declarations. The ray-box test uses a small replacement for its enclosing
+class and geometry storage.
+
 ## Emit ARM64 objects
 
 ```sh
