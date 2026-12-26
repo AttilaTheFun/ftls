@@ -46,6 +46,7 @@ struct Benchmarks: ParsableCommand {
     @Option(help: "Timed builds per workload.") var runs = 3
     @Flag(help: "Include native object compilation by available toolchains.")
     var compare = false
+    @Flag(help: "Check ARM64 execution without requiring Node.") var nativeOnly = false
     @Flag(help: "Measure only the in-memory generated workload.") var generatedOnly = false
 
     func run() throws {
@@ -58,7 +59,7 @@ struct Benchmarks: ParsableCommand {
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: temp) }
         if !generatedOnly {
-            try verify(root, temp, driver: driver)
+            try verify(root, temp, driver: driver, nativeOnly: nativeOnly)
         }
         try measure(temp, count: functions, runs: runs, compare: compare)
     }

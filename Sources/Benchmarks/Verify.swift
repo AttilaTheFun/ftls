@@ -2,7 +2,7 @@ import Foundation
 import FTLS
 
 /// Only the test oracle invokes swiftc. FTLS consumes the same files in memory.
-func verify(_ root: URL, _ temp: URL, driver: String?) throws {
+func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws {
     let examples = root.appendingPathComponent("Examples")
     let urls = try FileManager.default.contentsOfDirectory(at: examples, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == "swift" }.sorted { $0.path < $1.path }
@@ -14,6 +14,10 @@ func verify(_ root: URL, _ temp: URL, driver: String?) throws {
     let reference = temp.appendingPathComponent("reference").path
     try run(["swiftc"] + urls.map(\.path) + [oracle.path, "-o", reference])
     let expected = try run([reference])
+    if let platform = hostPlatform {
+        try verifyARM64(root, temp, platform, files: files, expected: expected, driver: driver, paths: urls)
+    } else if nativeOnly { throw Failure("--native-only requires an ARM64 Linux or macOS host") }
+    if nativeOnly { return }
     let wasm = temp.appendingPathComponent("Examples.wasm")
     // Node supplies the independent WebAssembly validator, engine and timer.
     let host = """
