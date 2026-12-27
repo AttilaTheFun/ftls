@@ -306,8 +306,8 @@ private struct Adapter: ~Copyable {
                 tree.needsValues = true
                 var parts: [NodeID] = []
                 for condition in g.conditions {
-                    guard let e = condition.condition.as(ExprSyntax.self) else { throw error(g, "expected condition") }
-                    parts.append(try expr(e))
+                    guard parts.count < 16 else { throw error(g, "too many guard conditions") }
+                    parts.append(try conditionElement(condition))
                 }
                 parts.append(try block(g.body))
                 items.append(tree.append(.guardStmt, at: base + g.offset, children: parts))
@@ -337,11 +337,41 @@ private struct Adapter: ~Copyable {
         return tree.append(.block, at: base + offset, children: items)
     }
 
-    mutating func condition(_ conditions: ConditionElementListSyntax) throws -> NodeID {
-        guard conditions.count == 1, let e = conditions.first?.condition.as(ExprSyntax.self) else {
-            throw error(conditions, "expected a single Boolean condition")
+    mutating func conditionElement(_ item: ConditionElementSyntax) throws -> NodeID {
+        if let expression = item.condition.as(ExprSyntax.self) { return try expr(expression) }
+        guard let binding = item.condition.as(OptionalBindingConditionSyntax.self),
+              binding.bindingSpecifier.text == "let", binding.typeAnnotation == nil,
+              let name = binding.pattern.as(IdentifierPatternSyntax.self) else {
+            throw error(item, "expected Boolean condition or let binding")
         }
-        return try expr(e)
+        tree.needsValues = true
+        let rhs: NodeID
+        if let value = binding.initializer?.value { rhs = try expr(value) }
+        else { rhs = tree.append(.reference, at: base + name.offset, text: name.identifier.text) }
+        return tree.append(.optionalBinding, at: base + name.offset, text: name.identifier.text, children: [rhs])
+    }
+
+    mutating func condition(_ conditions: ConditionElementListSyntax) throws -> NodeID {
+        if conditions.contains(where: { $0.condition.is(OptionalBindingConditionSyntax.self) }) {
+            guard conditions.count <= 16 else { throw error(conditions, "too many conditions") }
+            var parts: [NodeID] = []
+            for item in conditions { parts.append(try conditionElement(item)) }
+            return tree.append(.conditions, at: base + conditions.offset, children: parts)
+        }
+        guard conditions.count <= 16, let first = conditions.first, let lhs = first.condition.as(ExprSyntax.self) else {
+            throw error(conditions, "expected Boolean conditions")
+        }
+        var result = try expr(lhs)
+        var comma = first.trailingComma
+        for part in conditions.dropFirst() {
+            guard let e = part.condition.as(ExprSyntax.self), let separator = comma else {
+                throw error(part, "expected a Boolean condition")
+            }
+            let rhs = try expr(e)
+            result = tree.append(.binary, at: base + separator.offset, text: "&&", children: [result, rhs])
+            comma = part.trailingComma
+        }
+        return result
     }
 
     mutating func arguments(_ args: LabeledExprListSyntax) throws -> [NodeID] {
@@ -510,6 +540,25 @@ private struct Adapter: ~Copyable {
         }
         if let literal = e.as(StringLiteralExprSyntax.self) {
             tree.needsValues = true
+            guard literal.openingPounds == nil, literal.openingQuote.text == "\"" else {
+                throw error(literal, "expected a single-line quoted string")
+            }
+            if literal.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) {
+                var parts: [NodeID] = []
+                for segment in literal.segments {
+                    if let text = segment.as(StringSegmentSyntax.self) {
+                        if !text.content.text.isEmpty {
+                            parts.append(tree.append(.string, at: base + text.offset, text: "\"" + text.content.text + "\""))
+                        }
+                    } else if let hole = segment.as(ExpressionSegmentSyntax.self),
+                              hole.expressions.count == 1, let argument = hole.expressions.first, argument.label == nil,
+                              argument.trailingComma == nil, parts.count < 256 {
+                        let value = try expr(argument.expression)
+                        parts.append(tree.append(.argument, at: base + hole.offset, children: [value]))
+                    } else { throw error(segment, "expected one interpolation expression") }
+                }
+                return tree.append(.interpolation, at: base + e.offset, children: parts)
+            }
             return tree.append(.string, at: base + e.offset, text: literal.trimmedDescription)
         }
         if let i = e.as(IntegerLiteralExprSyntax.self) {

@@ -9,6 +9,8 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     func path(_ file: String) -> URL { directory.appendingPathComponent(file) }
     let source = """
+        public func signedByte(_ n: Int32) -> Int8 { Int8(n) }
+        public func unsignedWord(_ n: UInt32) -> Int16 { Int16(n) }
         public func narrow(_ n: Int64) -> UInt8 { UInt8(n) }
         public func extend(_ n: Int8) -> Int64 { Int64(n) }
         public func signed(_ n: Int64) -> Int8 { Int8(n) }
@@ -40,6 +42,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         }
         """
     let host = """
+        print(signedByte(-128), signedByte(127), unsignedWord(0), unsignedWord(32767))
         let counts: [Int64] = [.min, -129, -65, -64, -63, -32, -16, -8, -7, -1, 0, 1, 7, 8, 15, 16, 32, 63, 64, 65, .max]
         for n in counts {
             for i in 0..<256 {
@@ -52,10 +55,13 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         """
     let wasmHost = """
         const {exports: f} = new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])));
-        for (const [fn,input] of [[f.narrow,256n],[f.narrow,-1n],[f.signed,-129n],[f.signed,128n]]) {
+        for (const [fn,input] of [[f.narrow,256n],[f.narrow,-1n],[f.signed,-129n],[f.signed,128n],
+            [f.signedByte,-129],[f.signedByte,128],[f.signedByte,-2147483648],
+            [f.unsignedWord,32768],[f.unsignedWord,4294967295]]) {
             try { fn(input); throw Error("invalid conversion accepted"); }
             catch(e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; }
         }
+        console.log(f.signedByte(-128), f.signedByte(127), f.unsignedWord(0), f.unsignedWord(32767));
         const min = -(1n<<63n), max = -min - 1n;
         for (const n of [min,-129n,-65n,-64n,-63n,-32n,-16n,-8n,-7n,-1n,0n,1n,7n,8n,15n,16n,32n,63n,64n,65n,max]) {
             for (let i=0; i<256; ++i) console.log(f.narrow(BigInt(i)), f.extend(i-128).toString(), f.signed(BigInt(i-128)), f.byte(i,n), f.tiny(i-128,n), f.small(60000+i,n));

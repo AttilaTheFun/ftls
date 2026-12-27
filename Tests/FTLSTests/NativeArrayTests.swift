@@ -55,12 +55,12 @@ import Testing
     "func f(_ input: [Int], _ i: UInt8) -> Int { input[i] }",
     "func f(_ input: [Int]) { var a = input; a[0] = true }",
     "func f(_ input: [Int]) { let a = input; a = input }",
-    "func f(_ input: [Int]) -> [Int]? { input }",
+    "func f(_ input: [Int]) -> [Int]?? { input }",
     "func f(_ input: [String]) -> Int { input.count }",
     "func f(_ input: [Int]) -> Int { [Int](repeating: 0, count: true).count }",
     "func f(_ a: [Int]) -> [Int] { a }\nfunc g(_ a: [Int]) -> Bool { f(a) == [true] }",
-    "struct X { let a: [Int] }\nfunc f(_ x: X) -> Int { x.a.count }",
-    "func f(_ x: [Int], _ y: Int) -> Int { x[y] }\nfunc g(_ a: [Int]) -> Int { var b = a; return f(b, b.removeFirst()) }",
+    "struct X { let a: [Int] }\nfunc f(_ x: X) { x.a.append(3) }",
+    "func f(_ x: [Int], _ y: Int) -> Int { x[y] }\nfunc g(_ a: [Int]) -> Int { var b = a; return f(b, b.removeFirst(), 0) }",
 ])
 func rejectUnsupportedArrays(_ text: String) {
     let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("A", runtime: true))

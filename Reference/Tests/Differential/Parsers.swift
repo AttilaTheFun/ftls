@@ -305,3 +305,29 @@ func rejection(_ source: String) {
     let expected = try reference.compile(sources: [file], to: .arm64(.linux))
     #expect(actual.bytes == expected.bytes)
 }
+
+@Test func nativeOwnershipSyntax() throws {
+    let file = SourceFile(name: "Text.swift", source: #"""
+        public func maybe(_ a: String?, _ b: String?) -> String {
+            guard let a, let other = b, !a.isEmpty else { return "none" }
+            if let bound = b { return "\(a + other):\(bound)" }
+            return ""
+        }
+        public func message(_ value: String) -> String {
+            var result = value
+            while result.count > 1, result.hasSuffix("/") { result.removeLast() }
+            let bytes = Array(result.utf8)
+            return "📱\(String(decoding: bytes, as: UTF8.self))\n\(result.count) \("nested \(value)")"
+        }
+        """#)
+    let lhs = snapshot(try NativeParser().parse(file))
+    let rhs = snapshot(try SwiftSyntaxParser().parse(file))
+    #expect(lhs == rhs)
+    let options = Configuration(typeChecking: .compatible)
+    let module = NativeModule("Text", runtime: true)
+    let native = Compiler(configuration: options, module: module)
+    let reference = Compiler(configuration: options, parser: SwiftSyntaxParser(), module: module)
+    let actual = try native.compile(sources: [file], to: .arm64(.linux))
+    let expected = try reference.compile(sources: [file], to: .arm64(.linux))
+    #expect(actual.bytes == expected.bytes)
+}

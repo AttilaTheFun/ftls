@@ -1,17 +1,28 @@
 import FTLSCore
 
-/// Strings in an FTLS frame are borrowed inputs or inline literals. No
-/// instruction currently creates a dynamic, independently owned local.
-/// At an exported return only, a Swift helper produces an owned result.
+/// Swift helpers take borrowed arguments except for release, which
+/// consumes a +1. String results are returned in two integer registers.
 enum StringOperation: String, CaseIterable {
-    case copy, equal, less, hasPrefix, hasSuffix, contains, count, isEmpty
+    case copy, release, concat, append, removeLast, uppercase, lowercase, utf8, decode
+    case signed, unsigned, boolean, splitCount, splitContains, dropFirst
+    case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty
 
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
         let string: [Scalar] = [.u64, .u64]
         switch self {
-        case .copy: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .copy, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .signed, .unsigned, .boolean:
+            let input: Scalar = self == .boolean ? .bool : (self == .signed ? .i64 : .u64)
+            return Signature(parameters: [input], result: .u64, moreResults: [.u64], swiftString: true)
+        case .splitCount: return Signature(parameters: string + string, result: .nativeInt)
+        case .splitContains: return Signature(parameters: string + string + string, result: .bool)
+        case .dropFirst: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
+        case .release: return Signature(parameters: string, result: .void)
+        case .utf8: return Signature(parameters: string, result: .nativeUInt)
+        case .decode: return Signature(parameters: [.nativeUInt], result: .u64, moreResults: [.u64], swiftString: true)
+        case .concat, .append: return Signature(parameters: string + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .count: return Signature(parameters: string, result: .nativeInt)
         case .isEmpty: return Signature(parameters: string, result: .bool)
         default: return Signature(parameters: string + string, result: .bool)
@@ -35,13 +46,56 @@ extension ValueChecker {
     /// Bytes 0...14 are UTF-8, followed by flags and the count. Never form
     /// a large or bridged String by synthesizing a pointer.
     func inlineString(_ id: NodeID) throws -> Value {
-        try inlineString(tree.text(id).utf8.dropFirst().dropLast(), at: id)
+        let spelling = tree.text(id).unicodeScalars
+        guard spelling.first == "\"", spelling.last == "\"" else { throw error(id, "expected a quoted String") }
+        var remaining = spelling.dropFirst().dropLast()
+        var text = ""
+        while let scalar = remaining.popFirst() {
+            if scalar != "\\" {
+                guard scalar != "\"", scalar != "\n", scalar != "\r", scalar != "\0" else {
+                    throw error(id, "unexpected character in String literal")
+                }
+                text.unicodeScalars.append(scalar)
+                continue
+            }
+            guard let next = remaining.popFirst() else { throw error(id, "incomplete escape") }
+            var escape = "\"\\"
+            escape.unicodeScalars.append(next)
+            if next == "u" {
+                while let part = remaining.popFirst() {
+                    guard escape.utf8.count < 13 else { throw error(id, "invalid Unicode escape") }
+                    escape.unicodeScalars.append(part)
+                    if part == "}" { break }
+                }
+            }
+            guard let value = Self.scalarLiteral(escape + "\"") else { throw error(id, "invalid String escape") }
+            text.unicodeScalars.append(value)
+        }
+        return try stringValue(text, at: id)
     }
 
-    private func inlineString(_ bytes: some Collection<UInt8>, at id: NodeID) throws -> Value {
-        guard bytes.count <= 15, !bytes.contains(92), !bytes.contains(0) else {
-            throw error(id, "expected an unescaped String literal of at most 15 UTF-8 bytes")
+    /// Split only at scalar boundaries. The first chunk is always inline.
+    /// Each consuming append transfers its owned result into the next call.
+    private func stringValue(_ text: String, at id: NodeID) throws -> Value {
+        let bytes = text.utf8
+        guard bytes.count <= 4096 else { throw error(id, "String literal exceeds 4096 UTF-8 bytes") }
+        if bytes.count <= 15 { return smallString(bytes) }
+        var start = bytes.startIndex
+        var result: Value?
+        while start < bytes.endIndex {
+            var end = bytes.index(start, offsetBy: 15, limitedBy: bytes.endIndex) ?? bytes.endIndex
+            while end != bytes.endIndex && bytes[end] & 0xc0 == 0x80 { bytes.formIndex(before: &end) }
+            let next = smallString(bytes[start..<end])
+            if let previous = result {
+                stringCall(.append, previous, next)
+                pop(previous)
+            } else { result = next }
+            start = end
         }
+        return try acceptOwned(result!, at: id)
+    }
+
+    private func smallString(_ bytes: some Collection<UInt8>) -> Value {
         var low: UInt64 = 0, high: UInt64 = 0
         for (i, byte) in bytes.enumerated() {
             if i < 8 { low |= UInt64(byte) << (8 * i) }
@@ -62,12 +116,76 @@ extension ValueChecker {
         let output = allocate(.string)
         for (tag, text) in names.enumerated() {
             body.code += [.get(subject.first), .literal(.i32, UInt64(tag)), .binary(.eq, .i32), .branch]
-            copy(try inlineString(text.utf8, at: id), to: output.first)
+            initializeResult(output, from: try stringValue(text, at: id))
             body.code.append(.alternate)
         }
         body.code.append(.unreachable)
         for _ in names { body.code.append(.end) }
-        return output
+        return try acceptOwned(output, at: id)
+    }
+
+    /// Fuse immediate consumers of split. No Substring or array of
+    /// Substring crosses the compiler's runtime boundary.
+    func splitOperands(_ id: NodeID) throws -> (Value, Value)? {
+        guard index.runtime, tree[id].kind == .invoke else { return nil }
+        let parts = tree.children(id)
+        guard parts.count == 2, let member = parts.first, tree[member].kind == .member,
+              tree.text(member) == "split", let base = tree.children(member).first,
+              let label = parts.last, tree[label].kind == .argument, tree.text(label) == "separator",
+              let separator = tree.children(label).first, tree[separator].kind == .string else { return nil }
+        let literal = tree.text(separator)
+        guard Self.scalarLiteral(literal) != nil else { throw error(separator, "expected one scalar separator") }
+        let text = try require(base, .string)
+        return (text, try require(separator, .string))
+    }
+
+    func substringCopy(_ node: NodeID, at id: NodeID) throws -> Value {
+        let parts = tree.children(node)
+        guard tree[node].kind == .invoke, let method = parts.first, tree[method].kind == .member,
+              tree.text(method) == "dropFirst", let base = tree.children(method).first,
+              parts.count <= 2 else { throw error(node, "expected String(value.dropFirst(...))") }
+        let text = try require(base, .string)
+        let distance: Value
+        if parts.count == 2 { distance = try require(parts.last!, .scalar(.nativeInt)) }
+        else {
+            body.code.append(.literal(.nativeInt, 1))
+            distance = scalar(.nativeInt)
+        }
+        stringCall(.dropFirst, text, distance)
+        let result = allocate(.string)
+        pop(result)
+        return try acceptOwned(result, at: id)
+    }
+
+    func interpolate(_ id: NodeID) throws -> Value {
+        guard index.runtime else { throw error(id, "interpolation requires FTLSRuntime") }
+        let result = smallString("".utf8)
+        for part in tree.children(id) {
+            let mark = temporaries.count
+            let input = tree[part].kind == .argument ? tree.children(part).first! : part
+            let value = try expr(input)
+            let text: Value
+            if value.type == .string { text = value }
+            else {
+                guard case .scalar(let source) = value.type, source.integer || source == .bool else {
+                    throw error(input, "expected String, integer or Bool interpolation")
+                }
+                if source == .bool { stringCall(.boolean, value) }
+                else {
+                    let wide: Scalar = source.signed ? .i64 : .u64
+                    push(value)
+                    body.code.append(.convert(source, wide))
+                    stringCall(source.signed ? .signed : .unsigned, scalar(wide))
+                }
+                text = allocate(.string)
+                pop(text)
+                _ = try acceptOwned(text, at: id)
+            }
+            stringCall(.append, result, text)
+            pop(result)
+            _ = endOperands(mark, preserving: .void)
+        }
+        return try acceptOwned(result, at: id)
     }
 
     func stringCall(_ operation: StringOperation, _ values: Value...) {

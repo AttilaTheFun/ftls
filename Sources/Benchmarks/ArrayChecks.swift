@@ -7,11 +7,29 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let dependency = """
+        public func stockText(_ value: String?) -> String? { value?.uppercased() }
+        public func stockBytes(_ value: [UInt8]?) -> [UInt8]? { value.map { Array($0.reversed()) } }
         public func bounced(_ value: [UInt8]) -> [UInt8] { value }
         public func mirrored(_ flags: [Bool]) -> [Bool] { Array(flags.reversed()) }
         """
     let library = """
         import StockBuffers
+        public func maybeText(_ value: String?, or backup: String?) -> String? {
+            if value == nil { return stockText(backup) }
+            return stockText(value)
+        }
+        public func maybeBytes(_ value: [UInt8]?) -> [UInt8]? {
+            if value == nil { return nil }
+            return stockBytes(value)
+        }
+        public func maybeCount(_ a: Int, _ input: [UInt8]?, _ b: String?, _ delta: Int) -> Int {
+            if maybeText(b, or: nil) == nil { return a }
+            let bytes = maybeBytes(input) ?? [1, 2]
+            return bytes.count + delta
+        }
+        public func both(_ input: [UInt8]?, _ tag: String?) -> Bool {
+            input != nil && tag != nil
+        }
         public func copyInput(_ value: [UInt8]) -> [UInt8] { bounced(value) }
         public func reorder(_ input: [Bool]) -> [Bool] {
             var flags = mirrored(input)
@@ -38,6 +56,12 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
             if b.isEmpty { return a }
             return b
+        }
+        public func readOrder(_ input: [Int], _ i: Int) -> Int {
+            var a = input
+            let x = a[0] + a[i] + a.count
+            let y = a[a.removeFirst()]
+            return x + y + a.count
         }
         public func rotate(_ input: [Int]) -> [Int] {
             var output = input
@@ -74,8 +98,18 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         """
     let host = """
         import Buffers
+        import Foundation
         @inline(never) func address(_ input: [UInt8]) -> UInt {
             input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }
+        }
+        for text: String? in [nil, "", "👍", String(repeating: "ßλ", count: 79)] {
+            for bytes: [UInt8]? in [nil, [], [0], Array(0...255)] {
+                precondition(maybeBytes(bytes) == bytes.map { Array($0.reversed()) })
+                precondition(maybeText(text, or: nil) == text?.uppercased())
+                precondition(maybeText(nil, or: text) == text?.uppercased())
+                precondition(both(bytes, text) == (bytes != nil && text != nil))
+                precondition(maybeCount(41, bytes, text, 4) == (text == nil ? 41 : (bytes?.count ?? 2) + 4))
+            }
         }
         for k in 0..<32 {
             let input = (0..<k).map { UInt8(truncatingIfNeeded: $0 * (k + 1)) }
@@ -92,6 +126,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(forward(words) == Array(words.dropFirst()) + [.min])
             precondition(equal(input, original) && !equal(input, input + [1]))
         }
+        precondition(readOrder([1, 7, 9], 2) == 24)
         precondition(forward([]).isEmpty)
         // With no outstanding borrows, Swift should keep the backing
         // storage when mutating a uniquely owned, nonempty native array.
@@ -100,6 +135,31 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         for _ in 0..<10000 { precondition(inspect(buffer) == 1024) }
         buffer[0] = 42
         precondition(address(buffer) == initial)
+        #if os(Linux)
+        // A leaked 32 KiB buffer per pass retains at least 32 MiB.
+        // Warm the allocator and touch the results before sampling RSS.
+        func residentKiB() throws -> Int {
+            let status = try String(contentsOfFile: "/proc/self/status", encoding: .utf8)
+            let row = status.split(separator: "\\n").first { $0.hasPrefix("VmRSS:") }!
+            return Int(row.split(whereSeparator: { $0.isWhitespace })[1])!
+        }
+        @inline(never) func stress(_ n: Int) -> Int {
+            var sum = 0
+            for i in 0..<n {
+                let words = [Int](repeating: i, count: 4096)
+                let x = choose(i % 2 + 1, words)
+                let y = advanced(words, i % 2 == 0)
+                let z = mix([9], 32768)
+                sum &+= x[0] &+ y[0] &+ Int(z[0])
+            }
+            return sum
+        }
+        print(stress(128))
+        let before = try residentKiB()
+        print(stress(1024))
+        let growth = try residentKiB() - before
+        precondition(growth < 16 * 1024, "array stress RSS grew by \\(growth) KiB")
+        #endif
         """
     try dependency.write(toFile: path("StockBuffers.swift"), atomically: true, encoding: .utf8)
     try library.write(toFile: path("Buffers.swift"), atomically: true, encoding: .utf8)
@@ -120,6 +180,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
                  "--ftls-import", path("StockBuffers.swiftinterface"),
                  "-c", path("Buffers.swift"), "-o", path("Buffers.o")])
         try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
+                 root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
                  path("Buffers.o")] + hostArgs)
         guard try run([app]) == reference else { throw Failure("array result differs in \(mode)") }
     }

@@ -25,12 +25,12 @@ import Testing
 }
 
 @Test(arguments: [
-    #"public func f() -> String { "0123456789abcdef" }"#,
-    #"public func f() -> String { "\n" }"#,
+    #"public func f() -> String { "\q" }"#,
+    #"public func f() -> String { "\u{D800}" }"#,
     #"public func f(_ x: Int) -> String { x }"#,
     #"public func f(_ x: String) -> Bool { x.hasPrefix(1) }"#,
-    #"public func f(_ x: String, _ a: String, _ b: String, _ c: String, _ d: String) -> String { x }"#,
-    "public func f(_ x: String) -> String { x }\npublic func g(_ x: String) -> String { f(x) }",
+    #"public func f(_ x: String, _ a: String, _ b: String, _ c: String, _ d: String, _ n: Int) -> String { x }"#,
+    "public func f(_ x: String) -> String { x }\npublic func g(_ x: String) -> String { f(42) }",
 ])
 func rejectUnsafeStringCases(_ text: String) {
     #expect(throws: CompilerDiagnostic.self) {
@@ -60,4 +60,20 @@ func rejectUnsafeStringCases(_ text: String) {
     #expect(throws: CompilerDiagnostic.self) {
         try Compiler(module: module).compile(duplicate, to: .arm64(.linux))
     }
+}
+
+@Test(arguments: [
+    #"public func bad(_ a: Int) -> String { guard let a else { return "" }; return "\(a)" }"#,
+    #"public func bad(_ a: String?) -> String { if let x = a { return x }; return x }"#,
+    #"public func bad(_ a: String?) -> String { guard let x = a else { return x }; return x }"#,
+    #"public func bad(_ a: String?) -> String { guard let x = a else { }; return x }"#,
+    #"public func bad() -> String { "\()" }"#,
+    #"public func bad() -> String { "\(1, 2)" }"#,
+    #"public func bad() -> String { "\(1" }"#,
+    #"public func bad(_ x: [UInt8]) -> String { "\(x)" }"#,
+    #"public func bad(_ x: String) -> String { x.removeLast() }"#,
+])
+func diagnoseInterpolationAndBindings(_ text: String) {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Bad", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: .arm64(.linux)) }
 }

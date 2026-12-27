@@ -7,8 +7,8 @@ extension ValueChecker {
         if case .optional(let payload) = type, payload == value.type {
             let result = allocate(type)
             body.code += [.literal(.bool, 1), .set(result.first)]
-            copy(value, to: result.first + 1)
-            return result
+            initializeResult(Value(type: payload, first: result.first + 1, count: value.count), from: value)
+            return index.managed(payload) ? try acceptOwned(result, at: id) : result
         }
         throw error(id, "expected \(type.name), got \(value.type.name)")
     }
@@ -19,6 +19,7 @@ extension ValueChecker {
         let name = tree.text(id)
         let parts = tree.children(id)
         switch tree[id].kind {
+        case .interpolation: return .string
         case .boolean: return .bool
         case .reference: return local(name)?.value.type
         case .prefix, .argument: return hint(parts.first!)
@@ -41,6 +42,8 @@ extension ValueChecker {
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
             if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
+                if item.signature.nullableResult { return .optional(item.arrayResult.map(ValueType.array) ?? .string) }
+                if item.signature.swiftString { return .string }
                 if let element = item.arrayResult { return .array(element) }
                 if item.signature.swiftOptional { return .optional(.scalar(item.signature.moreResults[0])) }
                 return .scalar(item.signature.result)
@@ -79,10 +82,9 @@ extension ValueChecker {
     }
 
     func expr(_ id: NodeID, expected: ValueType? = nil) throws -> Value {
-        let mark = temporaryArrays.count
+        let mark = temporaries.count
         let result = try evaluate(id, expected: expected)
-        endArrayOperands(mark, preserving: result)
-        return result
+        return endOperands(mark, preserving: result)
     }
 
     private func evaluate(_ id: NodeID, expected: ValueType?) throws -> Value {
@@ -99,6 +101,7 @@ extension ValueChecker {
         defer { depth -= cost }
         guard depth <= 66 else { throw error(id, "value expression is too deeply nested") }
         switch tree[id].kind {
+        case .interpolation: return try interpolate(id)
         case .string:
             if index.runtime, expected == nil || expected?.payload == .string { return try inlineString(id) }
             guard expected?.payload == .scalar(.unicode), let codepoint = Self.scalarLiteral(name) else {
@@ -157,7 +160,11 @@ extension ValueChecker {
             throw error(id, "unknown static property '\(name)' on \(type.name)")
         }
         guard let first else { throw error(id, "member requires a type context") }
-        let value = try expr(first)
+        if name == "count", let (text, separator) = try splitOperands(first) {
+            stringCall(.splitCount, text, separator)
+            return scalar(.nativeInt)
+        }
+        let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
         if let field = index.field(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
@@ -238,11 +245,11 @@ extension ValueChecker {
         guard case .optional(let payload) = left.type else { throw error(id, "expected an optional") }
         let result = allocate(payload)
         body.code += [.get(left.first), .branch]
-        copy(Value(type: payload, first: left.first + 1, count: left.count - 1), to: result.first)
+        initializeResult(result, from: Value(type: payload, first: left.first + 1, count: left.count - 1))
         body.code.append(.alternate)
-        copy(try require(rhs, payload), to: result.first)
+        initializeResult(result, from: try require(rhs, payload))
         body.code.append(.end)
-        return result
+        return index.managed(payload) ? try acceptOwned(result, at: id) : result
     }
 
     private func binaryExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
@@ -319,7 +326,7 @@ extension ValueChecker {
         body.code.append(.alternate)
         initializeResult(result, from: try require(parts.last!, result.type))
         body.code.append(.end)
-        return result.type.isArray ? try acceptOwnedArray(result, at: id) : result
+        return index.managed(result.type) ? try acceptOwned(result, at: id) : result
     }
 
     private func selectionExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
@@ -366,7 +373,7 @@ extension ValueChecker {
             initializeResult(result, from: try require(parts.last!, expected))
         }
         for _ in cases { body.code.append(.end) }
-        return result.type.isArray ? try acceptOwnedArray(result, at: id) : result
+        return index.managed(result.type) ? try acceptOwned(result, at: id) : result
     }
 
     /// Leave a Bool on the evaluation stack. A containing type's synthesized
@@ -449,7 +456,13 @@ extension ValueChecker {
             arrayCall(element, .concat, lhs, rhs)
             let result = allocate(lhs.type)
             pop(result)
-            return try acceptOwnedArray(result, at: id)
+            return try acceptOwned(result, at: id)
+        }
+        if lhs.type == .string, rhs.type == .string, op == .add {
+            stringCall(.concat, lhs, rhs)
+            let result = allocate(.string)
+            pop(result)
+            return try acceptOwned(result, at: id)
         }
         if lhs.type == .string, rhs.type == .string, op.comparison {
             let invert = op == .ge || op == .le

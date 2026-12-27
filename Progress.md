@@ -492,3 +492,40 @@ target passed three Swift Testing tests. The QR comparison covered
 definitions appeared in the linked test executable. This check
 predates the single-label mangling fix and the expansion to grid
 captures and Bool arrays. It does not count as a new app build.
+
+## Native text and optional values
+
+On Nimbus Linux ARM64 at 44bad0d the root SwiftPM suite passed 85 tests.
+Reference passed 20 differential and 5 inventory tests. The driver oracle
+passed with Node and native execution. The disposable Visor overlay at
+158df38166e31433bd1bf235f0cb855191659a2c selected 22 declarations.
+Stock binary Swift modules resolved all 17 free-function exports in
+SymbolLayout, TextHelpers and DigitParsing against FTLS objects.
+Two host executables printed identical results for all 40 QR sizes,
+message formatting, version labels with absent, empty and large builds,
+Unicode paths and digit parsing. The host and runtime also passed with
+AddressSanitizer and leak detection. FTLS machine code was uninstrumented.
+These checks predate full application verification for these changes.
+
+The new Visor workload harness matched all five checksums in five
+alternating trials with optimized objects. It measures a single Swift
+caller linked to each implementation. See Documentation/Applications.md.
+
+A follow-up ARM64 test checked the order of a[a.removeFirst()] against
+stock Swift at -Onone and -O. Both read the array after computing the
+index. FTLS now does the same for local arrays. A relocation check of
+a fresh mutable Int array with a[i] = a[0] + a[i] and a.count + a[i]
+showed three gets, one set, one count and one final release with no
+copy calls. All 85 compiler tests, the driver oracle and nine Visor
+workload pairs passed. Shared host timings varied between leases.
+There is no evidence yet of a net runtime speedup.
+
+On Nimbus Linux ARM64 the expanded native integer oracle passed
+8,394 cases per optimization mode. The matrix checks all 64 pairs
+of signed and unsigned fixed-width integer types using Swift exact
+conversion as the reference and observing native traps. Node also
+checks Int32 to Int8 and UInt32 to Int16 at and beyond their boundaries.
+A Linux array stress check passed for stock Swift and both FTLS modes.
+After warming the allocator, 1,024 calls each to mix, advanced and
+choose stayed below 16 MiB of RSS growth. This detects sustained growth
+of large buffers and cannot prove individual retain counts.

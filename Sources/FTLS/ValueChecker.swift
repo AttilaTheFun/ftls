@@ -39,9 +39,9 @@ final class ValueChecker {
     // Range loops advance on both ordinary and explicit back edges.
     // A while loop has no increment. The innermost loop owns the jump.
     private var loopSteps: [(step: [Instruction], mark: Int)] = []
-    var ownedArrays: [Value] = []
-    var borrowedArrays: Set<Int> = []
-    var temporaryArrays: [Value] = []
+    var owners: [Value] = []
+    var temporaries: [Value] = []
+    var discardedExpression: NodeID?
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
@@ -138,9 +138,10 @@ final class ValueChecker {
 
     func read(_ place: Place, at id: NodeID) throws -> Value {
         try checkRead(place.value, at: id)
-        if place.value.type.isArray && place.mutable { borrowedArrays.insert(place.value.first) }
-        // A later argument may mutate this storage.
-        return place.mutable || place.replaceable ? snapshot(place.value) : place.value
+        // A later argument may replace the original owner before use.
+        guard place.mutable || place.replaceable else { return place.value }
+        if index.managed(place.value.type) { return try acceptOwned(ownedCopy(place.value), at: id) }
+        return snapshot(place.value)
     }
 
     func check() throws -> Body {
@@ -186,25 +187,24 @@ final class ValueChecker {
             else if info.result == .void { result = .void }
             else { throw error(location, "expected return value") }
             if info.mutates { push(receiver!.value) }
-            if result.type == .string && info.function.isPublic { stringCall(.copy, result) }
-            else if case .array(let element) = result.type, !consumeTemporary(result) { arrayCall(element, .copy, result) }
+            if index.managed(result.type), !consumeTemporary(result) { push(ownedCopy(result)) }
             else { push(result) }
         }
-        releaseArrays()
+        releaseOwners()
         body.code.append(.exit)
     }
 
     private func arrayLoop(_ id: NodeID, _ sequence: NodeID, _ block: NodeID, _ element: ArrayElement) throws {
         // Swift iteration uses a snapshot even if the body mutates the input.
-        let mark = ownedArrays.count
-        let array = try arrayBinding(expr(sequence), at: id)
-        defer { ownedArrays.removeLast(ownedArrays.count - mark) }
+        let mark = owners.count
+        let array = try binding(expr(sequence), at: id)
+        defer { owners.removeLast(owners.count - mark) }
         let i = zero(.scalar(.nativeInt))
         arrayCall(element, .count, array)
         let end = scalar(.nativeInt)
         body.code += [.loop, .get(i.first), .get(end.first), .binary(.lt, .nativeInt), .test]
         let step: [Instruction] = [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(i.first)]
-        loopSteps.append((step, ownedArrays.count))
+        loopSteps.append((step, owners.count))
         scopes.append([:])
         defer {
             scopes.removeLast()
@@ -215,7 +215,7 @@ final class ValueChecker {
         _ = try statements(block)
         body.code += step
         body.code.append(.repeatLoop)
-        releaseArrays(from: mark)
+        releaseOwners(from: mark)
     }
 
     private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
@@ -267,7 +267,7 @@ final class ValueChecker {
             step = [.get(lower.first), .get(upper.first), .binary(.eq, s), .branch, .breakLoop, .end]
         }
         step += [.get(lower.first), .literal(s, 1), .binary(descending ? .wrapSub : .wrapAdd, s), .set(lower.first)]
-        loopSteps.append((step, ownedArrays.count))
+        loopSteps.append((step, owners.count))
         defer {
             scopes.removeLast()
             loopSteps.removeLast()
@@ -278,12 +278,41 @@ final class ValueChecker {
         body.code.append(.repeatLoop)
     }
 
+    /// Bindings become visible only to subsequent conditions and the
+    /// success path. A skipped managed binding still needs a safe cleanup
+    /// path. Give its hidden Optional storage a nil tag before testing.
+    func conditions(_ nodes: ArraySlice<NodeID>) throws -> [String: Place] {
+        let start = body.code.count
+        var initial: [Instruction] = []
+        scopes.append([:])
+        defer { scopes.removeLast() }
+        for (i, condition) in nodes.enumerated() {
+            if i > 0 { body.code.append(.booleanBranch) }
+            if tree[condition].kind == .optionalBinding {
+                let source = try expr(tree.children(condition).first!)
+                guard case .optional(let payload) = source.type else {
+                    throw error(condition, "conditional binding requires an Optional")
+                }
+                let value = try binding(source, at: condition)
+                if i > 0 && index.managed(value.type) {
+                    initial += [.literal(.bool, 0), .set(value.first)]
+                }
+                let unwrapped = Value(type: payload, first: value.first + 1, count: value.count - 1)
+                try bind(condition, unwrapped, mutable: false)
+                body.code.append(.get(value.first))
+            } else { push(try require(condition, .bool)) }
+        }
+        for _ in nodes.dropFirst() { body.code += [.alternate, .literal(.bool, 0), .end] }
+        if !initial.isEmpty { body.code.insert(contentsOf: initial, at: start) }
+        return scopes.last!
+    }
+
     func statements(_ block: NodeID, localResult: Value? = nil) throws -> Bool {
         depth += 2
         defer { depth -= 2 }
         guard depth <= 64 else { throw error(block, "value block is too deeply nested") }
-        let ownerMark = ownedArrays.count
-        defer { ownedArrays.removeLast(ownedArrays.count - ownerMark) }
+        let ownerMark = owners.count
+        defer { owners.removeLast(owners.count - ownerMark) }
         let visible = localFunctions
         scopes.append([:])
         defer {
@@ -293,7 +322,6 @@ final class ValueChecker {
         let statements = tree.children(block)
         var returned = false
         for id in statements {
-            borrowedArrays.removeAll(keepingCapacity: true)
             let parts = tree.children(id)
             let first = parts.first
             if let localResult, tree[id].kind == .exit {
@@ -320,7 +348,7 @@ final class ValueChecker {
                     try bind(name, snapshot(value), mutable: false)
                 }
             case .uninitialized:
-                guard let type = resolve(tree.text(first!)), type != .void, !type.isArray else { throw error(id, "invalid local type") }
+                guard let type = resolve(tree.text(first!)), type != .void, !index.managed(type) else { throw error(id, "invalid local type") }
                 let value = allocate(type)
                 delayed.formUnion(value.slots)
                 try bind(id, value, mutable: false)
@@ -338,18 +366,23 @@ final class ValueChecker {
                     value = try require(parts.last!, t)
                 }
                 guard value.type != .void else { throw error(id, "expected a non-Void initializer") }
-                try bind(id, arrayBinding(value, at: id), mutable: tree[id].kind == .variable)
+                try bind(id, binding(value, at: id), mutable: tree[id].kind == .variable)
             case .assign:
                 try assign(first!, tree.text(id), parts.last!)
             case .exit:
                 try finish(first, at: id)
                 returned = true
             case .branch:
-                push(try require(first!, .bool))
+                let mark = owners.count
+                let bindings: [String: Place]
+                if tree[first!].kind == .conditions { bindings = try conditions(tree.children(first!)) }
+                else { bindings = [:]; push(try require(first!, .bool)) }
                 body.code.append(.branch)
                 let before = initialized
                 let possibleBefore = possiblyInitialized
+                scopes.append(bindings)
                 let yes = try self.statements(parts[parts.startIndex + 1])
+                scopes.removeLast()
                 let afterYes = initialized
                 let possibleAfterYes = possiblyInitialized
                 initialized = before
@@ -365,25 +398,25 @@ final class ValueChecker {
                 }
                 returned = returned || (yes && no)
                 body.code.append(.end)
+                if !yes || !no { releaseOwners(from: mark) }
+                owners.removeLast(owners.count - mark)
             case .guardStmt:
                 let before = initialized
                 let possibleBefore = possiblyInitialized
-                let conditions = parts.dropLast()
-                for (i, condition) in conditions.enumerated() {
-                    if i > 0 { body.code.append(.booleanBranch) }
-                    push(try require(condition, .bool))
-                }
-                for _ in conditions.dropFirst() {
-                    body.code += [.alternate, .literal(.bool, 0), .end]
-                }
+                let bindings = try conditions(parts.dropLast())
                 body.code += [.not, .branch]
                 guard try self.statements(parts.last!) else { throw error(id, "guard must exit") }
+                for (name, bound) in bindings {
+                    let top = scopes.count - 1
+                    guard scopes[top][name] == nil else { throw error(id, "duplicate guard binding") }
+                    scopes[top][name] = bound
+                }
                 body.code.append(.end)
                 initialized = before
                 possiblyInitialized = possibleBefore
             case .breakStmt, .continueStmt:
                 guard let loop = loopSteps.last else { throw error(id, "expected an enclosing loop") }
-                releaseArrays(from: loop.mark)
+                releaseOwners(from: loop.mark)
                 if tree[id].kind == .continueStmt {
                     body.code += loop.step
                     body.code.append(.continueLoop)
@@ -396,7 +429,7 @@ final class ValueChecker {
                 body.code.append(.loop)
                 push(try require(first!, .bool))
                 body.code.append(.test)
-                loopSteps.append(([], ownedArrays.count))
+                loopSteps.append(([], owners.count))
                 _ = try self.statements(parts.last!)
                 loopSteps.removeLast()
                 body.code.append(.repeatLoop)
@@ -406,15 +439,17 @@ final class ValueChecker {
                     try finish(id, at: id)
                     returned = true
                 } else {
+                    discardedExpression = id
                     _ = try expr(id)
-                    endArrayOperands(0, preserving: .void)
+                    discardedExpression = nil
+                    _ = endOperands(0, preserving: .void)
                 }
             }
             if body.locals.count > 40_000 || body.code.count > 500_000 {
                 throw error(id, "function exceeds lowering limits")
             }
         }
-        if !returned { releaseArrays(from: ownerMark) }
+        if !returned { releaseOwners(from: ownerMark) }
         return returned
     }
 
@@ -430,18 +465,6 @@ final class ValueChecker {
         }
         guard let target = place(lhs) else { throw error(lhs, "expected stored property or local") }
         let value = target.value
-        if case .array(let element) = value.type {
-            guard target.mutable, op == "=", localName == nil else {
-                throw error(lhs, "array replacement requires mutable storage")
-            }
-            let replacement = try require(rhs, value.type)
-            // Retain before releasing, including when the RHS aliases self.
-            if consumeTemporary(replacement) { push(replacement) }
-            else { arrayCall(element, .copy, replacement) }
-            arrayCall(element, .release, value)
-            pop(value)
-            return
-        }
         if delayed.contains(value.first) {
             guard localName == nil, tree[lhs].kind == .reference, op == "=", loopDepth == 0,
                   possiblyInitialized.isDisjoint(with: value.slots) else {
@@ -475,7 +498,13 @@ final class ValueChecker {
             result = try binary(String(op.dropLast()), value, right, at: lhs)
             guard result.type == value.type else { throw error(lhs, "compound assignment type mismatch") }
         }
-        copy(result, to: value.first)
+        if index.managed(value.type) {
+            // Evaluate and retain first. The RHS can read the old value.
+            let next = consumeTemporary(result) ? result : ownedCopy(result)
+            if !initializing { manage(value, copy: false) }
+            copy(next, to: value.first)
+        } else { copy(result, to: value.first) }
+        _ = endOperands(0, preserving: .void)
         if initializing {
             initialized.formUnion(value.slots)
             possiblyInitialized.formUnion(value.slots)

@@ -25,7 +25,44 @@ private struct IntegerProbes {
     var cases = ""
     var count = 0
 
+    mutating func conversions<S: FixedWidthInteger, D: FixedWidthInteger>(_ from: S.Type, _ to: D.Type) {
+        let name = "convert\(S.self)To\(D.self)"
+        let input = (S.isSigned ? "int" : "uint") + "\(S.bitWidth)_t"
+        let output = (D.isSigned ? "int" : "uint") + "\(D.bitWidth)_t"
+        source += "public func \(name)(_ x: \(S.self)) -> \(D.self) { \(D.self)(x) }\n"
+        header += """
+            extern \(output) \(name)(\(input));
+            static uint64_t wrap_\(name)(uint64_t a,uint64_t b) {
+                return (uint\(D.bitWidth)_t)\(name)((\(input))a);
+            }
+
+            """
+        let slot = entries.count
+        entries.append("wrap_" + name)
+        var values: [S] = [.min, .max, 0, 1]
+        if S.isSigned { values.append(0 &- 1) }
+        for bound in [D.min, D.max] {
+            if let edge = S(exactly: bound) {
+                values += [edge &- 1, edge, edge &+ 1]
+            }
+        }
+        for value in values {
+            let result = D(exactly: value)
+            let bits = UInt64(truncatingIfNeeded: D.Magnitude(truncatingIfNeeded: result ?? 0))
+            cases += "\(slot) \(UInt64(truncatingIfNeeded: value)) 0 \(bits) \(result == nil ? 1 : 0)\n"
+            count += 1
+        }
+    }
+
     mutating func add<T: FixedWidthInteger>(_ type: T.Type) {
+        conversions(type, Int8.self)
+        conversions(type, UInt8.self)
+        conversions(type, Int16.self)
+        conversions(type, UInt16.self)
+        conversions(type, Int32.self)
+        conversions(type, UInt32.self)
+        conversions(type, Int64.self)
+        conversions(type, UInt64.self)
         let c = (T.isSigned ? "int" : "uint") + "\(T.bitWidth)_t"
         let unsigned = "uint\(T.bitWidth)_t"
         let values: [T] = [.min, .min + 1, 0, 1, 2, .max / 2, .max - 1, .max]

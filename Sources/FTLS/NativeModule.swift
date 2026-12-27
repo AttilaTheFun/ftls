@@ -40,7 +40,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             let optional = result.hasSuffix("?")
             let payload = optional ? String(result.dropLast()) : result
             var args: [Scalar] = []
-            for parameter in parameters {
+            var tags: UInt32 = 0
+            for spelling in parameters {
+                let nullable = spelling.hasSuffix("?")
+                let parameter = nullable ? String(spelling.dropLast()) : spelling
+                if nullable {
+                    guard args.count < 32, parameter == "String" || ArrayElement(rawValue: parameter) != nil else { return nil }
+                    tags |= 1 << args.count
+                    args.append(.bool)
+                }
                 if ArrayElement(rawValue: parameter) != nil { args.append(.nativeUInt) }
                 else if parameter == "String" { args += [.u64, .u64] }
                 else {
@@ -52,17 +60,28 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             guard isIdentifier(name), name != "_", labels.count == parameters.count,
                   labels.allSatisfy(isIdentifier),
                   !symbol.isEmpty, symbol.utf8.allSatisfy({ isNameByte($0) || $0 == 36 }),
-                  args.count(where: \.floating) <= 8, args.count(where: { !$0.floating }) <= 8 else { return nil }
-            if ArrayElement(rawValue: result) != nil { return Signature(parameters: args, result: .nativeUInt) }
-            if result == "String" {
-                return Signature(parameters: args, result: .u64, moreResults: [.u64], swiftString: true)
+                  args.count(where: \.floating) <= 8 else { return nil }
+            // Additional whole String arguments occupy aligned pairs of
+            // words on the stack. Avoid split aggregates or mixed spills.
+            if args.count(where: { !$0.floating }) - tags.nonzeroBitCount > 8 {
+                guard parameters.count <= 8, parameters.allSatisfy({ $0 == "String" }) else { return nil }
+            }
+            if payload == "String" || ArrayElement(rawValue: payload) != nil {
+                let words: [Scalar] = payload == "String" ? [.u64, .u64] : [.nativeUInt]
+                if optional {
+                    return Signature(parameters: args, result: .bool, moreResults: words,
+                                     nullableTags: tags, nullableResult: true)
+                }
+                return Signature(parameters: args, result: words[0], moreResults: Array(words.dropFirst()),
+                                 swiftString: payload == "String", nullableTags: tags)
             }
             guard let output = Scalar.resolve(payload, target), output.spelling == payload else { return nil }
             if optional {
                 guard output.integer, !output.signed, output.bits <= 32 else { return nil }
-                return Signature(parameters: args, result: .bool, moreResults: [output], swiftOptional: true)
+                return Signature(parameters: args, result: .bool, moreResults: [output],
+                                 swiftOptional: true, nullableTags: tags)
             }
-            return Signature(parameters: args, result: output)
+            return Signature(parameters: args, result: output, nullableTags: tags)
         }
     }
 
@@ -97,6 +116,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     public func swiftDeclarations() throws -> String {
         try validate()
         func spelling(_ type: String) -> String {
+            if type.hasSuffix("?") { return spelling(String(type.dropLast())) + "?" }
             if let element = ArrayElement(rawValue: type) { return "[Swift." + element.scalar.spelling + "]" }
             return "Swift." + type
         }
@@ -145,9 +165,7 @@ extension Index {
                     declarations[slot].linkName = prefix + "local_\(slot)"
                     continue
                 }
-                var signature = declarations[slot].signature
-                signature.swiftOptional = fn.result.hasSuffix("?")
-                signature.swiftString = fn.result == "String" && module.runtime
+                let lowered = declarations[slot].signature
                 var labels = fn.parameters.map { p in
                     tree.children(p).dropFirst().first.map(tree.text) ?? "_"
                 }
@@ -164,10 +182,12 @@ extension Index {
                                                   parameters: types, result: fn.result) ?? prefix + "func_" + name
                 let item = ModuleInterface.Export(name: name, labels: labels, parameters: types,
                                                   result: fn.result, symbol: symbol)
-                guard module.runtime || (!types.contains("String") && fn.result != "String"),
+                let managed = (types + [fn.result]).contains { $0 == "String" || $0 == "String?" || $0.first == "[" }
+                guard module.runtime || !managed,
                       module.enumBodies || fn.kind == .free, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
-                      item.signature(on: platform) == signature else {
-                    throw tree.file.error(fn.offset, "native export requires a scalar free function with register arguments and no defaults")
+                      let signature = item.signature(on: platform), signature.parameters == lowered.parameters,
+                      signature.result == lowered.result, signature.moreResults == lowered.moreResults else {
+                    throw tree.file.error(fn.offset, "expected a supported native function signature and no default arguments")
                 }
                 declarations[slot].signature = signature
                 declarations[slot].linkName = symbol
@@ -207,11 +227,11 @@ struct ImportedFunction: Sendable {
 
     init(module: String, export: ModuleInterface.Export, signature: Signature) {
         self.module = module
-        stringParameters = Set(export.parameters.indices.filter { export.parameters[$0] == "String" })
+        stringParameters = Set(export.parameters.indices.filter { ["String", "String?"].contains(export.parameters[$0]) })
         for (i, type) in export.parameters.enumerated() {
-            arrayParameters[i] = ArrayElement(rawValue: type)
+            arrayParameters[i] = ArrayElement(rawValue: type.hasSuffix("?") ? String(type.dropLast()) : type)
         }
-        arrayResult = ArrayElement(rawValue: export.result)
+        arrayResult = ArrayElement(rawValue: signature.nullableResult ? String(export.result.dropLast()) : export.result)
         name = export.name
         symbol = export.symbol
         labels = export.labels

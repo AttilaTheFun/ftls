@@ -1,6 +1,6 @@
 struct Token {
     enum Kind {
-        case identifier, integer, floating, string, symbol, oper, end
+        case identifier, integer, floating, string, interpolated, symbol, oper, end
     }
 
     var kind: Kind = .end
@@ -136,18 +136,18 @@ struct Lexer: ~Copyable {
         return floating ? .floating : .integer
     }
 
-    private mutating func quoted() throws {
+    private mutating func quoted() throws -> Token.Kind {
         let start = position
         position += 1
         while position < bytes.count {
             switch peek() {
             case 34:
                 position += 1
-                return
+                return .string
             case 10, 13: throw file.error(start, "unterminated string literal")
             case 92:
                 position += 1
-                if peek() == 40 { throw file.error(position, "string interpolation is unsupported") }
+                if peek() == 40 { position += 1; return .interpolated }
                 guard position < bytes.count, peek() != 10, peek() != 13 else {
                     throw file.error(start, "unterminated escape")
                 }
@@ -156,6 +156,16 @@ struct Lexer: ~Copyable {
             position += 1
         }
         throw file.error(start, "unterminated string literal")
+    }
+
+    /// Resume immediately after a parsed interpolation. The expression
+    /// parser owns matching parentheses, including those in nested calls.
+    mutating func stringTail() throws -> Token {
+        let start = position
+        position -= 1 // quoted skips the delimiter, here the closing ')'
+        let kind = try quoted()
+        let text = "\"" + String(decoding: bytes[start..<position], as: UTF8.self)
+        return Token(kind: kind, text: text, offset: start - 1)
     }
 
     mutating func next() throws -> Token {
@@ -171,8 +181,7 @@ struct Lexer: ~Copyable {
         } else if digit(c) {
             kind = try number()
         } else if c == 34 {
-            try quoted()
-            kind = .string
+            kind = try quoted()
         } else if c == 46 && peek(1) == 46 && (peek(2) == 60 || peek(2) == 46) {
             position += 3
             kind = .oper

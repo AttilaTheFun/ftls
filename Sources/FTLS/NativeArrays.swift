@@ -70,61 +70,6 @@ extension ValueChecker {
         body.code.append(.call(index.functions.count + slot))
     }
 
-    /// Evaluation of each expression owns its operand temporaries. Only
-    /// the result may escape to the enclosing expression, binding or
-    /// return. Control-flow joins transfer one +1 along each incoming edge.
-    func acceptOwnedArray(_ value: Value, at id: NodeID) throws -> Value {
-        guard localName == nil, !inDefault else {
-            throw error(id, "owned arrays in local functions and defaults are unsupported")
-        }
-        temporaryArrays.append(value)
-        return value
-    }
-
-    func consumeTemporary(_ value: Value) -> Bool {
-        guard value.type.isArray, temporaryArrays.last?.first == value.first else { return false }
-        temporaryArrays.removeLast()
-        return true
-    }
-
-    func endArrayOperands(_ mark: Int, preserving value: Value) {
-        guard temporaryArrays.count > mark else { return }
-        let transfer = consumeTemporary(value)
-        while temporaryArrays.count > mark {
-            let operand = temporaryArrays.removeLast()
-            if case .array(let element) = operand.type { arrayCall(element, .release, operand) }
-        }
-        if transfer { temporaryArrays.append(value) }
-    }
-
-    func initializeResult(_ target: Value, from value: Value) {
-        if case .array(let element) = value.type, !consumeTemporary(value) {
-            arrayCall(element, .copy, value)
-            pop(target)
-        } else { copy(value, to: target.first) }
-    }
-
-    func arrayBinding(_ value: Value, at id: NodeID) throws -> Value {
-        guard case .array(let element) = value.type else { return snapshot(value) }
-        guard localName == nil else { throw error(id, "array bindings in local functions are unsupported") }
-        let binding: Value
-        if consumeTemporary(value) {
-            binding = value
-        } else {
-            arrayCall(element, .copy, value)
-            binding = allocate(value.type)
-            pop(binding)
-        }
-        ownedArrays.append(binding)
-        return binding
-    }
-
-    func releaseArrays(from mark: Int = 0) {
-        for value in ownedArrays[mark...].reversed() {
-            if case .array(let element) = value.type { arrayCall(element, .release, value) }
-        }
-    }
-
     func arrayLiteral(_ id: NodeID, _ element: ArrayElement) throws -> Value {
         let values = tree.children(id)
         guard values.count <= 512 else { throw error(id, "array literal exceeds 512 elements") }
@@ -141,12 +86,19 @@ extension ValueChecker {
             arrayCall(element, .set, result, offset, item)
             pop(result)
         }
-        return try acceptOwnedArray(result, at: id)
+        return try acceptOwned(result, at: id)
     }
 
     /// Materialize a slice without exposing ArraySlice's storage ABI.
     func materializeArray(_ argument: NodeID, at id: NodeID) throws -> Value {
         let parts = tree.children(argument)
+        if tree[argument].kind == .member, tree.text(argument) == "utf8", let base = parts.first {
+            let string = try require(base, .string)
+            stringCall(.utf8, string)
+            let result = allocate(.array(.byte))
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
         guard tree[argument].kind == .invoke, let method = parts.first,
               tree[method].kind == .member, tree.text(method) == "dropFirst",
               let base = tree.children(method).first, parts.count <= 2 else {
@@ -163,18 +115,13 @@ extension ValueChecker {
         arrayCall(element, .dropFirst, source, distance)
         let result = allocate(source.type)
         pop(result)
-        return try acceptOwnedArray(result, at: id)
+        return try acceptOwned(result, at: id)
     }
 
     func arrayMutation(_ place: Place, at id: NodeID) throws -> ArrayElement {
         guard place.mutable, case .array(let element) = place.value.type,
               !inDefault, localName == nil else { throw error(id, "expected a mutable array binding") }
         try checkRead(place.value, at: id)
-        // A raw snapshot taken to evaluate an earlier argument is borrowed.
-        // Refuse to invalidate its owner while it might still be live.
-        guard !borrowedArrays.contains(place.value.first) else {
-            throw error(id, "split the array read and mutation into separate statements")
-        }
         return element
     }
 

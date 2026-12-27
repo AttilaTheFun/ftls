@@ -34,6 +34,14 @@ enum Application: String, ExpressibleByArgument {
             [.init(module: "VisorProtocol", target: "libraries/visor_protocol", library: "DigitParsing",
                    selections: [("libraries/visor_protocol/Sources/JSONValue.swift", ["hexDigit"]),
                                 ("libraries/visor_protocol/Sources/SocketFileURL.swift", ["hexValue"])]),
+             .init(module: "VisorProtocol", target: "libraries/visor_protocol", library: "TextHelpers", runtime: true,
+                   captures: [
+                       "inboundText": [("inboundMarker", "String"), ("separator", "String")],
+                       "outboundText": [("outboundMarker", "String"), ("separator", "String")],
+                   ],
+                   selections: [("libraries/visor_protocol/Sources/AgentMessageMarkers.swift", ["inboundText", "outboundText"]),
+                                ("libraries/visor_protocol/Sources/SharedFolder.swift", ["trimmed", "rest"]),
+                                ("libraries/visor_protocol/Sources/VersionTitle.swift", ["of"])]),
              .init(module: "VisorUI", target: "libraries/visor_ui", library: "SymbolLayout", runtime: true,
                    captures: [
                        "alignmentPositions": [("version", "Int"), ("size", "Int")],
@@ -70,6 +78,26 @@ enum Application: String, ExpressibleByArgument {
                 #expect(hexDigit(c) == expected.map { UInt32($0) })
             }
             #expect(hexDigit("λ") == nil)
+            #expect(trimmed("////") == "/")
+            #expect(trimmed("/folder/😊///") == "/folder/😊")
+            #expect(trimmed("") == "")
+            #expect(rest(of: "/dir", under: "/dir") == "")
+            #expect(rest(of: "/dir/sub/", under: "/dir") == "/sub")
+            #expect(rest(of: "/dir/sub/../x", under: "/dir") == nil)
+            #expect(rest(of: "/directory", under: "/dir") == nil)
+            #expect(rest(of: "/📱/é", under: "/📱") == "/é")
+            #expect(TextHelpers.of(version: "0.35", build: "21") == "0.35 (21)")
+            #expect(TextHelpers.of(version: "0.35", build: nil) == "0.35")
+            #expect(TextHelpers.of(version: "0.35", build: "") == "0.35")
+            #expect(TextHelpers.of(version: "0.38.7", build: "1") == "0.38.7")
+            let name = "compiler on Mac"
+            for n in [0, 1, 15, 1024] {
+                let body = String(repeating: "Hello λ! ", count: n)
+                let sent = outboundText(outboundMarker: "@@to ", separator: " on ", to: name, on: "Mac", body: body)
+                let received = inboundText(inboundMarker: "@@from ", separator: " on ", from: name, on: "Mac", body: body)
+                #expect(sent == "@@to compiler on Mac on Mac\\n\\n" + body)
+                #expect(received == "@@from compiler on Mac on Mac\\n\\n" + body)
+            }
             #expect(dataLength(10, version: 9) == 92)
             #expect(dataLength(10, version: 10) == 100)
             #expect(rawDataModules(version: 1) == 208)
@@ -400,6 +428,7 @@ private struct Overlay {
             package(default_visibility = ["//visibility:public"])
 
             """
+        var modifiedModules = Set<String>()
         for group in app.groups {
             var files: [String] = []
             for (path, names) in group.selections {
@@ -415,13 +444,14 @@ private struct Overlay {
                 )
 
                 """
-            let label = "//ftls_extracted:" + group.library
+            guard modifiedModules.insert(group.module).inserted else { continue }
+            let labels = app.groups.filter { $0.module == group.module }.map { "//ftls_extracted:" + $0.library }
             let path = app.prefix + group.target + "/BUILD.bazel"
             let original = try read(path)
             let anchor = "    module_name = \"\(group.module)\",\n"
             let needle = anchor + (group.module == "VisorProtocol" ? "" : "    deps = [\n")
-            let replacement = anchor + (group.module == "VisorProtocol" ? "    deps = [\"\(label)\"],\n"
-                                                                      : "    deps = [\n        \"\(label)\",\n")
+            let additions = labels.map { "        \"\($0)\",\n" }.joined()
+            let replacement = anchor + "    deps = [\n" + additions + (group.module == "VisorProtocol" ? "    ],\n" : "")
             guard original.components(separatedBy: needle).count == 2 else {
                 throw ValidationError("cannot uniquely find \(group.module) in \(path)")
             }
