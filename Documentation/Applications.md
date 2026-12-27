@@ -132,6 +132,40 @@ output group file records ownership. Query the tested target's dependency
 graph before building these auxiliary targets separately, since requesting
 the manifest itself runs FTLS even when the consuming graph is stock.
 
+### Calling a dependency built by stock Swift
+
+For an official `swift_library` whose public API is in the supported
+free-function subset, enable `swift.emit_swiftinterface` and
+`swift.enable_library_evolution` on that target. Pass its label once in
+`stock_deps` on the consuming `ftls_swift_library`. The dependency builds
+with the configured Swift toolchain and links in both configurations.
+The implementation source still needs an explicit Swift import.
+
+```starlark
+swift_library(
+    name = "HostUnits",
+    srcs = ["HostUnits.swift"],
+    features = ["swift.enable_v6", "swift.enable_library_evolution", "swift.emit_swiftinterface"],
+    module_name = "HostUnits",
+)
+
+ftls_swift_library(
+    name = "Measurements",
+    srcs = ["Measurements.swift", "Units.swift"],
+    module_name = "Measurements",
+    runtime = True,
+    stock_deps = [":HostUnits"],
+)
+```
+
+In mixed mode the compile action reads only the direct public text
+interface from the dependency's SwiftInfo. The dependency's body and
+object are absent from FTLSCompile inputs. The linker still needs the
+stock implementation. Bazel analysis fails for a missing interface or
+an ambiguous direct module. FTLS rejects unsupported public declarations
+even when the caller would use only a subset of the API. Binary
+swiftmodule parsing and transitive re-exports remain unsupported.
+
 ## Reproducing the headless overlays
 
 Work on a disposable Linux ARM64 lease. Start with clean checkouts at

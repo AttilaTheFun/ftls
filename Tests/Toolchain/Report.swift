@@ -11,3 +11,7 @@ public func shifted(_ input: [Int]) -> [Int] {
     output.append(head)
     return output
 }
+
+public func summary(_ input: [Int]) -> String {
+    Measurements.render(input, offset: 1)
+}

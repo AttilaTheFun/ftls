@@ -1,8 +1,20 @@
-load("@build_bazel_rules_swift//swift:swift.bzl", "swift_test")
+load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library", "swift_test")
 load("//Toolchain:defs.bzl", "ftls_swift_library")
+
+swift_library(
+    name = "HostUnits",
+    srcs = ["HostUnits.swift"],
+    features = [
+        "swift.enable_v6",
+        "swift.enable_library_evolution",
+        "swift.emit_swiftinterface",
+    ],
+    module_name = "HostUnits",
+)
 
 ftls_swift_library(
     name = "Measurements",
+    stock_deps = [":HostUnits"],
     srcs = ["Measurements.swift", "Units.swift"],
     module_name = "Measurements",
     runtime = True,
