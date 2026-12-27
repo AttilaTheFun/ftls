@@ -132,3 +132,34 @@ Use the same job limit in both and disable remote uploads. In addition to
 the app tests, ExtractionTests calls each lifted function through its
 module interface. This verifies inputs the UI tests might never exercise.
 It does not establish that the app took those paths during the UI tests.
+
+## Timing and checking a linked application
+
+Use release builds of FTLS and Benchmarks. In isomer/examples, with the
+FTLS checkout at ../../ftls, a mixed build can be checked as follows:
+
+```sh
+tools=../../ftls/.build/release
+"$tools/Benchmarks" module --module HighlightPredicates --driver "$tools/swiftc" ftls_extracted/HighlightPredicates_*.swift
+ISO_STORYBOOK_STORY=state.observableobject "$tools/Benchmarks" headless \
+  bazel-bin/isomer/headless/storybook_headless_application/storybook_headless_application \
+  --manifest bazel-bin/ftls_extracted/HighlightPredicates_native/HighlightPredicates.json \
+  --expect 'Taps: 0' --screen /tmp/mixed.json
+```
+
+For the stock runs omit the manifest and choose another snapshot path.
+For Visor set `fixture=snapshot` and `fixture.screen=chat` with env,
+use `bazel-bin/applications/visor_headless/visor_headless`, and pass both
+DigitParsing and SymbolLayout manifests. Use unstripped binaries. The
+headless check requires a nonempty successful screen for every request,
+checks that every manifest symbol is defined in the linked executable,
+and measures startup through the first complete ls response and subsequent
+ls commands separately. JSON decoding and assertions run outside each
+sample. Linux peak resident size is from GNU time if available, with its
+launch overhead included in both startup samples.
+
+The module benchmark times in-memory compilation and comment-only edits,
+checking object identity and the parse count. It alternates FTLS and Swift
+CLI object builds on the same inputs and flags, after one warmup each.
+Keep the first launch, subsequent samples and Bazel builds separate.
+Use Bazel profiles to distinguish wall time from concurrent action work.

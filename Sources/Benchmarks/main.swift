@@ -83,8 +83,13 @@ struct Benchmarks: AsyncParsableCommand {
 }
 
 do {
-    let command = try await Benchmarks.asyncParse()
-    try await command.run()
+    switch CommandLine.arguments.dropFirst().first {
+    case "headless": Headless.main(Array(CommandLine.arguments.dropFirst(2)))
+    case "module": ApplicationModule.main(Array(CommandLine.arguments.dropFirst(2)))
+    default:
+        let command = try await Benchmarks.asyncParse()
+        try await command.run()
+    }
 } catch {
     Benchmarks.exit(withError: error)
 }
