@@ -322,6 +322,10 @@ Inputs are borrowed. Results transfer one strong reference to the caller.
 Swift implements bounds checks, copy-on-write and allocation. Mutations
 pass a consuming reference and receive its replacement. The compiler
 releases owners on scope exit, including early return, break and continue.
+In optimized builds an integer array subscript with built-in `^=`
+uses a single consuming helper. Link the matching FTLSRuntime for
+`ftls1_bytes_xor` and `ftls1_ints_xor`. The helper performs Swift's
+checked subscript update after evaluation of the index and right operand.
 Array iteration takes a snapshot, so the body can mutate its source.
 Mutable managed reads preserve a snapshot across subsequent mutations.
 The same cleanup applies to supported struct fields and optionals.

@@ -237,9 +237,15 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         try run([driver, "-module-name", "Buffers", "--ftls-runtime", "--fast", mode,
                  "--ftls-import", path("StockBuffers.swiftinterface"),
                  "-c", path("Buffers.swift"), "-o", path("Buffers.o")])
-        let undefined = try run(["nm", "-u", path("Buffers.o")])
+        // The symbol table lists every declared runtime import. Inspect
+        // actual call relocations to distinguish the selected operations.
+        #if os(macOS)
+        let relocations = try run(["xcrun", "llvm-objdump", "-r", path("Buffers.o")])
+        #else
+        let relocations = try run(["objdump", "-r", path("Buffers.o")])
+        #endif
         for helper in ["ftls1_bytes_xor", "ftls1_ints_xor"] {
-            guard undefined.contains(helper) == (mode == "-O") else {
+            guard relocations.contains(helper) == (mode == "-O") else {
                 throw Failure("unexpected array helper selection for \(helper) in \(mode)")
             }
         }

@@ -742,3 +742,19 @@ Disassembly confirmed immediate conditional branches after Float and
 Double comparisons, reuse of x8 with eight arguments, a stack load for
 the ninth argument and stack storage for the overlapping products.
 Node provided independent Wasm execution. WABT was absent.
+
+## Bounded products and array updates
+
+The value optimizer recognizes nonnegative product bounds from unsigned
+types, positive masks, literals and conversions. It retains the checked
+operation for uncertain signs or overflowing upper bounds. Tests compare
+the emitted objects against wrapping products across Wasm, ELF and Mach-O,
+including exact maxima, the first overflowing products, a 64-bit bound
+overflow, a negative mask and reassignment. Node also checks the traps.
+
+The optimized native path uses a single Swift helper for built-in
+integer array subscript XOR assignment. The stock Swift caller checks
+all byte masks, alias preservation and a mutating index expression.
+The test inspects call relocations because the object symbol table
+lists even unused imports. The [QR follow-up](Documentation/HeadlessResults.md#bounded-products-and-array-updates)
+details the remaining checked product and the array calls.
