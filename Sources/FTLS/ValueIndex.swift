@@ -72,15 +72,6 @@ struct Callable: Sendable {
     var initializer: Bool { function.kind == .initializer }
 }
 
-/// Narrow runtime imports. The platform or Wasm host supplies Float math.
-struct MathImport: Sendable {
-    let name: String
-    var symbol: String { name + "f" }
-    var signature: Signature {
-        Signature(parameters: name == "atan2" ? [.f32, .f32] : [.f32], result: .f32)
-    }
-}
-
 /// Builds a fixed lane layout before checking any bodies. Lanes are the unit
 /// of storage in locals and in the private multi-result convention. There
 /// are no heap objects or pointers into another value.
@@ -92,11 +83,11 @@ struct ValueIndex: Sendable {
     private var operators: Set<String> = []
     private(set) var cases: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
-    private(set) var imports: [MathImport] = []
+    private(set) var imports: [ImportedFunction] = []
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
 
-    init(_ trees: [FileTree], target: Target) throws {
+    init(_ trees: [FileTree], target: Target, module: NativeModule?) throws {
         self.target = target
         for tree in trees {
             for op in tree.operators {
@@ -143,12 +134,32 @@ struct ValueIndex: Sendable {
         var calls: Set<String> = []
         for tree in trees where tree.importsFoundation { calls.formUnion(tree.calledNames) }
         for name in ["sin", "cos", "asin", "acos", "atan2"] where calls.contains(name) && overloads[name] == nil {
-            let item = MathImport(name: name)
+            let item = ImportedFunction(math: name)
             if let slot = overloads[item.symbol]?.first {
                 let fn = functions[slot]
                 throw fn.tree.file.error(fn.function.offset, "symbol conflicts with runtime import '\(item.symbol)'")
             }
             imports.append(item)
+        }
+        var seen = Set<String>()
+        var linked = Set(imports.map(\.symbol))
+        for tree in trees {
+            for node in tree.moduleImports {
+                let name = tree.text(node)
+                guard seen.insert(name).inserted else { continue }
+                let matches = module?.dependencies.filter { $0.name == name } ?? []
+                guard matches.count == 1, let dependency = matches.first,
+                      dependency.name != module?.name, target == .arm64(dependency.platform) else {
+                    throw tree.file.error(Int(tree[node].offset), "expected a unique compatible module '\(name)'")
+                }
+                try dependency.validate()
+                for item in dependency.exports {
+                    guard linked.insert(item.symbol).inserted, let signature = item.signature(on: dependency.platform) else {
+                        throw tree.file.error(Int(tree[node].offset), "conflicting import '\(item.symbol)'")
+                    }
+                    imports.append(ImportedFunction(module: name, export: item, signature: signature))
+                }
+            }
         }
     }
 

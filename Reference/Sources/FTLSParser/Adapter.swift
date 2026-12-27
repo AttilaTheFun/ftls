@@ -65,8 +65,16 @@ private struct Adapter: ~Copyable {
             return
         }
         tree.needsValues = true
-        if let module = item.item.as(ImportDeclSyntax.self), module.path.trimmedDescription == "Foundation" {
-            tree.importsFoundation = true
+        if item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" { tree.publicTypeOffset = item.offset }
+        if let module = item.item.as(ImportDeclSyntax.self) {
+            guard module.modifiers.isEmpty, module.attributes.isEmpty, module.importKindSpecifier == nil,
+                  module.path.count == 1 else { throw error(module, "expected an unqualified import") }
+            let name = module.path.trimmedDescription
+            if name == "Foundation" { tree.importsFoundation = true }
+            else {
+                let node = tree.append(.reference, at: base + module.path.offset, text: name)
+                tree.moduleImports.append(node)
+            }
         } else if let decl = item.item.as(EnumDeclSyntax.self) {
             try enumeration(decl, owner: "")
         } else if let record = item.item.as(StructDeclSyntax.self) {
@@ -222,7 +230,8 @@ private struct Adapter: ~Copyable {
         let code = try block(body)
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
             parameters: parameters, result: result, body: code, owner: owner, kind: kind,
-            endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
+            endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
+            isPublic: owner.isEmpty && fn.modifiers.contains { $0.name.text == "public" }))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {

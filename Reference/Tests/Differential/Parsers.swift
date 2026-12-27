@@ -13,13 +13,14 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
         for child in children { visit(child) }
     }
+    for id in tree.moduleImports { visit(id) }
     for record in tree.records {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
         for field in record.fields { visit(field) }
     }
     for id in tree.aliases + tree.operators + tree.enumerations { visit(id) }
     for f in tree.functions {
-        nodes.append("\(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
+        nodes.append("\(f.isPublic) \(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
         for p in f.parameters { visit(p) }
         visit(f.body)
     }
@@ -158,4 +159,22 @@ func rejection(_ source: String) {
             #expect(throws: CompilerDiagnostic.self) { try compiler.compile(input) }
         }
     }
+}
+
+@Test func moduleSymbolsAndImports() throws {
+    let file = SourceFile(name: "Source", source: """
+        import Helpers
+        public func apply(_ x: Int) -> Int { transform(x, by: 2) }
+        func hidden() -> Int { apply(3) }
+        """)
+    let helpers = ModuleInterface(name: "Helpers", platform: .linux, exports: [
+        .init(name: "transform", labels: ["_", "by"], parameters: ["Int", "Int"], result: "Int", symbol: "transformInt"),
+    ])
+    let module = NativeModule("Example", dependencies: [helpers])
+    let native = try NativeParser().parse(file)
+    let reference = try SwiftSyntaxParser().parse(file)
+    #expect(snapshot(native) == snapshot(reference))
+    let expected = try Compiler(module: module).compile(file.source, to: .arm64(.linux))
+    let other = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(file.source, to: .arm64(.linux))
+    #expect(other == expected)
 }

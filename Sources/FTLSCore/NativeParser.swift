@@ -61,12 +61,18 @@ private struct Parser: ~Copyable {
     mutating func parse() throws {
         try advance()
         while token.kind != .end {
-            _ = try take("public")
+            let isPublic = try take("public")
+            if isPublic && token.text != "func" { tree.publicTypeOffset = token.offset }
             switch token.text {
             case "import":
                 try advance()
-                try require("Foundation")
-                tree.importsFoundation = true
+                guard !isPublic else { throw error("unsupported public import") }
+                let module = try name()
+                if module.text == "Foundation" { tree.importsFoundation = true }
+                else {
+                    let node = tree.append(.reference, at: module.offset, text: module.text)
+                    tree.moduleImports.append(node)
+                }
                 tree.needsValues = true
             case "enum":
                 tree.needsValues = true
@@ -94,7 +100,7 @@ private struct Parser: ~Copyable {
                 // precedence if the parser can resolve it without a second pass.
                 if try take(":") { try require("DefaultPrecedence") }
                 tree.operators.append(tree.append(.reference, at: op.offset, text: op.text))
-            default: try function(owner: "", kind: .free)
+            default: try function(owner: "", kind: .free, isPublic: isPublic)
             }
             try separator(atTopLevel: true)
         }
@@ -210,7 +216,7 @@ private struct Parser: ~Copyable {
         }
     }
 
-    mutating func function(owner: String, kind: Function.Kind) throws {
+    mutating func function(owner: String, kind: Function.Kind, isPublic: Bool = false) throws {
         let fn: Token
         if kind == .initializer || kind == .subscriptGetter {
             fn = token
@@ -254,7 +260,8 @@ private struct Parser: ~Copyable {
         else { result = try take("->") ? typeName() : "Void" }
         let body = try block()
         tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
-                                       result: result, body: body, owner: owner, kind: kind, endOffset: blockEnd))
+                                       result: result, body: body, owner: owner, kind: kind,
+                                       endOffset: blockEnd, isPublic: isPublic))
     }
 
     mutating func typeName() throws -> String {

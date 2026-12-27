@@ -64,17 +64,23 @@ struct Index: Sendable {
 
     let target: Target
     var values: ValueIndex?
+    var interface: ModuleInterface?
 
-    init(_ trees: [FileTree], target: Target) throws {
+    init(_ trees: [FileTree], target: Target, module: NativeModule? = nil) throws {
+        try self.init(trees, for: target, module: module)
+        if let module { try publish(module, trees: trees) }
+    }
+
+    private init(_ trees: [FileTree], for target: Target, module: NativeModule?) throws {
         self.target = target
         if trees.contains(where: { $0.needsValues }) {
-            try indexValues(trees)
+            try indexValues(trees, module)
             return
         }
         for tree in trees {
             for f in tree.functions {
                 if names[f.name] != nil {
-                    try indexValues(trees)
+                    try indexValues(trees, module)
                     return
                 }
                 guard Scalar(rawValue: f.name) == nil else {
@@ -94,8 +100,8 @@ struct Index: Sendable {
         return values!.imports[slot - declarations.count].signature
     }
 
-    private mutating func indexValues(_ trees: [FileTree]) throws {
-        let index = try ValueIndex(trees, target: target)
+    private mutating func indexValues(_ trees: [FileTree], _ module: NativeModule?) throws {
+        let index = try ValueIndex(trees, target: target, module: module)
         values = index
         names.removeAll()
         declarations = try index.functions.indices.map(index.declaration)

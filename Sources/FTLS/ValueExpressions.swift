@@ -38,6 +38,9 @@ extension ValueChecker {
         case .call:
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
+            if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
+                return .scalar(item.signature.result)
+            }
             return nil
         case .binary:
             if Binary(rawValue: name)?.comparison == true || name == "&&" || name == "||" { return .bool }

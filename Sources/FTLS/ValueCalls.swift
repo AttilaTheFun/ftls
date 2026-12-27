@@ -47,16 +47,24 @@ extension ValueChecker {
                 body.code += fn.code
                 return snapshot(fn.result)
             }
-            if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
-                if tree.importsFoundation, let slot = index.imports.firstIndex(where: { $0.name == name }) {
-                    let signature = index.imports[slot].signature
-                    guard args.count == signature.parameters.count else {
-                        throw error(id, "invalid math argument count")
-                    }
-                    for arg in args { push(try require(arg.value, .scalar(.f32))) }
-                    body.code.append(.call(index.functions.count + slot))
-                    return scalar(.f32)
+            if index.overloads[name] == nil, !index.imports.isEmpty {
+                let slots = index.imports.indices.filter {
+                    index.imports[$0].name == name && index.imports[$0].visible(in: tree)
                 }
+                if let slot = slots.first {
+                    guard slots.count == 1 else { throw error(id, "ambiguous import '\(name)'") }
+                    let item = index.imports[slot]
+                    guard args.map(\.label) == item.labels else {
+                        throw error(id, "incorrect argument count or labels for '\(name)'")
+                    }
+                    for (arg, type) in zip(args, item.signature.parameters) {
+                        push(try require(arg.value, .scalar(type)))
+                    }
+                    body.code.append(.call(index.functions.count + slot))
+                    return item.signature.result == .void ? .void : scalar(item.signature.result)
+                }
+            }
+            if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
                 if name == "abs", args.count == 1 {
                     let value = try expr(args[0].value, expected: context)
                     guard case .scalar(let type) = value.type, type.floating else {

@@ -8,7 +8,7 @@ public typealias Function = FTLSCore.Function
 public typealias SourceParser = FTLSCore.SourceParser
 public typealias NativeParser = FTLSCore.NativeParser
 
-public enum ARM64Platform: Sendable, Hashable {
+public enum ARM64Platform: String, Sendable, Hashable, Codable {
     case macOS, linux
 }
 
@@ -63,9 +63,11 @@ public struct Compiler: Sendable {
     public let configuration: Configuration
     public let parser: any SourceParser
     public let plugins: [any CompilerPlugin]
+    public let module: NativeModule?
 
     public init(configuration: Configuration = .init(), parser: any SourceParser = NativeParser(),
-                plugins: [any CompilerPlugin] = []) {
+                plugins: [any CompilerPlugin] = [], module: NativeModule? = nil) {
+        self.module = module
         self.configuration = configuration
         self.parser = parser
         self.plugins = plugins
@@ -154,7 +156,10 @@ public struct CompilationSession: ~Copyable {
     }
     private var product = Product.module
     private var valueCache: ValueCache?
-    private var lastArtifact: Artifact?
+    public private(set) var moduleInterface: ModuleInterface?
+    private var lastArtifact: Artifact? {
+        didSet { if lastArtifact == nil { moduleInterface = nil } }
+    }
     private var scalarIndex: Index?
     private var wasmHeader: [UInt8]?
     private var objectImage: ObjectFile.Image?
@@ -234,6 +239,9 @@ public struct CompilationSession: ~Copyable {
     fileprivate mutating func build(to target: Target, product: Product) throws -> Artifact {
         var metrics = Metrics()
         try Task.checkCancellation()
+        if compiler.module != nil && product != .module {
+            throw SourceFile(name: "<module>", source: "").error(0, "named modules require relocatable output")
+        }
         if self.product != product {
             lastArtifact = nil
             objectImage = nil
@@ -269,7 +277,7 @@ public struct CompilationSession: ~Copyable {
         metrics.parsingNS = elapsed(start)
         start = .now
         let cached = refresh(trees, target: target, &metrics)
-        let index = try cached ?? Index(trees, target: target)
+        let index = try cached ?? Index(trees, target: target, module: compiler.module)
         // Calls encode function indices. Only reuse code when every exported
         // name, slot and signature is unchanged.
         if reusable, cached == nil {
@@ -297,8 +305,9 @@ public struct CompilationSession: ~Copyable {
         }
         let artifact = try assemble(trees, index, metrics, patchLink: patchLink)
         if reusable {
-            if index.values == nil { scalarIndex = index }
+            if index.values == nil && compiler.module == nil { scalarIndex = index }
             lastArtifact = artifact
+            moduleInterface = index.interface
         }
         return artifact
     }
@@ -420,7 +429,7 @@ public struct CompilationSession: ~Copyable {
         let recording = reusable && valueModule
         var start = ContinuousClock.now
         let files = recording ? trees.map(ValueCache.File.init) : []
-        let imports = recording ? values.imports.map(\.name) : []
+        let imports = recording ? values.imports.map(\.symbol) : []
         var same = valueCache?.compare(files, imports: imports) ?? []
         var entries: [ValueCache.Entry] = []
         if recording { entries.reserveCapacity(index.declarations.count) }

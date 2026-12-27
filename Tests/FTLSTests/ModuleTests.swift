@@ -1,0 +1,92 @@
+import FTLS
+import Foundation
+import Testing
+
+private func makeLibrary(_ platform: ARM64Platform) throws -> ModuleInterface {
+    var session = Compiler(module: NativeModule("Numbers")).makeSession()
+    session.update(SourceFile(name: "A", source: """
+        func twice(_ x: Int) -> Int { x * 2 }
+        public func scale(_ x: Int, plus y: Int) -> Int { twice(x) + y }
+        """))
+    let artifact = try session.compile(to: .arm64(platform))
+    let api = try #require(session.moduleInterface)
+    #expect(api.exports.map(\.name) == ["scale"])
+    let symbol = try #require(api.exports.first?.symbol)
+    #expect(String(decoding: artifact.bytes, as: UTF8.self).contains(symbol))
+    #expect(try api.swiftDeclarations().contains("Swift.Int"))
+    let data = try JSONEncoder().encode(api)
+    return try JSONDecoder().decode(ModuleInterface.self, from: data)
+}
+
+@Test func nativeModuleEdges() async throws {
+    for platform in [ARM64Platform.linux, .macOS] {
+        let api = try makeLibrary(platform)
+        let compiler = Compiler(module: NativeModule("Client", dependencies: [api]))
+        let input = SourceFile(name: "B", source: """
+            import Numbers
+            public func answer() -> Int { scale(20, plus: 2) }
+            """)
+        let result = try compiler.compile(sources: [input], to: .arm64(platform))
+        let expected = try await compiler.compileConcurrently(sources: [input], to: .arm64(platform))
+        #expect(result.bytes == expected.bytes)
+        #expect(String(decoding: result.bytes, as: UTF8.self).contains(api.exports[0].symbol))
+        for invalid in ["scale(1, 2)", "twice(0)", "scale(1, plus: true)"] {
+            #expect(throws: CompilerDiagnostic.self) {
+                try compiler.compile("import Numbers\nfunc f() -> Int { \(invalid) }", to: .arm64(platform))
+            }
+        }
+        let other = SourceFile(name: "C", source: "func f() -> Int { scale(1, plus: 1) }")
+        #expect(throws: CompilerDiagnostic.self) {
+            try compiler.compile(sources: [input, other], to: .arm64(platform))
+        }
+        #expect(throws: CompilerDiagnostic.self) {
+            try compiler.compile(sources: [input], to: .arm64(platform == .linux ? .macOS : .linux))
+        }
+    }
+}
+
+@Test func interfaceInvalidation() throws {
+    let compiler = Compiler(module: NativeModule("Views"))
+    var session = compiler.makeSession()
+    let file = SourceFile(name: "File", source: "public func value() -> Int { 3 }")
+    session.update(file)
+    _ = try session.compile(to: .arm64(.linux))
+    let baseline = try #require(session.moduleInterface)
+    _ = try session.compile(to: .arm64(.linux))
+    #expect(baseline == session.moduleInterface)
+    session.update(SourceFile(name: "File", source: "func value() -> Int { 3 }"))
+    #expect(session.moduleInterface == nil)
+    _ = try session.compile(to: .arm64(.linux))
+    #expect(session.moduleInterface?.exports.isEmpty == true)
+    session.update(SourceFile(name: "File", source: "public func bad() -> Int { unknown }"))
+    do {
+        _ = try session.compile(to: .arm64(.linux))
+        Issue.record("accepted an unresolved name")
+    } catch is CompilerDiagnostic {}
+    #expect(session.moduleInterface == nil)
+    session.update(file)
+    _ = try session.compile(to: .arm64(.linux))
+    #expect(baseline == session.moduleInterface)
+}
+
+@Test(arguments: [
+    "public struct A { let x: Int }",
+    "struct A { let x: Int }\npublic func f(_ a: A) -> Int { a.x }",
+    "public func f(_ x: Int = 1) -> Int { x }",
+    "public func f(_ n: Int) -> Int { n }\npublic func f(_ n: Float) -> Float { n }",
+    "public func f(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ e: Int, _ f: Int, _ g: Int, _ h: Int, _ i: Int) -> Int { i }",
+])
+func rejectsInvalidExports(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) {
+        try Compiler(module: NativeModule("Client")).compile(source, to: .arm64(.linux))
+    }
+}
+
+@Test func malformedInterface() {
+    for bad in ["a\nb", "a\"x", "a\u{0}b", ""] {
+        let api = ModuleInterface(name: "M", platform: .linux, exports: [
+            .init(name: "f", labels: [], parameters: [], result: "Int", symbol: bad),
+        ])
+        #expect(throws: CompilerDiagnostic.self) { try api.swiftDeclarations() }
+    }
+}
