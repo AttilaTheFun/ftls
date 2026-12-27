@@ -579,12 +579,12 @@ struct Parser: ~Copyable {
                     height = max(height, value.height + 1)
                     continue
                 }
-                let first = try expression()
+                let first = try argumentExpression()
                 var value = first
                 let label = tree[first.id]
                 if label.kind == .reference, try take(":") {
                     tree.needsValues = true
-                    value = try expression()
+                    value = try argumentExpression()
                     let id = tree.append(.argument, at: Int(label.offset), text: tree.text(first.id), children: [value.id])
                     args.append(id)
                 } else {
@@ -596,6 +596,40 @@ struct Parser: ~Copyable {
         }
         guard height <= 64 else { throw error("expression exceeds 64 levels") }
         return args
+    }
+
+    /// The transform consumes the path directly. Store the same projection
+    /// tree as a shorthand closure, with the receiver at the backslash.
+    mutating func argumentExpression() throws -> Expression {
+        guard token.text == "\\" else { return try expression() }
+        let slash = token.offset
+        try require("\\")
+        var body = tree.append(.reference, at: slash, text: "$0")
+        var depth = 1
+        repeat {
+            try require(".")
+            let field = try name()
+            if field.text == "self" {
+                guard depth == 1, token.text == ")" else { throw error("expected a standalone identity key path") }
+                break
+            }
+            guard depth < 63 else { throw error("key path exceeds expression depth limit") }
+            body = tree.append(.member, at: field.offset, text: field.text, children: [body])
+            depth += 1
+        } while token.text == "."
+        return Expression(id: tree.append(.keyPath, at: slash, children: [body]), height: depth)
+    }
+
+    func projectionArgument(_ arg: NodeID, for method: String) -> NodeID? {
+        let path: NodeID
+        if tree[arg].kind == .argument, method == "contains", tree.text(arg) == "where",
+           let value = tree.children(arg).first {
+            path = value
+        } else if tree[arg].kind == .keyPath, ["map", "flatMap", "filter", "allSatisfy"].contains(method) {
+            path = arg
+        } else { return nil }
+        guard tree[path].kind == .keyPath else { return nil }
+        return tree.children(path).first
     }
 
     mutating func postfix() throws -> Expression {
@@ -612,10 +646,15 @@ struct Parser: ~Copyable {
                 try advance()
                 var height = e.height
                 let args = try arguments(subscripted ? "]" : ")", height: &height)
-                e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
+                if !subscripted, args.count == 1, let arg = args.first, tree[e.id].kind == .member,
+                   let body = projectionArgument(arg, for: tree.text(e.id)) {
+                    e.id = tree.append(.transform, at: whereAt, text: "$0", children: [e.id, body])
+                } else {
+                    e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
+                }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", tree[e.id].kind == .member,
-                      tree.text(e.id) == "map" || tree.text(e.id) == "flatMap" {
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(tree.text(e.id)) {
                 try advance()
                 var parameter = "$0"
                 var body = try expression()

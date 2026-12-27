@@ -383,9 +383,22 @@ Check the TextHelpers manifest when running the headless app.
 Optional map and flatMap accept a nonescaping trailing closure with a
 single expression and one shorthand or named argument. The compiler
 inlines it in the present branch. Nested optional result types are
-unsupported. Array map lowers to a loop over a snapshot and allocates
-one destination array. Source and destination must both be supported
-native arrays. Closures do not have general first-class values yet.
+unsupported. Immediate calls to optional map and flatMap can take
+inferred-root key paths such as `frame.map(\.size.height)`. The parser
+turns each path into the equivalent shorthand property reads. The
+path never becomes a stored KeyPath value. Explicit roots, subscript
+components, optional chaining and method paths remain unsupported.
+
+Array map, compactMap, filter, contains and allSatisfy accept the same
+single-expression trailing closures and operate on a snapshot. A map
+allocates the output at its final count. Filter and compactMap append
+selected elements in input order. A compactMap closure must produce
+an optional of a supported scalar type. Provide a result array type
+when the closure needs context for a nil literal. Contains and
+allSatisfy stop on the first decisive element. Supported array elements
+are UInt8, Int and Bool. The identity path works with map and with
+Boolean predicates like `flags.contains(where: \.self)`. Arrays of
+arbitrary records and general first-class closures remain unsupported.
 
 A for loop can iterate a string's UTF-8 bytes via an owned byte snapshot.
 Byte switch statements support ASCII or integer constants, ranges and

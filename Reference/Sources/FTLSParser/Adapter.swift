@@ -426,7 +426,7 @@ private struct Adapter: ~Copyable {
     mutating func application(_ e: ExprSyntax) throws -> NodeID? {
         if let c = e.as(FunctionCallExprSyntax.self), let closure = c.trailingClosure, c.leftParen == nil,
            c.additionalTrailingClosures.isEmpty, let member = c.calledExpression.as(MemberAccessExprSyntax.self),
-           ["map", "flatMap"].contains(member.declName.baseName.text),
+           ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(member.declName.baseName.text),
            closure.statements.count == 1, let body = closure.statements.first?.item.as(ExprSyntax.self) {
             let name: String
             if let signature = closure.signature {
@@ -442,6 +442,28 @@ private struct Adapter: ~Copyable {
         }
         if let c = e.as(FunctionCallExprSyntax.self), c.trailingClosure == nil,
            c.additionalTrailingClosures.isEmpty, let paren = c.leftParen {
+            if let member = c.calledExpression.as(MemberAccessExprSyntax.self), member.declName.argumentNames == nil,
+               c.arguments.count == 1, let argument = c.arguments.first, argument.trailingComma == nil,
+               let path = argument.expression.as(KeyPathExprSyntax.self), path.root == nil {
+                let method = member.declName.baseName.text
+                guard (method == "contains" && argument.label?.text == "where") ||
+                      (["map", "flatMap", "filter", "allSatisfy"].contains(method) && argument.label == nil),
+                      (1...62).contains(path.components.count) else { throw error(path, "unsupported key path transform") }
+                let callee = try expr(c.calledExpression)
+                var body = tree.append(.reference, at: base + path.backslash.offset, text: "$0")
+                for component in path.components {
+                    guard case .property(let field) = component.component, field.genericArgumentClause == nil,
+                          field.declName.argumentNames == nil else { throw error(component, "expected a property") }
+                    let name = field.declName.baseName
+                    if name.text == "self" {
+                        guard path.components.count == 1 else { throw error(path, "expected a standalone identity key path") }
+                    } else {
+                        body = tree.append(.member, at: base + name.offset, text: name.text, children: [body])
+                    }
+                }
+                tree.needsValues = true
+                return tree.append(.transform, at: base + paren.offset, text: "$0", children: [callee, body])
+            }
             let args = try arguments(c.arguments)
             if let ref = c.calledExpression.as(DeclReferenceExprSyntax.self), ref.argumentNames == nil {
                 let name = ref.baseName.text

@@ -311,6 +311,36 @@ func rejection(_ source: String) {
         public func mapped(_ a: String?, _ suffix: String) -> String? {
             a.map { $0 + suffix }.flatMap { text in text.isEmpty ? nil : text }
         }
+        struct Details { let name: String }
+        struct Row { let details: Details; let note: String? }
+        public func project(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: text ?? "empty"), note: text) : nil
+            return row.map(\.details.name)
+        }
+        public func extractNote(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: "row"), note: text) : nil
+            return row.flatMap(\.note)
+        }
+        public func selected(_ input: [Int], _ threshold: Int) -> [Int] {
+            input.filter { value in value > threshold }.map(\.self)
+        }
+        public func truth(_ flags: [Bool]) -> Int {
+            let all = flags.allSatisfy(\.self)
+            let some = flags.contains(where: \.self)
+            return flags.filter(\.self).count + (all ? 1000 : 0) + (some ? 100 : 0)
+        }
+        public func positive(_ bytes: [UInt8]) -> [Int] {
+            bytes.compactMap { $0 > 0 ? Int($0) : nil }
+        }
+        public func hasSmall(_ input: [Int]) -> Bool {
+            input.contains { 12 / $0 > 3 }
+        }
+        public func allLarge(_ input: [Int]) -> Bool {
+            input.allSatisfy { 12 / $0 <= 3 }
+        }
+        public func keepUnicode(_ input: [UInt8], _ suffix: String) -> [UInt8] {
+            input.filter { ("λ" + suffix).count == Int($0) }
+        }
         struct Grid {
             let map: Bool
             let flatMap: [UInt8]
