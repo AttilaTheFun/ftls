@@ -11,6 +11,8 @@ Neither improved whole-application build times. The next steps follow from those
    The quiet comparison pins 14 Storybook and 30 Visor declarations.
    Later [Storybook checks](Documentation/HeadlessResults.md#storybook-geometry)
    cover 17 linked declarations and compare three new layouts at two sizes.
+   The [Visor helper checks](Documentation/HeadlessResults.md#visor-client-and-interface-helpers)
+   cover 37 linked declarations, including direct tests of seven new helpers.
    Increase the number of original function bodies per worker request.
    Use declaration probes and the actual app actions to select candidates.
    Recheck the unmodified Swift baseline whenever pins change. Use

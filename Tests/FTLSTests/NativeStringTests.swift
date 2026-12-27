@@ -107,3 +107,35 @@ func diagnoseClosure(_ expression: String) {
         }
     }
 }
+
+@Test func managedTupleBindings() throws {
+    let source = #"""
+        public func size(_ value: Int) -> String {
+            let (unit, shift) = value >= 1 << 30 ? ("GB", 30) : ("MB", 20)
+            return "\(value >> shift) \(unit)"
+        }
+        """#
+    let module = NativeModule("Labels", runtime: true)
+    for mode: Configuration.TypeChecking in [.fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode), module: module)
+        _ = try compiler.compile(source, to: .arm64(.linux))
+        _ = try compiler.compile(source, to: .arm64(.macOS))
+    }
+    let explicit = Compiler(configuration: .init(typeChecking: .explicit), module: module)
+    #expect(throws: CompilerDiagnostic.self) { try explicit.compile(source, to: .arm64(.linux)) }
+}
+
+@Test(arguments: [
+    #"let (a, b) = flag ? (s, 1) : (s, false)"#,
+    #"let (a, b) = flag ? (s, 1) : (s, 2, s)"#,
+    #"let (a, b) = flag ? (s, 1) : (s, b)"#,
+    #"let (a, a) = (s, 1)"#,
+    #"let a = String(s.split(separator: "//").first ?? "")"#,
+    #"let a = String(s.split(separator: "/", maxSplits: 1).first ?? "")"#,
+    #"let a = String(s.split(separator: "/").first ?? s)"#,
+])
+func rejectMalformedTupleOrSplit(_ binding: String) {
+    let source = "public func f(_ s: String, _ flag: Bool) -> String { \(binding); return s }"
+    let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Bad", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+}
