@@ -55,7 +55,7 @@ final class NativeWorker {
         let key = ModuleKey(name: plan.module, platform: try action.platform(), sources: paths,
                             imports: dependencies, optimize: !action.unoptimized, fast: action.fast)
         let build: Build
-        if let previous = active, previous.key == key { build = previous }
+        if action.incremental, let previous = active, previous.key == key { build = previous }
         else { build = Build(key) }
         active = action.incremental ? build : nil
         var counts: [Int] = []

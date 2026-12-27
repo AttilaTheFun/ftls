@@ -148,7 +148,20 @@ private func serve(_ compiler: Compiler, defaultTarget: OutputTarget) throws {
 }
 
 do {
-    let arguments = try ResponseFiles.expand(Array(CommandLine.arguments.dropFirst()))
+    let raw = Array(CommandLine.arguments.dropFirst())
+    let arguments: [String]
+    if raw.first == "--ftls-multiline" {
+        // Bazel expands the same param file itself for WorkRequest.arguments.
+        guard raw.count == 2 else { throw ValidationError("expected one Bazel param file") }
+        if raw[1] == "--persistent_worker" { arguments = [raw[1]] }
+        else {
+            guard raw[1].hasPrefix("@") else { throw ValidationError("expected @path") }
+            let contents = try String(contentsOfFile: String(raw[1].dropFirst()), encoding: .utf8)
+            arguments = contents.split(whereSeparator: \.isNewline).map(String.init)
+        }
+    } else {
+        arguments = try ResponseFiles.expand(raw)
+    }
     if arguments == ["--persistent_worker"] {
         try NativeWorker().serve()
     } else if NativeAction.matches(arguments) {

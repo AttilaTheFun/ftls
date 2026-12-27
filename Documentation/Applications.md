@@ -67,3 +67,27 @@ file contents on each request. Neither a separate CLI process nor an
 unrelated module reuses that session. `--timings` reports FTLS phase
 metrics in the worker reply or on standard error. `-typecheck` checks
 by compiling in memory and omits writes of code and interfaces.
+
+## Selecting the implementation compiler
+
+```sh
+bazel test //Tests/Toolchain:ToolchainTests --nocache_test_results
+bazel test //Tests/Toolchain:ToolchainTests --//Toolchain:enabled --strategy=FTLSCompile=worker --nocache_test_results
+bazel aquery 'mnemonic("FTLSCompile", deps(//Tests/Toolchain:ToolchainTests))' --//Toolchain:enabled --include_param_files
+```
+
+Use `ftls_swift_library` from `@ftls//Toolchain:defs.bzl` in a consuming
+module and select it with `--@ftls//Toolchain:enabled`. Without the flag,
+each library is a stock swift_library. With it, Bazel resolves the ARM64
+FTLS toolchain and executes FTLSCompile on the original sources. The
+rules_swift swift_import rule compiles the generated .swiftinterface
+with the host toolchain for downstream consumers. The FTLS object is
+linked via cc_library. Existing swift_library and swift_binary targets
+remain with their configured Swift toolchain. An unsupported implementation
+fails the build. The flag does not globally replace rules_swift's toolchain.
+
+For each opted-in library `X`, use `:X_metadata` as an input to another
+FTLS target's `imports` alongside `:X` in its `deps`. The `:X_manifest`
+output group file records ownership. Query the tested target's dependency
+graph before building these auxiliary targets separately, since requesting
+the manifest itself runs FTLS even when the consuming graph is stock.
