@@ -26,12 +26,38 @@ extension ValueChecker {
         return byte
     }
 
+    /// Emit ownership and equality code just once per shared storage
+    /// range. Repeating a nested layout per tag can grow exponentially.
+    func testTags(_ tags: [Int], of subject: Value) {
+        for (index, tag) in tags.enumerated() {
+            body.code += [.get(subject.first), .literal(.i32, UInt64(tag)), .binary(.eq, .i32)]
+            if index > 0 { body.code.append(.binary(.bitOr, .bool)) }
+        }
+    }
+
+    /// A case variable borrows from the subject snapshot. Only a
+    /// successful tag comparison can make these slots visible.
+    func caseMatch(_ pattern: NodeID, subject: Value) throws -> (tag: Int, binding: (NodeID, Value)?) {
+        guard let tag = index.cases[subject.type]?.firstIndex(of: tree.text(pattern)) else {
+            throw error(pattern, "unknown enum case")
+        }
+        if tree[pattern].kind == .member, tree.children(pattern).isEmpty { return (tag, nil) }
+        guard tree[pattern].kind == .casePattern, let variable = tree.children(pattern).first,
+              let field = index.payloads[subject.type]?[tag] else {
+            throw error(pattern, "expected a case with an associated value")
+        }
+        return (tag, tree.text(variable) == "_" ? nil : (variable, project(subject, field)))
+    }
+
     /// Share pattern checking, short-circuit ordering and exhaustiveness
     /// between statement and value switches. Each arm emits its body once.
     func lowerSwitch(_ id: NodeID, armBody: (NodeID) throws -> Bool) throws -> Bool {
         let parts = tree.children(id)
         let first = parts.first
-        let subject = try expr(first!)
+        let ownerMark = owners.count
+        defer { owners.removeLast(owners.count - ownerMark) }
+        let value = try expr(first!)
+        let subject = index.managed(value.type) ? try binding(value, at: id) : value
         let s: Scalar
         let casesOfType = index.cases[subject.type]
         if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }
@@ -47,13 +73,18 @@ extension ValueChecker {
             // Each label after the first is evaluated only if every
             // earlier pattern in this case failed.
             let patterns = pair.dropLast()
+            var capture: (NodeID, Value)?
             for (position, key) in patterns.enumerated() {
                 if position != 0 { body.code += [.booleanBranch, .literal(.bool, 1), .alternate] }
-                if let names = casesOfType {
-                    guard tree[key].kind == .member, tree.children(key).isEmpty, names.contains(tree.text(key)),
-                          seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
-                }
-                if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
+                if casesOfType != nil {
+                    let match = try caseMatch(key, subject: subject)
+                    guard seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
+                    guard match.binding == nil || patterns.count == 1 else {
+                        throw error(key, "a case binding requires a single pattern")
+                    }
+                    capture = match.binding
+                    body.code += [.get(subject.first), .literal(.i32, UInt64(match.tag)), .binary(.eq, .i32)]
+                } else if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
                     if s == .u8 { try validateByteRange(key) }
                     let matched = try rangeContains(key, context: subject.type) { type in
                         guard type == subject.type else { throw self.error(key, "range does not match switch subject") }
@@ -69,7 +100,12 @@ extension ValueChecker {
             }
             for _ in patterns.dropFirst() { body.code.append(.end) }
             body.code.append(.branch)
+            if let (name, payload) = capture {
+                scopes.append([:])
+                try bind(name, payload, mutable: false)
+            }
             let exits = try armBody(pair.last!)
+            if capture != nil { scopes.removeLast() }
             allExit = allExit && exits
             body.code.append(.alternate)
         }
@@ -81,6 +117,7 @@ extension ValueChecker {
             allExit = allExit && exits
         }
         for _ in cases { body.code.append(.end) }
+        if !allExit { releaseOwners(from: ownerMark) }
         return allExit
     }
 

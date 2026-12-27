@@ -10,7 +10,7 @@ private let compiler = Compiler(configuration: .init(typeChecking: .fast))
     "import Foundation\nfunc f(_ x: Float) -> Float { atan2(x) }",
     "import Foundation\nfunc f(_ x: Float) -> Float { sin(x) }\nfunc sinf() {}",
     "enum E { case a, a }",
-    "enum E { case a(Int) }",
+    "enum E { case a(Int) }\nfunc f() -> E { .a() }",
     "enum E { case a, b }\nfunc f() -> E { .missing }",
     "enum E { case a, b }\nfunc f(_ x: E) -> Int { switch x { case .a: 1 } }",
     "enum E { case a, b }\nfunc f(_ x: E) -> Int { switch x { case .a: 1 case .a: 2 default: 3 } }",

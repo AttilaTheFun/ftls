@@ -48,6 +48,7 @@ struct Field: Sendable {
 
 struct Layout: Sendable {
     var fields: [Field] = []
+    var payloadGroups: [(field: Field, tags: [Int])] = []
     var managed = false
     var lanes: [Scalar] = []
     var memberwise: Bool
@@ -86,6 +87,8 @@ struct ValueIndex: Sendable {
     private var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
+    private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
+    private(set) var payloads: [ValueType: [Field?]] = [:]
     private(set) var cases: [ValueType: [String]] = [:]
     private(set) var caseIterableEnums: Set<ValueType> = []
     private(set) var stringRawValues: [ValueType: [String]] = [:]
@@ -137,7 +140,14 @@ struct ValueIndex: Sendable {
                     }
                     stringRawValues[type] = raw
                 }
-                layouts[type] = Layout(lanes: [.i32], memberwise: false, equatable: true)
+                if tree.children(id).contains(where: { !tree.children($0).isEmpty }) {
+                    guard tree.stringRawValues[id] == nil, !tree.caseIterableEnums.contains(id) else {
+                        throw tree.file.error(offset, "unexpected raw or iterable payload enum")
+                    }
+                    payloadDefinitions[name] = (tree, id)
+                } else {
+                    layouts[type] = Layout(lanes: [.i32], memberwise: false, equatable: true)
+                }
             }
             for record in tree.records {
                 try reserve(record.name, tree.file, record.offset)
@@ -157,6 +167,7 @@ struct ValueIndex: Sendable {
                 }
                 types[name] = type
             }
+            for id in tree.enumerations { try layout(tree.text(id), path: []) }
             for record in tree.records { try layout(record.name, path: []) }
         }
         for tree in trees {
@@ -258,7 +269,54 @@ struct ValueIndex: Sendable {
 
     private mutating func layout(_ name: String, path: [String]) throws {
         let type = ValueType.record(name)
-        guard layouts[type] == nil, let (tree, record) = records[name] else { return }
+        guard layouts[type] == nil else { return }
+        if let (tree, id) = payloadDefinitions[name] {
+            guard path.count < 32, !path.contains(name) else {
+                throw tree.file.error(Int(tree[id].offset), "recursive or excessively nested enum '\(name)'")
+            }
+            // Slot zero is the tag. Cases with the same payload type
+            // share storage. Only the active case owns its value.
+            guard tree.children(id).count <= 64 else {
+                throw tree.file.error(Int(tree[id].offset), "expected at most 64 cases in a payload enum")
+            }
+            var groups: [ValueType: Int] = [:]
+            var layout = Layout(lanes: [.i32], memberwise: false, equatable: tree.equatableEnums.contains(id))
+            var fields: [Field?] = []
+            for item in tree.children(id) {
+                let parts = tree.children(item)
+                guard let child = parts.first else { fields.append(nil); continue }
+                let offset = Int(tree[child].offset)
+                guard parts.count == 1, let value = resolve(tree.text(child), owner: type), value != .void else {
+                    throw tree.file.error(offset, "expected a single supported associated value")
+                }
+                if case .record(let other) = value.payload {
+                    try self.layout(other, path: path + [name])
+                    if layout.equatable, layouts[value.payload]?.equatable != true {
+                        throw tree.file.error(offset, "associated value does not conform to Equatable")
+                    }
+                }
+                if layout.equatable, case .tuple = value.payload {
+                    throw tree.file.error(offset, "tuple payload equality is unsupported")
+                }
+                if managed(value) { layout.managed = true }
+                let tag = fields.count
+                if let group = groups[value] {
+                    layout.payloadGroups[group].tags.append(tag)
+                    fields.append(layout.payloadGroups[group].field)
+                } else {
+                    let field = Field(name: tree.text(item), type: value, first: layout.lanes.count, mutable: false)
+                    groups[value] = layout.payloadGroups.count
+                    layout.payloadGroups.append((field, [tag]))
+                    fields.append(field)
+                    layout.lanes += lanes(value)
+                }
+                guard layout.lanes.count <= 128 else { throw tree.file.error(offset, "enum exceeds 128 scalar lanes") }
+            }
+            payloads[type] = fields
+            layouts[type] = layout
+            return
+        }
+        guard let (tree, record) = records[name] else { return }
         guard path.count < 32, !path.contains(name), !record.fields.isEmpty else {
             throw tree.file.error(record.offset, "recursive, empty or excessively nested struct '\(name)'")
         }

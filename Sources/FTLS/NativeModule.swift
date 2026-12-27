@@ -177,6 +177,16 @@ extension Index {
                     // Host metadata and the enum representation stay with
                     // Swift. Only instance members take a declaration-order tag.
                     if fn.kind != .typeGetter {
+                        // The host supplies a separate value even for
+                        // empty cases. Never expose the enum layout.
+                        if let fields = values?.payloads[.record(fn.owner)] {
+                            let payloads = Set(fields.compactMap { $0?.type })
+                            guard payloads.count == 1, let payload = payloads.first, payload == payload.payload else {
+                                throw tree.file.error(fn.offset, "enum bridge requires a single nonoptional payload type")
+                            }
+                            types.insert(payload.name, at: 0)
+                            labels.insert("_", at: 0)
+                        }
                         types.insert("Int32", at: 0)
                         labels.insert("_", at: 0)
                     }

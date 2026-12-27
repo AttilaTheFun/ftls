@@ -168,3 +168,89 @@ func invalidOptionalChains(_ body: String) {
     let source = "struct V { var x: Int32 }\n" + body
     #expect(throws: CompilerDiagnostic.self) { try fast.compile(source) }
 }
+
+@Test(arguments: [
+    "enum E { case a(E) }",
+    "enum E { case a(S) }\nstruct S { let value: E }",
+    "enum E { case a(Unknown) }",
+    "enum E { case a(Int32, Int32) }",
+    "enum E { case a(value: Int32) }",
+    "enum E: CaseIterable { case a(Int32) }",
+    "enum E: String { case a(Int32) }",
+    "enum E { case a(Int32) }\nfunc f() -> E { .a }",
+    "enum E { case a(Int32) }\nfunc f() -> E { .a(true) }",
+    "enum E { case a(Int32) }\nfunc f() -> E { .a(value: 1) }",
+    "enum E { case a(Int32) }\nfunc f(_ x: E) -> Bool { x == x }",
+    "enum E { case a(Int32), b }\nfunc f(_ x: E) -> Int32 { switch x { case .a(let n): n } }",
+    "enum E { case a(Int32), b }\nfunc f(_ x: E) -> Int32 { switch x { case .a(let n), .b: n } }",
+    "enum E { case a(Int32) }\nfunc f(_ x: E) -> Int32 { if case .b(let n) = x { return n }; return 0 }",
+    "enum E { case a(Int32) }\nfunc f(_ x: E) -> Int32 { if case .a(let n) = x { return n }; return n }",
+    "enum E { case a }\nfunc f(_ x: E) -> Int32 { guard case .a(let n) = x else { return 0 }; return n }",
+])
+func unsupportedEnumPayloads(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) { try fast.compile(source + "\nfunc entry() -> Int32 { 0 }") }
+}
+
+@Test func enumPayloadBridge() throws {
+    let source = """
+        public enum Event: Equatable {
+            case ready, waiting(String), stopped(String)
+            public var label: String {
+                switch self {
+                case .ready: "ready"
+                case let .waiting(detail): detail
+                case .stopped(let reason): reason
+                }
+            }
+            public var isReady: Bool { if case .ready = self { true } else { false } }
+        }
+        """
+    let module = NativeModule("Events", runtime: true, enumBodies: true)
+    let compiler = Compiler(module: module)
+    for platform in [ARM64Platform.linux, .macOS] {
+        var session = compiler.makeSession()
+        session.update(SourceFile(name: "Event.swift", source: source))
+        _ = try session.compile(to: .arm64(platform))
+        let published = session.moduleInterface
+        let api = try #require(published)
+        #expect(api.exports.map(\.parameters) == [["Int32", "String"], ["Int32", "String"]])
+        #expect(api.exports.map(\.result) == ["String", "Bool"])
+        for extra in ["case quantity(Int)", "case note(String?)"] {
+            let changed = "public enum Event { case value(String)\n\(extra)\npublic var ok: Bool { true } }"
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(changed, to: .arm64(platform)) }
+        }
+    }
+}
+
+@Test func payloadLayoutInvalidatesUnchangedCode() throws {
+    var session = fast.makeSession()
+    let file = SourceFile(name: "Use.swift", source: """
+        func selected(_ x: Item) -> Int32 {
+            switch x {
+            case .ignored: 0
+            case .value(let n): n
+            }
+        }
+        """)
+    session.update(file)
+    for extra in ["Int32", "Int64", "Bool", "Int32"] {
+        let declaration = SourceFile(name: "Item.swift", source: "enum Item { case ignored(\(extra)), value(Int32) }")
+        session.update(declaration)
+        let incremental = try session.compile()
+        let clean = try fast.compile(sources: [file, declaration])
+        #expect(incremental.bytes == clean.bytes)
+        #expect(incremental.metrics.functionsReused == 0)
+    }
+}
+
+@Test func repeatedEnumPayloadsShareLayout() throws {
+    var source = "enum V0: Equatable { case x(Int32), y(Int32) }\n"
+    for i in 1...15 {
+        source += "enum V\(i): Equatable { case x(V\(i - 1)), y(V\(i - 1)) }\n"
+    }
+    source += "func compare(_ a: V15, _ b: V15) -> Bool { a == b }"
+    for target in [Target.wasm, .arm64(.linux)] {
+        let bytes = try fast.compile(source, to: target)
+        #expect(bytes.count < 32768)
+    }
+}

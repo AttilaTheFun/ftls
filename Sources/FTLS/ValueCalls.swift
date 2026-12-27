@@ -202,6 +202,20 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if tree[member].kind == .member {
+                let base = tree.children(member).first
+                let owner = base.map { staticBase($0) } ?? context?.payload
+                if let owner, let fields = index.payloads[owner],
+                   let tag = index.cases[owner]?.firstIndex(of: tree.text(member)) {
+                    guard let field = fields[tag], args.count == 1, args[0].label == "_" else {
+                        throw error(id, "expected one unlabeled associated value")
+                    }
+                    let result = zero(owner)
+                    body.code += [.literal(.i32, UInt64(tag)), .set(result.first)]
+                    initializeResult(project(result, field), from: try require(args[0].value, field.type))
+                    return index.managed(owner) ? try acceptOwned(result, at: id) : result
+                }
+            }
             guard tree[member].kind == .member, let base = tree.children(member).first else {
                 throw error(id, "expected a method")
             }

@@ -98,6 +98,13 @@ Compatible**. PushKind emitted three symbols in all three profiles.
 The [standalone comparison](#standalone-pushkind-comparison) below
 also exercised them against Swift.
 
+At `7c772c82542978edf2b558ec0bbf75d9de5b5483` the same scan
+identified one more VisorClient enum. VisorClient now has 9 successful
+probes in every profile, bringing totals to **36 Explicit, 44 Fast and
+44 Compatible**. The [connection state comparison](#standalone-connection-state-comparison)
+checks the two exported getters at runtime. Neither change modifies
+the app overlays.
+
 The Fast diagnostics point to specific next steps. Of 81 Storybook
 probes that reported `expected 'var'`, 53 stopped at `@State`. Of 214
 VisorClient probes reporting `expected '{'`, 203 stopped at `async`.
@@ -616,6 +623,79 @@ can map `allCases` directly to the raw values, in declaration order, via
 `map(\.rawValue)` or a matching one-expression closure. Custom `allCases`
 and `rawValue` implementations are rejected. The rawValue initializer
 and general synthesis of RawRepresentable remain unsupported.
+
+### Associated values
+
+The private value representation supports one unlabeled associated
+value per case. It uses a declaration-order tag and shares slots between
+cases with identical payload types. Copies, destruction and synthesized
+Equatable inspect only the active payload. Both parsers accept
+`case .text(let value)` and `case let .text(value)` in if, guard and
+switch. A case without a binding checks only its tag. A bound value is
+a snapshot even if its original variable is subsequently reassigned.
+
+```swift
+enum Field: Equatable {
+    case null, text(String), words([String])
+
+    var string: String? {
+        if case .text(let value) = self { return value }
+        return nil
+    }
+}
+```
+
+This example requires the ARM64 Swift runtime. Scalar payloads also
+work on Wasm. The private representation cannot cross an ordinary
+Swift module boundary. In `--ftls-enum-bodies` mode the host may
+call instance bodies by passing an Int32 case number and **one separate
+argument** if the enum has payloads. Every associated value must have
+the same supported nonoptional type. Supply a valid placeholder of that
+type for an empty case. The host keeps the Swift enum and its metadata.
+A payload enum has at most 64 cases and 128 scalar slots. Recursive
+types, multiple associated values, labeled payloads and bindings shared
+by multiple switch patterns remain unsupported.
+
+### Standalone connection state comparison
+
+The pinned VisorClient file declares `State` inside the observable
+connection class. Extract the enum verbatim, then compile it as a
+top-level type. This tests the original two getters in isolation.
+It excludes the enclosing class, actor isolation and observation.
+From the FTLS root on Linux ARM64 set `VISOR` to Visor at
+`158df38166e31433bd1bf235f0cb855191659a2c` and run
+
+```sh
+set -eu
+swift build --product swiftc
+dir=$(mktemp -d)
+src="$VISOR/libraries/visor_client/Sources/AgentServerConnection.swift"
+sed -n '/^    public enum State: Equatable {$/,/^    }$/p' "$src" > "$dir/State.swift"
+test -s "$dir/State.swift"
+cat > "$dir/main.swift" <<'SWIFT'
+for input in ["", "β", String(repeating: "λ📱", count: 1024)] {
+    let states: [State] = [.disconnected, .connecting, .connected,
+                           .offline(input), .failed(input), .needsAuthentication]
+    for (tag, state) in states.enumerated() {
+        precondition(ftls_State_label(Int32(tag), input) == state.label)
+        precondition(ftls_State_wantsAuthentication(Int32(tag), input) == state.wantsAuthentication)
+    }
+}
+SWIFT
+for mode in explicit fast compatible; do
+    set --
+    if [ "$mode" != explicit ]; then set -- "--$mode"; fi
+    for opt in -Onone -O; do
+        .build/debug/swiftc -module-name StateProbe --ftls-enum-bodies \
+            --ftls-runtime "$@" "$opt" -c "$dir/State.swift" -o "$dir/State.o" \
+            --ftls-declarations "$dir/Imports.swift" --ftls-manifest "$dir/manifest.json"
+        swiftc "$opt" "$dir/State.swift" "$dir/Imports.swift" "$dir/main.swift" \
+            Sources/FTLSRuntime/Strings.swift Sources/FTLSRuntime/Arrays.swift \
+            "$dir/State.o" -o "$dir/check"
+        "$dir/check"
+    done
+done
+```
 
 ### Standalone PushKind comparison
 

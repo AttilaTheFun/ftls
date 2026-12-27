@@ -112,9 +112,10 @@ struct Parser: ~Copyable {
         try require("enum")
         let type = try name()
         let full = owner.isEmpty ? type.text : owner + "." + type.text
-        var hasStrings = false, iterable = false
+        var hasStrings = false, iterable = false, equatable = false
         if try take(":") {
             repeat {
+                if token.text == "Equatable" { equatable = true }
                 if token.text == "CaseIterable" {
                     guard !iterable else { throw error("duplicate CaseIterable conformance") }
                     iterable = true
@@ -136,7 +137,15 @@ struct Parser: ~Copyable {
             if try take("case") {
                 repeat {
                     let item = try name()
-                    cases.append(tree.append(.reference, at: item.offset, text: item.text))
+                    var payload: [NodeID] = []
+                    if try take("(") {
+                        guard !hasStrings, !iterable else {
+                            throw error("associated values cannot use raw types or synthesized CaseIterable")
+                        }
+                        payload.append(try typeNode())
+                        try require(")")
+                    }
+                    cases.append(tree.append(.reference, at: item.offset, text: item.text, children: payload))
                     if try take("=") {
                         guard hasStrings, token.kind == .string, !token.text.utf8.contains(92) else {
                             throw error("expected an unescaped String raw value")
@@ -179,6 +188,7 @@ struct Parser: ~Copyable {
         tree.enumerations.append(id)
         if hasStrings { tree.stringRawValues[id] = raw }
         if iterable { tree.caseIterableEnums.insert(id) }
+        if equatable { tree.equatableEnums.insert(id) }
     }
 
     mutating func record() throws {
@@ -408,7 +418,31 @@ struct Parser: ~Copyable {
         return try expression().id
     }
 
+    mutating func enumPattern() throws -> NodeID {
+        let outerLet = try take("let")
+        try require(".")
+        let tag = try name()
+        guard try take("(") else {
+            guard !outerLet else { throw error("expected an associated value binding") }
+            return tree.append(.member, at: tag.offset, text: tag.text)
+        }
+        if !outerLet && token.text != "_" { try require("let") }
+        let variable = token
+        if try !take("_") { _ = try name() }
+        try require(")")
+        let binding = tree.append(.reference, at: variable.offset, text: variable.text)
+        return tree.append(.casePattern, at: tag.offset, text: tag.text, children: [binding])
+    }
+
     mutating func conditionElement(beforeBody: Bool = false) throws -> NodeID {
+        let start = token.offset
+        if try take("case") {
+            tree.needsValues = true
+            let pattern = try enumPattern()
+            try require("=")
+            let rhs = try beforeBody ? controlOperand() : expression().id
+            return tree.append(.caseBinding, at: start, children: [pattern, rhs])
+        }
         guard try take("let") else { return try beforeBody ? controlOperand() : expression().id }
         tree.needsValues = true
         let variable = try name()
@@ -464,7 +498,8 @@ struct Parser: ~Copyable {
                 if try take("case") {
                     repeat {
                         guard patterns.count < 64 else { throw error("too many switch patterns") }
-                        patterns.append(try expression().id)
+                        if token.text == "." || token.text == "let" { patterns.append(try enumPattern()) }
+                        else { patterns.append(try expression().id) }
                     } while try take(",")
                 } else { try advance() }
                 try require(":")
@@ -503,8 +538,8 @@ struct Parser: ~Copyable {
                 elements.append(try conditionElement(beforeBody: true))
             }
             var condition = elements[0]
-            if elements.contains(where: { tree[$0].kind == .optionalBinding }) {
-                guard first.text == "if" else { throw error("while let is unsupported") }
+            if elements.contains(where: { tree[$0].kind == .optionalBinding || tree[$0].kind == .caseBinding }) {
+                guard first.text == "if" else { throw error("while with bindings is unsupported") }
                 condition = tree.append(.conditions, at: start, children: elements)
             } else {
                 for (comma, rhs) in zip(commas, elements.dropFirst()) {

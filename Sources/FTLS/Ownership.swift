@@ -36,6 +36,15 @@ extension ValueChecker {
             manage(Value(type: payload, first: value.first + 1, count: value.count - 1), copy: copy)
             body.code.append(.end)
         case .record:
+            if let groups = index.layouts[value.type]?.payloadGroups, !groups.isEmpty {
+                for (payload, tags) in groups where index.managed(payload.type) {
+                    testTags(tags, of: value)
+                    body.code.append(.branch)
+                    manage(project(value, payload), copy: copy)
+                    body.code.append(.end)
+                }
+                return
+            }
             for field in index.layouts[value.type]!.fields where index.managed(field.type) {
                 manage(project(value, field), copy: copy)
             }

@@ -132,7 +132,15 @@ private struct Adapter: ~Copyable {
         for item in decl.memberBlock.members {
             if let group = item.decl.as(EnumCaseDeclSyntax.self) {
                 for element in group.elements {
-                    guard element.parameterClause == nil else { throw error(element, "expected a simple enum case") }
+                    var payload: [NodeID] = []
+                    if let clause = element.parameterClause {
+                        guard !strings, !inherited.contains("CaseIterable"), clause.parameters.count == 1,
+                              let param = clause.parameters.first, param.firstName == nil, param.secondName == nil,
+                              param.defaultValue == nil, param.modifiers.isEmpty else {
+                            throw error(clause, "expected one unlabeled associated value")
+                        }
+                        payload.append(typeNode(param.type))
+                    }
                     if let value = element.rawValue?.value {
                         guard strings, let literal = value.as(StringLiteralExprSyntax.self),
                               literal.openingPounds == nil, literal.openingQuote.text == "\"",
@@ -142,7 +150,7 @@ private struct Adapter: ~Copyable {
                         let text = literal.trimmedDescription
                         raw.append(String(decoding: text.utf8.dropFirst().dropLast(), as: UTF8.self))
                     } else if strings { raw.append(element.name.text) }
-                    cases.append(tree.append(.reference, at: element.name.offset, text: element.name.text))
+                    cases.append(tree.append(.reference, at: element.name.offset, text: element.name.text, children: payload))
                 }
             } else if let fn = item.decl.as(FunctionDeclSyntax.self) {
                 try function(fn, owner: name, enumMember: true)
@@ -173,6 +181,7 @@ private struct Adapter: ~Copyable {
         tree.enumerations.append(id)
         if strings { tree.stringRawValues[id] = raw }
         if inherited.contains("CaseIterable") { tree.caseIterableEnums.insert(id) }
+        if inherited.contains("Equatable") { tree.equatableEnums.insert(id) }
     }
 
     mutating func members(_ block: MemberBlockSyntax, owner: String) throws -> [NodeID] {
@@ -357,7 +366,41 @@ private struct Adapter: ~Copyable {
         return tree.append(.block, at: base + offset, children: items)
     }
 
+    /// SwiftSyntax can put the binding outside or inside the case call.
+    /// Accept only a single identifier or wildcard in either position.
+    mutating func casePattern(_ pattern: PatternSyntax) throws -> NodeID {
+        var parts = Array(pattern.tokens(viewMode: .sourceAccurate))[...]
+        let outer = parts.first?.text == "let"
+        if outer { parts = parts.dropFirst() }
+        guard parts.first?.text == "." else {
+            guard !outer, let value = pattern.as(ExpressionPatternSyntax.self) else {
+                throw error(pattern, "unsupported case pattern")
+            }
+            return try expr(value.expression)
+        }
+        parts = parts.dropFirst()
+        guard let tag = parts.popFirst(), case .identifier = tag.tokenKind else { throw error(pattern, "expected a case name") }
+        if parts.isEmpty && !outer { return tree.append(.member, at: base + tag.offset, text: tag.text) }
+        guard parts.popFirst()?.text == "(" else { throw error(pattern, "expected a case binding") }
+        if !outer && parts.first?.text != "_", parts.popFirst()?.text != "let" { throw error(pattern, "expected let") }
+        guard parts.count == 2, let name = parts.first, parts.last?.text == ")" else {
+            throw error(pattern, "expected one associated value")
+        }
+        if name.text != "_" {
+            guard case .identifier = name.tokenKind else { throw error(name, "expected a binding") }
+        }
+        let variable = tree.append(.reference, at: base + name.offset, text: name.text)
+        return tree.append(.casePattern, at: base + tag.offset, text: tag.text, children: [variable])
+    }
+
     mutating func conditionElement(_ item: ConditionElementSyntax) throws -> NodeID {
+        if let match = item.condition.as(MatchingPatternConditionSyntax.self) {
+            tree.needsValues = true
+            guard match.typeAnnotation == nil else { throw error(match, "unexpected pattern type") }
+            let pattern = try casePattern(match.pattern)
+            let value = try expr(match.initializer.value)
+            return tree.append(.caseBinding, at: base + match.offset, children: [pattern, value])
+        }
         if let expression = item.condition.as(ExprSyntax.self) { return try expr(expression) }
         guard let binding = item.condition.as(OptionalBindingConditionSyntax.self),
               binding.bindingSpecifier.text == "let", binding.typeAnnotation == nil,
@@ -372,7 +415,7 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func condition(_ conditions: ConditionElementListSyntax) throws -> NodeID {
-        if conditions.contains(where: { $0.condition.is(OptionalBindingConditionSyntax.self) }) {
+        if conditions.contains(where: { $0.condition.is(OptionalBindingConditionSyntax.self) || $0.condition.is(MatchingPatternConditionSyntax.self) }) {
             guard conditions.count <= 16 else { throw error(conditions, "too many conditions") }
             var parts: [NodeID] = []
             for item in conditions { parts.append(try conditionElement(item)) }
@@ -419,9 +462,8 @@ private struct Adapter: ~Copyable {
                 var patterns: [NodeID] = []
                 if let label = arm.label.as(SwitchCaseLabelSyntax.self) {
                     for entry in label.caseItems {
-                        guard let pattern = entry.pattern.as(ExpressionPatternSyntax.self),
-                              entry.whereClause == nil, patterns.count < 64 else { throw error(arm, "unsupported switch pattern") }
-                        patterns.append(try expr(pattern.expression))
+                        guard entry.whereClause == nil, patterns.count < 64 else { throw error(arm, "unsupported switch pattern") }
+                        patterns.append(try casePattern(entry.pattern))
                     }
                 } else if !arm.label.is(SwitchDefaultLabelSyntax.self) {
                     throw error(arm, "unsupported switch case")
