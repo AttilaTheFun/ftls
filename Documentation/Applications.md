@@ -105,8 +105,17 @@ discards the session it was updating. Other modules remain cached.
 The worker also caches 16 parsed command lines, each up to 1,024 arguments
 and 64 KiB. Response files are expanded every time. Paths are compared as
 UTF-8 bytes. Output plans and filesystem checks run again on every request. `--timings` reports FTLS phase
-metrics in the worker reply or on standard error. `-typecheck` checks
-by compiling in memory and omits writes of code and interfaces.
+metrics in the worker reply or on standard error. With `-typecheck`,
+the worker stops after semantic checking and typed IR construction.
+It skips the value optimizer, machine code generation and linking. A
+requested manifest lists declarations and symbols without object paths.
+A successful check cannot establish that a backend supports the program.
+
+The same path is available as `try session.typeCheck(for: target)`.
+A repeated check can reuse the same result. After a body edit the
+session reruns plugins and checks changed bodies. Declaration changes
+invalidate all body checks. A subsequent compile reuses parsed files,
+with a separate cache for emitted code and inlining dependencies.
 
 ## Selecting the implementation compiler
 

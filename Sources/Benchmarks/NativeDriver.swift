@@ -37,6 +37,17 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
           report.sources.allSatisfy({ $0.lines == 1 && $0.symbols.count == 1 }) else {
         throw Failure("wrong primary outputs or provenance")
     }
+    struct Checked: Decodable {
+        struct Source: Decodable { let object: String?, symbols: [String], declarations: [String] }
+        let sources: [Source]
+    }
+    try run([driver, "-module-name", "Numbers", "-typecheck", "--ftls-manifest", path("checked.json"), a, b])
+    let checked = try JSONDecoder().decode(Checked.self, from: Data(contentsOf: dir.appendingPathComponent("checked.json")))
+    guard checked.sources.allSatisfy({ $0.object == nil }),
+          checked.sources.map(\.symbols) == report.sources.map(\.symbols),
+          checked.sources.map(\.declarations) == [["scale"], ["twice"]] else {
+        throw Failure("typecheck manifest claimed an object or disagreed with compilation")
+    }
     let api = ModuleInterface(name: "Host", platform: platform, exports: [
         .init(name: "maybe", labels: ["_"], parameters: ["UInt16"], result: "UInt16?", symbol: "official_maybe"),
         .init(name: "adjust", labels: ["_"], parameters: ["Int"], result: "Int", symbol: "official_adjust"),
@@ -187,7 +198,9 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
     for (slot, expected) in [(11, 2), (12, 0), (13, 2), (14, 0), (15, 0), (24, 2),
                              (firstConsumer, 1), (firstConsumer + 1, 0), (firstConsumer + 5, 0)] {
         let metrics = try JSONDecoder().decode(Metrics.self, from: Data(replies[slot].output.utf8))
-        guard metrics.filesParsed == expected else { throw Failure("wrong worker cache state at request " + String(slot + 1)) }
+        guard metrics.filesParsed == expected, metrics.encodingNS == 0, metrics.linkingNS == 0 else {
+            throw Failure("wrong typecheck metrics at request " + String(slot + 1))
+        }
     }
     print("native driver split objects, module round trip and worker passed")
 }

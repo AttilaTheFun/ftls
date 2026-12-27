@@ -112,36 +112,46 @@ final class NativeWorker {
             }
             build.session.update(SourceFile(name: path, source: source))
         }
-        let product = try build.session.compile(to: .arm64(key.platform))
-        guard let api = build.session.moduleInterface else { throw ValidationError("no native interface") }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         func write(_ data: Data, _ path: String) throws {
             try data.write(to: URL(fileURLWithPath: path), options: .atomic)
         }
-        if let path = plan.object { try write(Data(product.bytes), path) }
-        if !plan.objects.isEmpty {
-            try build.session.emitObjects { name, bytes in
-                guard let path = plan.objects[name] else { throw ValidationError("missing output for \(name)") }
-                try write(Data(bytes), path)
+        let check: TypeCheckResult?
+        let metrics: Metrics
+        if action.typecheck {
+            let result = try build.session.typeCheck(for: .arm64(key.platform))
+            metrics = result.metrics
+            check = result
+        } else {
+            check = nil
+            let product = try build.session.compile(to: .arm64(key.platform))
+            guard let api = build.session.moduleInterface else { throw ValidationError("no native interface") }
+            if let path = plan.object { try write(Data(product.bytes), path) }
+            if !plan.objects.isEmpty {
+                try build.session.emitObjects { name, bytes in
+                    guard let path = plan.objects[name] else { throw ValidationError("missing output for \(name)") }
+                    try write(Data(bytes), path)
+                }
             }
-        }
-        if let path = plan.interface { try write(encoder.encode(api), path) }
-        if let path = action.declarations { try write(Data(api.swiftDeclarations().utf8), path) }
-        if let path = action.textual {
-            let triple = key.platform == .linux ? "aarch64-unknown-linux-gnu" : "arm64-apple-macosx14.0"
-            let header = """
-                // swift-interface-format-version: 1.0
-                // swift-compiler-version: FTLS
-                // swift-module-flags: -target \(triple) -swift-version 6 -module-name \(key.name)
-                import Swift
+            if let path = plan.interface { try write(encoder.encode(api), path) }
+            if let path = action.declarations { try write(Data(api.swiftDeclarations().utf8), path) }
+            if let path = action.textual {
+                let triple = key.platform == .linux ? "aarch64-unknown-linux-gnu" : "arm64-apple-macosx14.0"
+                let header = """
+                    // swift-interface-format-version: 1.0
+                    // swift-compiler-version: FTLS
+                    // swift-module-flags: -target \(triple) -swift-version 6 -module-name \(key.name)
+                    import Swift
 
-                """
-            try write(Data((header + api.swiftDeclarations()).utf8), path)
+                    """
+                try write(Data((header + api.swiftDeclarations()).utf8), path)
+            }
+            metrics = product.metrics
         }
         if let path = action.manifest {
-            let definitions = try build.session.definitions()
-            let names = try build.session.declarationNames()
+            let definitions = try check?.symbols ?? build.session.definitions()
+            let names = try check?.declarationNames ?? build.session.declarationNames()
             let inputs = paths.indices.map { i in
                 Manifest.Input(path: paths[i], lines: counts[i], symbols: definitions[i], declarations: names[i],
                                object: plan.objects[paths[i]] ?? plan.object)
@@ -161,7 +171,7 @@ final class NativeWorker {
         }
         if action.incremental { remember(build, bytes: inputBytes) }
         guard action.timings else { return "" }
-        return String(decoding: try encoder.encode(product.metrics), as: UTF8.self) + "\n"
+        return String(decoding: try encoder.encode(metrics), as: UTF8.self) + "\n"
     }
 
     private func makePath(_ path: String) throws -> String {

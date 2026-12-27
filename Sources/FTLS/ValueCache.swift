@@ -54,12 +54,17 @@ struct ValueCache {
     let optimizer: ValueOptimizer
 
     func compare(_ files: [File], imports: [String]) -> [Bool] {
-        guard self.imports == imports, self.files.count == files.count else { return [] }
+        guard self.imports == imports else { return [] }
+        return Self.compare(self.files, files, count: entries.count)
+    }
+
+    static func compare(_ previous: [File], _ files: [File], count: Int) -> [Bool] {
+        guard previous.count == files.count else { return [] }
         var same: [Bool] = []
-        same.reserveCapacity(entries.count)
-        for (old, new) in zip(self.files, files) {
+        same.reserveCapacity(count)
+        for (old, new) in zip(previous, files) {
             guard old.compare(new, into: &same) else { return [] }
         }
-        return same
+        return same.count == count ? same : []
     }
 }
