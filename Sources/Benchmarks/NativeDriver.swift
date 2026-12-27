@@ -286,7 +286,15 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let library = #"""
-        enum Link: String { case local, remote = "remote-link" }
+        enum Link: String, CaseIterable {
+            case local, remote = "remote-link"
+            static let legacy = "older connection type"
+            static var everyName: [String] { allCases.map(\.rawValue) + [legacy] }
+        }
+        public func linkNames(_ legacy: Bool) -> [String] {
+            if legacy { return Link.everyName }
+            return Link.allCases.map { link in link.rawValue }
+        }
         public func raw(_ remote: Bool) -> String {
             let value: Link = remote ? .remote : .local
             return value.rawValue
@@ -363,6 +371,8 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         for (i, value) in results.enumerated() {
             precondition(value == String(repeating: "λ", count: i + 16) + String(i + 16))
         }
+        precondition(linkNames(false) == ["local", "remote-link"])
+        precondition(linkNames(true) == ["local", "remote-link", "older connection type"])
         precondition(raw(true) == "remote-link" && raw(false) == "local")
         precondition(pick("z", "a") == "a" && fifteen() == "0123456789abcde")
         precondition(unicode() == "abcdefghi😊" && echo("").isEmpty)

@@ -117,7 +117,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         try validate()
         func spelling(_ type: String) -> String {
             if type.hasSuffix("?") { return spelling(String(type.dropLast())) + "?" }
-            if let element = ArrayElement(rawValue: type) { return "[Swift." + element.scalar.spelling + "]" }
+            if let element = ArrayElement(rawValue: type) { return "[Swift." + element.type.name + "]" }
             return "Swift." + type
         }
         var text = "// FTLS scalar declarations for \(name)\n"
@@ -152,8 +152,10 @@ extension Index {
         var slot = 0
         for tree in trees {
             if module.enumBodies {
-                guard !tree.enumerations.isEmpty, tree.records.isEmpty, tree.aliases.isEmpty,
-                      tree.functions.allSatisfy({ $0.kind == .method || $0.kind == .getter }) else {
+                let owners = Set(tree.enumerations.map(tree.text))
+                guard !owners.isEmpty, tree.records.isEmpty, tree.aliases.isEmpty,
+                      tree.functions.allSatisfy({ owners.contains($0.owner)
+                          && [.method, .getter, .typeGetter].contains($0.kind) }) else {
                     throw tree.file.error(0, "expected enum methods and getters only")
                 }
             } else if let offset = tree.publicTypeOffset {
@@ -173,9 +175,11 @@ extension Index {
                 var name = fn.name
                 if module.enumBodies {
                     // Host metadata and the enum representation stay with
-                    // Swift. The first argument is a declaration-order tag.
-                    types.insert("Int32", at: 0)
-                    labels.insert("_", at: 0)
+                    // Swift. Only instance members take a declaration-order tag.
+                    if fn.kind != .typeGetter {
+                        types.insert("Int32", at: 0)
+                        labels.insert("_", at: 0)
+                    }
                     name = "ftls_" + fn.owner + "_" + name
                 }
                 let symbol = SwiftSymbol.function(module: module.name, name: name, labels: labels,

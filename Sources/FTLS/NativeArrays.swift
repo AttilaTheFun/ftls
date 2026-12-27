@@ -1,21 +1,25 @@
 import FTLSCore
 
 enum ArrayElement: String, CaseIterable {
-    case byte = "[UInt8]", int = "[Int]", bool = "[Bool]"
+    case byte = "[UInt8]", int = "[Int]", bool = "[Bool]", string = "[String]"
 
-    var scalar: Scalar {
+    var type: ValueType {
         switch self {
-        case .byte: .u8
-        case .int: .nativeInt
+        case .byte: .scalar(.u8)
+        case .int: .scalar(.nativeInt)
         case .bool: .bool
+        case .string: .string
         }
     }
+
+    var integer: Bool { self == .int || self == .byte }
 
     var prefix: String {
         switch self {
         case .byte: "ftls1_bytes_"
         case .int: "ftls1_ints_"
         case .bool: "ftls1_bools_"
+        case .string: "ftls1_strings_"
         }
     }
 }
@@ -30,9 +34,9 @@ extension ValueType {
 enum ArrayOperation: String, CaseIterable {
     case copy, release, make, count, get, set, append, removeFirst, equal, concat, dropFirst, insert, xor
 
-    // Index only the helpers the runtime exports. Bool has no integer XOR.
+    // Index only the helpers the runtime exports. Only integers support XOR.
     static let entries = ArrayElement.allCases.flatMap { element in
-        allCases.filter { $0 != .xor || element != .bool }.map { (element, $0) }
+        allCases.filter { $0 != .xor || element.integer }.map { (element, $0) }
     }
     static let slots: [ArrayElement: [ArrayOperation: Int]] = {
         var slots: [ArrayElement: [ArrayOperation: Int]] = [:]
@@ -43,20 +47,22 @@ enum ArrayOperation: String, CaseIterable {
     }()
 
     func signature(_ element: ArrayElement) -> Signature {
-        let unit = element.scalar, ref = Scalar.nativeUInt, i = Scalar.nativeInt
+        let ref = Scalar.nativeUInt, i = Scalar.nativeInt
+        let lanes: [Scalar] = element.type.element.map { [$0] } ?? [.u64, .u64]
         switch self {
         case .copy: return Signature(parameters: [ref], result: ref)
         case .release: return Signature(parameters: [ref], result: .void)
-        case .make: return Signature(parameters: [unit, i], result: ref)
+        case .make: return Signature(parameters: lanes + [i], result: ref)
         case .count: return Signature(parameters: [ref], result: i)
-        case .get: return Signature(parameters: [ref, i], result: unit)
-        case .set, .xor: return Signature(parameters: [ref, i, unit], result: ref)
-        case .append: return Signature(parameters: [ref, unit], result: ref)
+        case .get: return Signature(parameters: [ref, i], result: lanes[0], moreResults: Array(lanes.dropFirst()),
+                                    swiftString: element == .string)
+        case .set, .xor: return Signature(parameters: [ref, i] + lanes, result: ref)
+        case .append: return Signature(parameters: [ref] + lanes, result: ref)
         case .removeFirst:
-            return Signature(parameters: [ref], result: ref, moreResults: [unit], swiftPair: true)
+            return Signature(parameters: [ref], result: ref, moreResults: lanes, swiftTuple: true)
         case .concat: return Signature(parameters: [ref, ref], result: ref)
         case .dropFirst: return Signature(parameters: [ref, i], result: ref)
-        case .insert: return Signature(parameters: [ref, unit, i], result: ref)
+        case .insert: return Signature(parameters: [ref] + lanes + [i], result: ref)
         case .equal: return Signature(parameters: [ref, ref], result: .bool)
         }
     }
@@ -80,21 +86,48 @@ extension ValueChecker {
         body.code.append(.call(index.functions.count + slot))
     }
 
+    // Swift returns a String element at +1, including when the original
+    // array is a temporary. Keep both words until the last use.
+    func popArrayItem(_ element: ArrayElement) -> Value {
+        let item = allocate(element.type)
+        pop(item)
+        return item
+    }
+
+    func arrayItem(_ element: ArrayElement, at id: NodeID) throws -> Value {
+        let item = popArrayItem(element)
+        return element == .string ? try acceptOwned(item, at: id) : item
+    }
+
+    func arraySeed(_ element: ArrayElement) -> Value {
+        // All-zero bits are not an empty Swift String.
+        element == .string ? smallString("".utf8) : zero(element.type)
+    }
+
     func arrayLiteral(_ id: NodeID, _ element: ArrayElement) throws -> Value {
         let values = tree.children(id)
-        guard values.count <= 512 else { throw error(id, "array literal exceeds 512 elements") }
+        return try initializedArray(id, element, count: values.count) { i in
+            try self.require(values[values.startIndex + i], element.type)
+        }
+    }
+
+    func initializedArray(_ id: NodeID, _ element: ArrayElement, count size: Int,
+                          itemAt: (Int) throws -> Value) throws -> Value {
+        guard size <= 512 else { throw error(id, "array literal exceeds 512 elements") }
         let result = allocate(.array(element))
-        let initial = zero(.scalar(element.scalar))
-        body.code.append(.literal(.nativeInt, UInt64(values.count)))
+        let initial = arraySeed(element)
+        body.code.append(.literal(.nativeInt, UInt64(size)))
         let count = scalar(.nativeInt)
         arrayCall(element, .make, initial, count)
         pop(result)
-        for (i, child) in values.enumerated() {
-            let item = try require(child, .scalar(element.scalar))
+        for i in 0..<size {
+            let mark = temporaries.count
+            let item = try itemAt(i)
             body.code.append(.literal(.nativeInt, UInt64(i)))
             let offset = scalar(.nativeInt)
             arrayCall(element, .set, result, offset, item)
             pop(result)
+            _ = endOperands(mark, preserving: .void)
         }
         return try acceptOwned(result, at: id)
     }
@@ -136,27 +169,30 @@ extension ValueChecker {
     }
 
     func arrayWrite(_ target: Place, _ subscriptID: NodeID, _ op: String, _ rhs: NodeID, at id: NodeID) throws {
+        let mark = temporaries.count
         let element = try arrayMutation(target, at: id)
         let offset = try require(subscriptID, .scalar(.nativeInt))
-        let type = ValueType.scalar(element.scalar)
+        let type = element.type
         let right = try expr(rhs, expected: op == "<<=" || op == ">>=" ? nil : type)
         // Load the current array after both index and RHS evaluation.
         // Keep custom overloads and type diagnostics on the general path.
-        if configuration.optimize, op == "^=", element != .bool, right.type == type,
+        if configuration.optimize, op == "^=", element.integer, right.type == type,
            index.overloads["^"] == nil {
             arrayCall(element, .xor, target.value, offset, right)
             pop(target.value)
+            _ = endOperands(mark, preserving: .void)
             return
         }
         let updated: Value
         if op == "=" { updated = right }
         else {
             arrayCall(element, .get, target.value, offset)
-            let old = scalar(element.scalar)
+            let old = try arrayItem(element, at: id)
             updated = try binary(String(op.dropLast()), old, right, at: id)
         }
         guard updated.type == type else { throw error(id, "array element type mismatch") }
         arrayCall(element, .set, target.value, offset, updated)
         pop(target.value)
+        _ = endOperands(mark, preserving: .void)
     }
 }

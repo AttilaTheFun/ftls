@@ -135,3 +135,36 @@ func invalidRangesAndDefaults(_ input: String) {
 func rejectedLoopJumps(_ source: String) {
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
 }
+
+@Test func optionalChainBoundaries() throws {
+    let input = """
+        struct Value { let amount: Int32 }
+        struct Row { let value: Value? }
+        func total(_ row: Row?) -> Int32 {
+            let n: Int32 = row?.value?.amount ?? 10
+            let m: Int32 = (row?.value)?.amount ?? 20
+            return n + m
+        }
+        """
+    for mode in [Configuration.TypeChecking.explicit, .fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode))
+        for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+            _ = try compiler.compile(input, to: target)
+        }
+    }
+}
+
+@Test(arguments: [
+    "func f(_ v: V) -> Int32? { v?.x }",
+    "func f(_ v: V?) -> Int32 { v?.x }",
+    "func f(_ v: V?) -> Int32? { v?.y }",
+    "func f(_ v: V?) -> Int32? { v?.x?.x }",
+    "func f(_ v: V?) -> Int32? { v?. }",
+    "func f(_ v: V?) -> Int32? { v?[1] }",
+    "func f(_ v: V?) -> Int32? { v? }",
+    "func f(_ v: V?) { var a = v; a?.x = 2 }",
+])
+func invalidOptionalChains(_ body: String) {
+    let source = "struct V { var x: Int32 }\n" + body
+    #expect(throws: CompilerDiagnostic.self) { try fast.compile(source) }
+}

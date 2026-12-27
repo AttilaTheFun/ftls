@@ -32,6 +32,7 @@ final class ValueChecker {
     var body = Body()
     var scopes: [[String: Place]] = [[:]]
     var receiver: Place?
+    var chainInput: Value?
     var initialized: Set<Int> = []
     var possiblyInitialized: Set<Int> = []
     var depth = 0
@@ -219,8 +220,14 @@ final class ValueChecker {
             loopSteps.removeLast()
         }
         arrayCall(element, .get, array, i)
-        try bind(id, scalar(element.scalar), mutable: false)
-        _ = try statements(block)
+        // Loop exits unwind to the mark just before the current item.
+        // On fallthrough release that item here before the next read.
+        let itemMark = owners.count
+        let item = try arrayItem(element, at: id)
+        try bind(id, element == .string ? binding(item, at: id) : item, mutable: false)
+        let exits = try statements(block)
+        if !exits { releaseOwners(from: itemMark) }
+        owners.removeLast(owners.count - itemMark)
         body.code += step
         body.code.append(.repeatLoop)
         releaseOwners(from: mark)

@@ -22,8 +22,8 @@ Neither improved whole-application build times. The next steps follow from those
    ftls_swift_library boundary. Reuse the same host interface across body
    edits. Investigate the cost of mandatory whole-program relinks.
 3. Grow Swift ABI interoperability in both directions. Test symbols,
-   conventions and layout with the official compiler. Extend ownership,
-   collections beyond the initial ARM64 byte, integer and Boolean arrays.
+   conventions and layout with the official compiler. Extend ownership
+   and collections beyond ARM64 byte, integer, Boolean and String arrays.
    Use the [profile comparison](Documentation/Applications.md#profile-comparison-on-application-sources)
    to prioritize state storage and property wrappers for Storybook, async
    functions for VisorClient and typed JSON projections into String arrays

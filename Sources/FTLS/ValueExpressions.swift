@@ -37,7 +37,7 @@ extension ValueChecker {
             return nil
         case .subscriptCall:
             guard let type = hint(parts.first!) else { return nil }
-            if case .array(let element) = type { return .scalar(element.scalar) }
+            if case .array(let element) = type { return element.type }
             if case .vector(_, let s) = type { return .scalar(s) }
             let slots = index.overloads["subscript"]?.filter { index.functions[$0].owner == type }
             if let slots, slots.count == 1 { return index.functions[slots[0]].result }
@@ -94,13 +94,17 @@ extension ValueChecker {
         let cost: Int
         switch tree[id].kind {
         case .invoke, .call, .subscriptCall, .transform: cost = 5
-        case .conditional, .array, .selection: cost = 2
+        case .conditional, .array, .selection, .optionalChain: cost = 2
         default: cost = 1
         }
         depth += cost
         defer { depth -= cost }
         guard depth <= 66 else { throw error(id, "value expression is too deeply nested") }
         switch tree[id].kind {
+        case .chainInput:
+            guard let chainInput else { throw error(id, "missing optional chain receiver") }
+            return chainInput
+        case .optionalChain: return try optionalChain(id, expected)
         case .transform: return try transform(id, expected)
         case .interpolation: return try interpolate(id)
         case .string:
@@ -133,6 +137,9 @@ extension ValueChecker {
         let name = tree.text(id)
         if name == "nil", let expected, case .optional = expected { return zero(expected) }
         if let value = local(name) { return try read(value, at: id) }
+        if info.function.kind == .typeGetter, let owner = info.owner, let slot = getter(name, owner: owner, static: true) {
+            return try emitCall(slot, nil, [], at: id)
+        }
         if name == "rawValue", let receiver, index.stringRawValues[receiver.value.type] != nil {
             return try rawValue(read(receiver, at: id), at: id)
         }
@@ -229,6 +236,21 @@ extension ValueChecker {
         return result
     }
 
+    private func optionalChain(_ id: NodeID, _ expected: ValueType?) throws -> Value {
+        let parts = tree.children(id)
+        let source = try expr(parts.first!)
+        guard case .optional(let payload) = source.type else {
+            throw error(id, "optional chaining requires an optional receiver")
+        }
+        let previous = chainInput
+        defer { chainInput = previous }
+        chainInput = Value(type: payload, first: source.first + 1, count: source.count - 1)
+        let mark = temporaries.count
+        body.code += [.get(source.first), .branch]
+        let value = try expr(parts.last!, expected: expected?.payload)
+        return try finishOptional(value, mark: mark, at: id)
+    }
+
     private func unwrapExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let parts = tree.children(id)
         let first = parts.first
@@ -300,10 +322,11 @@ extension ValueChecker {
 
     private func arrayExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let parts = tree.children(id)
-        if case .array(let element) = expected { return try arrayLiteral(id, element) }
+        if case .array(let element) = expected?.payload { return try arrayLiteral(id, element) }
         if index.runtime, expected == nil, !parts.isEmpty, configuration.typeChecking != .explicit {
-            let inferred = parts.lazy.compactMap { self.hint($0) }.first ?? .scalar(.nativeInt)
-            if let element = ArrayElement.allCases.first(where: { .scalar($0.scalar) == inferred }) {
+            let fallback: ValueType = tree[parts.first!].kind == .string ? .string : .scalar(.nativeInt)
+            let inferred = parts.lazy.compactMap { self.hint($0) }.first ?? fallback
+            if let element = ArrayElement.allCases.first(where: { $0.type == inferred }) {
                 return try arrayLiteral(id, element)
             }
         }

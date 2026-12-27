@@ -85,3 +85,8 @@ public func firstComponent(_ input: String, _ separator: String, _ omit: Bool, _
     guard let first = pieces.first else { return fallback }
     return String(first)
 }
+
+@_silgen_name("ftls1_string_join")
+public func stringJoin(_ values: [String], _ separator: String) -> String {
+    values.joined(separator: separator)
+}

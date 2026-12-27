@@ -18,7 +18,10 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
         for field in record.fields { visit(field) }
     }
-    for id in tree.aliases + tree.operators + tree.enumerations { visit(id) }
+    for id in tree.aliases + tree.operators + tree.enumerations {
+        if tree.caseIterableEnums.contains(id) { nodes.append("CaseIterable") }
+        visit(id)
+    }
     for f in tree.functions {
         nodes.append("\(f.isPublic) \(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
         for p in f.parameters { visit(p) }
@@ -221,6 +224,9 @@ func rejection(_ source: String) {
     let source = SourceFile(name: "Protocol.swift", source: #"""
         public enum Transport: String, CaseIterable, Sendable {
             case stream, datagram
+            public static let legacy = "older protocol"
+            public static let wire: String = "wire"
+            public static var names: [String] { allCases.map(\.rawValue) + [legacy, wire] }
             public func accepts(_ scheme: String) -> Bool {
                 let plain = !scheme.contains(":")
                 return switch self {
@@ -313,6 +319,29 @@ func rejection(_ source: String) {
         }
         struct Details { let name: String }
         struct Row { let details: Details; let note: String? }
+        public func chainedName(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: text ?? "empty"), note: text) : nil
+            return row?.note?.uppercased().lowercased()
+        }
+        public func chainedWords(_ words: [String]?, _ fallback: String?) -> String? {
+            words?.filter { !$0.isEmpty }.joined(separator: fallback?.uppercased() ?? ",")
+        }
+        public func chainedItem(_ words: [String]?, _ index: Int) -> String? {
+            words?[index].uppercased()
+        }
+        extension String {
+            var nonemptyName: String? { self.isEmpty ? nil : self }
+        }
+        public func cleanNames(_ words: [String]?) -> [String] {
+            words?.compactMap(\.nonemptyName) ?? []
+        }
+        public func chainedProjection(_ words: [String]?) -> [Int] {
+            words?.map(\.count) ?? []
+        }
+        public func flattened(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: "fallback"), note: text) : nil
+            return row?.note
+        }
         public func project(_ text: String?, _ present: Bool) -> String? {
             let row: Row? = present ? Row(details: Details(name: text ?? "empty"), note: text) : nil
             return row.map(\.details.name)
@@ -321,6 +350,13 @@ func rejection(_ source: String) {
             let row: Row? = present ? Row(details: Details(name: "row"), note: text) : nil
             return row.flatMap(\.note)
         }
+        public func strings(_ words: [String]) -> [String] {
+            words.compactMap { $0.isEmpty ? nil : $0 + "!" }
+        }
+        public func readings(_ values: [Int]) -> String {
+            values.map { String($0) }.joined(separator: ", ")
+        }
+        public func wordLengths(_ words: [String]) -> [Int] { words.map(\.count) }
         public func snapshotFilter(_ input: [Int]) -> [Int] {
             var working = input
             return working.filter({ working.removeFirst() == $0 })

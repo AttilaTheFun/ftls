@@ -161,7 +161,7 @@ extension ValueChecker {
                     body.code.append(.convert(from, s))
                     return scalar(s)
                 case .string where args.count == 1 && args[0].label == "_":
-                    return try substringCopy(args[0].value, at: id)
+                    return try stringConversion(args[0].value, at: id)
                 case .string where args.map(\.label) == ["decoding", "as"]:
                     let encoding = args[1].value
                     guard tree[encoding].kind == .member, tree.text(encoding) == "self",
@@ -195,7 +195,7 @@ extension ValueChecker {
                tree.children(member).count == 1, tree[child].kind == .reference,
                local(tree.text(child)) == nil, let element = ArrayElement(rawValue: "[" + tree.text(child) + "]"),
                args.map(\.label) == ["repeating", "count"] {
-                let value = try require(args[0].value, .scalar(element.scalar))
+                let value = try require(args[0].value, element.type)
                 let count = try require(args[1].value, intType)
                 arrayCall(element, .make, value, count)
                 let result = allocate(.array(element))
@@ -242,16 +242,16 @@ extension ValueChecker {
                 pop(target.value)
                 return .void
             }
-            if let target = place(base), target.value.type.isArray {
+            if let target = place(base), target.value.type.isArray, name != "joined" {
                 let element = try arrayMutation(target, at: base)
                 if name == "append", args.count == 1, args[0].label == "_" {
-                    let newValue = try require(args[0].value, .scalar(element.scalar))
+                    let newValue = try require(args[0].value, element.type)
                     arrayCall(element, .append, target.value, newValue)
                     pop(target.value)
                     return .void
                 }
                 if name == "insert", args.map(\.label) == ["_", "at"] {
-                    let item = try require(args[0].value, .scalar(element.scalar))
+                    let item = try require(args[0].value, element.type)
                     let offset = try require(args[1].value, intType)
                     arrayCall(element, .insert, target.value, item, offset)
                     pop(target.value)
@@ -259,13 +259,20 @@ extension ValueChecker {
                 }
                 if name == "removeFirst", args.isEmpty {
                     arrayCall(element, .removeFirst, target.value)
-                    let first = scalar(element.scalar)
+                    let first = try arrayItem(element, at: id)
                     pop(target.value)
                     return first
                 }
                 throw error(id, "unsupported Array method")
             }
             let value = try expr(base)
+            if value.type == .array(.string), name == "joined", args.isEmpty || args.map(\.label) == ["separator"] {
+                let separator = args.isEmpty ? smallString("".utf8) : try require(args[0].value, .string)
+                stringCall(.join, value, separator)
+                let result = allocate(.string)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if value.type == .string, args.isEmpty, name == "uppercased" || name == "lowercased" {
                 stringCall(name == "uppercased" ? .uppercase : .lowercase, value)
                 let result = allocate(.string)
@@ -296,7 +303,7 @@ extension ValueChecker {
             if case .array(let element) = base.type, args.count == 1, args[0].label == "_" {
                 let offset = try require(args[0].value, intType)
                 arrayCall(element, .get, base, offset)
-                return scalar(element.scalar)
+                return try arrayItem(element, at: id)
             }
             if case .vector(_, let type) = base.type, args.count == 1, args[0].label == "_" {
                 let index = try require(args[0].value, intType)

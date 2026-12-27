@@ -34,6 +34,7 @@ public struct NodeID: Sendable, Hashable {
 }
 
 public enum Operation: UInt8, Sendable {
+    case optionalChain, chainInput
     case block, parameter, variable, constant, assign, branch, loop, forRange, exit, call
     case reference, integer, floating, boolean, prefix, binary
     case tuple, destructure, localFunction, uninitialized
@@ -129,7 +130,19 @@ public struct FileTree: Sendable {
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
     public var enumerations: [NodeID] = []
+    public var caseIterableEnums: Set<NodeID> = []
     public var stringRawValues: [NodeID: [String]] = [:]
+    /// A literal constant has no visible initialization effects. Represent
+    /// its value with the same getter convention as a computed property.
+    public mutating func appendStringConstant(owner: String, name: String, offset: Int,
+                                              literal: String, at start: Int, isPublic: Bool) {
+        let value = append(.string, at: start, text: literal)
+        let body = append(.block, at: start, children: [value])
+        functions.append(Function(name: name, offset: offset, parameters: [], result: "String",
+                                  body: body, owner: owner, kind: .typeGetter,
+                                  endOffset: start + literal.utf8.count, isPublic: isPublic))
+    }
+
     public var importsFoundation = false
     /// Literal stored properties keyed by the enclosing view body.
     public internal(set) var viewStrings: [NodeID: [String: NodeID]] = [:]
@@ -162,6 +175,17 @@ public struct FileTree: Sendable {
     public func children(_ id: NodeID) -> ArraySlice<NodeID> {
         let node = self[id]
         return edges[Int(node.first)..<Int(node.first + node.count)]
+    }
+
+    /// Each question mark guards the rest of the postfix expression.
+    /// Parentheses, argument expressions and closure bodies end their own
+    /// chains before the containing expression continues.
+    public mutating func finishChains(_ inputs: ArraySlice<(NodeID, Int)>, suffix: NodeID) -> NodeID {
+        var result = suffix
+        for (base, offset) in inputs.reversed() {
+            result = append(.optionalChain, at: offset, children: [base, result])
+        }
+        return result
     }
 
     public mutating func append(_ kind: Operation, at offset: Int, text: String = "",

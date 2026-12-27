@@ -1,6 +1,45 @@
 import FTLSCore
 
 extension ValueChecker {
+    /// Finish a present branch, transferring any owned payload into its
+    /// result before unwinding temporaries. The absent branch skips the
+    /// entire suffix and yields nil. Optional results stay single-layer.
+    func finishOptional(_ value: Value, mark: Int, at id: NodeID) throws -> Value {
+        guard value.type != .void else { throw error(id, "optional Void is unsupported") }
+        let result = allocate(.optional(value.type.payload))
+        if case .optional = value.type { initializeResult(result, from: value) }
+        else {
+            body.code += [.literal(.bool, 1), .set(result.first)]
+            initializeResult(Value(type: value.type, first: result.first + 1, count: value.count), from: value)
+        }
+        _ = endOperands(mark, preserving: .void)
+        body.code.append(.alternate)
+        for i in result.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
+        body.code.append(.end)
+        return index.managed(result.type) ? try acceptOwned(result, at: id) : result
+    }
+
+    /// The synthesized CaseIterable list follows declaration order. Fuse
+    /// an immediate projection without constructing an array of enum tags.
+    private func rawCaseProjection(_ base: NodeID, parameter: String, body: NodeID, at id: NodeID) throws -> Value? {
+        guard index.runtime, tree.text(base) == "allCases",
+              tree[body].kind == .member, tree.text(body) == "rawValue",
+              let root = tree.children(body).first, tree[root].kind == .reference,
+              tree.text(root) == parameter else { return nil }
+        let type: ValueType?
+        if tree[base].kind == .member, let qualifier = tree.children(base).first {
+            type = staticBase(qualifier)
+        } else if tree[base].kind == .reference, local("allCases") == nil, info.function.kind == .typeGetter {
+            type = info.owner
+        } else { return nil }
+        guard let type, index.caseIterableEnums.contains(type), let names = index.stringRawValues[type] else {
+            return nil
+        }
+        return try initializedArray(id, .string, count: names.count) { i in
+            try self.stringValue(names[i], at: id)
+        }
+    }
+
     /// A nonescaping, single-expression closure is checked once in the
     /// caller's scopes. Bind the parameter to the borrowed payload or to
     /// the current element. No function object or capture box escapes.
@@ -10,8 +49,11 @@ extension ValueChecker {
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
         let method = tree.text(member)
         let flat = method == "flatMap"
-        let source = try expr(base)
         let name = tree.text(id)
+        if method == "map", let result = try rawCaseProjection(base, parameter: name, body: expression, at: id) {
+            return result
+        }
+        let source = try expr(base)
         var nodes = [expression]
         var implicit = false
         while let node = nodes.popLast() {
@@ -37,17 +79,7 @@ extension ValueChecker {
             guard value.type != .void, flat == (value.type != value.type.payload) else {
                 throw error(id, flat ? "flatMap requires an optional result" : "expected a nonoptional map result")
             }
-            let result = allocate(.optional(value.type.payload))
-            if flat { initializeResult(result, from: value) }
-            else {
-                body.code += [.literal(.bool, 1), .set(result.first)]
-                initializeResult(Value(type: value.type, first: result.first + 1, count: value.count), from: value)
-            }
-            _ = endOperands(mark, preserving: .void)
-            body.code.append(.alternate)
-            for i in result.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
-            body.code.append(.end)
-            return index.managed(result.type) ? try acceptOwned(result, at: id) : result
+            return try finishOptional(value, mark: mark, at: id)
         case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains"].contains(method):
             let i = zero(.scalar(.nativeInt))
             arrayCall(element, .count, source)
@@ -55,7 +87,7 @@ extension ValueChecker {
             func beginLoop() -> Value {
                 body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
                 arrayCall(element, .get, source, i)
-                let item = scalar(element.scalar)
+                let item = popArrayItem(element)
                 scopes[scopes.count - 1][name] = Place(value: item, mutable: false)
                 return item
             }
@@ -64,26 +96,26 @@ extension ValueChecker {
             if method == "map" || method == "compactMap" {
                 let compact = method == "compactMap"
                 let start = body.code.count
-                _ = beginLoop()
+                let input = beginLoop()
                 let context: ValueType?
                 if case .array(let result) = expected?.payload {
-                    context = compact ? .optional(.scalar(result.scalar)) : .scalar(result.scalar)
+                    context = compact ? .optional(result.type) : result.type
                 } else { context = nil }
                 let value = try expr(expression, expected: context)
                 guard compact == (value.type != value.type.payload),
-                      let kind = ArrayElement.allCases.first(where: { .scalar($0.scalar) == value.type.payload }) else {
+                      let kind = ArrayElement.allCases.first(where: { $0.type == value.type.payload }) else {
                     throw error(expression, "unsupported array \(method) result")
                 }
                 // Allocate before the loop once we know the element type.
                 let loop = Array(body.code[start...])
                 body.code.removeLast(loop.count)
                 output = allocate(.array(kind))
-                arrayCall(kind, .make, zero(.scalar(kind.scalar)), compact ? i : count)
+                arrayCall(kind, .make, arraySeed(kind), compact ? i : count)
                 pop(output)
                 body.code += loop
                 if compact {
                     body.code += [.get(value.first), .branch]
-                    let item = Value(type: value.type.payload, first: value.first + 1, count: 1)
+                    let item = Value(type: value.type.payload, first: value.first + 1, count: value.count - 1)
                     arrayCall(kind, .append, output, item)
                     pop(output)
                     body.code.append(.end)
@@ -92,10 +124,11 @@ extension ValueChecker {
                     pop(output)
                 }
                 _ = endOperands(mark, preserving: .void)
+                manage(input, copy: false)
             } else {
                 if method == "filter" {
                     output = allocate(source.type)
-                    arrayCall(element, .make, zero(.scalar(element.scalar)), i)
+                    arrayCall(element, .make, arraySeed(element), i)
                     pop(output)
                 } else {
                     // The initial answer is also the answer for an empty array.
@@ -106,6 +139,9 @@ extension ValueChecker {
                 let predicate = try require(expression, .bool)
                 // Dispose of per-element owned values on both exit paths.
                 _ = endOperands(mark, preserving: .void)
+                // Filter still needs the item for the append. Short-circuit
+                // predicates release it before either branch.
+                if method != "filter" { manage(item, copy: false) }
                 push(predicate)
                 if method == "allSatisfy" { body.code.append(.not) }
                 body.code.append(.branch)
@@ -116,6 +152,7 @@ extension ValueChecker {
                     body.code += [.get(predicate.first), .set(output.first), .breakLoop]
                 }
                 body.code.append(.end)
+                if method == "filter" { manage(item, copy: false) }
             }
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]

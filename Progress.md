@@ -853,3 +853,37 @@ The [three-profile scan](Documentation/Applications.md#profile-comparison-on-app
 used 310 tracked files from four source groups. It identified 42 isolated
 candidates in both Fast and Compatible and 34 in Explicit. No additional
 linked coverage or whole-application speedup follows from these checks.
+
+## Native String arrays, optional chains and static enum properties
+
+FTLS `b56e7be74cde27a3608e695557412081a2208b1c` passed
+`swift Tools/CI.swift` on Nimbus Linux ARM64 with Swift 6.4.2.
+SwiftPM ran 98 tests, the reference package ran 20 differential and
+8 inventory tests, and Bazel passed both test targets. The two uncached
+worker runs produced identical outputs with timing enabled and disabled.
+Node validated and executed Wasm. WABT was unavailable.
+
+The native checks at `-Onone` and `-O` compared stock Swift with FTLS
+on optional String arrays across the module boundary. They exercised
+copy-on-write, returning an array and a two-word String from removeFirst,
+heap-backed Unicode values, early loop exits and a repeated allocation
+check with a 16 MiB RSS growth limit. The Bazel fixture passes an array
+of formatted integers between two FTLS libraries and compares the joined
+result with a stock Swift dependency. ARM64 and Node both matched Swift
+on chained struct reads and a method argument that would divide by zero
+if evaluated on the nil path.
+
+The [standalone PushKind comparison](Documentation/Applications.md#standalone-pushkind-comparison)
+used the unchanged 39-line VisorProtocol file from Visor
+`158df38166e31433bd1bf235f0cb855191659a2c`. Explicit, Fast and Compatible
+each emitted title, waiting and everyKind. The Swift host verified all
+six titles, the legacy constant and the seven strings in order. The
+system linker warned about a writable and executable load segment in
+both the mixed probe and a separate stock-only build.
+
+The [updated scan](Documentation/Applications.md#profile-comparison-on-application-sources)
+found one additional candidate per profile. The Visor headless overlay
+still selects only the title getter from this file. No new application
+coverage or speed measurement is claimed. JSONValue arrays, general
+payload enums, stored key paths and mutation through optional chains
+remain open.

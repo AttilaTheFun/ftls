@@ -90,6 +90,14 @@ counts differ from [linked coverage](HeadlessResults.md) because a
 probe may lose a required peer or produce several symbols. A successful
 candidate can also be absent from the overlay.
 
+Rerunning those 1,020 probes with FTLS
+`b56e7be74cde27a3608e695557412081a2208b1c` on the same revisions
+increased the VisorProtocol counts to 6, 9 and 9. The other groups
+kept their counts. Totals are now **35 Explicit, 43 Fast and 43
+Compatible**. PushKind emitted three symbols in all three profiles.
+The [standalone comparison](#standalone-pushkind-comparison) below
+also exercised them against Swift.
+
 The Fast diagnostics point to specific next steps. Of 81 Storybook
 probes that reported `expected 'var'`, 53 stopped at `@State`. Of 214
 VisorClient probes reporting `expected '{'`, 203 stopped at `async`.
@@ -98,9 +106,9 @@ offset. A single unsupported construct can hide later errors.
 
 VisorProtocol contained 62 key paths, including 29 immediate arguments to
 map and 26 to compactMap. All 26 compactMap sites used
-`compactMap(\.string)`. They need the enclosing JSON representation
-and String arrays. The scalar array and optional projections described
-below do not handle these sites.
+`compactMap(\.string)`. FTLS can now produce a String array, but
+these sites still need the source array of JSON values and a typed
+projection of its optional String payload.
 
 To reproduce, build `Compatibility` with `swift build --package-path
 Reference --product Compatibility` in FTLS. Set `tool` to the absolute
@@ -441,7 +449,7 @@ or above the operand width yield zero or the sign extension of the input.
 Closed ranges and unit strides stop before stepping past an endpoint.
 Only literal strides of 1 and -1 are supported.
 
-The ARM64 runtime path accepts `[Int]`, `[UInt8]` and `[Bool]`.
+The ARM64 runtime path accepts `[Int]`, `[UInt8]`, `[Bool]` and `[String]`.
 Inputs are borrowed. Results transfer one strong reference to the caller.
 Swift implements bounds checks, copy-on-write and allocation. Mutations
 pass a consuming reference and receive its replacement. The compiler
@@ -453,7 +461,20 @@ checked subscript update after evaluation of the index and right operand.
 Array iteration takes a snapshot, so the body can mutate its source.
 Mutable managed reads preserve a snapshot across subsequent mutations.
 The same cleanup applies to supported struct fields and optionals.
-Generic element types outside these three specializations remain unsupported.
+String elements use two registers. Removing the first element returns the
+updated array and both words of the String. An iteration owns the element
+until its last use, including when the body exits early. Generic element
+types outside these four specializations remain unsupported.
+
+The following expression builds an intermediate String array and joins it
+through FTLSRuntime. The underlying integer formatting is shared with
+interpolation. Calling `joined()` uses an empty separator.
+
+```swift
+public func formatReadings(_ values: [Int]) -> String {
+    values.map { String($0) }.joined(separator: ", ")
+}
+```
 
 To time the expanded QR module from the Visor checkout use
 
@@ -519,7 +540,15 @@ unsupported. Immediate calls to optional map and flatMap can take
 inferred-root key paths such as `frame.map(\.size.height)`. The parser
 turns each path into the equivalent shorthand property reads. The
 path never becomes a stored KeyPath value. Explicit roots, subscript
-components, optional chaining and method paths remain unsupported.
+components, chaining within a key path and method paths remain unsupported.
+
+Read-only optional chains evaluate the receiver once. A nil receiver
+skips the remaining calls, arguments and indices. For example,
+`words?[i].uppercased()` returns nil without reading the index when
+`words` is nil. Chaining an optional result keeps one optional layer.
+Parentheses end a chain. The native and Wasm value paths both support
+optional chains over their respective types. Assignments and mutating
+calls through optional chains are unsupported.
 
 Array map, compactMap, filter, contains and allSatisfy accept the same
 single-expression closures and operate on a snapshot. In a condition,
@@ -527,10 +556,13 @@ write `if items.contains(where: { $0 > limit }) { … }` so the closing
 parenthesis separates the predicate from the body. A map
 allocates the output at its final count. Filter and compactMap append
 selected elements in input order. A compactMap closure must produce
-an optional of a supported scalar type. Provide a result array type
+an optional of a supported array element type. A property returning an
+optional also works as an immediate key path. For example,
+`words?.compactMap(\.nonemptyName) ?? []` can select a computed
+`String?` property defined on String. Provide a result array type
 when the closure needs context for a nil literal. Contains and
 allSatisfy stop on the first decisive element. Supported array elements
-are UInt8, Int and Bool. The identity path works with map and with
+are UInt8, Int, Bool and String. The identity path works with map and with
 Boolean predicates like `flags.contains(where: \.self)`. Arrays of
 arbitrary records and general first-class closures remain unsupported.
 
@@ -579,8 +611,47 @@ Check both manifests alongside all five free-function module manifests.
 
 In the native String runtime subset, enums accept implicit or unescaped
 explicit String raw values. FTLS diagnoses duplicates. Reading rawValue
-supports up to 64 cases with inline values. The rawValue initializer
+supports up to 64 cases. A String enum with synthesized `CaseIterable`
+can map `allCases` directly to the raw values, in declaration order, via
+`map(\.rawValue)` or a matching one-expression closure. Custom `allCases`
+and `rawValue` implementations are rejected. The rawValue initializer
 and general synthesis of RawRepresentable remain unsupported.
+
+### Standalone PushKind comparison
+
+In enum body mode a public static String literal or computed type
+property exports a getter without the instance tag. To compare the
+unchanged PushKind file with Swift independently of the overlay, use a
+clean checkout of the pinned Visor revision. From the FTLS root on
+Linux ARM64, with `VISOR` set to that checkout, run
+
+```sh
+set -eu
+swift build --product swiftc
+src="$VISOR/libraries/visor_protocol/Sources/PushKind.swift"
+dir=$(mktemp -d)
+cat > "$dir/main.swift" <<'SWIFT'
+precondition(ftls_PushKind_waiting() == PushKind.waiting)
+precondition(ftls_PushKind_everyKind() == PushKind.everyKind)
+for (tag, kind) in PushKind.allCases.enumerated() {
+    precondition(ftls_PushKind_title(Int32(tag)) == kind.title)
+}
+SWIFT
+for mode in explicit fast compatible; do
+    set --
+    if [ "$mode" != explicit ]; then set -- "--$mode"; fi
+    .build/debug/swiftc -module-name KindProbe --ftls-enum-bodies \
+        --ftls-runtime "$@" -O -c "$src" -o "$dir/Kind.o" \
+        --ftls-declarations "$dir/Imports.swift"
+    swiftc -O "$src" "$dir/Imports.swift" "$dir/main.swift" \
+        Sources/FTLSRuntime/Strings.swift Sources/FTLSRuntime/Arrays.swift \
+        "$dir/Kind.o" -o "$dir/check"
+    "$dir/check"
+done
+```
+
+This compares two implementations in a standalone executable. The
+existing headless overlay selects only the title getter from PushKind.
 
 ## Reading Bazel traces
 

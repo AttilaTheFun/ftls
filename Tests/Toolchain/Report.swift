@@ -19,3 +19,7 @@ public func summary(_ input: [Int]) -> String {
     let delta: Int = adjustment()
     return Measurements.render(input, offset: delta)
 }
+
+public func joinedReadings(_ values: [Int]) -> String {
+    Measurements.readingNames(values).joined(separator: ", ")
+}

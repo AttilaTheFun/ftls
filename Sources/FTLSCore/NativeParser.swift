@@ -112,9 +112,13 @@ struct Parser: ~Copyable {
         try require("enum")
         let type = try name()
         let full = owner.isEmpty ? type.text : owner + "." + type.text
-        var hasStrings = false
+        var hasStrings = false, iterable = false
         if try take(":") {
             repeat {
+                if token.text == "CaseIterable" {
+                    guard !iterable else { throw error("duplicate CaseIterable conformance") }
+                    iterable = true
+                }
                 if token.text == "String" {
                     guard !hasStrings else { throw error("duplicate enum raw type") }
                     hasStrings = true
@@ -148,13 +152,25 @@ struct Parser: ~Copyable {
                     try separator()
                     continue
                 }
+                let isStatic = try take("static")
+                if isStatic, try take("let") {
+                    let property = try name()
+                    if try take(":") { try require("String") }
+                    try require("=")
+                    guard token.kind == .string else { throw error("expected a String literal") }
+                    tree.appendStringConstant(owner: full, name: property.text, offset: property.offset,
+                                              literal: token.text, at: token.offset, isPublic: visible)
+                    try advance()
+                    try separator()
+                    continue
+                }
                 try require("var")
                 let getter = try name()
                 try require(":")
                 let result = try typeName()
                 let code = try block()
                 tree.functions.append(Function(name: getter.text, offset: getter.offset, parameters: [],
-                                               result: result, body: code, owner: full, kind: .getter,
+                                               result: result, body: code, owner: full, kind: isStatic ? .typeGetter : .getter,
                                                endOffset: blockEnd, isPublic: visible))
             }
             try separator()
@@ -162,6 +178,7 @@ struct Parser: ~Copyable {
         let id = tree.append(.reference, at: type.offset, text: full, children: cases)
         tree.enumerations.append(id)
         if hasStrings { tree.stringRawValues[id] = raw }
+        if iterable { tree.caseIterableEnums.insert(id) }
     }
 
     mutating func record() throws {
@@ -652,7 +669,7 @@ struct Parser: ~Copyable {
             input = arg
         }
         switch tree[input].kind {
-        case .keyPath where method != "compactMap": return ("$0", tree.children(input).first!)
+        case .keyPath: return ("$0", tree.children(input).first!)
         case .closureArgument: return (tree.text(input), tree.children(input).first!)
         default: return nil
         }
@@ -660,6 +677,7 @@ struct Parser: ~Copyable {
 
     mutating func postfix() throws -> Expression {
         var e = try primary()
+        var chains: [(NodeID, Int)] = []
         while true {
             let whereAt = token.offset
             if try take(".") {
@@ -687,6 +705,12 @@ struct Parser: ~Copyable {
             } else if builderClosures, token.text == "{" {
                 let content = try block()
                 e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
+            } else if !token.leadingSpace, token.text == "?", lexer.startsMemberOrSubscript {
+                tree.needsValues = true
+                try advance()
+                guard token.text == "." || token.text == "[" else { throw error("expected a member or subscript") }
+                chains.append((e.id, whereAt))
+                e.id = tree.append(.chainInput, at: whereAt)
             } else if !token.leadingSpace, try take("!") {
                 tree.needsValues = true
                 e.id = tree.append(.unwrap, at: whereAt, children: [e.id])
@@ -694,6 +718,7 @@ struct Parser: ~Copyable {
             e.height += 1
             guard e.height <= 64 else { throw error("expression exceeds 64 levels") }
         }
+        if !chains.isEmpty { e.id = tree.finishChains(chains[...], suffix: e.id) }
         return e
     }
 
