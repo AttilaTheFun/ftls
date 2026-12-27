@@ -416,6 +416,22 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func application(_ e: ExprSyntax) throws -> NodeID? {
+        if let c = e.as(FunctionCallExprSyntax.self), let closure = c.trailingClosure, c.leftParen == nil,
+           c.additionalTrailingClosures.isEmpty, let member = c.calledExpression.as(MemberAccessExprSyntax.self),
+           ["map", "flatMap"].contains(member.declName.baseName.text),
+           closure.statements.count == 1, let body = closure.statements.first?.item.as(ExprSyntax.self) {
+            let name: String
+            if let signature = closure.signature {
+                guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil,
+                      signature.returnClause == nil,
+                      let parameters = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+                      parameters.count == 1, let parameter = parameters.first else { return nil }
+                name = parameter.name.text
+            } else { name = "$0" }
+            let parts = try [expr(c.calledExpression), expr(body)]
+            tree.needsValues = true
+            return tree.append(.transform, at: base + closure.leftBrace.offset, text: name, children: parts)
+        }
         if let c = e.as(FunctionCallExprSyntax.self), c.trailingClosure == nil,
            c.additionalTrailingClosures.isEmpty, let paren = c.leftParen {
             let args = try arguments(c.arguments)

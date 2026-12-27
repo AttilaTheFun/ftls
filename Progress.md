@@ -529,3 +529,16 @@ A Linux array stress check passed for stock Swift and both FTLS modes.
 After warming the allocator, 1,024 calls each to mix, advanced and
 choose stayed below 16 MiB of RSS growth. This detects sustained growth
 of large buffers and cannot prove individual retain counts.
+
+## Inline transforms and shared-folder methods
+
+The two parsers agreed on optional map, flatMap and a cross-element array
+map. The Nimbus Linux ARM64 driver passed native calls to the transforms.
+The pinned Visor overlay selected 24 declarations and matched all 19
+public Swift symbols across the three free-function modules. A stock host
+using the original SharedFolder and one using the wrapped source linked
+to FTLS printed identical results at -Onone and -O. Cases included path
+component boundaries, parent segments, Unicode and a long nested path.
+The Linux memory stress check now includes 32 KiB strings, optional
+members, reassignment during initialization and a mutating method whose
+argument changes the receiver. The host and both FTLS modes passed.

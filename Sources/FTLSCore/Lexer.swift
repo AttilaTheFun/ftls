@@ -175,7 +175,10 @@ struct Lexer: ~Copyable {
         if start == bytes.count { return Token(offset: start, newline: newline) }
         let c = peek()
         let kind: Token.Kind
-        if letter(c) {
+        if c == 36 && peek(1) == 48 && !digit(peek(2)) && !letter(peek(2)) {
+            position += 2
+            kind = .symbol
+        } else if letter(c) {
             repeat { position += 1 } while letter(peek()) || digit(peek())
             kind = .identifier
         } else if digit(c) {

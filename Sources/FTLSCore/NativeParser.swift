@@ -601,6 +601,21 @@ struct Parser: ~Copyable {
                 let args = try arguments(subscripted ? "]" : ")", height: &height)
                 e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
                 e.height = max(e.height, height - 1)
+            } else if token.text == "{", tree[e.id].kind == .member,
+                      tree.text(e.id) == "map" || tree.text(e.id) == "flatMap" {
+                try advance()
+                var parameter = "$0"
+                var body = try expression()
+                if tree[body.id].kind == .reference, try take("in") {
+                    parameter = tree.text(body.id)
+                    guard parameter != "$0", parameter != "nil", parameter != "self" else {
+                        throw error("expected a closure parameter")
+                    }
+                    body = try expression()
+                }
+                try require("}")
+                e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
+                e.height = max(e.height, body.height)
             } else if builderClosures, token.text == "{" {
                 let content = try block()
                 e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
@@ -674,6 +689,8 @@ struct Parser: ~Copyable {
                 }
                 return Expression(id: tree.append(.reference, at: first.offset, text: text))
             }
+        case .symbol where first.text == "$0":
+            kind = .reference
         case .symbol where first.text == ".":
             tree.needsValues = true
             try advance()
