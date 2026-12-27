@@ -1,8 +1,13 @@
-# FTLS application roadmap
+# FTLS roadmap
 
 The [first headless comparison](Documentation/HeadlessResults.md) measured
 partial Storybook and Visor builds. Both improved isolated edit compilation.
-Neither improved whole-application build times. The next steps follow from those measurements.
+Neither improved whole-application build times. The first priority is to
+compile more of the Swift applications and measure the effect on edits.
+Keep Playground on the Swift path so it can ship independently of the
+new language frontends.
+
+## Swift applications and Playground
 
 1. Repeat the [expanded correctness runs](Documentation/HeadlessResults.md#expanded-headless-verification)
    on a quiet machine with the [alternating runner](Documentation/Applications.md#paired-application-measurements).
@@ -35,6 +40,13 @@ Neither improved whole-application build times. The next steps follow from those
    Extend inline transforms to typed parameters and
    escaping closures. Exercise generics, protocols and builders against
    application sources. Keep Explicit and Fast available as Compatible grows.
+
+   For Swift pointer and callback support, add addressable storage,
+   typed loads and stores, and indirect calls to the shared IR. Model
+   size, alignment, field offsets and argument passing for each target.
+   Verify C structs passed and returned by value in both directions on
+   Apple and Linux ARM64. Test Wasm32 memory layout
+   separately from the [internal Swift conventions](Documentation/Architecture.md).
 4. Run Storybook headless and Visor feature-map tests with successively more
    FTLS code. Compare end-to-end and compiler-only results on matching inputs.
    Verify the [Bool binding overlay](Documentation/Applications.md#storybook-bool-bindings)
@@ -45,7 +57,62 @@ Neither improved whole-application build times. The next steps follow from those
    the current LLVM download size, time to first runnable program and
    edit latency. Verify the same examples with FTLS emitting Wasm in
    memory before removing LLVM from the page.
-6. Progress toward self-hosting and toolchain distribution.
+
+## C and Objective-C
+
+Build the frontends in Swift. Give each language its own semantic checks
+and lower into the same IR, optimizer and code generators. Use Clang as
+a reference in tests. Diagnose unsupported input without invoking a
+fallback compiler. Start each frontend with a runnable example. Extend
+coverage alongside later steps so full C17 support does not delay
+Objective-C interoperability.
+
+6. **Import C headers into Swift.** This lets Swift applications call
+   existing libraries before FTLS can compile their implementations.
+   Start with includes, guards, macros, conditional compilation, typedefs,
+   enums, records, function declarations and module maps. Import Isomer's
+   [greeter header](https://github.com/AttilaTheFun/isomer/blob/66fcdc2fdf8b26561874a2d35164efa8038107ed/examples/swift_ffi/c/host/run.h)
+   and call `run_greeter_compiled()` from FTLS Swift. Work toward opening
+   and closing an in-memory SQLite database through the headers used by
+   `swift_sql`. Cache compact, memory-mappable interfaces. Test reuse
+   across Swift edits and invalidation on transitive header, macro,
+   search path, SDK and target changes.
+7. **Compile C on ARM64 and Wasm.** Reuse the preprocessor and declaration
+   parser. Compile Isomer's [smoke.c](https://github.com/AttilaTheFun/isomer/blob/66fcdc2fdf8b26561874a2d35164efa8038107ed/examples/swift_ffi/c/host/smoke.c)
+   on ARM64 and link it to the existing C++ driver. Count only the C
+   entry point as FTLS coverage. Run shared C fixtures on ARM64 and
+   Wasm32, including pointer arithmetic, callbacks, globals and static
+   initialization. Expand toward C11 and C17 with unions, bitfields,
+   variadic calls and atomics. Compare defined behavior and ABI with
+   Clang, then measure compile time, peak memory and runtime against
+   Clang, GCC, TinyCC, Zig and FTLC where they support the same workload.
+8. **Import Objective-C APIs and send messages on Apple ARM64.** Extend
+   header importing for classes, protocols, categories, nullability,
+   ownership annotations and Swift names. Use Apple's runtime for
+   dispatch. Call an existing Objective-C fixture from FTLS Swift and
+   compare selectors, results and object lifetimes with stock Swift.
+   Expand to selected SDK APIs, including block callbacks and bridging.
+9. **Compile Objective-C implementations.** Reuse the C frontend and
+   emit class, protocol, category and selector metadata in Mach-O.
+   Implement ARC, weak references, autorelease pools, escaping blocks
+   and exception cleanup. Test stock callers with FTLS classes and FTLS
+   callers with stock classes. Track SDK header coverage separately from
+   executable behavior. Objective-C on Wasm would need a runtime of its own.
+10. **Integrate mixed-language builds.** Expose the frontends through the
+    in-memory Swift package and thin command-line drivers. Add selectable
+    Bazel toolchains and extend the [incremental linker](Documentation/Linking.md)
+    to reuse unchanged code and data across language boundaries. Verify
+    that a body edit, a public header edit and a record layout change
+    rebuild the right dependents and produce the same behavior as a clean
+    build. Report compiler and linker time separately, including which
+    sources each toolchain compiled. Once C can run in the browser, add
+    a C example to Playground using the same in-memory Wasm compiler.
+
+## Self-hosting and verification
+
+Work toward Swift self-hosting and toolchain distribution alongside the
+C and Objective-C work. Bootstrap with stock Swift, then use FTLS to
+rebuild itself and run the same suites with both compilers.
 
 After ordinary Swift compatibility improves, extend the optional verifier.
 Keep reviewed contracts in separate files outside the implementation.

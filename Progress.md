@@ -957,3 +957,12 @@ FTLS adapter preserves that behavior. The [binding notes](Documentation/Applicat
 record the difference from Apple's localization behavior and a separate
 Markdown check for the next application run. The recorder verifies
 title bytes only. Rendering and translation lookup remain unverified.
+
+### C and Objective-C roadmap
+
+The [roadmap](Roadmap.md#c-and-objective-c) now separates importing
+headers from compiling implementations. At Isomer `66fcdc2`, the
+`swift_ffi` host declares its C entry point in `run.h` and calls it
+from `smoke.c`. Its implementation in `run.cc` remains a separately
+compiled C++ dependency. These are planned integration checks. No
+new frontend or application coverage is claimed.
