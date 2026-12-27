@@ -37,3 +37,48 @@ func compareFloat(_ x: Double, _ y: Double) -> Int32 {
     return flags
 }
 func invertFlag(_ flag: Bool) -> Bool { !flag }
+
+func compareSingle(_ x: Float, _ y: Float) -> Int32 {
+    var flags: Int32 = 0
+    if x == y { flags = flags + 1 }
+    if x != y { flags = flags + 2 }
+    if x < y { flags = flags + 4 }
+    if x <= y { flags = flags + 8 }
+    if x > y { flags = flags + 16 }
+    if x >= y { flags = flags + 32 }
+    return flags
+}
+
+// Eight permanent argument homes leave just x8 for disjoint locals.
+func leafEight(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ e: Int, _ f: Int, _ g: Int, _ h: Int) -> Int {
+    let first = a &* b
+    let second = first &- c
+    let third = second &* d
+    return third &+ e &- f &+ g &- h
+}
+
+// The ninth argument arrives on the stack.
+func leafNine(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ e: Int, _ f: Int, _ g: Int, _ h: Int, _ i: Int) -> Int {
+    let first = a &* b
+    return first &- c &+ d &- e &+ f &- g &+ h &- i
+}
+
+// Both products must survive until the return, exceeding nine homes.
+func leafSpill(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ e: Int, _ f: Int, _ g: Int, _ h: Int) -> Int {
+    let left = a &* b
+    let right = c &* d
+    return left &- right &+ e &* f &- g &* h
+}
+
+func leafLoop(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ count: Int) -> Int {
+    let saved = a &* b
+    var sum = c
+    var i = 0
+    while i < count {
+        let product = sum &* d
+        let step = product &+ a
+        sum = step &- b
+        i = i &+ 1
+    }
+    return saved &- sum
+}
