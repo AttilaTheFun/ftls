@@ -5,7 +5,7 @@ import Inventory
 
 @main
 struct Compatibility: ParsableCommand {
-    static let configuration = CommandConfiguration(abstract: "Inventory Swift syntax and probe a module with FTLS Fast.")
+    static let configuration = CommandConfiguration(abstract: "Inventory Swift syntax and probe a module with FTLS.")
 
     enum Backend: String, ExpressibleByArgument {
         case linux = "arm64-linux", macOS = "arm64-macos", wasm
@@ -23,6 +23,8 @@ struct Compatibility: ParsableCommand {
     @Option(help: "Execution root for Bazel inputs.") var executionRoot: String?
     @Option(help: "Compile action mnemonic.") var mnemonic = "SwiftCompile"
     @Option var target = Backend.linux
+    @Option(help: "Type checking profile (explicit, fast, compatible).") var typeChecking = "fast"
+    @Option(help: "Overload alternatives per function with compatible (default 256).") var inferenceLimit: Int?
     @Flag(help: "Probe isolated functions, enum members and stateless views on ARM64.") var declarations = false
     @Flag(help: "Print the machine-readable report including every file.") var json = false
     @Flag(help: "Exit unsuccessfully if the complete module fails to compile.") var requireBuild = false
@@ -30,12 +32,27 @@ struct Compatibility: ParsableCommand {
 
     struct Report: Encodable {
         let target: String
-        let profile = "fast"
+        let profile: String
+        let inferenceLimit: Int?
+        let firstDeclarationErrors: [String: Int]?
         let inventory: ModuleInventory
+    }
+
+    private static func byFrequency(_ lhs: (key: String, value: Int), _ rhs: (key: String, value: Int)) -> Bool {
+        lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value
     }
 
     func run() throws {
         if declarations, target == .wasm { throw ValidationError("declaration probes require an ARM64 target") }
+        guard let profile = FTLS.Configuration.TypeChecking(rawValue: typeChecking) else {
+            throw ValidationError("--type-checking requires explicit, fast or compatible")
+        }
+        if let inferenceLimit {
+            guard profile == .compatible, (1...100_000).contains(inferenceLimit) else {
+                throw ValidationError("--inference-limit requires compatible and a value in 1...100000")
+            }
+        }
+        let options = FTLS.Configuration(typeChecking: profile, inferenceLimit: inferenceLimit ?? 256)
         let inputs: [String], base: URL
         if let actions, let executionRoot, paths.isEmpty {
             let data = try Data(contentsOf: URL(fileURLWithPath: actions), options: .mappedIfSafe)
@@ -53,14 +70,19 @@ struct Compatibility: ParsableCommand {
             let input = URL(fileURLWithPath: path, relativeTo: base)
             return SourceFile(name: path, source: try String(contentsOf: input, encoding: .utf8))
         }
-        let result = try ModuleInventory(module: module, sources: sources, target: target.target, declarations: declarations)
+        let result = try ModuleInventory(module: module, sources: sources, target: target.target,
+                                         declarations: declarations, configuration: options)
         if json {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            let data = try encoder.encode(Report(target: target.rawValue, inventory: result))
+            let report = Report(target: target.rawValue, profile: profile.rawValue,
+                                inferenceLimit: profile == .compatible ? options.inferenceLimit : nil,
+                                firstDeclarationErrors: declarations ? result.declarationErrors : nil, inventory: result)
+            let data = try encoder.encode(report)
             FileHandle.standardOutput.write(data + Data([10]))
         } else {
-            print("\(module)  \(target.rawValue)  Fast")
+            print("\(module)  \(target.rawValue)  \(profile.rawValue.capitalized)")
+            if profile == .compatible { print("Alternatives per function  \(options.inferenceLimit)") }
             print("\(inputs.count) files, \(result.counts.lines) lines, \(result.counts.functions) function declarations")
             if let diagnostic = result.combined.diagnostic { print("Module failed  \(diagnostic)") }
             if let bytes = result.combined.emittedBytes { print("Module emitted \(bytes) bytes") }
@@ -73,16 +95,16 @@ struct Compatibility: ParsableCommand {
                         print("  \(file.path):\(decl.firstLine)  \(decl.kind) \(decl.name)  \(decl.exports.count) exports")
                     }
                 }
-                let errors = candidates.compactMap(\.diagnostic)
-                let groups = Dictionary(grouping: errors, by: \.message).mapValues(\.count)
                 print("First errors in isolated declarations")
-                for key in groups.keys.sorted() { print("  \(groups[key]!)\t\(key)") }
+                for (error, count) in result.declarationErrors.sorted(by: Self.byFrequency) {
+                    print("  \(count)\t\(error)")
+                }
             }
             if result.counts.syntaxErrors { print("Warning: SwiftSyntax recovered from syntax errors") }
             for (name, table) in [("Imports", result.counts.imports), ("Syntax occurrences", result.counts.features),
                                   ("First errors in isolation", result.firstErrors)] {
                 print(name)
-                for (label, count) in table.sorted(by: { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }) {
+                for (label, count) in table.sorted(by: Self.byFrequency) {
                     print("  \(count)\t\(label)")
                 }
             }
