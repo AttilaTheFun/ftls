@@ -231,13 +231,13 @@ the contents of an arbitrary map or measure execution coverage.
 Add `--views` to ApplicationOverlay's Storybook command on a fresh
 checkout. The additional selection includes TextStylesStory,
 TextWeightsStory, TextTrackingStory, TextMarkdownStory, TextCustomFontStory,
-TextFitStory, LabelStory and TextLinesStory from
+TextFitStory, LabelStory, TextDecorationStory and TextLinesStory from
 stories/Text.swift. The original file still generates the listings. In
-stock mode it also supplies all eight implementations. In mixed mode
-the library sees a copy with just those eight structs replaced by host
+stock mode it also supplies all nine implementations. In mixed mode
+the library sees a copy with just those nine structs replaced by host
 witnesses. The extracted structs go to the native FTLS view parser.
 Use `ISO_STORYBOOK_STORY` values `text.styles`, `text.weights`,
-`text.tracking`, `text.markdown`, `text.custom`, `text.fit`, `text.label`
+`text.tracking`, `text.markdown`, `text.custom`, `text.fit`, `text.label`, `text.decoration`
 and `text.lines` to compare the screens. Check
 `StoryBodies_native/StoryBodies.json` alongside the predicate manifest.
 
@@ -250,8 +250,11 @@ Its stateless stacks use ForEach over type-erased children. Identity and
 layout may differ from a ViewBuilder tuple. Do not use this for stateful
 children. A private let initialized to a plain string literal can supply
 Text. Its value is embedded in the getter as verbatim text. Edits invalidate
-the enclosing getter. Other stored properties, arbitrary closures,
-interpolation, dynamic values and general opaque results are rejected. The host adapter lives
+the enclosing getter. Localized keys support interpolation of static
+Text views and system images. The adapter appends each interpolation
+to Isomer's LocalizedStringKey builder, preserving inline styles. Other
+stored properties, arbitrary closures, dynamic values and general opaque
+results are rejected. The host adapter lives
 in Toolchain/Isomer. Only a consuming Isomer graph builds it.
 
 Native module actions accept `-D NAME` or `-DNAME`. A library's

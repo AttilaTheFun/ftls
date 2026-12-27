@@ -12,7 +12,10 @@ The goal is fast feedback when developers and agents edit large Swift
 applications. The compiler covers numeric functions, control flow, fixed-layout structs,
 methods, extensions, overloads and SIMD math. The experimental
 [ARM64 Bazel integration](Documentation/Applications.md) compiles selected
-application functions and stateless view bodies alongside stock Swift.
+functions from Visor and stateless view bodies from Isomer's Storybook
+alongside stock Swift. An optional native runtime handles String and
+selected Array operations. The worker retains recently edited modules
+and reports which source declarations emitted each linked symbol.
 See the [headless measurements](Documentation/HeadlessResults.md) for
 coverage, tests and timings. FTLS still needs the host toolchain for
 general Swift modules, application linking and its own bootstrap.

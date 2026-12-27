@@ -587,3 +587,19 @@ a Nimbus Linux ARM64 lease the extracted view object exported all eight
 getter adapters. The 85 SwiftPM compiler tests passed, including an edit
 to a stored string constant which rebuilt only its own view. These
 object checks do not establish rendering or full application results.
+
+## Original source coverage and styled text
+
+FTLS manifests now include the declaration name for each native symbol.
+Nimbus Linux ARM64 link audits of relocatable objects found 26 mapped
+Visor declarations and four generated adapters. Module counts were
+VisorProtocol 15 across nine files and 109 lines, VisorUI ten across
+one file and 63 lines, and VisorClient one across one file and seven
+lines. Omitting SymbolLayout failed the audit. A duplicate source-map
+entry also failed in the Swift caller integration test.
+
+The pinned Storybook object audit found nine view bodies and three
+predicates spanning 144 lines in two files. That includes styled Text
+interpolation and color modifiers. SwiftPM passed the compiler tests.
+The Isomer adapter was syntax checked. These object results are
+independent of the pending full application build and screen checks.

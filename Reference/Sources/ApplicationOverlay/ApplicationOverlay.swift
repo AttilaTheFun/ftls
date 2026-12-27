@@ -246,7 +246,7 @@ private struct Overlay {
         let tree = Parser.parse(source: original)
         let locations = SourceLocationConverter(fileName: file, tree: tree)
         let names = ["TextStylesStory", "TextWeightsStory", "TextTrackingStory", "TextMarkdownStory",
-                     "TextLinesStory", "TextCustomFontStory", "TextFitStory", "LabelStory"]
+                     "TextDecorationStory", "TextLinesStory", "TextCustomFontStory", "TextFitStory", "LabelStory"]
         let declarations = tree.statements.compactMap { $0.item.as(StructDeclSyntax.self) }
             .filter { names.contains($0.name.text) }
         guard !tree.hasError, Set(declarations.map { $0.name.text }) == Set(names) else {
@@ -618,7 +618,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Option(help: "Disposable clean checkout of the pinned app revision.") var checkout: String
     @Option(help: "Path to the FTLS checkout.") var ftls: String
     @Flag(help: "Also compile Visor path, status and appearance enum members.") var paths = false
-    @Flag(help: "Also compile eight stateless Storybook view bodies.") var views = false
+    @Flag(help: "Also compile nine stateless Storybook view bodies.") var views = false
     @Flag(help: "Write changes to the disposable checkout. The default prints the plan.") var apply = false
 
     func run() throws {
