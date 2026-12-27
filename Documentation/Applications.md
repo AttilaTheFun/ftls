@@ -91,3 +91,44 @@ FTLS target's `imports` alongside `:X` in its `deps`. The `:X_manifest`
 output group file records ownership. Query the tested target's dependency
 graph before building these auxiliary targets separately, since requesting
 the manifest itself runs FTLS even when the consuming graph is stock.
+
+## Reproducing the headless overlays
+
+Work on a disposable Linux ARM64 lease. Start with clean checkouts at
+the revisions in Progress.md. Keep the FTLS checkout outside the app
+roots. Record the unmodified headless build and test results first. From
+the FTLS root run one of the following, omitting `--apply` to preview:
+
+```sh
+swift run --package-path Reference ApplicationOverlay storybook --checkout ../isomer --ftls . --apply
+swift run --package-path Reference ApplicationOverlay visor --checkout ../visor --ftls . --apply
+```
+
+The overlay checks the Git revision and clean status first. It uses
+SwiftSyntax source ranges to lift functions from their enclosing scopes
+into small modules in `ftls_extracted`. Everything from the func keyword
+through the final brace is copied byte for byte. The original sites retain
+forwarding functions. `Sources.json` maps the extracted functions to their
+original files and line numbers. No source from either app is vendored.
+
+From isomer/examples use:
+
+```sh
+bazel build --@isomer//headless //isomer/headless/storybook_headless_application
+bazel test --@isomer//headless --nocache_test_results --test_output=errors //isomer/headless/... //ftls_extracted:ExtractionTests
+```
+
+From visor use:
+
+```sh
+bazel build --config=headless //applications/visor_headless
+bazel test --config=headless --nocache_test_results --test_output=errors //tests/feature_map_tests/... //ftls_extracted:ExtractionTests
+```
+
+Run each pair in the stock configuration, then again with
+`--@ftls//Toolchain:enabled --strategy=FTLSCompile=worker` before the
+target labels. The extracted sources are the same in both configurations.
+Use the same job limit in both and disable remote uploads. In addition to
+the app tests, ExtractionTests calls each lifted function through its
+module interface. This verifies inputs the UI tests might never exercise.
+It does not establish that the app took those paths during the UI tests.

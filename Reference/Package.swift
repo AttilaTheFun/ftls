@@ -28,6 +28,11 @@ let package = Package(
             "Inventory", .product(name: "FTLS", package: "FTLS"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
+        .executableTarget(name: "ApplicationOverlay", dependencies: [
+            "Inventory", .product(name: "ArgumentParser", package: "swift-argument-parser"),
+            .product(name: "SwiftSyntax", package: "swift-syntax"),
+            .product(name: "SwiftParser", package: "swift-syntax"),
+        ]),
         .testTarget(name: "InventoryTests", dependencies: ["Inventory", .product(name: "FTLS", package: "FTLS")]),
         .testTarget(name: "Differential", dependencies: [
             "FTLSParser", .product(name: "FTLS", package: "FTLS"),
