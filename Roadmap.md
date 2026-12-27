@@ -4,7 +4,11 @@ The [first headless comparison](Documentation/HeadlessResults.md) measured
 partial Storybook and Visor builds. Both improved isolated edit compilation.
 Neither improved whole-application build times. The next steps follow from those measurements.
 
-1. Increase the number of original function bodies per worker request.
+1. Repeat the [expanded correctness runs](Documentation/HeadlessResults.md#expanded-headless-verification)
+   on a quiet machine for matched clean and incremental timings. Separate
+   worker compiler phases, Swift module import, link and Bazel overhead.
+   The verified selection now includes 14 Storybook and 30 Visor declarations.
+   Increase the number of original function bodies per worker request.
    Use declaration probes and the actual app actions to select candidates.
    Recheck the unmodified Swift baseline whenever pins change. Use
    the linked coverage report to count original declarations separately
