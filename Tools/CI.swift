@@ -36,24 +36,31 @@ try check("bazel-bin/Benchmarks", "--driver", "bazel-bin/swiftc", "--functions",
 #if arch(arm64) && (os(Linux) || os(macOS))
 // Compare only declared outputs. The action's parameter file necessarily
 // changes, and the worker's phase metrics vary between invocations.
-func workerOutputs() throws -> [String: Data] {
+// A remote cache hit can leave intermediate outputs unmaterialized.
+let workerOutputsFlag = "--remote_download_regex=.*Tests/Toolchain/(Measurements|Report)_native/.*"
+func workerOutputs() -> [String: Data] {
     var outputs: [String: Data] = [:]
     for module in ["Measurements", "Report"] {
         let base = "bazel-bin/Tests/Toolchain/\(module)_native/\(module)"
         for suffix in ["o", "ftlsmodule", "swiftinterface", "json"] {
             let path = base + "." + suffix
-            outputs[path] = try Data(contentsOf: URL(fileURLWithPath: path))
+            do {
+                outputs[path] = try Data(contentsOf: URL(fileURLWithPath: path))
+            } catch {
+                print("Cannot read worker output \(path) for comparison. \(error)")
+                exit(1)
+            }
         }
     }
     return outputs
 }
 
-try check("bazel", "--batch", "test", "//Tests/Toolchain:ToolchainTests", "--//Toolchain:enabled",
+try check("bazel", "--batch", "test", "//Tests/Toolchain:ToolchainTests", "--//Toolchain:enabled", workerOutputsFlag,
           "--strategy=FTLSCompile=worker", "--nocache_test_results", "--test_output=errors")
-let untimed = try workerOutputs()
-try check("bazel", "--batch", "test", "//Tests/Toolchain:ToolchainTests", "--//Toolchain:enabled",
+let untimed = workerOutputs()
+try check("bazel", "--batch", "test", "//Tests/Toolchain:ToolchainTests", "--//Toolchain:enabled", workerOutputsFlag,
           "--//Toolchain:timings", "--strategy=FTLSCompile=worker", "--nocache_test_results", "--test_output=errors")
-for (path, bytes) in try workerOutputs() where untimed[path] != bytes {
+for (path, bytes) in workerOutputs() where untimed[path] != bytes {
     print("Worker timing flag changed \(path)")
     exit(1)
 }

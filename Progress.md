@@ -677,3 +677,12 @@ The shared host was under load, so performance comparisons are deferred.
 The host still builds each app's entry point, most Swift code and the
 link. The reports count original declaration ranges, including braces
 and comments. They do not measure how much code executed.
+
+## Worker regression checks
+
+A stored Numbers property wins over an imported module of the same
+name inside a method. The ARM64 caller oracle distinguishes the field's
+result (12) from the module's (10). A warm remote cache initially
+left the intermediate worker artifacts absent after a passing test.
+The CI command now requests those two modules' files explicitly. On
+Nimbus, both worker tests had remote hits and all eight outputs matched.
