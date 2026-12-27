@@ -879,7 +879,10 @@ used the unchanged 39-line VisorProtocol file from Visor
 each emitted title, waiting and everyKind. The Swift host verified all
 six titles, the legacy constant and the seven strings in order. The
 system linker warned about a writable and executable load segment in
-both the mixed probe and a separate stock-only build.
+both the mixed probe and a separate stock-only build. Repeating the
+stock-only PushKind link on Nimbus image `local/ci:24` reproduced
+the warning with Swift 6.4.2 and `/usr/bin/aarch64-linux-gnu-ld.bfd`,
+GNU ld (GNU Binutils for Ubuntu) 2.46.
 
 The [updated scan](Documentation/Applications.md#profile-comparison-on-application-sources)
 found one additional candidate per profile. The Visor headless overlay
@@ -887,3 +890,34 @@ still selects only the title getter from this file. No new application
 coverage or speed measurement is claimed. JSONValue arrays, general
 payload enums, stored key paths and mutation through optional chains
 remain open.
+
+## Associated values and Visor connection state
+
+At `7c772c82542978edf2b558ec0bbf75d9de5b5483` FTLS compiled the
+unmodified enum from lines 16–41 of VisorClient's
+`AgentServerConnection.swift` at Visor
+`158df38166e31433bd1bf235f0cb855191659a2c`. The
+[standalone comparison](Documentation/Applications.md#standalone-connection-state-comparison)
+exercised label and wantsAuthentication on all six cases with empty,
+short Unicode and heap-backed strings. Both getters matched stock Swift
+in Explicit, Fast and Compatible at `-Onone` and `-O`. Swift owned the
+host enum. FTLS received the declaration-order tag and a separate String.
+This is one isolated candidate with two getters. The linked application
+coverage is unchanged.
+
+Private enums can store a single unlabeled value per case. Cases with
+the same payload type share storage and generated ownership and equality
+code. Tests cover skipped guard conditions, reassignment while a bound
+value is live, updates to a case type across files, nested payloads and
+invalid patterns. Scalar cases execute on ARM64 and Wasm. A recursive
+JSONValue representation and the enclosing observable connection class
+are still outside this subset.
+
+The first repository run had one obsolete negative test for an enum
+with an Int payload. That test now checks a missing argument to its
+case constructor. At `96b6ca8253cdb33f0a498c18c564bd313f10f5f0`
+Nimbus Linux ARM64 passed `swift Tools/CI.swift` with 102 compiler,
+21 differential and 8 inventory tests. Bazel passed both suites
+(the stock toolchain test was cached) and both mixed worker runs
+executed uncached with matching outputs. Node executed the Wasm
+comparisons. WABT was unavailable.

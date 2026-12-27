@@ -27,7 +27,12 @@ Neither improved whole-application build times. The next steps follow from those
    Use the [profile comparison](Documentation/Applications.md#profile-comparison-on-application-sources)
    to prioritize state storage and property wrappers for Storybook, async
    functions for VisorClient and typed JSON projections into String arrays
-   for VisorProtocol. Extend inline transforms to typed parameters and
+   for VisorProtocol. Support recursive storage for JSONValue arrays
+   and dictionaries, then test the original getter and subscript bodies.
+   The [connection state check](Documentation/Applications.md#standalone-connection-state-comparison)
+   covers nonrecursive cases. Integrate those getters with the Visor
+   overlay and recheck their callers before increasing linked coverage.
+   Extend inline transforms to typed parameters and
    escaping closures. Exercise generics, protocols and builders against
    application sources. Keep Explicit and Fast available as Compatible grows.
 4. Run Storybook headless and Visor feature-map tests with successively more
