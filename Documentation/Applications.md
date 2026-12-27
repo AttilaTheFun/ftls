@@ -193,6 +193,21 @@ ls commands separately. JSON decoding and assertions run outside each
 sample. Linux peak resident size is from GNU time if available, with its
 launch overhead included in both startup samples.
 
+For fixtures that can change on startup, add `--replies /tmp/stock` and
+`--replies /tmp/mixed` respectively. Use fresh directories per fixture
+and the same run counts. Compare saved captures even when the two
+executables run on separate leases.
+
+```sh
+Benchmarks compare-replies /tmp/stock /tmp/mixed --runs 5 --requests 4
+```
+
+The comparison checks every launch and request in order and reports the
+first replies separately from later ones. A mismatch in either group
+fails the command. Both variation columns count replies differing from
+stock launch 1, request 2, including differences shared by both binaries.
+Missing replies, extra JSON files and invalid screens also fail.
+
 The module benchmark times in-memory compilation and comment-only edits,
 checking object identity and the parse count. It alternates FTLS and Swift
 CLI object builds on the same inputs and flags, after one warmup each.

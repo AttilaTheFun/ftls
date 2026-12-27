@@ -18,7 +18,7 @@ struct Headless: ParsableCommand {
     @Option(help: "Require each ls result to match this stock JSON reply.") var compareScreen: String?
     @Option(help: "Record each JSON response for diagnosing startup differences.") var replies: String?
 
-    private struct Answer: Decodable {
+    struct Answer: Decodable {
         let ok: Bool?
         let screen: Screen?
         struct Screen: Decodable {
@@ -112,11 +112,6 @@ struct Headless: ParsableCommand {
         guard symbols.isEmpty else { throw Failure("missing linked definitions \(symbols.sorted())") }
         for source in sources { print(source) }
         if let sourceMap { try reportCoverage(sourceMap, implementations) }
-    }
-
-    private func canonicalReply(_ bytes: Data) throws -> Data {
-        let object = try JSONSerialization.jsonObject(with: bytes)
-        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
     func run() throws {

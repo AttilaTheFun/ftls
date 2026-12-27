@@ -619,3 +619,12 @@ generation. A sole break in a switch arm ends that arm. Continue still
 advances the enclosing loop. SwiftPM passed 87 compiler tests and 20
 parser comparisons. Grouped Int32 switch runs agreed with stock Swift
 on ARM64 and Node Wasm, including early returns from a range loop.
+
+## Headless response comparisons
+
+Benchmarks compare-replies checks complete paired fixtures across launches
+and separates first-response differences from later ones. On Nimbus Linux
+ARM64 a changed first reply failed the CLI with one mismatch and a matching
+follow-up. Restoring that reply passed. The SwiftPM tests and benchmark
+oracles passed with checks for missing files, changed array order and
+equivalent JSON key order.
