@@ -352,23 +352,30 @@ extension ValueChecker {
         var seen: Set<String> = []
         for arm in cases {
             let pair = tree.children(arm)
-            let key = pair.first!
-            if let names = casesOfType {
-                guard tree[key].kind == .member, tree.children(key).isEmpty, names.contains(tree.text(key)),
-                      seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
-            }
-            if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
-                let matched = try rangeContains(key, context: subject.type) { type in
-                    guard type == subject.type else { throw self.error(key, "range does not match switch subject") }
-                    return subject
+            // Each label after the first is evaluated only if every
+            // earlier pattern in this case failed.
+            let patterns = pair.dropLast()
+            for (position, key) in patterns.enumerated() {
+                if position != 0 { body.code += [.booleanBranch, .literal(.bool, 1), .alternate] }
+                if let names = casesOfType {
+                    guard tree[key].kind == .member, tree.children(key).isEmpty, names.contains(tree.text(key)),
+                          seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
                 }
-                push(matched)
-            } else {
-                let pattern = try require(key, subject.type)
-                push(subject)
-                push(pattern)
-                body.code.append(.binary(.eq, s))
+                if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
+                    if s == .u8 { try validateByteRange(key) }
+                    let matched = try rangeContains(key, context: subject.type) { type in
+                        guard type == subject.type else { throw self.error(key, "range does not match switch subject") }
+                        return subject
+                    }
+                    push(matched)
+                } else {
+                    let pattern = try require(key, subject.type)
+                    push(subject)
+                    push(pattern)
+                    body.code.append(.binary(.eq, s))
+                }
             }
+            for _ in patterns.dropFirst() { body.code.append(.end) }
             body.code.append(.branch)
             initializeResult(result, from: try require(pair.last!, expected))
             body.code.append(.alternate)

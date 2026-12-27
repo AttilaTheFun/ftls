@@ -188,7 +188,7 @@ extension FileTree {
         let fallback = arms.last?.patterns.isEmpty == true
         let returns = arms.first.map { self[$0.statement].kind == .exit } ?? false
         let statements = arms.contains { arm in
-            arm.patterns.count > 1 || self[arm.statement].kind == .continueStmt ||
+            self[arm.statement].kind == .continueStmt ||
                 (self[arm.statement].kind == .exit) != returns
         }
         var parts = [subject]

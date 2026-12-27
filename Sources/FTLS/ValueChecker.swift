@@ -228,7 +228,7 @@ final class ValueChecker {
         if index.runtime, tree[range].kind == .member, tree.text(range) == "utf8" {
             return try arrayLoop(id, range, block, .byte)
         }
-        if tree[range].kind == .reference, case .array(let element) = hint(range) {
+        if tree[range].kind == .reference || tree[range].kind == .member, case .array(let element) = hint(range) {
             return try arrayLoop(id, range, block, element)
         }
         let low: NodeID, high: NodeID, inclusive: Bool, descending: Bool
@@ -433,7 +433,8 @@ final class ValueChecker {
                     body.code.append(.breakLoop)
                 }
                 returned = true
-            case .statementSwitch:
+            case .selection where block != info.function.body || statements.count != 1 || info.result == .void || info.initializer,
+                 .statementSwitch:
                 let exits = try byteSwitch(id)
                 returned = returned || exits
             case .forRange: try rangeLoop(id, first!, parts.last!)

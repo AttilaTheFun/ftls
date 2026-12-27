@@ -566,3 +566,14 @@ five inventory tests, and the native and Node oracles passed including
 a classification switch for all byte values. Testing caught a regression
 in single-range Unicode switches. The fixed parser keeps those on the
 existing expression path. Full mixed application verification is pending.
+
+## Control-flow parsing and grouped switch labels
+
+Applied the review follow-ups from #27. Control operands distinguish a
+member named map or flatMap from a trailing closure. Parentheses allow
+a nested transform. Switch results now accept grouped patterns and test
+them in order. On Nimbus Linux ARM64 both parsers agreed on the property
+and closure examples. All 87 compiler, 20 differential and five inventory
+tests passed. Node and native execution matched stock Swift for grouped
+implicit results over all 256 byte inputs at both optimization levels.
+The compiler still diagnoses reversed literal byte case ranges.

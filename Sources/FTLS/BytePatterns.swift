@@ -6,6 +6,13 @@ extension ValueChecker {
         return UInt64(scalar.value)
     }
 
+    func validateByteRange(_ range: NodeID) throws {
+        let limits = tree.children(range)
+        if let low = try? byteConstant(limits.first!), let high = try? byteConstant(limits.last!), low > high {
+            throw error(range, "reversed case range")
+        }
+    }
+
     private func byteConstant(_ id: NodeID) throws -> UInt64 {
         if tree[id].kind == .integer {
             return try tree.literal(id, .u8, negative: false, target: index.target).1
@@ -28,6 +35,14 @@ extension ValueChecker {
         }
         let input = try require(parts.first!, .scalar(.u8))
         let cases = parts.dropFirst().dropLast()
+        func lowerArm(_ node: NodeID) throws -> Bool {
+            if tree[node].kind == .block { return try statements(node) }
+            discardedExpression = node
+            defer { discardedExpression = nil }
+            _ = try expr(node)
+            _ = endOperands(0, preserving: .void)
+            return false
+        }
         var allExit = true
         for arm in cases {
             let contents = tree.children(arm)
@@ -47,11 +62,11 @@ extension ValueChecker {
                 if i > 0 { body.code.append(.binary(.bitOr, .bool)) }
             }
             body.code.append(.branch)
-            let exits = try statements(contents.last!)
+            let exits = try lowerArm(contents.last!)
             allExit = allExit && exits
             body.code.append(.alternate)
         }
-        let fallback = try statements(parts.last!)
+        let fallback = try lowerArm(parts.last!)
         for _ in cases { body.code.append(.end) }
         return allExit && fallback
     }
