@@ -19,9 +19,11 @@ private final class Builder {
     }
 
     struct Group {
-        var horizontal: Bool = false
+        enum Layout { case vertical, horizontal, depth, grid, row }
+        var layout: Layout = .vertical
         var alignment: Int = 0
         var spacing: CGFloat?
+        var verticalSpacing: CGFloat?
         var items: [Element] = []
     }
 
@@ -56,19 +58,35 @@ private final class Builder {
         precondition(groups.count > 1)
         let group = groups.removeLast()
         let items = group.items.map(\.erased)
-        if group.horizontal {
+        switch group.layout {
+        case .horizontal:
             let alignment: VerticalAlignment = [.center, .top, .bottom][group.alignment]
             append(.view(AnyView(HStack(alignment: alignment, spacing: group.spacing) {
                 ForEach(items.indices, id: \.self) { items[$0] }
             })))
-        } else {
+        case .vertical:
             let alignment: HorizontalAlignment = [.center, .leading, .trailing][group.alignment]
             append(.view(AnyView(VStack(alignment: alignment, spacing: group.spacing) {
+                ForEach(items.indices, id: \.self) { items[$0] }
+            })))
+        case .depth:
+            append(.view(AnyView(ZStack(alignment: Self.alignments[group.alignment]) {
+                ForEach(items.indices, id: \.self) { items[$0] }
+            })))
+        case .grid:
+            append(.view(AnyView(Grid(alignment: Self.alignments[group.alignment],
+                                      horizontalSpacing: group.spacing, verticalSpacing: group.verticalSpacing) {
+                ForEach(items.indices, id: \.self) { items[$0] }
+            })))
+        case .row:
+            append(.view(AnyView(GridRow {
                 ForEach(items.indices, id: \.self) { items[$0] }
             })))
         }
     }
 
+    static let alignments: [Alignment] = [.center, .leading, .trailing, .top, .bottom, .topLeading,
+                                          .topTrailing, .bottomLeading, .bottomTrailing]
     static let colors: [Color] = [.primary, .secondary, .red, .orange, .blue, .green, .purple, .pink]
     static let fonts: [Font] = [.largeTitle, .title, .title2, .title3, .headline, .body, .callout,
                                 .subheadline, .footnote, .caption, .caption2]
@@ -105,7 +123,7 @@ public func appendText(_ id: UInt, _ verbatim: Bool) {
 
 @MainActor @_silgen_name("ftls_view1_stack")
 public func beginStack(_ id: UInt, _ horizontal: Bool, _ alignment: Int, _ spaced: Bool, _ spacing: Double) {
-    Builder.current(id).groups.append(.init(horizontal: horizontal, alignment: alignment, spacing: spaced ? CGFloat(spacing) : nil))
+    Builder.current(id).groups.append(.init(layout: horizontal ? .horizontal : .vertical, alignment: alignment, spacing: spaced ? CGFloat(spacing) : nil))
 }
 
 @MainActor @_silgen_name("ftls_view1_end")
@@ -306,4 +324,39 @@ public func viewPriority(_ id: UInt, _ value: Double) {
 @MainActor @_silgen_name("ftls_view1_background")
 public func viewBackground(_ id: UInt, _ color: Int, _ opacity: Double) {
     Builder.current(id).wrap { $0.background(Builder.colors[color].opacity(opacity)) }
+}
+
+@MainActor @_silgen_name("ftls_view1_depthStack")
+public func beginDepthStack(_ id: UInt, _ alignment: Int) {
+    Builder.current(id).groups.append(.init(layout: .depth, alignment: alignment))
+}
+
+@MainActor @_silgen_name("ftls_view1_grid")
+public func beginGrid(_ id: UInt, _ alignment: Int, _ spaced: Bool, _ spacing: Double,
+                      _ verticallySpaced: Bool, _ vertical: Double) {
+    Builder.current(id).groups.append(.init(layout: .grid, alignment: alignment,
+        spacing: spaced ? CGFloat(spacing) : nil, verticalSpacing: verticallySpaced ? CGFloat(vertical) : nil))
+}
+
+@MainActor @_silgen_name("ftls_view1_row")
+public func beginRow(_ id: UInt) { Builder.current(id).groups.append(.init(layout: .row)) }
+
+@MainActor @_silgen_name("ftls_view1_fill")
+public func fillShape(_ id: UInt, _ shape: Int, _ radius: Double, _ color: Int, _ opacity: Double) {
+    let paint = Builder.colors[color].opacity(opacity)
+    let view: AnyView
+    switch shape {
+    case 0: view = AnyView(Rectangle().fill(paint))
+    case 1: view = AnyView(RoundedRectangle(cornerRadius: CGFloat(radius)).fill(paint))
+    case 2: view = AnyView(Circle().fill(paint))
+    case 3: view = AnyView(Capsule().fill(paint))
+    case 4: view = AnyView(Ellipse().fill(paint))
+    default: preconditionFailure("unknown shape")
+    }
+    Builder.current(id).append(.view(view))
+}
+
+@MainActor @_silgen_name("ftls_view1_padding")
+public func uniformPadding(_ id: UInt, _ length: Double) {
+    Builder.current(id).wrap { $0.padding(CGFloat(length)) }
 }

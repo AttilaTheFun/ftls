@@ -7,6 +7,8 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let dependency = """
+        @_silgen_name("ftls_test_rhs") func mark()
+        public func markedMask() -> UInt8 { mark(); return 255 }
         public func stockText(_ value: String?) -> String? { value?.uppercased() }
         public func stockBytes(_ value: [UInt8]?) -> [UInt8]? { value.map { Array($0.reversed()) } }
         public func bounced(_ value: [UInt8]) -> [UInt8] { value }
@@ -37,6 +39,11 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             let flag = flags.removeFirst()
             flags.append(!flag)
             return flags
+        }
+        public func invalidUpdate(_ input: [UInt8], _ index: Int) -> [UInt8] {
+            var copy = input
+            copy[index] ^= markedMask()
+            return copy
         }
         public func combineBytes(_ input: [UInt8], _ index: Int, _ mask: UInt8) -> [UInt8] {
             var copy = input
@@ -138,6 +145,12 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     let host = """
         import Buffers
         import Foundation
+        @_silgen_name("ftls_test_rhs")
+        public func mark() { FileHandle.standardOutput.write(Data("rhs".utf8)) }
+        if CommandLine.arguments.count == 2 {
+            print(invalidUpdate([1], Int(CommandLine.arguments[1])!))
+            exit(1)
+        }
         @inline(never) func address(_ input: [UInt8]) -> UInt {
             input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }
         }
@@ -232,6 +245,26 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     // One stock binary interface serves both the reference and FTLS object.
     let hostArgs = ["-I", dir.path, path("StockBuffers.o"), path("main.swift"), "-o", app]
     try run(["swiftc", path("Stock.o")] + hostArgs)
+    // A bad index must trap, but only after the right operand runs.
+    // A separate process lets the test observe the write and the trap.
+    func checkTraps() throws {
+        for index in ["-1", "1"] {
+            let child = Process(), output = Pipe()
+            child.executableURL = URL(fileURLWithPath: app)
+            child.arguments = [index]
+            child.environment = ProcessInfo.processInfo.environment.merging(["SWIFT_BACKTRACE": "disable"]) { _, v in v }
+            child.standardOutput = output
+            child.standardError = FileHandle.nullDevice
+            try child.run()
+            let bytes = output.fileHandleForReading.readDataToEndOfFile()
+            child.waitUntilExit()
+            guard bytes == Data("rhs".utf8), child.terminationReason == .uncaughtSignal,
+                  [SIGILL, SIGTRAP].contains(child.terminationStatus) else {
+                throw Failure("expected one RHS evaluation then a bounds trap for index \(index)")
+            }
+        }
+    }
+    try checkTraps()
     let reference = try run([app])
     for mode in ["-Onone", "-O"] {
         try run([driver, "-module-name", "Buffers", "--ftls-runtime", "--fast", mode,
@@ -252,6 +285,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
                  path("Buffers.o")] + hostArgs)
+        try checkTraps()
         guard try run([app]) == reference else { throw Failure("array result differs in \(mode)") }
     }
     print("Array ABI, iteration, copy-on-write and cleanup checks passed")
