@@ -533,6 +533,18 @@ struct Parser: ~Copyable {
         var args: [NodeID] = []
         if try !take(close) {
             repeat {
+                // A keyword may be a label even when it cannot be a
+                // standalone expression, as in String(decoding:as:).
+                if token.text == "as" {
+                    let label = token
+                    try advance()
+                    try require(":")
+                    tree.needsValues = true
+                    let value = try expression()
+                    args.append(tree.append(.argument, at: label.offset, text: label.text, children: [value.id]))
+                    height = max(height, value.height + 1)
+                    continue
+                }
                 let first = try expression()
                 var value = first
                 let label = tree[first.id]
