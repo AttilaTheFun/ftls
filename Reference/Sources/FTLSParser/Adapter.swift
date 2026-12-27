@@ -49,6 +49,7 @@ private struct Adapter: ~Copyable {
         }
     }
 
+    var chains: [(NodeID, Int)] = []
     var expressionDepth = 0
     var blockDepth = 0
     var base = 0
@@ -465,7 +466,7 @@ private struct Adapter: ~Copyable {
                       parameters.count == 1, let parameter = parameters.first else { return nil }
                 name = parameter.name.text
             } else { name = "$0" }
-            let parts = try [expr(c.calledExpression), expr(body)]
+            let parts = try [postfix(c.calledExpression), expr(body)]
             tree.needsValues = true
             return tree.append(.transform, at: base + (c.leftParen ?? closure.leftBrace).offset, text: name, children: parts)
         }
@@ -476,9 +477,9 @@ private struct Adapter: ~Copyable {
                let path = argument.expression.as(KeyPathExprSyntax.self), path.root == nil {
                 let method = member.declName.baseName.text
                 guard (method == "contains" && argument.label?.text == "where") ||
-                      (["map", "flatMap", "filter", "allSatisfy"].contains(method) && argument.label == nil),
+                      (["map", "flatMap", "compactMap", "filter", "allSatisfy"].contains(method) && argument.label == nil),
                       (1...62).contains(path.components.count) else { throw error(path, "unsupported key path transform") }
-                let callee = try expr(c.calledExpression)
+                let callee = try postfix(c.calledExpression)
                 var body = tree.append(.reference, at: base + path.backslash.offset, text: "$0")
                 for component in path.components {
                     guard case .property(let field) = component.component, field.genericArgumentClause == nil,
@@ -505,18 +506,18 @@ private struct Adapter: ~Copyable {
             if let generic = c.calledExpression.as(GenericSpecializationExprSyntax.self) {
                 return tree.append(.call, at: base + e.offset, text: spelling(generic), children: args)
             }
-            let callee = try expr(c.calledExpression)
+            let callee = try postfix(c.calledExpression)
             return tree.append(.invoke, at: base + paren.offset, children: [callee] + args)
         }
         if let s = e.as(SubscriptCallExprSyntax.self) {
             tree.needsValues = true
-            let parts = try [expr(s.calledExpression)] + arguments(s.arguments)
+            let parts = try [postfix(s.calledExpression)] + arguments(s.arguments)
             return tree.append(.subscriptCall, at: base + s.leftSquare.offset, children: parts)
         }
         if let m = e.as(MemberAccessExprSyntax.self) {
             tree.needsValues = true
             var parts: [NodeID] = []
-            if let parent = m.base { parts.append(try expr(parent)) }
+            if let parent = m.base { parts.append(try postfix(parent)) }
             return tree.append(.member, at: base + m.declName.offset, text: m.declName.baseName.text, children: parts)
         }
         return nil
@@ -539,9 +540,16 @@ private struct Adapter: ~Copyable {
             let parts = try [expr(t.condition), expr(t.thenExpression), expr(t.elseExpression)]
             return tree.append(.conditional, at: base + t.questionMark.offset, children: parts)
         }
+        if let chain = e.as(OptionalChainingExprSyntax.self) {
+            tree.needsValues = true
+            let input = try postfix(chain.expression)
+            let offset = base + chain.questionMark.offset
+            chains.append((input, offset))
+            return tree.append(.chainInput, at: offset)
+        }
         if let u = e.as(ForceUnwrapExprSyntax.self) {
             tree.needsValues = true
-            let child = try expr(u.expression)
+            let child = try postfix(u.expression)
             return tree.append(.unwrap, at: base + u.exclamationMark.offset, children: [child])
         }
         if e.is(NilLiteralExprSyntax.self) {
@@ -552,6 +560,16 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func expr(_ input: ExprSyntax) throws -> NodeID {
+        let mark = chains.count
+        let suffix = try postfix(input)
+        guard chains.count > mark else { return suffix }
+        defer { chains.removeLast(chains.count - mark) }
+        guard tree[suffix].kind != .chainInput else { throw error(input, "expected a member or subscript") }
+        return tree.finishChains(chains[mark...], suffix: suffix)
+    }
+
+    /// Recurse through a receiver without ending its optional chain.
+    mutating func postfix(_ input: ExprSyntax) throws -> NodeID {
         // Bound flat chains before SwiftSyntax builds a deep left spine.
         // Fold on demand to avoid rewriting the entire source file.
         let parentBase = base

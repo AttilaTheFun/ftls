@@ -26,6 +26,8 @@ struct Lexer: ~Copyable {
         return i < bytes.count ? bytes[i] : 0
     }
 
+    var startsMemberOrSubscript: Bool { peek() == 46 || peek() == 91 } // . or [
+
     @inline(__always)
     private func space(_ byte: UInt8) -> Bool {
         byte == 32 || byte &- 9 <= 4

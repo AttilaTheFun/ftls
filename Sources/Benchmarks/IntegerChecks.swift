@@ -15,6 +15,19 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             let frame: Frame? = present ? Frame(size: Dimensions(height: n)) : nil
             return frame.map(\\.size.height) ?? -1
         }
+        struct Packet {
+            let frame: Frame?
+            func divided(_ scale: Int32) -> Int32? {
+                if let frame { return frame.size.height * scale }
+                return nil
+            }
+        }
+        public func chained(_ n: Int32, _ present: Bool) -> Int32 {
+            let frame: Frame? = n > 0 ? Frame(size: Dimensions(height: n)) : nil
+            let packet: Packet? = present ? Packet(frame: frame) : nil
+            let height = packet?.frame?.size.height ?? -2
+            return height + (packet?.divided(42 / n) ?? -1)
+        }
         public func mapped(_ n: Int32, _ present: Bool) -> Int32 {
             let candidate: Int32? = present ? n : nil
             return candidate.map { 42 / $0 }.flatMap { value in value > 0 ? value : nil } ?? -1
@@ -104,6 +117,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         for i in 0...6 { print(grouped(Int32(i))) }
         for i in 0..<256 { print(classify(UInt8(i)), implicit(UInt8(i))) }
         print(projected(0, false), projected(-2, true), projected(6, true))
+        print(chained(0, false), chained(-2, true), chained(6, true))
         print(mapped(0, false), mapped(-2, true), mapped(6, true))
         print(signedByte(-128), signedByte(127), unsignedWord(0), unsignedWord(32767))
         let counts: [Int64] = [.min, -129, -65, -64, -63, -32, -16, -8, -7, -1, 0, 1, 7, 8, 15, 16, 32, 63, 64, 65, .max]
@@ -131,6 +145,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         for (let i=0; i<=6; ++i) console.log(f.grouped(i));
         for (let i=0; i<256; ++i) console.log(f.classify(i), f.implicit(i));
         console.log(f.projected(0,0), f.projected(-2,1), f.projected(6,1));
+        console.log(f.chained(0,0), f.chained(-2,1), f.chained(6,1));
         console.log(f.mapped(0,0), f.mapped(-2,1), f.mapped(6,1));
         console.log(f.signedByte(-128), f.signedByte(127), f.unsignedWord(0), f.unsignedWord(32767));
         const min = -(1n<<63n), max = -min - 1n;

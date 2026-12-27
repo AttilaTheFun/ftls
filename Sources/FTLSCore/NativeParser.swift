@@ -669,7 +669,7 @@ struct Parser: ~Copyable {
             input = arg
         }
         switch tree[input].kind {
-        case .keyPath where method != "compactMap": return ("$0", tree.children(input).first!)
+        case .keyPath: return ("$0", tree.children(input).first!)
         case .closureArgument: return (tree.text(input), tree.children(input).first!)
         default: return nil
         }
@@ -677,6 +677,7 @@ struct Parser: ~Copyable {
 
     mutating func postfix() throws -> Expression {
         var e = try primary()
+        var chains: [(NodeID, Int)] = []
         while true {
             let whereAt = token.offset
             if try take(".") {
@@ -704,6 +705,12 @@ struct Parser: ~Copyable {
             } else if builderClosures, token.text == "{" {
                 let content = try block()
                 e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
+            } else if !token.leadingSpace, token.text == "?", lexer.startsMemberOrSubscript {
+                tree.needsValues = true
+                try advance()
+                guard token.text == "." || token.text == "[" else { throw error("expected a member or subscript") }
+                chains.append((e.id, whereAt))
+                e.id = tree.append(.chainInput, at: whereAt)
             } else if !token.leadingSpace, try take("!") {
                 tree.needsValues = true
                 e.id = tree.append(.unwrap, at: whereAt, children: [e.id])
@@ -711,6 +718,7 @@ struct Parser: ~Copyable {
             e.height += 1
             guard e.height <= 64 else { throw error("expression exceeds 64 levels") }
         }
+        if !chains.isEmpty { e.id = tree.finishChains(chains[...], suffix: e.id) }
         return e
     }
 

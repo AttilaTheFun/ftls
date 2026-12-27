@@ -1,6 +1,24 @@
 import FTLSCore
 
 extension ValueChecker {
+    /// Finish a present branch, transferring any owned payload into its
+    /// result before unwinding temporaries. The absent branch skips the
+    /// entire suffix and yields nil. Optional results stay single-layer.
+    func finishOptional(_ value: Value, mark: Int, at id: NodeID) throws -> Value {
+        guard value.type != .void else { throw error(id, "optional Void is unsupported") }
+        let result = allocate(.optional(value.type.payload))
+        if case .optional = value.type { initializeResult(result, from: value) }
+        else {
+            body.code += [.literal(.bool, 1), .set(result.first)]
+            initializeResult(Value(type: value.type, first: result.first + 1, count: value.count), from: value)
+        }
+        _ = endOperands(mark, preserving: .void)
+        body.code.append(.alternate)
+        for i in result.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
+        body.code.append(.end)
+        return index.managed(result.type) ? try acceptOwned(result, at: id) : result
+    }
+
     /// The synthesized CaseIterable list follows declaration order. Fuse
     /// an immediate projection without constructing an array of enum tags.
     private func rawCaseProjection(_ base: NodeID, parameter: String, body: NodeID, at id: NodeID) throws -> Value? {
@@ -61,17 +79,7 @@ extension ValueChecker {
             guard value.type != .void, flat == (value.type != value.type.payload) else {
                 throw error(id, flat ? "flatMap requires an optional result" : "expected a nonoptional map result")
             }
-            let result = allocate(.optional(value.type.payload))
-            if flat { initializeResult(result, from: value) }
-            else {
-                body.code += [.literal(.bool, 1), .set(result.first)]
-                initializeResult(Value(type: value.type, first: result.first + 1, count: value.count), from: value)
-            }
-            _ = endOperands(mark, preserving: .void)
-            body.code.append(.alternate)
-            for i in result.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
-            body.code.append(.end)
-            return index.managed(result.type) ? try acceptOwned(result, at: id) : result
+            return try finishOptional(value, mark: mark, at: id)
         case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains"].contains(method):
             let i = zero(.scalar(.nativeInt))
             arrayCall(element, .count, source)

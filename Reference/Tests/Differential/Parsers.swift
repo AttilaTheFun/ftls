@@ -319,6 +319,29 @@ func rejection(_ source: String) {
         }
         struct Details { let name: String }
         struct Row { let details: Details; let note: String? }
+        public func chainedName(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: text ?? "empty"), note: text) : nil
+            return row?.note?.uppercased().lowercased()
+        }
+        public func chainedWords(_ words: [String]?, _ fallback: String?) -> String? {
+            words?.filter { !$0.isEmpty }.joined(separator: fallback?.uppercased() ?? ",")
+        }
+        public func chainedItem(_ words: [String]?, _ index: Int) -> String? {
+            words?[index].uppercased()
+        }
+        extension String {
+            var nonemptyName: String? { self.isEmpty ? nil : self }
+        }
+        public func cleanNames(_ words: [String]?) -> [String] {
+            words?.compactMap(\.nonemptyName) ?? []
+        }
+        public func chainedProjection(_ words: [String]?) -> [Int] {
+            words?.map(\.count) ?? []
+        }
+        public func flattened(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: "fallback"), note: text) : nil
+            return row?.note
+        }
         public func project(_ text: String?, _ present: Bool) -> String? {
             let row: Row? = present ? Row(details: Details(name: text ?? "empty"), note: text) : nil
             return row.map(\.details.name)

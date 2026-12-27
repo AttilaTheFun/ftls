@@ -143,6 +143,29 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         struct Details { let name: String }
         struct Row { let details: Details; let note: String? }
+        public func chainedName(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: text ?? "empty"), note: text) : nil
+            return row?.note?.uppercased().lowercased()
+        }
+        public func chainedWords(_ words: [String]?, _ fallback: String?) -> String? {
+            words?.filter { !$0.isEmpty }.joined(separator: fallback?.uppercased() ?? ",")
+        }
+        public func chainedItem(_ words: [String]?, _ index: Int) -> String? {
+            words?[index].uppercased()
+        }
+        extension String {
+            var nonemptyName: String? { self.isEmpty ? nil : self }
+        }
+        public func cleanNames(_ words: [String]?) -> [String] {
+            words?.compactMap(\\.nonemptyName) ?? []
+        }
+        public func chainedProjection(_ words: [String]?) -> [Int] {
+            words?.map(\\.count) ?? []
+        }
+        public func flattened(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: "fallback"), note: text) : nil
+            return row?.note
+        }
         public func project(_ text: String?, _ present: Bool) -> String? {
             let row: Row? = present ? Row(details: Details(name: text ?? "empty"), note: text) : nil
             return row.map(\\.details.name)
@@ -236,13 +259,25 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             exit(1)
         }
         let long = String(repeating: "λ📱", count: 128)
+        precondition(chainedItem(nil, -1) == nil)
+        precondition(chainedWords(nil, long) == nil)
+        precondition(chainedProjection(nil) == [] && cleanNames(nil) == [])
         precondition(reverseWords(nil) == nil)
         precondition(copies(long, 3) == ["a", "β", long, long, long])
         for words in [[], [""], [long], ["", long, ""], ["é", "", "λ", long], ["stop", long], ["a", "b"]] {
+            precondition(chainedProjection(words) == words.map(\\.count))
+            for i in words.indices {
+                precondition(chainedItem(words, i) == words[i].uppercased())
+            }
+            for fallback: String? in [nil, "", "ß", long] {
+                let expected = words.filter { !$0.isEmpty }.joined(separator: fallback?.uppercased() ?? ",")
+                precondition(chainedWords(words, fallback) == expected)
+            }
             let saved = words.map { $0 }
             precondition(reverseWords(words) == Array(words.reversed()))
             precondition(sameWords(words, saved) && !sameWords(words, words + [""]))
             precondition(combined(words) == words.joined())
+            precondition(cleanNames(words) == words.filter { !$0.isEmpty })
             precondition(nonempty(words) == words.filter { !$0.isEmpty })
             precondition(lengths(words) == words.map(\\.count))
             precondition(suffixed(words) == words.compactMap { $0.isEmpty ? nil : $0 + "!" })
@@ -276,6 +311,9 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(keepUnicode([0, 1, 2, 1], "") == [1, 1])
         precondition(keepUnicode([0, 129, 2, 129], String(repeating: "📱", count: 128)) == [129, 129])
         for text: String? in [nil, "", String(repeating: "📱", count: 128)] {
+            precondition(chainedName(text, false) == nil)
+            precondition(chainedName(text, true) == text?.uppercased().lowercased())
+            precondition(flattened(text, true) == text && flattened(text, false) == nil)
             precondition(project(text, true) == (text ?? "empty"))
             precondition(project(text, false) == nil)
             precondition(extractNote(text, true) == text)
@@ -356,9 +394,12 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             for i in 0..<n {
                 let item = "λ" + large + String(i)
                 let texts = ["", item, "stop"]
+                sum &+= chainedWords(texts, item)!.utf8.count
+                sum &+= flattened(item, true)!.utf8.count
                 sum &+= firstMatch(texts)!.utf8.count
                 sum &+= editWords(texts)[0].count
                 sum &+= suffixed(texts)[0].count
+                sum &+= cleanNames(texts)[0].utf8.count
                 sum &+= nonempty(texts)[0].count
                 sum &+= emptyCount(texts)
                 sum &+= nestedMutation(large)!.utf8.count

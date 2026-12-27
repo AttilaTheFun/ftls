@@ -32,6 +32,7 @@ final class ValueChecker {
     var body = Body()
     var scopes: [[String: Place]] = [[:]]
     var receiver: Place?
+    var chainInput: Value?
     var initialized: Set<Int> = []
     var possiblyInitialized: Set<Int> = []
     var depth = 0

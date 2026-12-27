@@ -532,7 +532,15 @@ unsupported. Immediate calls to optional map and flatMap can take
 inferred-root key paths such as `frame.map(\.size.height)`. The parser
 turns each path into the equivalent shorthand property reads. The
 path never becomes a stored KeyPath value. Explicit roots, subscript
-components, optional chaining and method paths remain unsupported.
+components, chaining within a key path and method paths remain unsupported.
+
+Read-only optional chains evaluate the receiver once. A nil receiver
+skips the remaining calls, arguments and indices. For example,
+`words?[i].uppercased()` returns nil without reading the index when
+`words` is nil. Chaining an optional result keeps one optional layer.
+Parentheses end a chain. The native and Wasm value paths both support
+optional chains over their respective types. Assignments and mutating
+calls through optional chains are unsupported.
 
 Array map, compactMap, filter, contains and allSatisfy accept the same
 single-expression closures and operate on a snapshot. In a condition,
@@ -540,10 +548,13 @@ write `if items.contains(where: { $0 > limit }) { … }` so the closing
 parenthesis separates the predicate from the body. A map
 allocates the output at its final count. Filter and compactMap append
 selected elements in input order. A compactMap closure must produce
-an optional of a supported scalar type. Provide a result array type
+an optional of a supported array element type. A property returning an
+optional also works as an immediate key path. For example,
+`words?.compactMap(\.nonemptyName) ?? []` can select a computed
+`String?` property defined on String. Provide a result array type
 when the closure needs context for a nil literal. Contains and
 allSatisfy stop on the first decisive element. Supported array elements
-are UInt8, Int and Bool. The identity path works with map and with
+are UInt8, Int, Bool and String. The identity path works with map and with
 Boolean predicates like `flags.contains(where: \.self)`. Arrays of
 arbitrary records and general first-class closures remain unsupported.
 

@@ -94,13 +94,17 @@ extension ValueChecker {
         let cost: Int
         switch tree[id].kind {
         case .invoke, .call, .subscriptCall, .transform: cost = 5
-        case .conditional, .array, .selection: cost = 2
+        case .conditional, .array, .selection, .optionalChain: cost = 2
         default: cost = 1
         }
         depth += cost
         defer { depth -= cost }
         guard depth <= 66 else { throw error(id, "value expression is too deeply nested") }
         switch tree[id].kind {
+        case .chainInput:
+            guard let chainInput else { throw error(id, "missing optional chain receiver") }
+            return chainInput
+        case .optionalChain: return try optionalChain(id, expected)
         case .transform: return try transform(id, expected)
         case .interpolation: return try interpolate(id)
         case .string:
@@ -230,6 +234,21 @@ extension ValueChecker {
             body.code += [.get(value.first + i), .negate(element), .set(result.first + i)]
         }
         return result
+    }
+
+    private func optionalChain(_ id: NodeID, _ expected: ValueType?) throws -> Value {
+        let parts = tree.children(id)
+        let source = try expr(parts.first!)
+        guard case .optional(let payload) = source.type else {
+            throw error(id, "optional chaining requires an optional receiver")
+        }
+        let previous = chainInput
+        defer { chainInput = previous }
+        chainInput = Value(type: payload, first: source.first + 1, count: source.count - 1)
+        let mark = temporaries.count
+        body.code += [.get(source.first), .branch]
+        let value = try expr(parts.last!, expected: expected?.payload)
+        return try finishOptional(value, mark: mark, at: id)
     }
 
     private func unwrapExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
