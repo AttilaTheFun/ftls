@@ -245,8 +245,9 @@ ignoring whitespace and object key order. Symbol presence alone cannot
 distinguish two ABI-compatible compilers. Pair the manifest check with the
 app's own action graph and execution log for the same build configuration.
 For Visor set `fixture=snapshot` and `fixture.screen=chat` with env,
-use `bazel-bin/applications/visor_headless/visor_headless`, and pass both
-DigitParsing and SymbolLayout manifests. Use unstripped binaries. The
+use `bazel-bin/applications/visor_headless/visor_headless`, and pass the DigitParsing,
+SymbolLayout, TextHelpers, ClientHelpers and InterfaceHelpers manifests.
+With `--paths` also include PathBodies and AppearanceBodies. Use unstripped binaries. The
 headless check requires a nonempty successful screen for every request,
 checks that every manifest symbol is defined in the linked executable,
 and measures startup through the first complete ls response and subsequent
@@ -428,7 +429,20 @@ Marker strings and the encoding alphabet are explicit parameters. A generated Fo
 fields and the four original method bodies. Public free functions construct
 that projection from the host fields, or call its static methods. The
 projection and forwarding glue are excluded from original coverage.
-Check the TextHelpers manifest when running the headless app.
+ClientHelpers receives retryDelay, key and said from VisorClient.
+InterfaceHelpers receives join, megabytes, size and line from VisorUI.
+The host retains the enclosing types, isolation and visibility. The
+extracted bodies compile as free functions on both sides.
+
+Fast and Compatible can bind independent values from an unlabeled
+tuple literal or a conditional with two matching tuple literals.
+The first literal supplies element types. Only the selected arm executes,
+with a separate owned result for each managed element. Discards release
+their results. This does not expand the ABI for tuple parameters or returns.
+Explicit still rejects tuple destructuring. The line helper uses a fused
+String conversion of the first split component, with a single scalar
+separator, optional omittingEmptySubsequences and a literal fallback.
+The runtime asks Swift for at most one split.
 
 Optional map and flatMap accept a nonescaping trailing closure with a
 single expression and one shorthand or named argument. The compiler
@@ -478,7 +492,7 @@ their original types and synthesize conformances. Each maps self to an
 Int32 with an exhaustive switch in declaration order. This avoids relying
 on the compiler's storage width or on CaseIterable's allCases. The
 additional tests exercise all cases via VisorProtocol and VisorClient.
-Check both manifests alongside DigitParsing and SymbolLayout.
+Check both manifests alongside all five free-function module manifests.
 
 In the native String runtime subset, enums accept implicit or unescaped
 explicit String raw values. FTLS diagnoses duplicates. Reading rawValue

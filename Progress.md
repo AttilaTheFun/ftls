@@ -807,3 +807,29 @@ and BasicShapes through Isomer's layout service at two window sizes.
 A test-only observer in each disposable checkout reports unnamed
 shapes and their fills after layout. All four grid rows aligned.
 The adapter needed no change. The comparison leaves pixels untested.
+
+## Visor client and interface helpers
+
+Fast and Compatible can initialize mixed managed and scalar bindings from
+literal tuples and conditional tuple literals. Explicit rejects these
+inferred bindings. The native runtime can also copy the first component
+of a split into a String with a literal fallback. This avoids exposing
+Substring storage through the ABI.
+
+At `5efbfc5438da1e054c77bcc3fa91f232fb8883fd`, Nimbus Linux ARM64 passed
+`swift Tools/CI.swift` including SwiftPM, Bazel, SwiftSyntax differential
+checks, worker output comparisons and Node Wasm execution. WABT was
+unavailable. The ARM64 host checked borrowed and owned results, discarded
+strings, a division by zero in the unselected branch, empty components,
+Unicode and long input in both optimization modes against stock Swift.
+The driver compiled both new helper modules extracted from Visor
+`158df38166e31433bd1bf235f0cb855191659a2c` in Fast mode.
+
+The rebased FTLS code at `ff810f4bdf697f57bdeae3d70dbc0f6bd71b34ef`
+passed the full Linux ARM64 repository checks and a fresh
+[paired Visor build](Documentation/HeadlessResults.md#visor-client-and-interface-helpers).
+Both configurations passed 81 existing tests and 3 extraction tests
+uncached. All 25 paired chat replies matched. Seven FTLS worker actions
+supplied 37 original declarations spanning 222 lines in 20 files. Each
+new helper has direct test coverage. Most app code still uses stock
+Swift. Timings from this shared host are excluded.
