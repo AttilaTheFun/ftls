@@ -477,3 +477,22 @@ temporaries and emitting operations directly on their registers reduced
 the same function to 62 instructions with no stack accesses. Counts are
 static and include trap paths. Checked products and array helper calls
 remain candidates for further work.
+
+### Bounded products and array updates
+
+The next optimization treats a checked product like a wrapping one
+only when its operands are nonnegative and the product of their upper
+bounds fits in the result type. Bounds come from unsigned types,
+nonnegative literals, masks and integer conversions. The pass uses
+refined bounds only for single-definition locals. For the QR multiplier,
+a masked bit times a widened byte fits. The shifted accumulator times
+285 still has its overflow check.
+
+On Nimbus Linux ARM64, the optimized SymbolLayout object emitted 58
+instructions for multiply, down from 62. Disassembly of remainder shows
+a byte read from divisor and one consuming XOR call for the result
+update. Previously that update required a read and a write. This
+removes one runtime call per iteration of the 22,320 inner data steps
+in a sweep. These are code generation observations, with no runtime
+speed claim. All four cross-linked variants produced the same checksum
+and 465 bytes on the pinned Visor input.

@@ -38,6 +38,16 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             flags.append(!flag)
             return flags
         }
+        public func combineBytes(_ input: [UInt8], _ index: Int, _ mask: UInt8) -> [UInt8] {
+            var copy = input
+            copy[index] ^= mask
+            return copy
+        }
+        public func combineWords(_ input: [Int]) -> [Int] {
+            var copy = input
+            copy[copy.removeFirst()] ^= input[0]
+            return copy
+        }
         public func mix(_ input: [UInt8], _ count: Int) -> [UInt8] {
             var a = copyInput(input)
             var b = [UInt8](repeating: 1, count: count)
@@ -162,6 +172,16 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(forward(words) == Array(words.dropFirst()) + [.min])
             precondition(equal(input, original) && !equal(input, input + [1]))
         }
+        let shared: [UInt8] = [0, 1, 254, 255]
+        for i in shared.indices {
+            for mask in UInt8.min...UInt8.max {
+                var expected = shared
+                expected[i] ^= mask
+                precondition(combineBytes(shared, i, mask) == expected)
+                precondition(shared == [0, 1, 254, 255])
+            }
+        }
+        precondition(combineWords([1, 7, Int.min]) == [7, Int.min ^ 1])
         precondition(readOrder([1, 7, 9], 2) == 24)
         precondition(forward([]).isEmpty)
         // With no outstanding borrows, Swift should keep the backing
@@ -217,6 +237,18 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         try run([driver, "-module-name", "Buffers", "--ftls-runtime", "--fast", mode,
                  "--ftls-import", path("StockBuffers.swiftinterface"),
                  "-c", path("Buffers.swift"), "-o", path("Buffers.o")])
+        // The symbol table lists every declared runtime import. Inspect
+        // actual call relocations to distinguish the selected operations.
+        #if os(macOS)
+        let relocations = try run(["xcrun", "llvm-objdump", "-r", path("Buffers.o")])
+        #else
+        let relocations = try run(["objdump", "-r", path("Buffers.o")])
+        #endif
+        for helper in ["ftls1_bytes_xor", "ftls1_ints_xor"] {
+            guard relocations.contains(helper) == (mode == "-O") else {
+                throw Failure("unexpected array helper selection for \(helper) in \(mode)")
+            }
+        }
         try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
                  path("Buffers.o")] + hostArgs)

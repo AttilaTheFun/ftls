@@ -28,7 +28,19 @@ extension ValueType {
 }
 
 enum ArrayOperation: String, CaseIterable {
-    case copy, release, make, count, get, set, append, removeFirst, equal, concat, dropFirst, insert
+    case copy, release, make, count, get, set, append, removeFirst, equal, concat, dropFirst, insert, xor
+
+    // Index only the helpers the runtime exports. Bool has no integer XOR.
+    static let entries = ArrayElement.allCases.flatMap { element in
+        allCases.filter { $0 != .xor || element != .bool }.map { (element, $0) }
+    }
+    static let slots: [ArrayElement: [ArrayOperation: Int]] = {
+        var slots: [ArrayElement: [ArrayOperation: Int]] = [:]
+        for (offset, entry) in entries.enumerated() {
+            slots[entry.0, default: [:]][entry.1] = StringOperation.allCases.count + offset
+        }
+        return slots
+    }()
 
     func signature(_ element: ArrayElement) -> Signature {
         let unit = element.scalar, ref = Scalar.nativeUInt, i = Scalar.nativeInt
@@ -38,7 +50,7 @@ enum ArrayOperation: String, CaseIterable {
         case .make: return Signature(parameters: [unit, i], result: ref)
         case .count: return Signature(parameters: [ref], result: i)
         case .get: return Signature(parameters: [ref, i], result: unit)
-        case .set: return Signature(parameters: [ref, i, unit], result: ref)
+        case .set, .xor: return Signature(parameters: [ref, i, unit], result: ref)
         case .append: return Signature(parameters: [ref, unit], result: ref)
         case .removeFirst:
             return Signature(parameters: [ref], result: ref, moreResults: [unit], swiftPair: true)
@@ -63,9 +75,7 @@ extension ImportedFunction {
 
 extension ValueChecker {
     func arrayCall(_ element: ArrayElement, _ op: ArrayOperation, _ inputs: Value...) {
-        let slot = StringOperation.allCases.count
-            + ArrayElement.allCases.firstIndex(of: element)! * ArrayOperation.allCases.count
-            + ArrayOperation.allCases.firstIndex(of: op)!
+        let slot = ArrayOperation.slots[element]![op]!
         for value in inputs { push(value) }
         body.code.append(.call(index.functions.count + slot))
     }
@@ -130,6 +140,14 @@ extension ValueChecker {
         let offset = try require(subscriptID, .scalar(.nativeInt))
         let type = ValueType.scalar(element.scalar)
         let right = try expr(rhs, expected: op == "<<=" || op == ">>=" ? nil : type)
+        // Load the current array after both index and RHS evaluation.
+        // Keep custom overloads and type diagnostics on the general path.
+        if configuration.optimize, op == "^=", element != .bool, right.type == type,
+           index.overloads["^"] == nil {
+            arrayCall(element, .xor, target.value, offset, right)
+            pop(target.value)
+            return
+        }
         let updated: Value
         if op == "=" { updated = right }
         else {

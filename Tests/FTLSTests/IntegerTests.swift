@@ -1,3 +1,4 @@
+import Foundation
 import FTLS
 import Testing
 
@@ -37,6 +38,33 @@ func rejectBadIntegerOperations(_ text: String) {
         for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
             let bytes = try Compiler(configuration: .init(typeChecking: profile)).compile(text, to: target)
             #expect(!bytes.isEmpty)
+        }
+    }
+}
+
+// Removing a checked multiply should give exactly the wrapping object
+// only when the product is known to fit. Use masks to exercise value IR.
+@Test func boundedIntegerProducts() throws {
+    let safe = [
+        "func f(_ x: UInt8, _ y: UInt8) -> Int32 { Int32(x & 1) * Int32(y) }",
+        "func f(_ x: Int8, _ y: Int8) -> Int8 { (x & 1) * (y & 127) }",
+        "func f(_ x: UInt8, _ y: UInt8) -> UInt8 { (x & 15) * (y & 17) }",
+        "func f(_ x: Int64, _ y: Int64) -> Int64 { (x & 0) * (y & 7) }",
+    ]
+    let checked = [
+        "func f(_ x: UInt8, _ y: UInt8) -> UInt8 { (x & 16) * (y & 16) }",
+        "func f(_ x: Int8, _ y: Int8) -> Int8 { (x & 16) * (y & 8) }",
+        "func f(_ x: UInt64, _ y: UInt64) -> UInt64 { (x & 4294967296) * (y & 4294967296) }",
+        "func f(_ x: Int64, _ y: Int64) -> Int64 { (x & -1) * (y & 2) }",
+        "func f(_ x: UInt8, _ y: UInt8) -> UInt8 { var v: UInt8 = x & 1; if y > 0 { v = x }; return v * y }",
+    ]
+    let compiler = Compiler()
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        for source in safe + checked {
+            let wrapping = source.replacingOccurrences(of: " * ", with: " &* ")
+            let actual = try compiler.compile(source, to: target)
+            let unchecked = try compiler.compile(wrapping, to: target)
+            #expect((actual == unchecked) == safe.contains(source), "\(target) \(source)")
         }
     }
 }

@@ -53,6 +53,14 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         public func tiny(_ x: Int8, _ n: Int64) -> Int8 { (x >> n) ^ (x << n) }
         public func wide(_ x: Int64, _ n: Int64) -> Int64 { (x << n) ^ (x >> n) }
         public func small(_ x: UInt16, _ n: UInt64) -> UInt16 { x >> n | x << 3 }
+        public func exactMask(_ x: UInt8, _ y: UInt8) -> UInt8 { (x & 15) * (y & 17) }
+        public func signedMask(_ x: Int8, _ y: Int8) -> Int8 { (x & 16) * (y & 8) }
+        public func wideMask(_ x: UInt64) -> UInt64 { (x & 4294967296) * (x & 4294967296) }
+        public func changedMask(_ x: UInt8, _ y: UInt8) -> UInt8 {
+            var v: UInt8 = x & 1
+            if y > 0 { v = x }
+            return v * y
+        }
         public func gfProduct(_ x: UInt8, _ y: UInt8) -> UInt8 {
             var z = 0
             for shift in stride(from: 7, through: 0, by: -1) {
@@ -102,6 +110,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         for x in UInt8.min...UInt8.max {
             print((UInt8.min...UInt8.max).map { String(gfProduct(x, $0)) }.joined(separator: ","))
         }
+        print(exactMask(255, 255), signedMask(0, 8), wideMask(0), changedMask(255, 1))
         print(inclusive(-128, 127))
         """
     let wasmHost = """
@@ -123,6 +132,11 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         }
         for (let i=0; i<256; ++i) console.log(f.reverse(i), f.shifts(i,255-i));
         for (let x=0; x<256; ++x) console.log(Array.from({length:256}, (_,y) => f.gfProduct(x,y)).join(","));
+        console.log(f.exactMask(255,255), f.signedMask(0,8), f.wideMask(0n).toString(), f.changedMask(255,1));
+        for (const call of [()=>f.signedMask(16,8), ()=>f.wideMask(4294967296n), ()=>f.changedMask(255,2)]) {
+            try { call(); throw Error("invalid product accepted"); }
+            catch(e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; }
+        }
         console.log(f.inclusive(-128,127));
         """
     try host.write(to: path("main.swift"), atomically: true, encoding: .utf8)

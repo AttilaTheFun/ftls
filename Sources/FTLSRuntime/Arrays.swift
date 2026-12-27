@@ -26,6 +26,12 @@ public func bytesSet(_ input: consuming [UInt8], _ index: Int, _ value: UInt8) -
     return input
 }
 
+@_silgen_name("ftls1_bytes_xor")
+public func bytesXor(_ input: consuming [UInt8], _ index: Int, _ value: UInt8) -> [UInt8] {
+    input[index] ^= value
+    return input
+}
+
 @_silgen_name("ftls1_bytes_append")
 public func bytesAppend(_ input: consuming [UInt8], _ value: UInt8) -> [UInt8] {
     input.append(value)
@@ -73,6 +79,12 @@ public func intsGet(_ input: [Int], _ index: Int) -> Int { input[index] }
 @_silgen_name("ftls1_ints_set")
 public func intsSet(_ input: consuming [Int], _ index: Int, _ value: Int) -> [Int] {
     input[index] = value
+    return input
+}
+
+@_silgen_name("ftls1_ints_xor")
+public func intsXor(_ input: consuming [Int], _ index: Int, _ value: Int) -> [Int] {
+    input[index] ^= value
     return input
 }
 
