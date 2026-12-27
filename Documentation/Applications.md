@@ -379,9 +379,12 @@ the process order. Timers exclude startup, compilation and linking.
 The text checksum measures output lengths. For exact string comparisons
 run the overlay tests.
 
-Add `--paths` to the Visor overlay for three original enum files
-and one nested enum. PathBodies receives unchanged ConnectionPath.swift
+Add `--paths` to the Visor overlay for six enums. PathBodies receives unchanged ConnectionPath.swift
 and ContainerState.swift, plus the declaration of SuperCompactStatus.Phase.
+For AgentKind and PushKind the overlay copies the case declarations and
+selected getters into PathBodies. The host retains custom decoding,
+initializers, static members and case lists. In particular AgentKind's
+unavailable case still gets its own tag even though allCases omits it.
 AppearanceBodies receives VisorAppearance.swift. The flags are
 `--ftls-enum-bodies --ftls-runtime`. The generated stock wrappers retain
 their original types and synthesize conformances. Each maps self to an

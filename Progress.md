@@ -603,3 +603,19 @@ predicates spanning 144 lines in two files. That includes styled Text
 interpolation and color modifiers. SwiftPM passed the compiler tests.
 The Isomer adapter was syntax checked. These object results are
 independent of the pending full application build and screen checks.
+
+## Visor enum getters and switch statements
+
+On Nimbus Linux ARM64 at Visor 158df38, FTLS compiled AgentKind.title,
+tool and startable and PushKind.title. Official Swift callers importing
+the PathBodies interface agreed with the unmodified sources at -Onone
+and -O for every declared case and the ori and openrouter wire aliases.
+The relocatable object audit now maps 30 declarations across 13 files
+and 198 original lines, including 19 in VisorProtocol across 11 files
+and 128 lines. Four generated adapters stay outside the count.
+
+Statement and expression switches now share pattern checking and code
+generation. A sole break in a switch arm ends that arm. Continue still
+advances the enclosing loop. SwiftPM passed 87 compiler tests and 20
+parser comparisons. Grouped Int32 switch runs agreed with stock Swift
+on ARM64 and Node Wasm, including early returns from a range loop.
