@@ -87,6 +87,7 @@ struct ValueIndex: Sendable {
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
     private(set) var cases: [ValueType: [String]] = [:]
+    private(set) var caseIterableEnums: Set<ValueType> = []
     private(set) var stringRawValues: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
     private(set) var imports: [ImportedFunction] = []
@@ -129,6 +130,7 @@ struct ValueIndex: Sendable {
                 let type = ValueType.record(name)
                 types[name] = type
                 cases[type] = names
+                if tree.caseIterableEnums.contains(id) { caseIterableEnums.insert(type) }
                 if let raw = tree.stringRawValues[id] {
                     guard raw.count == names.count, Set(raw).count == raw.count else {
                         throw tree.file.error(offset, "expected distinct String raw values")
@@ -292,6 +294,13 @@ struct ValueIndex: Sendable {
         if fn.kind == .free && resolve(fn.name) != nil { throw error("reserved function name '\(fn.name)'") }
         if fn.kind == .initializer, let owner, layouts[owner] == nil || cases[owner] != nil {
             throw error("only struct initializers are supported")
+        }
+        if fn.kind == .typeGetter, let owner, let names = cases[owner],
+           names.contains(fn.name) || (fn.name == "allCases" && caseIterableEnums.contains(owner)) {
+            throw error("enum case name conflict or custom allCases implementation")
+        }
+        if fn.kind == .getter, fn.name == "rawValue", let owner, stringRawValues[owner] != nil {
+            throw error("custom rawValue implementation is unsupported")
         }
         if fn.kind == .getter, let owner, field(fn.name, in: owner) != nil {
             throw error("duplicate property '\(fn.name)'")

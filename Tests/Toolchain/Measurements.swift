@@ -13,3 +13,7 @@ public func samples(_ input: [Int], offset: Int) -> [Int] {
 public func render(_ input: [Int], offset: Int) -> String {
     HostUnits.formatReadings(samples(input, offset: offset))
 }
+
+public func readingNames(_ values: [Int]) -> [String] {
+    values.map { String($0) }
+}

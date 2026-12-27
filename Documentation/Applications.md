@@ -592,8 +592,43 @@ Check both manifests alongside all five free-function module manifests.
 
 In the native String runtime subset, enums accept implicit or unescaped
 explicit String raw values. FTLS diagnoses duplicates. Reading rawValue
-supports up to 64 cases with inline values. The rawValue initializer
+supports up to 64 cases. A String enum with synthesized `CaseIterable`
+can map `allCases` directly to the raw values, in declaration order, via
+`map(\.rawValue)` or a matching one-expression closure. Custom `allCases`
+and `rawValue` implementations are rejected. The rawValue initializer
 and general synthesis of RawRepresentable remain unsupported.
+
+In enum body mode a public static String literal or computed type
+property exports a getter without the instance tag. To compare the
+unchanged PushKind file with Swift independently of the overlay, use a
+clean checkout of the pinned Visor revision. From the FTLS root on
+Linux ARM64, with `VISOR` set to that checkout, run
+
+```sh
+set -eu
+swift build --product swiftc
+src="$VISOR/libraries/visor_protocol/Sources/PushKind.swift"
+dir=$(mktemp -d)
+cat > "$dir/main.swift" <<'SWIFT'
+precondition(ftls_PushKind_waiting() == PushKind.waiting)
+precondition(ftls_PushKind_everyKind() == PushKind.everyKind)
+for (tag, kind) in PushKind.allCases.enumerated() {
+    precondition(ftls_PushKind_title(Int32(tag)) == kind.title)
+}
+SWIFT
+for mode in --fast --compatible; do
+    .build/debug/swiftc -module-name KindProbe --ftls-enum-bodies \
+        --ftls-runtime "$mode" -O -c "$src" -o "$dir/Kind.o" \
+        --ftls-declarations "$dir/Imports.swift"
+    swiftc -O "$src" "$dir/Imports.swift" "$dir/main.swift" \
+        Sources/FTLSRuntime/Strings.swift Sources/FTLSRuntime/Arrays.swift \
+        "$dir/Kind.o" -o "$dir/check"
+    "$dir/check"
+done
+```
+
+This compares two implementations in a standalone executable. The
+existing headless overlay selects only the title getter from PushKind.
 
 ## Reading Bazel traces
 

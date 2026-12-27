@@ -1,6 +1,27 @@
 import FTLSCore
 
 extension ValueChecker {
+    /// The synthesized CaseIterable list follows declaration order. Fuse
+    /// an immediate projection without constructing an array of enum tags.
+    private func rawCaseProjection(_ base: NodeID, parameter: String, body: NodeID, at id: NodeID) throws -> Value? {
+        guard index.runtime, tree.text(base) == "allCases",
+              tree[body].kind == .member, tree.text(body) == "rawValue",
+              let root = tree.children(body).first, tree[root].kind == .reference,
+              tree.text(root) == parameter else { return nil }
+        let type: ValueType?
+        if tree[base].kind == .member, let qualifier = tree.children(base).first {
+            type = staticBase(qualifier)
+        } else if tree[base].kind == .reference, local("allCases") == nil, info.function.kind == .typeGetter {
+            type = info.owner
+        } else { return nil }
+        guard let type, index.caseIterableEnums.contains(type), let names = index.stringRawValues[type] else {
+            return nil
+        }
+        return try initializedArray(id, .string, count: names.count) { i in
+            try self.stringValue(names[i], at: id)
+        }
+    }
+
     /// A nonescaping, single-expression closure is checked once in the
     /// caller's scopes. Bind the parameter to the borrowed payload or to
     /// the current element. No function object or capture box escapes.
@@ -10,8 +31,11 @@ extension ValueChecker {
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
         let method = tree.text(member)
         let flat = method == "flatMap"
-        let source = try expr(base)
         let name = tree.text(id)
+        if method == "map", let result = try rawCaseProjection(base, parameter: name, body: expression, at: id) {
+            return result
+        }
+        let source = try expr(base)
         var nodes = [expression]
         var implicit = false
         while let node = nodes.popLast() {

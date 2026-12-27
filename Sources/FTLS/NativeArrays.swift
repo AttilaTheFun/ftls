@@ -106,19 +106,28 @@ extension ValueChecker {
 
     func arrayLiteral(_ id: NodeID, _ element: ArrayElement) throws -> Value {
         let values = tree.children(id)
-        guard values.count <= 512 else { throw error(id, "array literal exceeds 512 elements") }
+        return try initializedArray(id, element, count: values.count) { i in
+            try self.require(values[values.startIndex + i], element.type)
+        }
+    }
+
+    func initializedArray(_ id: NodeID, _ element: ArrayElement, count size: Int,
+                          itemAt: (Int) throws -> Value) throws -> Value {
+        guard size <= 512 else { throw error(id, "array literal exceeds 512 elements") }
         let result = allocate(.array(element))
         let initial = arraySeed(element)
-        body.code.append(.literal(.nativeInt, UInt64(values.count)))
+        body.code.append(.literal(.nativeInt, UInt64(size)))
         let count = scalar(.nativeInt)
         arrayCall(element, .make, initial, count)
         pop(result)
-        for (i, child) in values.enumerated() {
-            let item = try require(child, element.type)
+        for i in 0..<size {
+            let mark = temporaries.count
+            let item = try itemAt(i)
             body.code.append(.literal(.nativeInt, UInt64(i)))
             let offset = scalar(.nativeInt)
             arrayCall(element, .set, result, offset, item)
             pop(result)
+            _ = endOperands(mark, preserving: .void)
         }
         return try acceptOwned(result, at: id)
     }

@@ -80,7 +80,7 @@ extension ValueChecker {
 
     /// Split only at scalar boundaries. The first chunk is always inline.
     /// Each consuming append transfers its owned result into the next call.
-    private func stringValue(_ text: String, at id: NodeID) throws -> Value {
+    func stringValue(_ text: String, at id: NodeID) throws -> Value {
         let bytes = text.utf8
         guard bytes.count <= 4096 else { throw error(id, "String literal exceeds 4096 UTF-8 bytes") }
         if bytes.count <= 15 { return smallString(bytes) }

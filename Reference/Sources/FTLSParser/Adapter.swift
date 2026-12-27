@@ -121,7 +121,12 @@ private struct Adapter: ~Copyable {
     mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
         let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
         var cases: [NodeID] = []
-        let strings = decl.inheritanceClause?.inheritedTypes.contains { spelling($0.type) == "String" } == true
+        let inherited = decl.inheritanceClause?.inheritedTypes.map { spelling($0.type) } ?? []
+        guard Set(inherited).count == inherited.count,
+              inherited.allSatisfy({ ["String", "CaseIterable", "Sendable", "Equatable"].contains($0) }) else {
+            throw error(decl, "unsupported enum inheritance")
+        }
+        let strings = inherited.contains("String")
         var raw: [String] = []
         for item in decl.memberBlock.members {
             if let group = item.decl.as(EnumCaseDeclSyntax.self) {
@@ -140,19 +145,33 @@ private struct Adapter: ~Copyable {
                 }
             } else if let fn = item.decl.as(FunctionDeclSyntax.self) {
                 try function(fn, owner: name, enumMember: true)
-            } else if let v = item.decl.as(VariableDeclSyntax.self), let b = v.bindings.first,
-                      let n = b.pattern.as(IdentifierPatternSyntax.self), let t = b.typeAnnotation?.type,
-                      let accessor = b.accessorBlock {
+            } else if let v = item.decl.as(VariableDeclSyntax.self), v.bindings.count == 1,
+                      let b = v.bindings.first, let n = b.pattern.as(IdentifierPatternSyntax.self) {
+                let isStatic = v.modifiers.contains { $0.name.text == "static" }
+                let visible = v.modifiers.contains { $0.name.text == "public" }
+                if isStatic, v.bindingSpecifier.text == "let", b.accessorBlock == nil,
+                   b.typeAnnotation.map({ spelling($0.type) }) ?? "String" == "String",
+                   let literal = b.initializer?.value.as(StringLiteralExprSyntax.self),
+                   literal.openingPounds == nil, literal.openingQuote.text == "\"",
+                   !literal.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) {
+                    tree.appendStringConstant(owner: name, name: n.identifier.text, offset: n.offset,
+                                              literal: literal.trimmedDescription, at: literal.offset, isPublic: visible)
+                    continue
+                }
+                guard v.bindingSpecifier.text == "var", let t = b.typeAnnotation?.type,
+                      let accessor = b.accessorBlock else { throw error(v, "expected a computed property") }
                 let code = try getter(accessor)
                 tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
-                                                result: spelling(t), body: code, owner: name, kind: .getter,
+                                                result: spelling(t), body: code, owner: name,
+                                                kind: isStatic ? .typeGetter : .getter,
                                                 endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
-                                                isPublic: v.modifiers.contains { $0.name.text == "public" }))
+                                                isPublic: visible))
             } else { throw error(item, "unsupported enum declaration") }
         }
         let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)
         tree.enumerations.append(id)
         if strings { tree.stringRawValues[id] = raw }
+        if inherited.contains("CaseIterable") { tree.caseIterableEnums.insert(id) }
     }
 
     mutating func members(_ block: MemberBlockSyntax, owner: String) throws -> [NodeID] {

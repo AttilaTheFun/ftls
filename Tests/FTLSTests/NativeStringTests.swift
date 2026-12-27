@@ -139,3 +139,45 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Bad", runtime: true))
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
 }
+
+@Test func staticEnumValues() throws {
+    let original = #"""
+        public enum Kind: String, CaseIterable, Sendable {
+            case new, old = "old-name"
+            public var code: String { rawValue }
+            public static let previous = "legacy"
+            public static var names: [String] { allCases.map(\.rawValue) + [previous] }
+        }
+        """#
+    let module = NativeModule("Tags", runtime: true, enumBodies: true)
+    for mode in [Configuration.TypeChecking.explicit, .fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode), module: module)
+        var session = compiler.makeSession()
+        let target = Target.arm64(.linux)
+        session.update(SourceFile(name: "K.swift", source: original))
+        let first = try session.compile(to: target)
+        let interface = session.moduleInterface
+        let api = try #require(interface)
+        #expect(api.exports.map(\.parameters) == [["Int32"], [], []])
+        #expect(api.exports.map(\.result) == ["String", "String", "[String]"])
+        for (from, to) in [("old-name", "old-id"), ("legacy", "earlier value on the wire")] {
+            let updated = original.replacingOccurrences(of: from, with: to)
+            session.update(SourceFile(name: "K.swift", source: updated))
+            let incremental = try session.compile(to: target)
+            #expect(incremental.bytes != first.bytes)
+            let clean = try compiler.compile(updated, to: target)
+            #expect(incremental.bytes == clean)
+        }
+        for bad in [
+            original.replacingOccurrences(of: ", CaseIterable", with: ""),
+            original.replacingOccurrences(of: #"\.rawValue"#, with: #"\.code"#),
+            original.replacingOccurrences(of: "let previous", with: "let previous: Int"),
+            original.replacingOccurrences(of: "let previous", with: "let allCases"),
+            original.replacingOccurrences(of: "let previous", with: "let old"),
+            original.replacingOccurrences(of: "let previous", with: "var previous"),
+            original.replacingOccurrences(of: #""legacy""#, with: "makeValue()"),
+        ] {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: target) }
+        }
+    }
+}

@@ -18,7 +18,10 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
         for field in record.fields { visit(field) }
     }
-    for id in tree.aliases + tree.operators + tree.enumerations { visit(id) }
+    for id in tree.aliases + tree.operators + tree.enumerations {
+        if tree.caseIterableEnums.contains(id) { nodes.append("CaseIterable") }
+        visit(id)
+    }
     for f in tree.functions {
         nodes.append("\(f.isPublic) \(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
         for p in f.parameters { visit(p) }
@@ -221,6 +224,9 @@ func rejection(_ source: String) {
     let source = SourceFile(name: "Protocol.swift", source: #"""
         public enum Transport: String, CaseIterable, Sendable {
             case stream, datagram
+            public static let legacy = "older protocol"
+            public static let wire: String = "wire"
+            public static var names: [String] { allCases.map(\.rawValue) + [legacy, wire] }
             public func accepts(_ scheme: String) -> Bool {
                 let plain = !scheme.contains(":")
                 return switch self {

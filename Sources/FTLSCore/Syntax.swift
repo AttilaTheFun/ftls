@@ -129,7 +129,19 @@ public struct FileTree: Sendable {
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
     public var enumerations: [NodeID] = []
+    public var caseIterableEnums: Set<NodeID> = []
     public var stringRawValues: [NodeID: [String]] = [:]
+    /// A literal constant has no visible initialization effects. Represent
+    /// its value with the same getter convention as a computed property.
+    public mutating func appendStringConstant(owner: String, name: String, offset: Int,
+                                              literal: String, at start: Int, isPublic: Bool) {
+        let value = append(.string, at: start, text: literal)
+        let body = append(.block, at: start, children: [value])
+        functions.append(Function(name: name, offset: offset, parameters: [], result: "String",
+                                  body: body, owner: owner, kind: .typeGetter,
+                                  endOffset: start + literal.utf8.count, isPublic: isPublic))
+    }
+
     public var importsFoundation = false
     /// Literal stored properties keyed by the enclosing view body.
     public internal(set) var viewStrings: [NodeID: [String: NodeID]] = [:]
