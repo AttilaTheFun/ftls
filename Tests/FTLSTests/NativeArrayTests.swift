@@ -55,7 +55,7 @@ import Testing
     "func f(_ input: [Int], _ i: UInt8) -> Int { input[i] }",
     "func f(_ input: [Int]) { var a = input; a[0] = true }",
     "func f(_ input: [Int]) { let a = input; a = input }",
-    "func f(_ input: [Int]) -> [Int]? { input }",
+    "func f(_ input: [Int]) -> [Int]?? { input }",
     "func f(_ input: [String]) -> Int { input.count }",
     "func f(_ input: [Int]) -> Int { [Int](repeating: 0, count: true).count }",
     "func f(_ a: [Int]) -> [Int] { a }\nfunc g(_ a: [Int]) -> Bool { f(a) == [true] }",

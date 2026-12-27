@@ -60,7 +60,7 @@ private struct InterfaceReader: ~Copyable {
         }
         if array {
             try require("]")
-            return "[" + text + "]"
+            text = "[" + text + "]"
         }
         if try take("?") { text += "?" }
         return text

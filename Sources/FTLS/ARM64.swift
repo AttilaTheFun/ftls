@@ -3,15 +3,20 @@ import FTLSCore
 /// Scalar C ABI for AAPCS64 and Apple's arm64 variant. Integer and floating
 /// arguments have separate banks. Apple packs stack arguments by alignment.
 private struct Arguments {
-    enum Location { case register(Reg), stack(Int) }
+    enum Location { case register(Reg), stack(Int), presence(Reg) }
     var locations: [Location] = []
     var stackBytes = 0
 
     init(_ signature: Signature, _ platform: ARM64Platform) {
         var gp: Reg = 0, fp: Reg = 0
         locations.reserveCapacity(signature.parameters.count)
-        for type in signature.parameters {
-            if type.floating && fp < 8 {
+        for (i, type) in signature.parameters.enumerated() {
+            if signature.nullableTags & (1 << i) != 0 {
+                // NativeModule checks that the payload is passed entirely
+                // in registers. The string's object word follows the count.
+                let object = gp + (signature.parameters[i + 1] == .u64 ? 1 : 0)
+                locations.append(.presence(object))
+            } else if type.floating && fp < 8 {
                 locations.append(.register(fp))
                 fp += 1
             } else if !type.floating && gp < 8 {
@@ -83,7 +88,7 @@ private struct Frame {
             if !savesLink && type.floating && fp < 8 {
                 homes.append(fp)
                 fp += 1
-            } else if !savesLink && !type.floating && gp < 8 {
+            } else if !savesLink && signature.nullableTags == 0 && !type.floating && gp < 8 {
                 homes.append(gp)
                 gp += 1
             } else {
@@ -202,6 +207,10 @@ struct ARM64: ~Copyable {
             let reg: Reg
             switch location {
             case .register(let source): reg = source
+            case .presence(let source):
+                reg = 16
+                let flag = code.compare(.ne, .u64, source, 31)
+                code.set(reg, if: flag)
             case .stack(let offset):
                 reg = 16
                 code.access(reg, type, 16 + offset, load: true, base: 29, argument: true)
@@ -231,6 +240,7 @@ struct ARM64: ~Copyable {
             let type = callee.parameters[i]
             let reg = read(first + i)
             switch location {
+            case .presence: break // tag is implicit in the native payload
             case .register(let dest): code.move(dest, reg, type)
             case .stack(let offset): code.access(reg, type, offset, load: false, argument: true)
             }
@@ -248,7 +258,16 @@ struct ARM64: ~Copyable {
         for i in 0..<live {
             code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
         }
-        if callee.swiftString || callee.swiftPair {
+        if callee.nullableResult {
+            let object = Reg(callee.moreResults.count - 1)
+            let flag = code.compare(.ne, .u64, object, 31)
+            code.set(register(first, .bool), if: flag)
+            push(.bool)
+            for (i, type) in callee.moreResults.enumerated() {
+                code.move(register(first + i + 1, type), Reg(i), type)
+                push(type)
+            }
+        } else if callee.swiftString || callee.swiftPair {
             for i in 0..<2 {
                 let type = callee.resultType(i)
                 let dest = register(first + i, type)
@@ -434,7 +453,16 @@ struct ARM64: ~Copyable {
             case .packed(let op): packed(op, body)
             case .call(let slot): call(slot)
             case .exit:
-                if signature.swiftString {
+                if signature.nullableResult {
+                    // Nil is created with a zero payload. An incoming nil
+                    // may have unspecified count bits, but its object word
+                    // remains null through copies and forwarding.
+                    for i in signature.moreResults.indices.reversed() {
+                        let payload = pop()
+                        code.move(Reg(i), payload, signature.moreResults[i])
+                    }
+                    _ = pop()
+                } else if signature.swiftString {
                     let high = pop()
                     let low = pop()
                     code.move(0, low, .u64)

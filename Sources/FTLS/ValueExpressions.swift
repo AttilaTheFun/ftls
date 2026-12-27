@@ -41,6 +41,7 @@ extension ValueChecker {
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
             if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
+                if item.signature.nullableResult { return .optional(item.arrayResult.map(ValueType.array) ?? .string) }
                 if item.signature.swiftString { return .string }
                 if let element = item.arrayResult { return .array(element) }
                 if item.signature.swiftOptional { return .optional(.scalar(item.signature.moreResults[0])) }

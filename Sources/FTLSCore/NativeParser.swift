@@ -289,7 +289,7 @@ struct Parser: ~Copyable {
             tree.needsValues = true
             let element = try name().text
             try require("]")
-            return "[" + element + "]"
+            return "[" + element + "]" + (try take("?") ? "?" : "")
         }
         if try take("(") {
             tree.needsValues = true

@@ -7,11 +7,29 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let dependency = """
+        public func stockText(_ value: String?) -> String? { value?.uppercased() }
+        public func stockBytes(_ value: [UInt8]?) -> [UInt8]? { value.map { Array($0.reversed()) } }
         public func bounced(_ value: [UInt8]) -> [UInt8] { value }
         public func mirrored(_ flags: [Bool]) -> [Bool] { Array(flags.reversed()) }
         """
     let library = """
         import StockBuffers
+        public func maybeText(_ value: String?, or backup: String?) -> String? {
+            if value == nil { return stockText(backup) }
+            return stockText(value)
+        }
+        public func maybeBytes(_ value: [UInt8]?) -> [UInt8]? {
+            if value == nil { return nil }
+            return stockBytes(value)
+        }
+        public func maybeCount(_ a: Int, _ input: [UInt8]?, _ b: String?, _ delta: Int) -> Int {
+            if maybeText(b, or: nil) == nil { return a }
+            let bytes = maybeBytes(input) ?? [1, 2]
+            return bytes.count + delta
+        }
+        public func both(_ input: [UInt8]?, _ tag: String?) -> Bool {
+            input != nil && tag != nil
+        }
         public func copyInput(_ value: [UInt8]) -> [UInt8] { bounced(value) }
         public func reorder(_ input: [Bool]) -> [Bool] {
             var flags = mirrored(input)
@@ -77,6 +95,15 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         @inline(never) func address(_ input: [UInt8]) -> UInt {
             input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }
         }
+        for text: String? in [nil, "", "👍", String(repeating: "ßλ", count: 79)] {
+            for bytes: [UInt8]? in [nil, [], [0], Array(0...255)] {
+                precondition(maybeBytes(bytes) == bytes.map { Array($0.reversed()) })
+                precondition(maybeText(text, or: nil) == text?.uppercased())
+                precondition(maybeText(nil, or: text) == text?.uppercased())
+                precondition(both(bytes, text) == (bytes != nil && text != nil))
+                precondition(maybeCount(41, bytes, text, 4) == (text == nil ? 41 : (bytes?.count ?? 2) + 4))
+            }
+        }
         for k in 0..<32 {
             let input = (0..<k).map { UInt8(truncatingIfNeeded: $0 * (k + 1)) }
             let flags = input.map { $0 % 5 == 2 }
@@ -120,6 +147,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
                  "--ftls-import", path("StockBuffers.swiftinterface"),
                  "-c", path("Buffers.swift"), "-o", path("Buffers.o")])
         try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
+                 root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
                  path("Buffers.o")] + hostArgs)
         guard try run([app]) == reference else { throw Failure("array result differs in \(mode)") }
     }

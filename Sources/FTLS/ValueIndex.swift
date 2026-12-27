@@ -215,7 +215,7 @@ struct ValueIndex: Sendable {
             return resolve(tree.text(tree.children(id).first!), depth: depth + 1)
         }
         if name.last == "?", let type = resolve(String(name.dropLast()), owner: owner, depth: depth + 1),
-           type != .void, !type.isArray, type.payload == type { return .optional(type) }
+           type != .void, type.payload == type { return .optional(type) }
         if name.hasPrefix("SIMD"), name.hasSuffix(">"), let split = name.firstIndex(of: "<"),
            let count = Int(name[..<split].dropFirst(4)), (2...4).contains(count),
            let scalar = Scalar.resolve(String(name[name.index(after: split)...].dropLast()), target),
