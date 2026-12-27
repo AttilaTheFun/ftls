@@ -237,7 +237,7 @@ struct WebAssembly: ~Copyable {
             case .binary(let op, let type):
                 if type.floating || op.comparison {
                     instructions.byte(op.opcode(type))
-                } else if [.wrapAdd, .wrapSub, .wrapMul].contains(op) {
+                } else if op.bitwise || [.wrapAdd, .wrapSub, .wrapMul].contains(op) {
                     instructions.byte(op.opcode(type))
                     instructions.narrow(type)
                 } else if op == .div && type.bits >= 32 || op == .rem && !type.signed {
@@ -338,6 +338,11 @@ private extension Binary {
         case .mul, .wrapMul: return arithmetic + 2
         case .div: return arithmetic + (type.signed ? 3 : 4)
         case .rem: return arithmetic + (type.signed ? 5 : 6)
+        case .bitAnd: return arithmetic + 7
+        case .bitOr: return arithmetic + 8
+        case .bitXor: return arithmetic + 9
+        case .shl: return arithmetic + 10
+        case .shr: return arithmetic + (type.signed ? 11 : 12)
         default: preconditionFailure("logical operators must be lowered to control flow")
         }
     }

@@ -46,6 +46,7 @@ extension ValueChecker {
             return nil
         case .binary:
             if Binary(rawValue: name)?.comparison == true || name == "&&" || name == "||" { return .bool }
+            if name == "<<" || name == ">>" { return hint(parts.first!) }
             if name == "??" { return hint(parts.first!)?.payload ?? hint(parts.last!) }
             // A nominal operator may have a result unrelated to its operands.
             if index.overloads[name] != nil { return nil }
@@ -183,6 +184,14 @@ extension ValueChecker {
             body.code.append(.not)
             return scalar(.bool)
         }
+        if name == "~" {
+            let value = try expr(child, expected: expected)
+            guard case .scalar(let s) = value.type, s.integer else { throw error(id, "expected a scalar integer") }
+            let ones = s.signed ? UInt64.max : UInt64.max >> (64 - s.bits)
+            body.code += [.get(value.first), .literal(s, ones), .binary(.bitXor, s)]
+            return scalar(s)
+        }
+        guard name == "-" else { throw error(id, "unsupported prefix operator") }
         if tree[child].kind == .integer || tree[child].kind == .floating {
             return try literal(child, expected, negative: true)
         }
@@ -243,6 +252,10 @@ extension ValueChecker {
             body.code.append(.get(value.first))
             if name == "==" { body.code.append(.not) }
             return scalar(.bool)
+        }
+        if name == "<<" || name == ">>" {
+            let value = try expr(lhs, expected: expected)
+            return try shift(name == "<<", value, by: rhs, at: id)
         }
         let comparison = Binary(rawValue: name)?.comparison == true
         let context = comparison ? nil : expected
@@ -399,6 +412,7 @@ extension ValueChecker {
             if let slot = matches.first { return try emitCall(slot, nil, [lhs, rhs], at: id) }
         }
         guard let op = Binary(rawValue: name) else { throw error(id, "unknown operator '\(name)'") }
+        if op == .shl || op == .shr { return try shift(op == .shl, lhs, by: rhs, at: id) }
         if lhs.type == rhs.type && (op == .eq || op == .ne) {
             if op == .ne, case .record = lhs.type, index.layouts[lhs.type]?.equatable != true {
                 throw error(id, "expected Equatable operands")

@@ -189,20 +189,51 @@ final class ValueChecker {
     }
 
     private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
-        guard tree[range].kind == .binary, tree.text(range) == "..<" else {
-            throw error(range, "expected a half-open integer range")
-        }
+        let low: NodeID, high: NodeID, inclusive: Bool, descending: Bool
         let bounds = tree.children(range)
-        let low = bounds.first!, high = bounds.last!
+        let isStride = tree[range].kind == .call && tree.text(range) == "stride" && index.overloads["stride"] == nil &&
+            local("stride") == nil && localFunctions["stride"] == nil && !index.imports.contains(where: { $0.name == "stride" })
+        if isStride {
+            let args = Array(bounds)
+            guard args.count == 3, args.allSatisfy({ tree[$0].kind == .argument }),
+                  tree.text(args[0]) == "from", ["to", "through"].contains(tree.text(args[1])),
+                  tree.text(args[2]) == "by" else { throw error(range, "expected stride(from:to:by:) or through:") }
+            low = tree.children(args[0]).first!
+            high = tree.children(args[1]).first!
+            inclusive = tree.text(args[1]) == "through"
+            let by = tree.children(args[2]).first!
+            descending = tree[by].kind == .prefix && tree.text(by) == "-"
+            let magnitude = descending ? tree.children(by).first! : by
+            guard tree[magnitude].kind == .integer, tree.text(magnitude) == "1" else {
+                throw error(by, "stride supports a literal step of 1 or -1")
+            }
+        } else {
+            guard tree[range].kind == .binary, ["..<", "..."].contains(tree.text(range)) else {
+                throw error(range, "expected an integer range or unit stride")
+            }
+            low = bounds.first!
+            high = bounds.last!
+            inclusive = tree.text(range) == "..."
+            descending = false
+        }
         let lower = snapshot(try expr(low, expected: hint(high)))
         guard case .scalar(let s) = lower.type, s.integer else { throw error(range, "expected integer bounds") }
         let upper = snapshot(try require(high, lower.type))
-        // Evaluate and freeze both bounds before the new binding is visible.
-        body.code += [.get(lower.first), .get(upper.first), .binary(.gt, s), .branch, .unreachable, .end]
-        body.code += [.loop, .get(lower.first), .get(upper.first), .binary(.lt, s), .test]
+        // Swift ranges trap when reversed. A stride going in the wrong
+        // direction is empty. Freeze both bounds before binding the index.
+        if !isStride {
+            body.code += [.get(lower.first), .get(upper.first), .binary(.gt, s), .branch, .unreachable, .end]
+        }
+        let compare: Binary = descending ? (inclusive ? .ge : .gt) : (inclusive ? .le : .lt)
+        body.code += [.loop, .get(lower.first), .get(upper.first), .binary(compare, s), .test]
         scopes.append([:])
-        // The body runs only below the representable upper bound.
-        let step: [Instruction] = [.get(lower.first), .literal(s, 1), .binary(.wrapAdd, s), .set(lower.first)]
+        var step: [Instruction] = []
+        if inclusive {
+            // The terminal value may be .min or .max. This guard applies
+            // equally to fallthrough and to the step taken on continue.
+            step = [.get(lower.first), .get(upper.first), .binary(.eq, s), .branch, .breakLoop, .end]
+        }
+        step += [.get(lower.first), .literal(s, 1), .binary(descending ? .wrapSub : .wrapAdd, s), .set(lower.first)]
         loopSteps.append(step)
         defer {
             scopes.removeLast()
@@ -384,7 +415,7 @@ final class ValueChecker {
         else {
             // Swift evaluates the ordinary argument before beginning the
             // inout access. The right operand may itself mutate this storage.
-            let right = try expr(rhs, expected: value.type)
+            let right = try expr(rhs, expected: op == "<<=" || op == ">>=" ? nil : value.type)
             result = try binary(String(op.dropLast()), value, right, at: lhs)
             guard result.type == value.type else { throw error(lhs, "compound assignment type mismatch") }
         }

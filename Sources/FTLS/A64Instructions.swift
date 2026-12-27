@@ -136,6 +136,14 @@ extension MachineFunction {
         }
 
         switch op {
+        case .bitAnd, .bitOr, .bitXor:
+            let code: UInt32 = op == .bitAnd ? 0x0a000000 : (op == .bitOr ? 0x2a000000 : 0x4a000000)
+            rrr(code | sf, dest, a, b)
+        case .shl, .shr:
+            // The frontend handles negative counts and overshifts first.
+            let code: UInt32 = op == .shl ? 0x1ac02000 : (type.signed ? 0x1ac02800 : 0x1ac02400)
+            rrr(code | sf, dest, a, b)
+            if op == .shl { normalize(dest, type, checked: false) }
         case .wrapAdd, .wrapSub, .wrapMul:
             let code: UInt32 = op == .wrapAdd ? 0x0b000000 : (op == .wrapSub ? 0x4b000000 : 0x1b007c00)
             rrr(code | sf, dest, a, b)

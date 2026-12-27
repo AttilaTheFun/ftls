@@ -457,15 +457,16 @@ struct Parser: ~Copyable {
 
     private func precedence(_ text: String) -> Int {
         switch text {
-        case "=", "+=", "-=", "*=", "/=", "%=", "&+=", "&-=", "&*=": 1
+        case "=", "+=", "-=", "*=", "/=", "%=", "&+=", "&-=", "&*=", "&=", "|=", "^=", "<<=", ">>=": 1
         case "?": 2
         case "||": 3
         case "&&": 4
         case "==", "!=", ">", "<", ">=", "<=": 5
         case "??": 6
         case "..<", "...": 7
-        case "+", "-", "&+", "&-": 8
-        case "*", "/", "%", "&*": 9
+        case "+", "-", "&+", "&-", "|", "^": 8
+        case "*", "/", "%", "&*", "&": 9
+        case "<<", ">>": 10
         default: 0
         }
     }
@@ -475,9 +476,9 @@ struct Parser: ~Copyable {
         nesting += 1
         defer { nesting -= 1 }
         var result = try postfix()
-        var compared = false
+        var compared = false, shifted = false
         while token.kind == .oper {
-            if token.newline && !token.trailingSpace && (token.text == "-" || token.text == "!") { break }
+            if token.newline && !token.trailingSpace && (token.text == "-" || token.text == "!" || token.text == "~") { break }
             let op = token
             let precedenceValue = precedence(op.text)
             let rank = precedenceValue == 0 ? 5 : precedenceValue
@@ -486,6 +487,8 @@ struct Parser: ~Copyable {
                 throw error("inconsistent whitespace around '\(op.text)'")
             }
             if rank == 5 && compared { throw error("comparison operators are non-associative") }
+            if rank == 10 && shifted { throw error("shift operators are non-associative") }
+            shifted = rank == 10
             compared = rank == 5
             try advance()
             if rank == 2 {
@@ -499,6 +502,7 @@ struct Parser: ~Copyable {
                                     height: height)
                 continue
             }
+            if rank == 10 || op.text == "&" || op.text == "|" || op.text == "^" { tree.needsValues = true }
             if rank == 1 && op.text != "=" || rank == 6 || rank == 7 { tree.needsValues = true }
             let rhs = try expression(rank == 6 ? rank : rank + 1)
             let height = max(result.height, rhs.height) + 1
@@ -622,7 +626,8 @@ struct Parser: ~Copyable {
             guard height <= 64 else { throw error("expression exceeds 64 levels") }
             try require(")")
             return Expression(id: tree.append(.tuple, at: first.offset, children: items), height: height)
-        case .oper where first.text == "-" || first.text == "!":
+        case .oper where first.text == "-" || first.text == "!" || first.text == "~":
+            if first.text == "~" { tree.needsValues = true }
             guard !first.trailingSpace else { throw error("unexpected space after prefix operator") }
             try advance()
             // Prefix operators bind more tightly than every infix operator.

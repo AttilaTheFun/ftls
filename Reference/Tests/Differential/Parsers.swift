@@ -267,3 +267,16 @@ func rejection(_ source: String) {
     let b = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: target)
     #expect(a == b)
 }
+
+@Test func shiftsAndUnitStride() throws {
+    let text = """
+        func fold(_ x: UInt8, _ n: Int) -> UInt8 {
+            var z = ~x
+            z ^= x & 15 | x >> n
+            for j in stride(from: 7, through: 0, by: -1) { z |= x << j }
+            for i in 0...n { z >>= i }
+            return z
+        }
+        """
+    try compare([.init(name: "Bits.swift", source: text)], configuration: .init(typeChecking: .fast))
+}
