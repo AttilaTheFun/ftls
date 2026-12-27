@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 
-/// Isomer adapter for stateless view builders. Only the Swift host owns
+/// Isomer adapter for compiled view builders. Only the Swift host owns
 /// SwiftUI values. The native body borrows an integer handle synchronously.
 /// A nested render gets a fresh slot, and defer removes its references.
 @MainActor
@@ -32,6 +32,9 @@ private final class Builder {
         precondition(id == active.count && !active.isEmpty)
         return active[active.count - 1]
     }
+    let bindings: [Binding<Bool>]
+    init(bindings: [Binding<Bool>]) { self.bindings = bindings }
+
     var groups = [Group()]
     var bytes: [UInt8] = []
     var labelTitle: String?
@@ -96,12 +99,49 @@ private final class Builder {
 
 @MainActor
 public func renderFTLSBody(_ build: (UInt) -> Void) -> AnyView {
-    let builder = Builder()
+    renderFTLSBody(build, bindings: [])
+}
+
+/// State storage belongs to the host View. Controls retain only the
+/// projected binding and label, never the transient builder context.
+@MainActor
+public func renderFTLSBody(_ build: (UInt) -> Void, bindings: [Binding<Bool>]) -> AnyView {
+    let builder = Builder(bindings: bindings)
     Builder.active.append(builder)
     defer { Builder.active.removeLast() }
     build(UInt(Builder.active.count))
     precondition(builder.groups.count == 1 && builder.groups[0].items.count == 1 && builder.bytes.isEmpty && builder.labelTitle == nil && builder.keys.isEmpty)
     return builder.pop().erased
+}
+
+@MainActor @_silgen_name("ftls_view1_readBool")
+public func readBool(_ id: UInt, _ slot: Int) -> Bool {
+    Builder.current(id).bindings[slot].wrappedValue
+}
+
+@MainActor @_silgen_name("ftls_view1_toggleTitle")
+public func toggleTitle(_ id: UInt, _ slot: Int) {
+    let builder = Builder.current(id)
+    builder.append(.view(AnyView(Toggle(builder.string(), isOn: builder.bindings[slot]))))
+}
+
+@MainActor @_silgen_name("ftls_view1_toggleLabel")
+public func toggleLabel(_ id: UInt, _ slot: Int) {
+    let builder = Builder.current(id)
+    let label = builder.pop().erased
+    builder.append(.view(AnyView(Toggle(isOn: builder.bindings[slot]) { label })))
+}
+
+@MainActor @_silgen_name("ftls_view1_disabled")
+public func disableView(_ id: UInt, _ disabled: Bool) {
+    Builder.current(id).wrap { $0.disabled(disabled) }
+}
+
+@MainActor @_silgen_name("ftls_view1_keyString")
+public func keyString(_ id: UInt) {
+    let builder = Builder.current(id)
+    let value = builder.string()
+    builder.keys[builder.keys.count - 1].appendInterpolation(value)
 }
 
 @MainActor @_silgen_name("ftls_view1_bytes")

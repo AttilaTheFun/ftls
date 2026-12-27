@@ -147,6 +147,8 @@ public struct FileTree: Sendable {
     public var importsFoundation = false
     /// Literal stored properties keyed by the enclosing view body.
     public internal(set) var viewStrings: [NodeID: [String: NodeID]] = [:]
+    /// Host-projected Bool bindings, in stored property declaration order.
+    public internal(set) var viewBoolStates: [NodeID: [String]] = [:]
     public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []
     public var publicTypeOffset: Int?

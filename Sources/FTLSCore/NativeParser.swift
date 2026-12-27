@@ -820,6 +820,11 @@ struct Parser: ~Copyable {
                 }
                 return Expression(id: tree.append(.reference, at: first.offset, text: text))
             }
+        case .symbol where builderClosures && first.text == "$":
+            try advance()
+            guard !token.leadingSpace else { throw error("expected projected property name") }
+            let property = try name()
+            return Expression(id: tree.append(.reference, at: first.offset, text: "$" + property.text))
         case .symbol where first.text == "$0":
             kind = .reference
         case .symbol where first.text == ".":

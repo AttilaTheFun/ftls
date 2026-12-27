@@ -92,3 +92,68 @@ func invalidView(_ body: String) {
         try compiler.compile("import SwiftUI\nstruct Page: View { var body: some View { \(body) } }", to: .arm64(.linux))
     }
 }
+
+@Test func projectedStateEdits() throws {
+    let source = #"""
+        import SwiftUI
+        struct Flags: View {
+            @State private var first: Bool = true
+            @State private var second = false
+            var body: some View {
+                VStack {
+                    Toggle("One", isOn: $first)
+                    Toggle(isOn: $second) { Label("Two", systemImage: "star") }.disabled(false)
+                    Text("\(second ? "yes" : "no")")
+                }
+            }
+        }
+        struct Other: View { var body: some View { Text("Other") } }
+        """#
+    for platform in [ARM64Platform.linux, .macOS] {
+        let target = Target.arm64(platform)
+        let compiler = Compiler.staticViews(module: "FlagsApp", platform: platform)
+        var session = compiler.makeSession()
+        session.update(SourceFile(name: "View.swift", source: source))
+        let first = try session.compile(to: target)
+        let changed = source.replacingOccurrences(of: "$first", with: "$second")
+        let input = SourceFile(name: "View.swift", source: changed)
+        session.update(input)
+        let edit = try session.compile(to: target)
+        #expect(edit.metrics.functionsReused == 1)
+        #expect(edit.bytes != first.bytes)
+        #expect(try compiler.compile(sources: [input], to: target).bytes == edit.bytes)
+    }
+}
+
+@Test(arguments: [
+    #"Toggle("One", isOn: $unknown)"#, #"Toggle("One", isOn: flag)"#,
+    #"Toggle("One", isOn: $ flag)"#, #"Toggle("One", active: $flag)"#,
+    #"Toggle(isOn: $flag) { Text("a"); Text("b") }"#,
+    #"Toggle("One", isOn: $flag).disabled(flag)"#,
+    #"Text("\(unknown ? "y" : "n")")"#, #"Text("\(flag ? 1 : 2)")"#,
+    #"Grid { Toggle(isOn: $flag) { Text("x") } }"#,
+])
+func invalidBinding(_ body: String) {
+    let compiler = Compiler.staticViews(module: "Test", platform: .linux)
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile("""
+            import SwiftUI
+            struct Page: View {
+                @State private var flag = true
+                var body: some View { \(body) }
+            }
+            """, to: .arm64(.linux))
+    }
+}
+
+@Test(arguments: ["@State private var flag = 1", "@State private var flag: String = false",
+                  "@State private var flag = true; private let flag = \"x\"",
+                  "@State private var flag = true; @State private var flag = false",
+                  "@Binding private var flag = false", "@State var flag = true"])
+func invalidState(_ property: String) {
+    let compiler = Compiler.staticViews(module: "Test", platform: .linux)
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile("import SwiftUI\nstruct Page: View { \(property); var body: some View { Divider() } }",
+                             to: .arm64(.linux))
+    }
+}

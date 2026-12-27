@@ -38,7 +38,7 @@ reported by SwiftSyntax even if FTLS accepts the source.
 For ARM64 use `--declarations` to search within files that fail early.
 The scanner traverses the same parsed SwiftSyntax tree, lifts each
 unattributed function with a body into public scope, tries enums with
-members and submits direct View conformers to the stateless builder
+members and submits direct View conformers to the restricted builder
 parser. It reports exported symbols or the first diagnostic mapped back
 to the original file. This deliberately loses enclosing scopes, imports
 and peer declarations. A method can fail for a missing member, or appear
@@ -413,15 +413,53 @@ Grid accepts direct GridRow children only. ZStack supports the nine standard
 alignments. Rectangle, RoundedRectangle with a literal corner radius,
 Circle, Capsule and Ellipse can use a named Color fill with optional
 literal opacity. Uniform padding takes a numeric literal. Identity and
-layout may differ from a ViewBuilder tuple. Do not use this for stateful
-children. A private let initialized to a plain string literal can supply
-Text. Its value is embedded in the getter as verbatim text. Edits invalidate
+layout may differ from a ViewBuilder tuple. Keep state on the enclosing
+host, outside the type-erased children. A private let initialized to a
+plain string literal can supply Text. Its value is embedded in the getter as verbatim text. Edits invalidate
 the enclosing getter. Localized keys support interpolation of static
 Text views and system images. The adapter appends each interpolation
-to Isomer's LocalizedStringKey builder, preserving inline styles. Other
-stored properties, arbitrary closures, dynamic values and general opaque
-results are rejected. The host adapter lives
-in Toolchain/Isomer. Only a consuming Isomer graph builds it.
+to Isomer's LocalizedStringKey builder, preserving inline styles. The host
+adapter lives in Toolchain/Isomer. Only a consuming Isomer graph builds it.
+
+### Storybook Bool bindings
+
+Add `--controls` alongside `--views` to select `ToggleStory` from
+Controls.swift as well. The stock host keeps the original private
+`@State` declarations and passes their projected bindings in declaration
+order on each render. FTLS resolves the binding slots, emits calls to
+construct toggles with literal titles or single-view labels, and supports
+`.disabled` with a Boolean literal. A conditional String interpolation
+such as `\(wifi ? "on" : "off")` reads the current Bool and branches in
+the native object. The initializer is used only by the host. Control
+actions retain their bindings independently of the temporary builder.
+Only private Bool state with literal initializers is accepted. Arbitrary
+property wrappers, dynamic child identity and general closures are outside
+this subset.
+
+To check this body independently on Linux ARM64, use a disposable Isomer
+checkout at `66fcdc2fdf8b26561874a2d35164efa8038107ed`. Run from FTLS.
+
+```sh
+set -e
+swift build
+swift run --package-path Reference ApplicationOverlay storybook --checkout ../isomer --ftls . --apply --views --controls
+out=$(mktemp -d)
+for opt in -Onone -O; do
+  .build/debug/swiftc "$opt" -module-name StoryBodies -c --ftls-view-bodies \
+    ../isomer/examples/ftls_extracted/ControlsBodies.swift -o "$out/Controls.o" \
+    --ftls-declarations "$out/Decl.swift"
+  swiftc -swift-version 6 Tools/ToggleProbe/main.swift "$out/Decl.swift" "$out/Controls.o" -o "$out/probe"
+  "$out/probe"
+done
+```
+
+The recording host checks the native calls, including slot order, title
+and icon bytes, disabled state, and conditional text across eight input
+states. It simulates actions by updating the indicated slots and calling
+the body again. It cannot verify SwiftUI state persistence, hit testing
+or Isomer rendering. For those, compare the `controls.toggle` story in
+the stock and mixed headless applications. Keep this workload separate
+from measurements of the earlier `--views` selection.
 
 Native module actions accept `-D NAME` or `-DNAME`. A library's
 `defines` list applies to its implementation in either build mode.

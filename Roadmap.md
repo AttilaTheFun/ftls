@@ -37,6 +37,9 @@ Neither improved whole-application build times. The next steps follow from those
    application sources. Keep Explicit and Fast available as Compatible grows.
 4. Run Storybook headless and Visor feature-map tests with successively more
    FTLS code. Compare end-to-end and compiler-only results on matching inputs.
+   Verify the [Bool binding overlay](Documentation/Applications.md#storybook-bool-bindings)
+   with real headless toggle interactions, including the disabled switch,
+   text updates and state persistence across rerenders.
    Continue into Isomer libraries, graphical applications and Wasm.
 5. Try FTLS as the Playground app’s in-browser Swift compiler. Establish
    the current LLVM download size, time to first runnable program and
