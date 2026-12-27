@@ -57,8 +57,15 @@ extension ValueChecker {
                     guard args.map(\.label) == item.labels else {
                         throw error(id, "incorrect argument count or labels for '\(name)'")
                     }
-                    let inputs = try zip(args, item.signature.parameters).map {
-                        try require($0.value, .scalar($1))
+                    guard !item.signature.swiftString else { throw error(id, "owned String call results are unsupported") }
+                    var inputs: [Value] = []
+                    var lane = 0
+                    for (i, arg) in args.enumerated() {
+                        let string = item.stringParameters.contains(i)
+                        if string && !index.runtime { throw error(id, "String arguments require FTLSRuntime") }
+                        let type = string ? ValueType.string : .scalar(item.signature.parameters[lane])
+                        inputs.append(try require(arg.value, type))
+                        lane += string ? 2 : 1
                     }
                     for input in inputs { push(input) }
                     body.code.append(.call(index.functions.count + slot))
@@ -144,6 +151,12 @@ extension ValueChecker {
                 return .void
             }
             let value = try expr(base)
+            if value.type == .string, args.count == 1, args[0].label == "_",
+               let operation = StringOperation(rawValue: name), [.hasPrefix, .hasSuffix, .contains].contains(operation) {
+                let operand = try require(args[0].value, .string)
+                stringCall(operation, value, operand)
+                return scalar(.bool)
+            }
             if args.isEmpty {
                 if case .scalar(let s) = value.type, s.floating, name == "squareRoot" {
                     push(value)
@@ -227,7 +240,9 @@ extension ValueChecker {
         let name = tree.text(node)
         switch tree[node].kind {
         case .reference where name == "nil": return inject == 1 ? 0 : nil
-        case .string: return payload == .scalar(.unicode) ? inject : nil
+        case .string:
+            if payload == .string { return inject }
+            return payload == .scalar(.unicode) ? inject + 2 : nil
         case .member where tree.children(node).isEmpty:
             guard let cases = index.cases[payload] else { return 0 }
             return cases.contains(name) ? inject : nil
@@ -341,6 +356,9 @@ extension ValueChecker {
     func emitCall(_ slot: Int, _ base: Value?, _ inputs: [Value], writeback: Value? = nil,
                   at id: NodeID) throws -> Value {
         let callee = index.functions[slot]
+        if callee.function.isPublic && callee.result == .string {
+            throw error(id, "owned String call results are unsupported")
+        }
         guard callee.receiver == base?.type,
               inputs.elementsEqual(callee.parameters, by: { $0.type == $1.type }),
               !callee.mutates || writeback?.type == callee.receiver else {

@@ -11,6 +11,7 @@ private struct ModuleKey: Equatable {
     let profile: FTLS.Configuration.TypeChecking
     let inferenceLimit: Int
     let views: Bool
+    let runtime: Bool
     let defines: Set<String>
 }
 
@@ -22,7 +23,7 @@ private final class Build {
         self.key = key
         let config = FTLS.Configuration(typeChecking: key.profile, optimize: key.optimize,
                                         inferenceLimit: key.inferenceLimit)
-        let module = NativeModule(key.name, dependencies: key.imports)
+        let module = NativeModule(key.name, dependencies: key.imports, runtime: key.runtime)
         let compiler = key.views ? Compiler.staticViews(module: key.name, platform: key.platform, configuration: config)
                                  : Compiler(configuration: config, module: module)
         var modules = Set(key.imports.map(\.name))
@@ -69,12 +70,12 @@ final class NativeWorker {
             }
             return try JSONDecoder().decode(ModuleInterface.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         }
-        guard !action.views || dependencies.isEmpty else {
+        guard !action.views || (dependencies.isEmpty && !action.runtime) else {
             throw ValidationError("view body builds accept only the built-in view runtime interface")
         }
         let key = ModuleKey(name: plan.module, platform: target, sources: paths,
                             imports: dependencies, optimize: !action.unoptimized, profile: action.checking.profile,
-                            inferenceLimit: action.checking.inferenceLimit ?? 256, views: action.views,
+                            inferenceLimit: action.checking.inferenceLimit ?? 256, views: action.views, runtime: action.runtime,
                             defines: Set(action.defines))
         let build: Build
         if action.incremental, let previous = active, previous.key == key { build = previous }

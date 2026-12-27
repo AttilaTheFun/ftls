@@ -4,6 +4,7 @@ import FTLSCore
 /// particular, two structs with identical fields remain distinct types.
 enum ValueType: Hashable, Sendable {
     case scalar(Scalar)
+    case string
     case vector(Int, Scalar)
     case tuple([Scalar])
     case record(String)
@@ -14,6 +15,7 @@ enum ValueType: Hashable, Sendable {
 
     var name: String {
         switch self {
+        case .string: "String"
         case .scalar(let type): type.spelling
         case .tuple(let parts): "(" + parts.map(\.spelling).joined(separator: ",") + ")"
         case .record(let name): name
@@ -88,10 +90,18 @@ struct ValueIndex: Sendable {
     private(set) var overloads: [String: [Int]] = [:]
 
     private let compatible: Bool
+    let runtime: Bool
 
     init(_ trees: [FileTree], target: Target, module: NativeModule?, compatible: Bool) throws {
+        runtime = module?.runtime == true
         self.compatible = compatible
         self.target = target
+        if runtime {
+            types["String"] = .string
+            for function in StringOperation.allCases {
+                imports.append(ImportedFunction(string: function))
+            }
+        }
         for tree in trees {
             for op in tree.operators {
                 guard operators.insert(tree.text(op)).inserted else {
@@ -201,6 +211,7 @@ struct ValueIndex: Sendable {
 
     func lanes(_ type: ValueType) -> [Scalar] {
         switch type {
+        case .string: [.u64, .u64]
         case .scalar(let s): s == .void ? [] : [s]
         case .vector(let n, let s): Array(repeating: s, count: n)
         case .record: layouts[type]!.lanes

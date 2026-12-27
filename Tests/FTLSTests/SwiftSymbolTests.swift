@@ -33,7 +33,7 @@ import Testing
     #expect(try parse(result.swiftDeclarations()) == result)
     for invalid in ["public struct A {}", "public func bad(_ x: Swift.String)",
                     "public func bad() async", "public func bad() throws", "public func bad() {}",
-                    "public func bad(_ n: Int = 0)", "@_silgen_name(\"bad$\") public func bad(_ c: Swift.String)"] {
+                    "public func bad(_ n: Int = 0)", "@_silgen_name(\"bad$\") public func bad(_ c: Swift.Character)"] {
         #expect(throws: CompilerDiagnostic.self) { try parse(invalid) }
     }
     #expect(throws: CompilerDiagnostic.self) {

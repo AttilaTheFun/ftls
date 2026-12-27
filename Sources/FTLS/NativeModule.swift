@@ -5,8 +5,10 @@ import FTLSCore
 public struct NativeModule: Sendable {
     public let name: String
     public let dependencies: [ModuleInterface]
+    public let runtime: Bool
 
-    public init(_ name: String, dependencies: [ModuleInterface] = []) {
+    public init(_ name: String, dependencies: [ModuleInterface] = [], runtime: Bool = false) {
+        self.runtime = runtime
         self.name = name
         self.dependencies = dependencies
     }
@@ -34,12 +36,23 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             let target = Target.arm64(platform)
             let optional = result.hasSuffix("?")
             let payload = optional ? String(result.dropLast()) : result
-            let args = parameters.compactMap { Scalar.resolve($0, target) }
-            guard isIdentifier(name), name != "_", labels.count == args.count, args.count == parameters.count,
-                  labels.allSatisfy(isIdentifier), args.map(\.spelling) == parameters, !args.contains(.void),
-                  let output = Scalar.resolve(payload, target), output.spelling == payload,
+            var args: [Scalar] = []
+            for parameter in parameters {
+                if parameter == "String" { args += [.u64, .u64] }
+                else {
+                    guard let scalar = Scalar.resolve(parameter, target), scalar.spelling == parameter,
+                          scalar != .void else { return nil }
+                    args.append(scalar)
+                }
+            }
+            guard isIdentifier(name), name != "_", labels.count == parameters.count,
+                  labels.allSatisfy(isIdentifier),
                   !symbol.isEmpty, symbol.utf8.allSatisfy({ isNameByte($0) || $0 == 36 }),
                   args.count(where: \.floating) <= 8, args.count(where: { !$0.floating }) <= 8 else { return nil }
+            if result == "String" {
+                return Signature(parameters: args, result: .u64, moreResults: [.u64], swiftString: true)
+            }
+            guard let output = Scalar.resolve(payload, target), output.spelling == payload else { return nil }
             if optional {
                 guard output.integer, !output.signed, output.bits <= 32 else { return nil }
                 return Signature(parameters: args, result: .bool, moreResults: [output], swiftOptional: true)
@@ -120,6 +133,7 @@ extension Index {
                 }
                 var signature = declarations[slot].signature
                 signature.swiftOptional = fn.result.hasSuffix("?")
+                signature.swiftString = fn.result == "String" && module.runtime
                 let labels = fn.parameters.map { p in
                     tree.children(p).dropFirst().first.map(tree.text) ?? "_"
                 }
@@ -128,7 +142,8 @@ extension Index {
                                                   parameters: types, result: fn.result) ?? prefix + "func_" + fn.name
                 let item = ModuleInterface.Export(name: fn.name, labels: labels, parameters: types,
                                                   result: fn.result, symbol: symbol)
-                guard fn.kind == .free, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
+                guard module.runtime || (!types.contains("String") && fn.result != "String"),
+                      fn.kind == .free, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
                       item.signature(on: platform) == signature else {
                     throw tree.file.error(fn.offset, "native export requires a scalar free function with register arguments and no defaults")
                 }
@@ -154,9 +169,11 @@ struct ImportedFunction: Sendable {
     let name: String
     let symbol: String
     let labels: [String]
+    let stringParameters: Set<Int>
     let signature: Signature
 
     init(math name: String) {
+        stringParameters = []
         module = "Foundation"
         self.name = name
         symbol = name + "f"
@@ -166,6 +183,7 @@ struct ImportedFunction: Sendable {
 
     init(module: String, export: ModuleInterface.Export, signature: Signature) {
         self.module = module
+        stringParameters = Set(export.parameters.indices.filter { export.parameters[$0] == "String" })
         name = export.name
         symbol = export.symbol
         labels = export.labels

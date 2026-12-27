@@ -91,7 +91,7 @@ private struct Frame {
                 stacked = true
             }
         }
-        if savesLink && signature.resultCount > 1 && !signature.swiftOptional {
+        if savesLink && signature.indirectResult {
             savedResultPointer = outgoing + localCount * 8
             localCount += 1
         }
@@ -238,7 +238,7 @@ struct ARM64: ~Copyable {
         stack.removeLast(callee.parameters.count)
         // Private aggregate convention. x8 points to the caller's spill slots
         // for the results. They are disjoint from arguments and live values.
-        if callee.resultCount > 1 && !callee.swiftOptional {
+        if callee.indirectResult {
             let offset = frame.spill(first)
             code.emit(0x910003e8 | UInt32(offset & 4095) << 10) // add x8,sp,#lo
             if offset >= 4096 { code.emit(0x91400108 | UInt32(offset >> 12) << 10) }
@@ -248,7 +248,12 @@ struct ARM64: ~Copyable {
         for i in 0..<live {
             code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
         }
-        if callee.swiftOptional {
+        if callee.swiftString {
+            code.move(register(first, .u64), 0, .u64)
+            push(.u64)
+            code.move(register(first + 1, .u64), 1, .u64)
+            push(.u64)
+        } else if callee.swiftOptional {
             // Swift's single-payload Optional<UInt8/16/32> returns the
             // payload in the low bytes followed by a discriminator byte.
             // FTLS uses a separate true-for-some lane before the payload.
@@ -424,7 +429,12 @@ struct ARM64: ~Copyable {
             case .packed(let op): packed(op, body)
             case .call(let slot): call(slot)
             case .exit:
-                if signature.swiftOptional {
+                if signature.swiftString {
+                    let high = pop()
+                    let low = pop()
+                    code.move(0, low, .u64)
+                    code.move(1, high, .u64)
+                } else if signature.swiftOptional {
                     let payload = pop()
                     let some = pop()
                     let shift = UInt32(signature.moreResults[0].bits)

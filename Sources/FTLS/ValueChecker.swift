@@ -182,7 +182,8 @@ final class ValueChecker {
             else if info.result == .void { result = .void }
             else { throw error(location, "expected return value") }
             if info.mutates { push(receiver!.value) }
-            push(result)
+            if result.type == .string && info.function.isPublic { stringCall(.copy, result) }
+            else { push(result) }
         }
         body.code.append(.exit)
     }

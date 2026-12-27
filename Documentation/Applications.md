@@ -223,3 +223,21 @@ The scanner requires exactly one matching compile action and a distinct,
 expanded list of Swift paths. Use `--mnemonic FTLSCompile` on mixed builds.
 Use the normal target's action for source denominators, before applying
 the overlay. Count generated inputs separately when interpreting results.
+
+## String runtime
+
+For native modules, use `runtime = True` in ftls_swift_library, or pass
+`--ftls-runtime` and link FTLSRuntime. The library API is
+`NativeModule("Example", runtime: true)`. Swift host functions implement
+Unicode-aware comparisons, prefix, suffix, substring, count and isEmpty.
+Incoming String arguments are borrowed for the call. Exports make an owned
+copy through Swift before returning a String. FTLS rejects calls that would
+produce independently owned String temporaries inside an FTLS frame.
+There is no general ARC pass yet.
+
+Unescaped literals up to 15 UTF-8 bytes use the 64-bit little-endian
+inline layout described by Swift's [SmallString](https://github.com/swiftlang/swift/blob/main/stdlib/public/core/SmallString.swift)
+and [StringObject](https://github.com/swiftlang/swift/blob/main/stdlib/public/core/StringObject.swift).
+Only Linux ARM64 and macOS ARM64 are targeted. A borrowed incoming String
+may be larger. The FTLS compiler never constructs a heap pointer or
+inspects its contents.

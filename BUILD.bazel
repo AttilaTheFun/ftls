@@ -37,3 +37,10 @@ swift_test(
     features = FEATURES,
     deps = [":FTLS", ":FTLSCore"],
 )
+
+swift_library(
+    name = "FTLSRuntime",
+    srcs = glob(["Sources/FTLSRuntime/*.swift"]),
+    features = FEATURES,
+    visibility = ["//visibility:public"],
+)

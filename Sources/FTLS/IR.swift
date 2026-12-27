@@ -47,6 +47,8 @@ struct Signature: Hashable, Sendable {
     let result: Scalar
     var moreResults: [Scalar] = []
     var swiftOptional = false
+    var swiftString = false
+    var indirectResult: Bool { resultCount > 1 && !swiftOptional && !swiftString }
 
     var resultCount: Int { result == .void ? 0 : 1 + moreResults.count }
 
@@ -75,7 +77,7 @@ struct Index: Sendable {
 
     private init(_ trees: [FileTree], for target: Target, module: NativeModule?, compatible: Bool) throws {
         self.target = target
-        if trees.contains(where: { $0.needsValues }) {
+        if module?.runtime == true || trees.contains(where: { $0.needsValues }) {
             try indexValues(trees, module, compatible: compatible)
             return
         }

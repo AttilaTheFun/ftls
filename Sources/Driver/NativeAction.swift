@@ -33,6 +33,7 @@ struct NativeAction: ParsableCommand {
     @Flag(name: .customLong("warnings-as-errors", withSingleDash: true)) var strict = false
     @Flag(name: .customLong("Onone", withSingleDash: true)) var unoptimized = false
     @Flag(name: .customShort("O")) var optimized = false
+    @Flag(name: .customLong("ftls-runtime")) var runtime = false
     @Flag(name: .customLong("ftls-view-bodies")) var views = false
     @OptionGroup var checking: TypeCheckingOptions
     @Flag var timings = false

@@ -183,3 +183,45 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
     }
     print("bidirectional Swift interface and Swift symbol round trip passed")
 }
+
+func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("StringABI")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    let library = #"""
+        public func sameText(_ x: String, _ y: String) -> Bool { x == y }
+        public func echo(_ x: String) -> String { x }
+        public func pick(_ a: String, _ b: String) -> String { a < b ? a : b }
+        public func starts(_ text: String) -> Bool {
+            !text.isEmpty && text.hasPrefix("A") && text.contains("-") && text.hasSuffix("ß")
+        }
+        public func width(_ text: String) -> Int { text.count }
+        public func fifteen() -> String { "0123456789abcde" }
+        public func unicode() -> String { "abcdefghi😊" }
+        """#
+    let host = #"""
+        @inline(never) func output(_ i: Int) -> String {
+            echo(String(repeating: "λ", count: i) + String(i))
+        }
+        let results = (16...1024).map(output)
+        for (i, value) in results.enumerated() {
+            precondition(value == String(repeating: "λ", count: i + 16) + String(i + 16))
+        }
+        precondition(pick("z", "a") == "a" && fifteen() == "0123456789abcde")
+        precondition(unicode() == "abcdefghi😊" && echo("").isEmpty)
+        precondition(sameText("Å", "A\u{30a}") && !sameText("aa", "ab"))
+        precondition(starts("A-ß") && !starts("A-ss") && !starts(""))
+        precondition(width("A👨‍👧β") == 3)
+        print("strings")
+        """#
+    try library.write(toFile: path("Text.swift"), atomically: true, encoding: .utf8)
+    try host.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+    for mode in ["-Onone", "-O"] {
+        try run([driver, "-module-name", "TextTools", "--ftls-runtime", mode,
+                 "--ftls-declarations", path("API.swift"), "-c", path("Text.swift"), "-o", path("Text.o")])
+        try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
+                 path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
+        guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
+    }
+    print("String ABI, Unicode and owned return checks passed")
+}

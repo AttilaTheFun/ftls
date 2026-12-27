@@ -90,6 +90,7 @@ extension ValueChecker {
         guard depth <= 66 else { throw error(id, "value expression is too deeply nested") }
         switch tree[id].kind {
         case .string:
+            if index.runtime, expected == nil || expected?.payload == .string { return try inlineString(id) }
             guard expected?.payload == .scalar(.unicode), let codepoint = Self.scalarLiteral(name) else {
                 throw error(id, "expected a single scalar literal in a Unicode.Scalar context")
             }
@@ -145,6 +146,11 @@ extension ValueChecker {
         guard let first else { throw error(id, "member requires a type context") }
         let value = try expr(first)
         if let field = index.field(name, in: value.type) { return project(value, field) }
+        if value.type == .string, name == "count" || name == "isEmpty" {
+            let count = name == "count"
+            stringCall(count ? .count : .isEmpty, value)
+            return scalar(count ? .nativeInt : .bool)
+        }
         if value.type == .scalar(.unicode), name == "value" {
             push(value)
             return scalar(.u32)
@@ -340,6 +346,7 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .string: stringCall(.equal, a, b)
         case .tuple: throw error(id, "tuple equality is unsupported")
         case .record:
             if index.cases[type] != nil {
@@ -392,6 +399,13 @@ extension ValueChecker {
             }
             try equal(lhs, rhs, at: id)
             if op == .ne { body.code.append(.not) }
+            return scalar(.bool)
+        }
+        if lhs.type == .string, rhs.type == .string, op.comparison {
+            let invert = op == .ge || op == .le
+            if op == .lt || op == .ge { stringCall(.less, lhs, rhs) }
+            else { stringCall(.less, rhs, lhs) }
+            if invert { body.code.append(.not) }
             return scalar(.bool)
         }
         guard let s = lhs.type.element, s == rhs.type.element, s.floating || s.integer || s == .unicode,
