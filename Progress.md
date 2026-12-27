@@ -577,3 +577,13 @@ and closure examples. All 87 compiler, 20 differential and five inventory
 tests passed. Node and native execution matched stock Swift for grouped
 implicit results over all 256 byte inputs at both optimization levels.
 The compiler still diagnoses reversed literal byte case ranges.
+
+## More static Storybook bodies
+
+The Storybook overlay at Isomer 66fcdc2 now selects eight view bodies
+and three highlighter functions. The custom font, label, fitting and
+line layout examples retain the original struct source as input. On
+a Nimbus Linux ARM64 lease the extracted view object exported all eight
+getter adapters. The 85 SwiftPM compiler tests passed, including an edit
+to a stored string constant which rebuilt only its own view. These
+object checks do not establish rendering or full application results.

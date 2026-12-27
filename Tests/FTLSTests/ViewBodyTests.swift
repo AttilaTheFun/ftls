@@ -7,6 +7,9 @@ private let views = #"""
     struct Title: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 6) {
+                Text("Fitted").monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).frame(width: 220, alignment: .leading)
+                Text("Font").font(.custom("Karla", fixedSize: 17).bold()).fixedSize(horizontal: false, vertical: true)
+                Label("Folders", systemImage: "folder").labelStyle(.iconOnly).font(.title2)
                 Text("A short title").font(.title)
                 HStack {
                     Text("The 16th byte: ✨").fontWeight(.heavy)
@@ -18,7 +21,11 @@ private let views = #"""
         }
     }
     struct Footer: View {
-        var body: some View { Text("**Done**") }
+        private let value = "**Done**"
+        var body: some View {
+            Text(value).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
     """#
 
@@ -44,6 +51,10 @@ private let views = #"""
 }
 
 @Test(arguments: [
+    #"Label("X", image: "x")"#, #"Label("X", systemImage: "x").labelStyle(.wrong)"#,
+    #"Text("x").lineLimit(1.5)"#, #"Text("x").lineLimit(1).kerning(1)"#,
+    #"Text("x").font(.custom("Karla", scale: 4))"#, #"Text("x").frame(width: 1, alignment: .top)"#,
+    #"Text("x").frame(maxWidth: .greatestFiniteMagnitude)"#, #"Text("x").truncationMode(.end)"#,
     #"Text(input)"#, #"Text("hi").font(.notAStyle)"#, #"Text("hi").bold(true)"#,
     #"VStack { Button("Tap") {} }"#, #"VStack { }"#, #"VStack(alignment: .top) { Text("bad") }"#,
     #"HStack(spacing: 3, spacing: 1) { Text("bad") }"#, #"Text("hi \(world)")"#,
