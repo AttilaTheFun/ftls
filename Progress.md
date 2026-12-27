@@ -474,3 +474,21 @@ reply missing “Waiting for approval” on both configurations. Later replies
 matched. Both the clean and edit timings were slower end to end with the
 mixed build, despite the smaller compile time for the selected module.
 See [results and limitations](Documentation/HeadlessResults.md).
+
+## Integer and collection interoperability
+
+On Nimbus Linux ARM64, stock Swift matched the FTLS ARM64 and Node Wasm
+integer programs at both optimization settings. The cases include
+negative and oversized shifts, signed and unsigned narrowing, Int8
+range endpoints and wildcard loops. The independent ARM64 array test
+compared mutated arrays, snapshots, early returns, break and continue
+and checked that the input buffer remained uniquely mutable after
+10,000 calls. The subsequent temporary-value tests also passed for
+nested calls, reassignment, conditional and switch results.
+
+With the initial six QR helpers, the pinned Visor mixed extraction
+target passed three Swift Testing tests. The QR comparison covered
+65,536 byte pairs and 150 error-correction messages. All six
+definitions appeared in the linked test executable. This check
+predates the single-label mangling fix and the expansion to grid
+captures and Bool arrays. It does not count as a new app build.

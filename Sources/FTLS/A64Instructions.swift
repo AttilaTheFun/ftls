@@ -50,7 +50,14 @@ extension MachineFunction {
     }
 
     mutating func convert(_ dest: Reg, _ src: Reg, _ from: Scalar, _ to: Scalar) {
-        if from.floating {
+        if from.integer && to.integer {
+            if from.bits < 64 && to.bits == 64 && from.signed {
+                rr(0x93407c00, dest, src) // sxtw
+            } else if from.bits != to.bits && (from.bits == 64 || to.bits == 64) {
+                rrr(0x2a000000, dest, 31, src) // mov Wd, Ws also clears the top half
+            } else { move(dest, src, to) }
+            normalize(dest, to, checked: false)
+        } else if from.floating {
             rr(from == .f32 ? 0x1e22c000 : 0x1e624000, dest, src) // fcvt
         } else {
             var op: UInt32 = from.signed ? 0x1e220000 : 0x1e230000 // scvtf / ucvtf
@@ -136,6 +143,14 @@ extension MachineFunction {
         }
 
         switch op {
+        case .bitAnd, .bitOr, .bitXor:
+            let code: UInt32 = op == .bitAnd ? 0x0a000000 : (op == .bitOr ? 0x2a000000 : 0x4a000000)
+            rrr(code | sf, dest, a, b)
+        case .shl, .shr:
+            // The frontend handles negative counts and overshifts first.
+            let code: UInt32 = op == .shl ? 0x1ac02000 : (type.signed ? 0x1ac02800 : 0x1ac02400)
+            rrr(code | sf, dest, a, b)
+            if op == .shl { normalize(dest, type, checked: false) }
         case .wrapAdd, .wrapSub, .wrapMul:
             let code: UInt32 = op == .wrapAdd ? 0x0b000000 : (op == .wrapSub ? 0x4b000000 : 0x1b007c00)
             rrr(code | sf, dest, a, b)

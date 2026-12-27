@@ -32,6 +32,7 @@ extension ValueChecker {
             return nil
         case .subscriptCall:
             guard let type = hint(parts.first!) else { return nil }
+            if case .array(let element) = type { return .scalar(element.scalar) }
             if case .vector(_, let s) = type { return .scalar(s) }
             let slots = index.overloads["subscript"]?.filter { index.functions[$0].owner == type }
             if let slots, slots.count == 1 { return index.functions[slots[0]].result }
@@ -40,12 +41,14 @@ extension ValueChecker {
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
             if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
+                if let element = item.arrayResult { return .array(element) }
                 if item.signature.swiftOptional { return .optional(.scalar(item.signature.moreResults[0])) }
                 return .scalar(item.signature.result)
             }
             return nil
         case .binary:
             if Binary(rawValue: name)?.comparison == true || name == "&&" || name == "||" { return .bool }
+            if name == "<<" || name == ">>" { return hint(parts.first!) }
             if name == "??" { return hint(parts.first!)?.payload ?? hint(parts.last!) }
             // A nominal operator may have a result unrelated to its operands.
             if index.overloads[name] != nil { return nil }
@@ -76,6 +79,13 @@ extension ValueChecker {
     }
 
     func expr(_ id: NodeID, expected: ValueType? = nil) throws -> Value {
+        let mark = temporaryArrays.count
+        let result = try evaluate(id, expected: expected)
+        endArrayOperands(mark, preserving: result)
+        return result
+    }
+
+    private func evaluate(_ id: NodeID, expected: ValueType?) throws -> Value {
         let name = tree.text(id)
         // Account for the additional argument, overload and projection
         // frames of nested calls on small debug worker stacks.
@@ -152,6 +162,12 @@ extension ValueChecker {
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
         }
+        if case .array(let element) = value.type, name == "count" || name == "isEmpty" {
+            arrayCall(element, .count, value)
+            if name == "count" { return scalar(.nativeInt) }
+            body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
+            return scalar(.bool)
+        }
         if value.type == .string, name == "count" || name == "isEmpty" {
             let count = name == "count"
             stringCall(count ? .count : .isEmpty, value)
@@ -183,6 +199,14 @@ extension ValueChecker {
             body.code.append(.not)
             return scalar(.bool)
         }
+        if name == "~" {
+            let value = try expr(child, expected: expected)
+            guard case .scalar(let s) = value.type, s.integer else { throw error(id, "expected a scalar integer") }
+            let ones = s.signed ? UInt64.max : UInt64.max >> (64 - s.bits)
+            body.code += [.get(value.first), .literal(s, ones), .binary(.bitXor, s)]
+            return scalar(s)
+        }
+        guard name == "-" else { throw error(id, "unsupported prefix operator") }
         if tree[child].kind == .integer || tree[child].kind == .floating {
             return try literal(child, expected, negative: true)
         }
@@ -244,6 +268,10 @@ extension ValueChecker {
             if name == "==" { body.code.append(.not) }
             return scalar(.bool)
         }
+        if name == "<<" || name == ">>" {
+            let value = try expr(lhs, expected: expected)
+            return try shift(name == "<<", value, by: rhs, at: id)
+        }
         let comparison = Binary(rawValue: name)?.comparison == true
         let context = comparison ? nil : expected
         let left = try expr(lhs, expected: hint(rhs) ?? context)
@@ -264,6 +292,13 @@ extension ValueChecker {
 
     private func arrayExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let parts = tree.children(id)
+        if case .array(let element) = expected { return try arrayLiteral(id, element) }
+        if index.runtime, expected == nil, !parts.isEmpty, configuration.typeChecking != .explicit {
+            let inferred = parts.lazy.compactMap { self.hint($0) }.first ?? .scalar(.nativeInt)
+            if let element = ArrayElement.allCases.first(where: { .scalar($0.scalar) == inferred }) {
+                return try arrayLiteral(id, element)
+            }
+        }
         guard let type = expected?.payload, case .vector(let count, let s) = type,
               count == parts.count else { throw error(id, "expected a matching SIMD literal context") }
         let result = allocate(type)
@@ -279,11 +314,12 @@ extension ValueChecker {
         push(try require(first!, .bool))
         body.code.append(.branch)
         let yes = try expr(parts[parts.startIndex + 1], expected: expected)
-        let result = snapshot(yes)
+        let result = allocate(yes.type)
+        initializeResult(result, from: yes)
         body.code.append(.alternate)
-        copy(try require(parts.last!, result.type), to: result.first)
+        initializeResult(result, from: try require(parts.last!, result.type))
         body.code.append(.end)
-        return result
+        return result.type.isArray ? try acceptOwnedArray(result, at: id) : result
     }
 
     private func selectionExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
@@ -320,17 +356,17 @@ extension ValueChecker {
                 body.code.append(.binary(.eq, s))
             }
             body.code.append(.branch)
-            copy(try require(pair.last!, expected), to: result.first)
+            initializeResult(result, from: try require(pair.last!, expected))
             body.code.append(.alternate)
         }
         if exhaustive {
             guard seen.count == casesOfType?.count else { throw error(id, "non-exhaustive switch") }
             body.code.append(.unreachable)
         } else {
-            copy(try require(parts.last!, expected), to: result.first)
+            initializeResult(result, from: try require(parts.last!, expected))
         }
         for _ in cases { body.code.append(.end) }
-        return result
+        return result.type.isArray ? try acceptOwnedArray(result, at: id) : result
     }
 
     /// Leave a Bool on the evaluation stack. A containing type's synthesized
@@ -352,6 +388,7 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .array(let element): arrayCall(element, .equal, a, b)
         case .string: stringCall(.equal, a, b)
         case .tuple: throw error(id, "tuple equality is unsupported")
         case .record:
@@ -399,6 +436,7 @@ extension ValueChecker {
             if let slot = matches.first { return try emitCall(slot, nil, [lhs, rhs], at: id) }
         }
         guard let op = Binary(rawValue: name) else { throw error(id, "unknown operator '\(name)'") }
+        if op == .shl || op == .shr { return try shift(op == .shl, lhs, by: rhs, at: id) }
         if lhs.type == rhs.type && (op == .eq || op == .ne) {
             if op == .ne, case .record = lhs.type, index.layouts[lhs.type]?.equatable != true {
                 throw error(id, "expected Equatable operands")
@@ -406,6 +444,12 @@ extension ValueChecker {
             try equal(lhs, rhs, at: id)
             if op == .ne { body.code.append(.not) }
             return scalar(.bool)
+        }
+        if case .array(let element) = lhs.type, lhs.type == rhs.type, op == .add {
+            arrayCall(element, .concat, lhs, rhs)
+            let result = allocate(lhs.type)
+            pop(result)
+            return try acceptOwnedArray(result, at: id)
         }
         if lhs.type == .string, rhs.type == .string, op.comparison {
             let invert = op == .ge || op == .le

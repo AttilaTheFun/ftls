@@ -12,7 +12,8 @@ Neither improved whole-application build times. The next steps follow from those
    edits. Investigate the cost of mandatory whole-program relinks.
 3. Grow Swift ABI interoperability in both directions. Test symbols,
    conventions and layout with the official compiler. Extend ownership,
-   collections, generics, protocols, closures and result builders against
+   collections beyond the initial ARM64 byte, integer and Boolean arrays.
+   Exercise generics, protocols, closures and result builders against
    application sources. Keep Explicit and Fast available as Compatible grows.
 4. Run Storybook headless and Visor feature-map tests with successively more
    FTLS code. Compare end-to-end and compiler-only results on matching inputs.

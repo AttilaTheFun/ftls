@@ -202,6 +202,7 @@ struct Checker: ~Copyable {
         let children = tree.children(id)
         guard let op = Binary(rawValue: name) else { throw error(id, "unsupported operator '\(name)'") }
         let lhs = children.first!, rhs = children.last!
+        guard op != .shl, op != .shr else { throw error(id, "shift requires the value checker") }
         if op == .and || op == .or {
             try value(lhs, as: .bool)
             body.code.append(.booleanBranch)

@@ -5,6 +5,7 @@ import FTLSCore
 enum ValueType: Hashable, Sendable {
     case scalar(Scalar)
     case string
+    case array(ArrayElement)
     case vector(Int, Scalar)
     case tuple([Scalar])
     case record(String)
@@ -16,6 +17,7 @@ enum ValueType: Hashable, Sendable {
     var name: String {
         switch self {
         case .string: "String"
+        case .array(let element): element.rawValue
         case .scalar(let type): type.spelling
         case .tuple(let parts): "(" + parts.map(\.spelling).joined(separator: ",") + ")"
         case .record(let name): name
@@ -101,6 +103,12 @@ struct ValueIndex: Sendable {
             types["String"] = .string
             for function in StringOperation.allCases {
                 imports.append(ImportedFunction(string: function))
+            }
+            for element in ArrayElement.allCases {
+                types[element.rawValue] = .array(element)
+                for operation in ArrayOperation.allCases {
+                    imports.append(ImportedFunction(array: element, operation))
+                }
             }
         }
         for tree in trees {
@@ -206,7 +214,7 @@ struct ValueIndex: Sendable {
             return resolve(tree.text(tree.children(id).first!), depth: depth + 1)
         }
         if name.last == "?", let type = resolve(String(name.dropLast()), owner: owner, depth: depth + 1),
-           type != .void, type.payload == type { return .optional(type) }
+           type != .void, !type.isArray, type.payload == type { return .optional(type) }
         if name.hasPrefix("SIMD"), name.hasSuffix(">"), let split = name.firstIndex(of: "<"),
            let count = Int(name[..<split].dropFirst(4)), (2...4).contains(count),
            let scalar = Scalar.resolve(String(name[name.index(after: split)...].dropLast()), target),
@@ -219,6 +227,7 @@ struct ValueIndex: Sendable {
     func lanes(_ type: ValueType) -> [Scalar] {
         switch type {
         case .string: [.u64, .u64]
+        case .array: [.nativeUInt]
         case .scalar(let s): s == .void ? [] : [s]
         case .vector(let n, let s): Array(repeating: s, count: n)
         case .record: layouts[type]!.lanes
@@ -245,7 +254,7 @@ struct ValueIndex: Sendable {
         for id in record.fields {
             let fieldName = tree.text(id)
             let spelling = tree.text(tree.children(id).first!)
-            guard let fieldType = resolve(spelling, owner: type), fieldType != .void,
+            guard let fieldType = resolve(spelling, owner: type), fieldType != .void, !fieldType.isArray,
                   !layout.fields.contains(where: { $0.name == fieldName }) else {
                 throw tree.file.error(Int(tree[id].offset), "invalid or duplicate field '\(fieldName): \(spelling)'")
             }

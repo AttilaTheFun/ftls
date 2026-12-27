@@ -267,3 +267,41 @@ func rejection(_ source: String) {
     let b = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: target)
     #expect(a == b)
 }
+
+@Test func shiftsAndUnitStride() throws {
+    let text = """
+        func fold(_ x: UInt8, _ n: Int) -> UInt8 {
+            var z = ~x
+            z ^= x & 15 | x >> n
+            for j in stride(from: 7, through: 0, by: -1) { z |= x << j }
+            for i in 0...n { z >>= i }
+            return z
+        }
+        """
+    try compare([.init(name: "Bits.swift", source: text)], configuration: .init(typeChecking: .fast))
+}
+
+@Test func nativeArraySyntax() throws {
+    let file = SourceFile(name: "Arrays.swift", source: """
+        public func bytes(_ data: [UInt8], count: Int) -> [UInt8] {
+            var a = [UInt8](repeating: 0, count: count)
+            for byte in data {
+                for _ in 0..<count {
+                    let b = a.removeFirst()
+                    a.append(byte ^ b)
+                }
+            }
+            return a
+        }
+        """)
+    let lhs = snapshot(try NativeParser().parse(file))
+    let rhs = snapshot(try SwiftSyntaxParser().parse(file))
+    #expect(lhs == rhs)
+    let options = Configuration(typeChecking: .fast)
+    let module = NativeModule("Bytes", runtime: true)
+    let native = Compiler(configuration: options, module: module)
+    let reference = Compiler(configuration: options, parser: SwiftSyntaxParser(), module: module)
+    let actual = try native.compile(sources: [file], to: .arm64(.linux))
+    let expected = try reference.compile(sources: [file], to: .arm64(.linux))
+    #expect(actual.bytes == expected.bytes)
+}

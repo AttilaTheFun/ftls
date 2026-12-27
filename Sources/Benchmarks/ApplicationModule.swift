@@ -6,6 +6,7 @@ import FTLS
 /// interface materialization, archiving, application linking and UI tests.
 struct ApplicationModule: ParsableCommand {
     @Option var module: String
+    @Flag var runtime = false
     @Option var driver: String
     @Option var runs = 5
     @Argument var sources: [String]
@@ -29,9 +30,9 @@ struct ApplicationModule: ParsableCommand {
             let mode = optimize ? "-O" : "-Onone"
             let common = [mode, "-parse-as-library", "-module-name", module, "-swift-version", "6",
                           "-whole-module-optimization", "-c", "-o", output.path] + sources
-            let commands = [["swiftc"] + common, [driver, "--fast"] + common]
+            let commands = [["swiftc"] + common, [driver, "--fast"] + (runtime ? ["--ftls-runtime"] : []) + common]
             let compiler = Compiler(configuration: .init(typeChecking: .fast, optimize: optimize),
-                                    module: NativeModule(module))
+                                    module: NativeModule(module, runtime: runtime))
             var session = compiler.makeSession()
             for input in files { session.update(input) }
             let baseline = try session.compile(to: target)

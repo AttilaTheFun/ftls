@@ -58,17 +58,26 @@ extension ValueChecker {
                         throw error(id, "incorrect argument count or labels for '\(name)'")
                     }
                     guard !item.signature.swiftString else { throw error(id, "owned String call results are unsupported") }
+                    if !index.runtime && (item.arrayResult != nil || !item.arrayParameters.isEmpty) {
+                        throw error(id, "Array imports require FTLSRuntime")
+                    }
                     var inputs: [Value] = []
                     var lane = 0
                     for (i, arg) in args.enumerated() {
                         let string = item.stringParameters.contains(i)
                         if string && !index.runtime { throw error(id, "String arguments require FTLSRuntime") }
-                        let type = string ? ValueType.string : .scalar(item.signature.parameters[lane])
+                        let type = item.arrayParameters[i].map(ValueType.array)
+                            ?? (string ? ValueType.string : .scalar(item.signature.parameters[lane]))
                         inputs.append(try require(arg.value, type))
                         lane += string ? 2 : 1
                     }
                     for input in inputs { push(input) }
                     body.code.append(.call(index.functions.count + slot))
+                    if let element = item.arrayResult {
+                        let result = allocate(.array(element))
+                        pop(result)
+                        return try acceptOwnedArray(result, at: id)
+                    }
                     if item.signature.swiftOptional {
                         let result = allocate(.optional(.scalar(item.signature.moreResults[0])))
                         pop(result)
@@ -76,6 +85,10 @@ extension ValueChecker {
                     }
                     return item.signature.result == .void ? .void : scalar(item.signature.result)
                 }
+            }
+            if index.runtime, name == "Array", index.overloads[name] == nil, resolve(name) == nil,
+               args.count == 1, args[0].label == "_" {
+                return try materializeArray(args[0].value, at: id)
             }
             if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
                 if name == "abs", args.count == 1 {
@@ -104,13 +117,18 @@ extension ValueChecker {
             }
             if let type = resolve(name) {
                 switch type {
-                case .scalar(let s) where s.floating && args.count == 1 && args[0].label == "_":
+                case .scalar(let s) where (s.integer || s.floating) && args.count == 1 && args[0].label == "_":
                     let child = args[0].value
-                    let value = try expr(child, expected: hint(child) ?? type)
+                    let literalContext = tree[child].kind == .integer || s.floating
+                    let value = try expr(child, expected: hint(child) ?? (literalContext ? type : nil))
                     guard case .scalar(let from) = value.type, from.integer || from.floating else {
                         throw error(id, "expected numeric argument")
                     }
                     if s == from { return value }
+                    if s.integer {
+                        guard from.integer else { throw error(id, "expected integer argument") }
+                        return checkedConversion(value, from: from, to: s)
+                    }
                     push(value)
                     body.code.append(.convert(from, s))
                     return scalar(s)
@@ -131,6 +149,17 @@ extension ValueChecker {
             return try invoke(name, nil, nil, nil, args, context: context, at: id)
         case .invoke:
             let member = parts.first!
+            if index.runtime, tree[member].kind == .array, let child = tree.children(member).first,
+               tree.children(member).count == 1, tree[child].kind == .reference,
+               local(tree.text(child)) == nil, let element = ArrayElement(rawValue: "[" + tree.text(child) + "]"),
+               args.map(\.label) == ["repeating", "count"] {
+                let value = try require(args[0].value, .scalar(element.scalar))
+                let count = try require(args[1].value, intType)
+                arrayCall(element, .make, value, count)
+                let result = allocate(.array(element))
+                pop(result)
+                return try acceptOwnedArray(result, at: id)
+            }
             guard tree[member].kind == .member, let base = tree.children(member).first else {
                 throw error(id, "expected a method")
             }
@@ -149,6 +178,29 @@ extension ValueChecker {
                 initialized.formUnion(receiver.value.slots)
                 possiblyInitialized.formUnion(receiver.value.slots)
                 return .void
+            }
+            if let target = place(base), target.value.type.isArray {
+                let element = try arrayMutation(target, at: base)
+                if name == "append", args.count == 1, args[0].label == "_" {
+                    let newValue = try require(args[0].value, .scalar(element.scalar))
+                    arrayCall(element, .append, target.value, newValue)
+                    pop(target.value)
+                    return .void
+                }
+                if name == "insert", args.map(\.label) == ["_", "at"] {
+                    let item = try require(args[0].value, .scalar(element.scalar))
+                    let offset = try require(args[1].value, intType)
+                    arrayCall(element, .insert, target.value, item, offset)
+                    pop(target.value)
+                    return .void
+                }
+                if name == "removeFirst", args.isEmpty {
+                    arrayCall(element, .removeFirst, target.value)
+                    let first = scalar(element.scalar)
+                    pop(target.value)
+                    return first
+                }
+                throw error(id, "unsupported Array method")
             }
             let value = try expr(base)
             if value.type == .string, args.count == 1, args[0].label == "_",
@@ -172,6 +224,11 @@ extension ValueChecker {
             return try invoke(name, value.type, value, place(base), args, context: context, at: id)
         case .subscriptCall:
             let base = try expr(parts.first!)
+            if case .array(let element) = base.type, args.count == 1, args[0].label == "_" {
+                let offset = try require(args[0].value, intType)
+                arrayCall(element, .get, base, offset)
+                return scalar(element.scalar)
+            }
             if case .vector(_, let type) = base.type, args.count == 1, args[0].label == "_" {
                 let index = try require(args[0].value, intType)
                 let output = allocate(.scalar(type))
@@ -370,6 +427,7 @@ extension ValueChecker {
         let result = allocate(callee.result)
         pop(result)
         if callee.mutates { pop(writeback!) }
+        if result.type.isArray { return try acceptOwnedArray(result, at: id) }
         return result
     }
 

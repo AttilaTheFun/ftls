@@ -317,13 +317,13 @@ private struct Adapter: ~Copyable {
                 items.append(tree.append(.exit, at: base + r.offset, children: values))
             } else if let loop = item.item.as(ForStmtSyntax.self) {
                 tree.needsValues = true
-                guard let variable = loop.pattern.as(IdentifierPatternSyntax.self),
+                guard loop.pattern.is(IdentifierPatternSyntax.self) || loop.pattern.is(WildcardPatternSyntax.self),
                       loop.whereClause == nil, loop.typeAnnotation == nil,
                       loop.tryKeyword == nil, loop.awaitKeyword == nil, loop.caseKeyword == nil else {
                     throw error(loop, "expected a range loop")
                 }
                 let parts = try [expr(loop.sequence), self.block(loop.body)]
-                items.append(tree.append(.forRange, at: base + loop.offset, text: variable.identifier.text,
+                items.append(tree.append(.forRange, at: base + loop.offset, text: loop.pattern.trimmedDescription,
                                          children: parts))
             } else if let w = item.item.as(WhileStmtSyntax.self) {
                 let parts = try [condition(w.conditions), self.block(w.body)]
@@ -390,7 +390,10 @@ private struct Adapter: ~Copyable {
            c.additionalTrailingClosures.isEmpty, let paren = c.leftParen {
             let args = try arguments(c.arguments)
             if let ref = c.calledExpression.as(DeclReferenceExprSyntax.self), ref.argumentNames == nil {
-                if ["SIMD2", "SIMD3", "SIMD4"].contains(ref.baseName.text) { tree.needsValues = true }
+                let name = ref.baseName.text
+                if ["SIMD2", "SIMD3", "SIMD4"].contains(name) || name.hasPrefix("Int") || name.hasPrefix("UInt") {
+                    tree.needsValues = true
+                }
                 return tree.append(.call, at: base + e.offset, text: ref.baseName.text, children: args)
             }
             tree.needsValues = true
@@ -486,11 +489,12 @@ private struct Adapter: ~Copyable {
         if let i = e.as(InfixOperatorExprSyntax.self) {
             let parts = try [expr(i.leftOperand), expr(i.rightOperand)]
             let op = i.operator.trimmedDescription
-            let compound = ["+=", "-=", "*=", "/=", "%=", "&+=", "&-=", "&*="].contains(op)
-            if compound || op == "??" || op == "..<" || op == "..." { tree.needsValues = true }
+            let compound = ["+=", "-=", "*=", "/=", "%=", "&+=", "&-=", "&*=", "&=", "|=", "^=", "<<=", ">>="].contains(op)
+            if compound || ["??", "..<", "...", "&", "|", "^", "<<", ">>"].contains(op) { tree.needsValues = true }
             return tree.append(op == "=" || compound ? .assign : .binary, at: base + i.operator.offset, text: op, children: parts)
         }
         if let p = e.as(PrefixOperatorExprSyntax.self) {
+            if p.operator.text == "~" { tree.needsValues = true }
             let value = try expr(p.expression)
             return tree.append(.prefix, at: base + e.offset, text: p.operator.text, children: [value])
         }

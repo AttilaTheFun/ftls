@@ -1,0 +1,98 @@
+import Foundation
+import FTLS
+
+/// Compare identical programs on the official Swift toolchain, the native
+/// emitter and an independent Wasm engine. Include count and value types
+/// of different widths. An extremal negative count cannot be negated.
+func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
+    let directory = temp.appendingPathComponent("IntegerChecks")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    func path(_ file: String) -> URL { directory.appendingPathComponent(file) }
+    let source = """
+        public func narrow(_ n: Int64) -> UInt8 { UInt8(n) }
+        public func extend(_ n: Int8) -> Int64 { Int64(n) }
+        public func signed(_ n: Int64) -> Int8 { Int8(n) }
+        public func byte(_ x: UInt8, _ n: Int64) -> UInt8 {
+            var y: UInt8 = x
+            y <<= n
+            y ^= (x >> n) | (x & 3)
+            return ~y
+        }
+        public func tiny(_ x: Int8, _ n: Int64) -> Int8 { (x >> n) ^ (x << n) }
+        public func wide(_ x: Int64, _ n: Int64) -> Int64 { (x << n) ^ (x >> n) }
+        public func small(_ x: UInt16, _ n: UInt64) -> UInt16 { x >> n | x << 3 }
+        public func reverse(_ x: UInt8) -> UInt8 {
+            var y: UInt8 = 0
+            for j in stride(from: 7, through: 0, by: -1) {
+                if x >> j & 1 == 0 { continue }
+                y |= 1 << (7 - j)
+            }
+            return y
+        }
+        public func inclusive(_ start: Int8, _ end: Int8) -> Int32 {
+            var count: Int32 = 0
+            for i in start...end {
+                count += 1
+                if i == end { continue }
+            }
+            for _ in stride(from: end, through: start, by: -1) { count += 1 }
+            return count
+        }
+        """
+    let host = """
+        let counts: [Int64] = [.min, -129, -65, -64, -63, -32, -16, -8, -7, -1, 0, 1, 7, 8, 15, 16, 32, 63, 64, 65, .max]
+        for n in counts {
+            for i in 0..<256 {
+                print(narrow(Int64(i)), extend(Int8(i-128)), signed(Int64(i-128)), byte(UInt8(i), n), tiny(Int8(i-128), n), small(UInt16(60000 + i), UInt64(bitPattern: n)))
+            }
+            for x: Int64 in [.min, -5, -1, 0, 3, .max] { print(wide(x, n)) }
+        }
+        for i in 0..<256 { print(reverse(UInt8(i))) }
+        print(inclusive(-128, 127))
+        """
+    let wasmHost = """
+        const {exports: f} = new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])));
+        for (const [fn,input] of [[f.narrow,256n],[f.narrow,-1n],[f.signed,-129n],[f.signed,128n]]) {
+            try { fn(input); throw Error("invalid conversion accepted"); }
+            catch(e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; }
+        }
+        const min = -(1n<<63n), max = -min - 1n;
+        for (const n of [min,-129n,-65n,-64n,-63n,-32n,-16n,-8n,-7n,-1n,0n,1n,7n,8n,15n,16n,32n,63n,64n,65n,max]) {
+            for (let i=0; i<256; ++i) console.log(f.narrow(BigInt(i)), f.extend(i-128).toString(), f.signed(BigInt(i-128)), f.byte(i,n), f.tiny(i-128,n), f.small(60000+i,n));
+            for (const x of [min,-5n,-1n,0n,3n,max]) console.log(f.wide(x,n).toString());
+        }
+        for (let i=0; i<256; ++i) console.log(f.reverse(i));
+        console.log(f.inclusive(-128,127));
+        """
+    try host.write(to: path("main.swift"), atomically: true, encoding: .utf8)
+    try source.write(to: path("Bits.swift"), atomically: true, encoding: .utf8)
+    let executable = path("app").path
+    try run(["swiftc", path("Bits.swift").path, path("main.swift").path, "-o", executable])
+    let expected = try run([executable])
+    func check(_ output: String, _ label: String) throws {
+        guard output != expected else { return }
+        let mismatch = zip(output.split(separator: "\n"), expected.split(separator: "\n")).enumerated()
+            .first { $0.element.0 != $0.element.1 }
+        throw Failure("\(label) bit operation mismatch \(String(describing: mismatch))")
+    }
+    for optimize in [false, true] {
+        let options = FTLS.Configuration(typeChecking: .fast, optimize: optimize)
+        if !nativeOnly {
+            let bytes = try Compiler(configuration: options).compile(source)
+            try Data(bytes).write(to: path("Bits.wasm"))
+            try check(run(["node", "-e", wasmHost, path("Bits.wasm").path]), "Wasm")
+        }
+        if let platform = hostPlatform {
+            let compiler = Compiler(configuration: options, module: NativeModule("Bits"))
+            var session = compiler.makeSession()
+            session.update(SourceFile(name: "Bits", source: source))
+            let product = try session.compile(to: .arm64(platform))
+            try Data(product.bytes).write(to: path("Bits.o"))
+            guard let api = session.moduleInterface else { throw Failure("missing integer interface") }
+            try api.swiftDeclarations().write(to: path("API.swift"), atomically: true, encoding: .utf8)
+            try run(["swiftc", path("API.swift").path, path("Bits.o").path, path("main.swift").path, "-o", executable])
+            try check(run([executable]), "ARM64")
+        }
+    }
+    print("Shift counts, bit operators and inclusive stride passed at both optimization levels")
+}

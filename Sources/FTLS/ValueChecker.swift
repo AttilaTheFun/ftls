@@ -38,7 +38,10 @@ final class ValueChecker {
     var alternatives = 0
     // Range loops advance on both ordinary and explicit back edges.
     // A while loop has no increment. The innermost loop owns the jump.
-    private var loopSteps: [[Instruction]] = []
+    private var loopSteps: [(step: [Instruction], mark: Int)] = []
+    var ownedArrays: [Value] = []
+    var borrowedArrays: Set<Int> = []
+    var temporaryArrays: [Value] = []
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
@@ -135,6 +138,7 @@ final class ValueChecker {
 
     func read(_ place: Place, at id: NodeID) throws -> Value {
         try checkRead(place.value, at: id)
+        if place.value.type.isArray && place.mutable { borrowedArrays.insert(place.value.first) }
         // A later argument may mutate this storage.
         return place.mutable || place.replaceable ? snapshot(place.value) : place.value
     }
@@ -183,27 +187,87 @@ final class ValueChecker {
             else { throw error(location, "expected return value") }
             if info.mutates { push(receiver!.value) }
             if result.type == .string && info.function.isPublic { stringCall(.copy, result) }
+            else if case .array(let element) = result.type, !consumeTemporary(result) { arrayCall(element, .copy, result) }
             else { push(result) }
         }
+        releaseArrays()
         body.code.append(.exit)
     }
 
-    private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
-        guard tree[range].kind == .binary, tree.text(range) == "..<" else {
-            throw error(range, "expected a half-open integer range")
+    private func arrayLoop(_ id: NodeID, _ sequence: NodeID, _ block: NodeID, _ element: ArrayElement) throws {
+        // Swift iteration uses a snapshot even if the body mutates the input.
+        let mark = ownedArrays.count
+        let array = try arrayBinding(expr(sequence), at: id)
+        defer { ownedArrays.removeLast(ownedArrays.count - mark) }
+        let i = zero(.scalar(.nativeInt))
+        arrayCall(element, .count, array)
+        let end = scalar(.nativeInt)
+        body.code += [.loop, .get(i.first), .get(end.first), .binary(.lt, .nativeInt), .test]
+        let step: [Instruction] = [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(i.first)]
+        loopSteps.append((step, ownedArrays.count))
+        scopes.append([:])
+        defer {
+            scopes.removeLast()
+            loopSteps.removeLast()
         }
+        arrayCall(element, .get, array, i)
+        try bind(id, scalar(element.scalar), mutable: false)
+        _ = try statements(block)
+        body.code += step
+        body.code.append(.repeatLoop)
+        releaseArrays(from: mark)
+    }
+
+    private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
+        if tree[range].kind == .reference, case .array(let element) = hint(range) {
+            return try arrayLoop(id, range, block, element)
+        }
+        let low: NodeID, high: NodeID, inclusive: Bool, descending: Bool
         let bounds = tree.children(range)
-        let low = bounds.first!, high = bounds.last!
+        let isStride = tree[range].kind == .call && tree.text(range) == "stride" && index.overloads["stride"] == nil &&
+            local("stride") == nil && localFunctions["stride"] == nil && !index.imports.contains(where: { $0.name == "stride" })
+        if isStride {
+            let args = Array(bounds)
+            guard args.count == 3, args.allSatisfy({ tree[$0].kind == .argument }),
+                  tree.text(args[0]) == "from", ["to", "through"].contains(tree.text(args[1])),
+                  tree.text(args[2]) == "by" else { throw error(range, "expected stride(from:to:by:) or through:") }
+            low = tree.children(args[0]).first!
+            high = tree.children(args[1]).first!
+            inclusive = tree.text(args[1]) == "through"
+            let by = tree.children(args[2]).first!
+            descending = tree[by].kind == .prefix && tree.text(by) == "-"
+            let magnitude = descending ? tree.children(by).first! : by
+            guard tree[magnitude].kind == .integer, tree.text(magnitude) == "1" else {
+                throw error(by, "stride supports a literal step of 1 or -1")
+            }
+        } else {
+            guard tree[range].kind == .binary, ["..<", "..."].contains(tree.text(range)) else {
+                throw error(range, "expected an integer range or unit stride")
+            }
+            low = bounds.first!
+            high = bounds.last!
+            inclusive = tree.text(range) == "..."
+            descending = false
+        }
         let lower = snapshot(try expr(low, expected: hint(high)))
         guard case .scalar(let s) = lower.type, s.integer else { throw error(range, "expected integer bounds") }
         let upper = snapshot(try require(high, lower.type))
-        // Evaluate and freeze both bounds before the new binding is visible.
-        body.code += [.get(lower.first), .get(upper.first), .binary(.gt, s), .branch, .unreachable, .end]
-        body.code += [.loop, .get(lower.first), .get(upper.first), .binary(.lt, s), .test]
+        // Swift ranges trap when reversed. A stride going in the wrong
+        // direction is empty. Freeze both bounds before binding the index.
+        if !isStride {
+            body.code += [.get(lower.first), .get(upper.first), .binary(.gt, s), .branch, .unreachable, .end]
+        }
+        let compare: Binary = descending ? (inclusive ? .ge : .gt) : (inclusive ? .le : .lt)
+        body.code += [.loop, .get(lower.first), .get(upper.first), .binary(compare, s), .test]
         scopes.append([:])
-        // The body runs only below the representable upper bound.
-        let step: [Instruction] = [.get(lower.first), .literal(s, 1), .binary(.wrapAdd, s), .set(lower.first)]
-        loopSteps.append(step)
+        var step: [Instruction] = []
+        if inclusive {
+            // The terminal value may be .min or .max. This guard applies
+            // equally to fallthrough and to the step taken on continue.
+            step = [.get(lower.first), .get(upper.first), .binary(.eq, s), .branch, .breakLoop, .end]
+        }
+        step += [.get(lower.first), .literal(s, 1), .binary(descending ? .wrapSub : .wrapAdd, s), .set(lower.first)]
+        loopSteps.append((step, ownedArrays.count))
         defer {
             scopes.removeLast()
             loopSteps.removeLast()
@@ -218,6 +282,8 @@ final class ValueChecker {
         depth += 2
         defer { depth -= 2 }
         guard depth <= 64 else { throw error(block, "value block is too deeply nested") }
+        let ownerMark = ownedArrays.count
+        defer { ownedArrays.removeLast(ownedArrays.count - ownerMark) }
         let visible = localFunctions
         scopes.append([:])
         defer {
@@ -227,6 +293,7 @@ final class ValueChecker {
         let statements = tree.children(block)
         var returned = false
         for id in statements {
+            borrowedArrays.removeAll(keepingCapacity: true)
             let parts = tree.children(id)
             let first = parts.first
             if let localResult, tree[id].kind == .exit {
@@ -253,7 +320,7 @@ final class ValueChecker {
                     try bind(name, snapshot(value), mutable: false)
                 }
             case .uninitialized:
-                guard let type = resolve(tree.text(first!)), type != .void else { throw error(id, "invalid local type") }
+                guard let type = resolve(tree.text(first!)), type != .void, !type.isArray else { throw error(id, "invalid local type") }
                 let value = allocate(type)
                 delayed.formUnion(value.slots)
                 try bind(id, value, mutable: false)
@@ -271,7 +338,7 @@ final class ValueChecker {
                     value = try require(parts.last!, t)
                 }
                 guard value.type != .void else { throw error(id, "expected a non-Void initializer") }
-                try bind(id, snapshot(value), mutable: tree[id].kind == .variable)
+                try bind(id, arrayBinding(value, at: id), mutable: tree[id].kind == .variable)
             case .assign:
                 try assign(first!, tree.text(id), parts.last!)
             case .exit:
@@ -315,9 +382,10 @@ final class ValueChecker {
                 initialized = before
                 possiblyInitialized = possibleBefore
             case .breakStmt, .continueStmt:
-                guard let step = loopSteps.last else { throw error(id, "expected an enclosing loop") }
+                guard let loop = loopSteps.last else { throw error(id, "expected an enclosing loop") }
+                releaseArrays(from: loop.mark)
                 if tree[id].kind == .continueStmt {
-                    body.code += step
+                    body.code += loop.step
                     body.code.append(.continueLoop)
                 } else {
                     body.code.append(.breakLoop)
@@ -328,7 +396,7 @@ final class ValueChecker {
                 body.code.append(.loop)
                 push(try require(first!, .bool))
                 body.code.append(.test)
-                loopSteps.append([])
+                loopSteps.append(([], ownedArrays.count))
                 _ = try self.statements(parts.last!)
                 loopSteps.removeLast()
                 body.code.append(.repeatLoop)
@@ -339,22 +407,41 @@ final class ValueChecker {
                     returned = true
                 } else {
                     _ = try expr(id)
+                    endArrayOperands(0, preserving: .void)
                 }
             }
             if body.locals.count > 40_000 || body.code.count > 500_000 {
                 throw error(id, "function exceeds lowering limits")
             }
         }
+        if !returned { releaseArrays(from: ownerMark) }
         return returned
     }
 
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
         if tree[lhs].kind == .subscriptCall {
+            let parts = tree.children(lhs)
+            if parts.count == 2, let target = place(parts.first!), target.value.type.isArray {
+                try arrayWrite(target, parts.last!, op, rhs, at: lhs)
+                return
+            }
             try vectorWrite(lhs, op, rhs)
             return
         }
         guard let target = place(lhs) else { throw error(lhs, "expected stored property or local") }
         let value = target.value
+        if case .array(let element) = value.type {
+            guard target.mutable, op == "=", localName == nil else {
+                throw error(lhs, "array replacement requires mutable storage")
+            }
+            let replacement = try require(rhs, value.type)
+            // Retain before releasing, including when the RHS aliases self.
+            if consumeTemporary(replacement) { push(replacement) }
+            else { arrayCall(element, .copy, replacement) }
+            arrayCall(element, .release, value)
+            pop(value)
+            return
+        }
         if delayed.contains(value.first) {
             guard localName == nil, tree[lhs].kind == .reference, op == "=", loopDepth == 0,
                   possiblyInitialized.isDisjoint(with: value.slots) else {
@@ -384,7 +471,7 @@ final class ValueChecker {
         else {
             // Swift evaluates the ordinary argument before beginning the
             // inout access. The right operand may itself mutate this storage.
-            let right = try expr(rhs, expected: value.type)
+            let right = try expr(rhs, expected: op == "<<=" || op == ">>=" ? nil : value.type)
             result = try binary(String(op.dropLast()), value, right, at: lhs)
             guard result.type == value.type else { throw error(lhs, "compound assignment type mismatch") }
         }

@@ -3,6 +3,7 @@ import FTLS
 
 /// Only the test oracle invokes swiftc. FTLS consumes the same files in memory.
 func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws {
+    try verifyIntegerOperations(temp, nativeOnly: nativeOnly)
     try verifyLinks(temp, driver)
     try verifyProofs(root.appendingPathComponent("Tests/Proofs"), temp, driver)
     let examples = root.appendingPathComponent("Examples")
@@ -47,6 +48,7 @@ func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws 
             try verifyNativeDriver(temp, driver, platform)
             try verifySwiftSymbols(temp, driver)
             try verifyNativeStrings(root, temp, driver)
+            try verifyNativeArrays(root, temp, driver)
         }
         try verifyARM64(root, temp, platform, files: files, expected: expected, driver: driver, paths: urls)
     } else if nativeOnly { throw Failure("--native-only requires an ARM64 Linux or macOS host") }
