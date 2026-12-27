@@ -942,3 +942,9 @@ source. This run did not type-check the adapter against Isomer or exercise
 real SwiftUI bindings, layout, event dispatch or state lifetime.
 Linked Storybook coverage remains at the previously verified 17 original
 declarations. The existing `--views` selection is unchanged.
+
+The same revision passed `swift Tools/CI.swift` on Nimbus with 105
+compiler tests, 21 differential tests and 8 inventory tests. Bazel
+passed the compiler suite and reused the cached stock toolchain test.
+Both mixed worker runs passed uncached with matching outputs. Node
+validated and executed Wasm. WABT was unavailable.
