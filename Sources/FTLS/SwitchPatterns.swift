@@ -26,6 +26,15 @@ extension ValueChecker {
         return byte
     }
 
+    /// Emit ownership and equality code just once per shared storage
+    /// range. Repeating a nested layout per tag can grow exponentially.
+    func testTags(_ tags: [Int], of subject: Value) {
+        for (index, tag) in tags.enumerated() {
+            body.code += [.get(subject.first), .literal(.i32, UInt64(tag)), .binary(.eq, .i32)]
+            if index > 0 { body.code.append(.binary(.bitOr, .bool)) }
+        }
+    }
+
     /// A case variable borrows from the subject snapshot. Only a
     /// successful tag comparison can make these slots visible.
     func caseMatch(_ pattern: NodeID, subject: Value) throws -> (tag: Int, binding: (NodeID, Value)?) {

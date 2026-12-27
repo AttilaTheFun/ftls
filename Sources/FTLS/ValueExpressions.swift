@@ -396,14 +396,14 @@ extension ValueChecker {
             if index.cases[type] != nil {
                 guard index.layouts[type]?.equatable == true else { throw error(id, "expected an Equatable enum") }
                 body.code += [.get(a.first), .get(b.first), .binary(.eq, .i32)]
-                if let fields = index.payloads[type] {
+                if let groups = index.layouts[type]?.payloadGroups, !groups.isEmpty {
                     // Different tags compare false without touching a payload.
                     // A matching tag with no associated value compares true.
                     body.code.append(.booleanBranch)
                     var pending = 0
-                    for (tag, field) in fields.enumerated() {
-                        guard let field else { continue }
-                        body.code += [.get(a.first), .literal(.i32, UInt64(tag)), .binary(.eq, .i32), .booleanBranch]
+                    for (field, tags) in groups {
+                        testTags(tags, of: a)
+                        body.code.append(.booleanBranch)
                         try equal(project(a, field), project(b, field), at: id)
                         body.code.append(.alternate)
                         pending += 1

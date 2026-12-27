@@ -48,6 +48,7 @@ struct Field: Sendable {
 
 struct Layout: Sendable {
     var fields: [Field] = []
+    var payloadGroups: [(field: Field, tags: [Int])] = []
     var managed = false
     var lanes: [Scalar] = []
     var memberwise: Bool
@@ -275,7 +276,10 @@ struct ValueIndex: Sendable {
             }
             // Slot zero is the tag. Cases with the same payload type
             // share storage. Only the active case owns its value.
-            var offsets: [ValueType: Int] = [:]
+            guard tree.children(id).count <= 64 else {
+                throw tree.file.error(Int(tree[id].offset), "expected at most 64 cases in a payload enum")
+            }
+            var groups: [ValueType: Int] = [:]
             var layout = Layout(lanes: [.i32], memberwise: false, equatable: tree.equatableEnums.contains(id))
             var fields: [Field?] = []
             for item in tree.children(id) {
@@ -295,10 +299,15 @@ struct ValueIndex: Sendable {
                     throw tree.file.error(offset, "tuple payload equality is unsupported")
                 }
                 if managed(value) { layout.managed = true }
-                let first = offsets[value] ?? layout.lanes.count
-                fields.append(Field(name: tree.text(item), type: value, first: first, mutable: false))
-                if offsets[value] == nil {
-                    offsets[value] = first
+                let tag = fields.count
+                if let group = groups[value] {
+                    layout.payloadGroups[group].tags.append(tag)
+                    fields.append(layout.payloadGroups[group].field)
+                } else {
+                    let field = Field(name: tree.text(item), type: value, first: layout.lanes.count, mutable: false)
+                    groups[value] = layout.payloadGroups.count
+                    layout.payloadGroups.append((field, [tag]))
+                    fields.append(field)
                     layout.lanes += lanes(value)
                 }
                 guard layout.lanes.count <= 128 else { throw tree.file.error(offset, "enum exceeds 128 scalar lanes") }

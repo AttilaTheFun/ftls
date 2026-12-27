@@ -242,3 +242,15 @@ func unsupportedEnumPayloads(_ source: String) {
         #expect(incremental.metrics.functionsReused == 0)
     }
 }
+
+@Test func repeatedEnumPayloadsShareLayout() throws {
+    var source = "enum V0: Equatable { case x(Int32), y(Int32) }\n"
+    for i in 1...15 {
+        source += "enum V\(i): Equatable { case x(V\(i - 1)), y(V\(i - 1)) }\n"
+    }
+    source += "func compare(_ a: V15, _ b: V15) -> Bool { a == b }"
+    for target in [Target.wasm, .arm64(.linux)] {
+        let bytes = try fast.compile(source, to: target)
+        #expect(bytes.count < 32768)
+    }
+}
