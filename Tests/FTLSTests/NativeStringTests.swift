@@ -1,3 +1,4 @@
+import Foundation
 import FTLS
 import Testing
 
@@ -34,5 +35,29 @@ import Testing
 func rejectUnsafeStringCases(_ text: String) {
     #expect(throws: CompilerDiagnostic.self) {
         try Compiler(module: NativeModule("TextTools", runtime: true)).compile(text, to: .arm64(.linux))
+    }
+}
+
+@Test func enumRawValueInvalidation() throws {
+    let original = """
+        public enum Status: String, CaseIterable {
+            case idle, busy = "in-use"
+            public var code: String { rawValue }
+        }
+        """
+    let module = NativeModule("State", runtime: true, enumBodies: true)
+    var session = Compiler(module: module).makeSession()
+    session.update(SourceFile(name: "S", source: original))
+    let first = try session.compile(to: .arm64(.linux))
+    let change = original.replacingOccurrences(of: "in-use", with: "active")
+    session.update(SourceFile(name: "S", source: change))
+    let second = try session.compile(to: .arm64(.linux))
+    #expect(second.metrics.functionsReused == 0)
+    #expect(second.bytes != first.bytes)
+    let clean = try Compiler(module: module).compile(change, to: .arm64(.linux))
+    #expect(second.bytes == clean.bytes)
+    let duplicate = original.replacingOccurrences(of: "in-use", with: "idle")
+    #expect(throws: CompilerDiagnostic.self) {
+        try Compiler(module: module).compile(duplicate, to: .arm64(.linux))
     }
 }

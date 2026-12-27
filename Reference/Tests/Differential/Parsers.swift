@@ -247,3 +247,23 @@ func rejection(_ source: String) {
         #expect(lhs.bytes == rhs.bytes)
     }
 }
+
+@Test func stringRawValues() throws {
+    let text = """
+        public enum State: String, Equatable, Sendable {
+            case waiting, ready = "prêt"
+            public var title: String { self.rawValue }
+        }
+        """
+    let file = SourceFile(name: "State.swift", source: text)
+    let native = try NativeParser().parse(file)
+    let reference = try SwiftSyntaxParser().parse(file)
+    #expect(snapshot(native) == snapshot(reference))
+    #expect(native.stringRawValues[native.enumerations[0]] == ["waiting", "prêt"])
+    #expect(reference.stringRawValues[reference.enumerations[0]] == ["waiting", "prêt"])
+    let module = NativeModule("Statuses", runtime: true, enumBodies: true)
+    let target = Target.arm64(.linux)
+    let a = try Compiler(module: module).compile(text, to: target)
+    let b = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: target)
+    #expect(a.bytes == b.bytes)
+}

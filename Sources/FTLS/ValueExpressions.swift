@@ -119,6 +119,9 @@ extension ValueChecker {
         let name = tree.text(id)
         if name == "nil", let expected, case .optional = expected { return zero(expected) }
         if let value = local(name) { return try read(value, at: id) }
+        if name == "rawValue", let receiver, index.stringRawValues[receiver.value.type] != nil {
+            return try rawValue(read(receiver, at: id), at: id)
+        }
         if let receiver, let slot = getter(name, owner: receiver.value.type, static: false) {
             return try emitCall(slot, try read(receiver, at: id), [], at: id)
         }
@@ -146,6 +149,9 @@ extension ValueChecker {
         guard let first else { throw error(id, "member requires a type context") }
         let value = try expr(first)
         if let field = index.field(name, in: value.type) { return project(value, field) }
+        if name == "rawValue", index.stringRawValues[value.type] != nil {
+            return try rawValue(value, at: id)
+        }
         if value.type == .string, name == "count" || name == "isEmpty" {
             let count = name == "count"
             stringCall(count ? .count : .isEmpty, value)

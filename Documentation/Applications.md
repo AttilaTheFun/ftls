@@ -263,17 +263,21 @@ Only Linux ARM64 and macOS ARM64 are targeted. A borrowed incoming String
 may be larger. The FTLS compiler never constructs a heap pointer or
 inspects its contents.
 
-Add `--paths` to the Visor overlay to compile the unchanged
-libraries/visor_protocol/Sources/ConnectionPath.swift file using
-`--ftls-enum-bodies --ftls-runtime`. The host still declares the enum
-and synthesizes RawRepresentable, CaseIterable and Sendable. Its method
-and computed property call FTLS with a declaration-order Int32 tag.
-The FTLS parser reads the full original file and emits both member bodies.
-The generated host wrapper remains a separate stock input. Count this as
-one original file processed and two member bodies compiled. Metadata and
-conformances belong to the stock graph. Check PathBodies.json as well
-as the other Visor manifests. The additional tests exercise the public
-enum from the VisorProtocol module in both configurations.
+Add `--paths` to the Visor overlay for three original enum files
+and one nested enum. PathBodies receives unchanged ConnectionPath.swift
+and ContainerState.swift, plus the declaration of SuperCompactStatus.Phase.
+AppearanceBodies receives VisorAppearance.swift. The flags are
+`--ftls-enum-bodies --ftls-runtime`. The generated stock wrappers retain
+their original types and synthesize conformances. Each maps self to an
+Int32 with an exhaustive switch in declaration order. This avoids relying
+on the compiler's storage width or on CaseIterable's allCases. The
+additional tests exercise all cases via VisorProtocol and VisorClient.
+Check both manifests alongside DigitParsing and SymbolLayout.
+
+In the native String runtime subset, enums accept implicit or unescaped
+explicit String raw values. FTLS diagnoses duplicates. Reading rawValue
+supports up to 64 cases with inline values. The rawValue initializer
+and general synthesis of RawRepresentable remain unsupported.
 
 ## Reading Bazel traces
 

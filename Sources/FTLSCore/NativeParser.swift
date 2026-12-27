@@ -111,8 +111,13 @@ struct Parser: ~Copyable {
         try require("enum")
         let type = try name()
         let full = owner.isEmpty ? type.text : owner + "." + type.text
+        var hasStrings = false
         if try take(":") {
             repeat {
+                if token.text == "String" {
+                    guard !hasStrings else { throw error("duplicate enum raw type") }
+                    hasStrings = true
+                }
                 guard ["String", "Sendable", "CaseIterable", "Equatable"].contains(token.text) else {
                     throw error("unsupported enum inheritance")
                 }
@@ -121,11 +126,19 @@ struct Parser: ~Copyable {
         }
         try require("{")
         var cases: [NodeID] = []
+        var raw: [String] = []
         while try !take("}") {
             if try take("case") {
                 repeat {
                     let item = try name()
                     cases.append(tree.append(.reference, at: item.offset, text: item.text))
+                    if try take("=") {
+                        guard hasStrings, token.kind == .string, !token.text.utf8.contains(92) else {
+                            throw error("expected an unescaped String raw value")
+                        }
+                        raw.append(String(decoding: token.text.utf8.dropFirst().dropLast(), as: UTF8.self))
+                        try advance()
+                    } else if hasStrings { raw.append(item.text) }
                 } while try take(",")
             } else {
                 let visible = try take("public")
@@ -147,6 +160,7 @@ struct Parser: ~Copyable {
         }
         let id = tree.append(.reference, at: type.offset, text: full, children: cases)
         tree.enumerations.append(id)
+        if hasStrings { tree.stringRawValues[id] = raw }
     }
 
     mutating func record() throws {

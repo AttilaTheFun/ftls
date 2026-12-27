@@ -84,6 +84,7 @@ struct ValueIndex: Sendable {
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
     private(set) var cases: [ValueType: [String]] = [:]
+    private(set) var stringRawValues: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
     private(set) var imports: [ImportedFunction] = []
     private(set) var functions: [Callable] = []
@@ -119,6 +120,12 @@ struct ValueIndex: Sendable {
                 let type = ValueType.record(name)
                 types[name] = type
                 cases[type] = names
+                if let raw = tree.stringRawValues[id] {
+                    guard raw.count == names.count, Set(raw).count == raw.count else {
+                        throw tree.file.error(offset, "expected distinct String raw values")
+                    }
+                    stringRawValues[type] = raw
+                }
                 layouts[type] = Layout(lanes: [.i32], memberwise: false, equatable: true)
             }
             for record in tree.records {

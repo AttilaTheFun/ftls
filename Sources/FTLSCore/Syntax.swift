@@ -129,6 +129,7 @@ public struct FileTree: Sendable {
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
     public var enumerations: [NodeID] = []
+    public var stringRawValues: [NodeID: [String]] = [:]
     public var importsFoundation = false
     public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []

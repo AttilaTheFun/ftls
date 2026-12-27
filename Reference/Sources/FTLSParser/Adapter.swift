@@ -121,12 +121,21 @@ private struct Adapter: ~Copyable {
     mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
         let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
         var cases: [NodeID] = []
+        let strings = decl.inheritanceClause?.inheritedTypes.contains { spelling($0.type) == "String" } == true
+        var raw: [String] = []
         for item in decl.memberBlock.members {
             if let group = item.decl.as(EnumCaseDeclSyntax.self) {
                 for element in group.elements {
-                    guard element.parameterClause == nil, element.rawValue == nil else {
-                        throw error(element, "expected a simple enum case")
-                    }
+                    guard element.parameterClause == nil else { throw error(element, "expected a simple enum case") }
+                    if let value = element.rawValue?.value {
+                        guard strings, let literal = value.as(StringLiteralExprSyntax.self),
+                              literal.openingPounds == nil, literal.openingQuote.text == "\"",
+                              !literal.trimmedDescription.utf8.contains(92) else {
+                            throw error(value, "expected an unescaped String raw value")
+                        }
+                        let text = literal.trimmedDescription
+                        raw.append(String(decoding: text.utf8.dropFirst().dropLast(), as: UTF8.self))
+                    } else if strings { raw.append(element.name.text) }
                     cases.append(tree.append(.reference, at: element.name.offset, text: element.name.text))
                 }
             } else if let fn = item.decl.as(FunctionDeclSyntax.self) {
@@ -143,6 +152,7 @@ private struct Adapter: ~Copyable {
         }
         let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)
         tree.enumerations.append(id)
+        if strings { tree.stringRawValues[id] = raw }
     }
 
     mutating func members(_ block: MemberBlockSyntax, owner: String) throws -> [NodeID] {
