@@ -23,6 +23,7 @@ struct Compatibility: ParsableCommand {
     @Option(help: "Execution root for Bazel inputs.") var executionRoot: String?
     @Option(help: "Compile action mnemonic.") var mnemonic = "SwiftCompile"
     @Option var target = Backend.linux
+    @Flag(help: "Probe isolated functions, enum members and stateless views on ARM64.") var declarations = false
     @Flag(help: "Print the machine-readable report including every file.") var json = false
     @Flag(help: "Exit unsuccessfully if the complete module fails to compile.") var requireBuild = false
     @Argument(help: "Swift sources in module order.") var paths: [String] = []
@@ -34,6 +35,7 @@ struct Compatibility: ParsableCommand {
     }
 
     func run() throws {
+        if declarations, target == .wasm { throw ValidationError("declaration probes require an ARM64 target") }
         let inputs: [String], base: URL
         if let actions, let executionRoot, paths.isEmpty {
             let data = try Data(contentsOf: URL(fileURLWithPath: actions), options: .mappedIfSafe)
@@ -51,7 +53,7 @@ struct Compatibility: ParsableCommand {
             let input = URL(fileURLWithPath: path, relativeTo: base)
             return SourceFile(name: path, source: try String(contentsOf: input, encoding: .utf8))
         }
-        let result = try ModuleInventory(module: module, sources: sources, target: target.target)
+        let result = try ModuleInventory(module: module, sources: sources, target: target.target, declarations: declarations)
         if json {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -63,6 +65,19 @@ struct Compatibility: ParsableCommand {
             if let diagnostic = result.combined.diagnostic { print("Module failed  \(diagnostic)") }
             if let bytes = result.combined.emittedBytes { print("Module emitted \(bytes) bytes") }
             print("Files compiling in isolation  \(result.files.count { $0.standalone.emittedBytes != nil })")
+            if declarations {
+                let candidates = result.files.flatMap { $0.declarations ?? [] }
+                print("Isolated declaration probes  \(candidates.count)")
+                for file in result.files {
+                    for decl in file.declarations ?? [] where !decl.exports.isEmpty {
+                        print("  \(file.path):\(decl.firstLine)  \(decl.kind) \(decl.name)  \(decl.exports.count) exports")
+                    }
+                }
+                let errors = candidates.compactMap(\.diagnostic)
+                let groups = Dictionary(grouping: errors, by: \.message).mapValues(\.count)
+                print("First errors in isolated declarations")
+                for key in groups.keys.sorted() { print("  \(groups[key]!)\t\(key)") }
+            }
             if result.counts.syntaxErrors { print("Warning: SwiftSyntax recovered from syntax errors") }
             for (name, table) in [("Imports", result.counts.imports), ("Syntax occurrences", result.counts.features),
                                   ("First errors in isolation", result.firstErrors)] {

@@ -1,5 +1,10 @@
 # Application compatibility
 
+See [headless results](HeadlessResults.md) for measured coverage and timings.
+In Isomer examples keep Bazel's generated symlinks outside the checkout.
+Use `--symlink_prefix=/` from the first build and substitute the path
+from `bazel info bazel-bin` for bazel-bin in the examples.
+
 The optional Reference package contains a source inventory tool. Run it
 on the ordered Swift inputs of one target, including generated files.
 For example, from the FTLS root on a Linux build machine:
@@ -25,6 +30,17 @@ module can distinguish macros from property wrappers. Syntax counts
 measure prevalence, not the number of compiler errors. In particular a
 struct or an array literal need not fail. The tool records syntax errors
 reported by SwiftSyntax even if FTLS accepts the source.
+
+For ARM64 use `--declarations` to search within files that fail early.
+The scanner traverses the same parsed SwiftSyntax tree, lifts each
+unattributed function with a body into public scope, tries enums with
+members and submits direct View conformers to the stateless builder
+parser. It reports exported symbols or the first diagnostic mapped back
+to the original file. This deliberately loses enclosing scopes, imports
+and peer declarations. A method can fail for a missing member, or appear
+to succeed when shadowing in the original context would change its
+meaning. The enum and view modes still require host declarations.
+Results can overlap, for example a method inside a probed enum.
 
 A successful compile probe alone does not establish application coverage.
 Count only implementations that were emitted by FTLS and linked into the

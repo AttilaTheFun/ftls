@@ -22,9 +22,12 @@ public struct SourceCounts: Codable, Equatable {
     init() {}
 
     public init(source: String) {
+        self.init(source: source, file: Parser.parse(source: source))
+    }
+
+    fileprivate init(source: String, file: SourceFileSyntax) {
         lines = source.utf8.count(where: { $0 == 10 })
         if !source.isEmpty && source.utf8.last != 10 { lines += 1 }
-        let file = Parser.parse(source: source)
         syntaxErrors = file.hasError
         var nodes = [Syntax(file)]
         while let node = nodes.popLast() {
@@ -108,6 +111,7 @@ public struct ModuleInventory: Codable {
         public let path: String
         public let counts: SourceCounts
         public let standalone: Probe
+        public let declarations: [DeclarationProbe]?
     }
 
     public let module: String
@@ -116,17 +120,22 @@ public struct ModuleInventory: Codable {
     public let combined: Probe
     public let firstErrors: [String: Int]
 
-    public init(module: String, sources: [SourceFile], target: Target) throws {
+    public init(module: String, sources: [SourceFile], target: Target, declarations: Bool = false) throws {
         let compiler = Compiler(configuration: .init(typeChecking: .fast))
         self.module = module
         var totals = SourceCounts()
         var problems: [String: Int] = [:]
         files = try sources.map { input in
-            let counts = SourceCounts(source: input.source)
+            let tree = Parser.parse(source: input.source)
+            let counts = SourceCounts(source: input.source, file: tree)
+            let members: [DeclarationProbe]?
+            if declarations, case .arm64(let platform) = target {
+                members = try DeclarationProbe.scan(input, tree: tree, platform: platform)
+            } else { members = nil }
             let probe = try Probe([input], compiler: compiler, target: target)
             totals.merge(counts)
             if let failure = probe.diagnostic { problems[failure.message, default: 0] += 1 }
-            return File(path: input.name, counts: counts, standalone: probe)
+            return File(path: input.name, counts: counts, standalone: probe, declarations: members)
         }
         counts = totals
         firstErrors = problems

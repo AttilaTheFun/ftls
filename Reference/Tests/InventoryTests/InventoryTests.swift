@@ -69,3 +69,26 @@ import Testing
         #expect(throws: ActionGraph.Problem.self) { try graph.inputs(module: name) }
     }
 }
+
+@Test func declarationProbeBoundaries() throws {
+    let input = SourceFile(name: "Mixed.swift", source: """
+        // ☕
+        struct Box {
+            static func increment(_ i: Int) -> Int { i + 1 }
+            func dependent() -> Int { missing() }
+        }
+        struct Sample: View { var body: some View { Text("Hello") } }
+        public enum Link: String {
+            case fast
+            public var enabled: Bool { true }
+        }
+        """)
+    let report = try ModuleInventory(module: "App", sources: [input], target: .arm64(.linux), declarations: true)
+    let items = try #require(report.files.first?.declarations)
+    #expect(items.map(\.name) == ["increment", "dependent", "Sample", "Link"])
+    #expect(items.map { $0.exports.count } == [1, 0, 1, 1])
+    #expect(items[1].diagnostic?.line == 4)
+    #expect(items[2].firstLine == 6)
+    #expect(items[3].lastLine == 10)
+    #expect(report.combined.diagnostic != nil)
+}

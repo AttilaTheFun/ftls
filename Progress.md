@@ -414,7 +414,7 @@ ARM64 module exports and imports, output maps, response files, a JSON
 worker and driver provenance. The integration check links two FTLS
 objects from a split map and a second FTLS module into a Swift program,
 including a return call into Swift. On Nimbus Linux ARM64 with Swift
-6.4.2, SwiftPM passed 79 compiler and 16 reference tests. Swift Testing
+6.4.2, SwiftPM passed 79 compiler, 16 reference and 5 inventory tests. Swift Testing
 now observes a copyable interface snapshot from the noncopyable session.
 
 The selectable toolchain uses rules_swift swift_import on interfaces
@@ -437,3 +437,15 @@ passed split objects, worker edits, a stock Swift 6.4 interface using
 Swift::Int, bidirectional calls, Unicode and owned String returns. Node
 executed Wasm and the ThreeCore native check matched all 5,796 cases.
 These checks establish compiler behavior separately from the app builds.
+
+## Storybook headless
+
+On Linux ARM64 all five original headless targets passed, including 24
+Storybook tests. Both the stock overlay and the FTLS overlay passed all
+six targets with the added scalar classification test. The mixed worker
+actions emitted three predicates and four text view bodies. The linked
+definitions were present, all four text screens matched and an intentional
+isDigit edit failed the probe at U+0039. Restoring it passed. See
+[headless measurements](Documentation/HeadlessResults.md) for the action
+inventory, timings and remaining host responsibilities. The faster isolated
+compile action did not improve wall time for this edit.
