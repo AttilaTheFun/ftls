@@ -8,6 +8,11 @@ import Testing
     "func f(_ n: Int) -> Int { n ^ true }",
     "func f(_ n: Float) -> Float { ~n }",
     "func f(_ n: UInt8) -> UInt8 { n & 256 }",
+    #"func f() -> UInt8 { UInt8(ascii: "λ") }"#,
+    #"func f() -> UInt8 { UInt8(ascii: "AB") }"#,
+    "func f(_ n: UInt8) -> UInt8 { switch n { case 7...2, 8: return 1 default: return 0 } }",
+    "func f(_ n: UInt8) -> UInt8 { switch n { case 1, 2: return 1 } }",
+    "func f(_ n: UInt8) -> UInt8 { switch n { case 1: continue default: return 0 } }",
     "func f() { for i in stride(from: 0, through: 2, by: 0) {} }",
     "func f() { for i in stride(from: 0, through: 2, by: 2) {} }",
 ])
