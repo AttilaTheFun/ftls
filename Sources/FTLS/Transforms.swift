@@ -8,7 +8,8 @@ extension ValueChecker {
         let parts = tree.children(id)
         let member = parts.first!, expression = parts.last!
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
-        let flat = tree.text(member) == "flatMap"
+        let method = tree.text(member)
+        let flat = method == "flatMap"
         let source = try expr(base)
         let name = tree.text(id)
         var nodes = [expression]
@@ -27,7 +28,7 @@ extension ValueChecker {
         scopes.append([:])
         defer { scopes.removeLast() }
         switch source.type {
-        case .optional(let payload):
+        case .optional(let payload) where method == "map" || flat:
             let input = Value(type: payload, first: source.first + 1, count: source.count - 1)
             scopes[scopes.count - 1][name] = Place(value: input, mutable: false)
             body.code += [.get(source.first), .branch]
@@ -47,37 +48,79 @@ extension ValueChecker {
             for i in result.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
             body.code.append(.end)
             return index.managed(result.type) ? try acceptOwned(result, at: id) : result
-        case .array(let element) where !flat:
+        case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains"].contains(method):
             let i = zero(.scalar(.nativeInt))
             arrayCall(element, .count, source)
             let count = scalar(.nativeInt)
-            let start = body.code.count
-            body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
-            arrayCall(element, .get, source, i)
-            let item = scalar(element.scalar)
-            scopes[scopes.count - 1][name] = Place(value: item, mutable: false)
-            let context: ValueType?
-            if case .array(let result) = expected?.payload { context = .scalar(result.scalar) }
-            else { context = nil }
-            let value = try expr(expression, expected: context)
-            guard let output = ArrayElement.allCases.first(where: { .scalar($0.scalar) == value.type }) else {
-                throw error(expression, "unsupported array map result")
+            func beginLoop() -> Value {
+                body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+                arrayCall(element, .get, source, i)
+                let item = scalar(element.scalar)
+                scopes[scopes.count - 1][name] = Place(value: item, mutable: false)
+                return item
             }
-            // Allocate exactly once, before the loop, after inferring
-            // the result type from the checked closure.
-            let loop = Array(body.code[start...])
-            body.code.removeLast(loop.count)
-            let result = allocate(.array(output))
-            arrayCall(output, .make, zero(.scalar(output.scalar)), count)
-            pop(result)
-            body.code += loop
-            arrayCall(output, .set, result, i, value)
-            pop(result)
-            _ = endOperands(mark, preserving: .void)
+
+            let output: Value
+            if method == "map" || method == "compactMap" {
+                let compact = method == "compactMap"
+                let start = body.code.count
+                _ = beginLoop()
+                let context: ValueType?
+                if case .array(let result) = expected?.payload {
+                    context = compact ? .optional(.scalar(result.scalar)) : .scalar(result.scalar)
+                } else { context = nil }
+                let value = try expr(expression, expected: context)
+                guard compact == (value.type != value.type.payload),
+                      let kind = ArrayElement.allCases.first(where: { .scalar($0.scalar) == value.type.payload }) else {
+                    throw error(expression, "unsupported array \(method) result")
+                }
+                // Allocate before the loop once we know the element type.
+                let loop = Array(body.code[start...])
+                body.code.removeLast(loop.count)
+                output = allocate(.array(kind))
+                arrayCall(kind, .make, zero(.scalar(kind.scalar)), compact ? i : count)
+                pop(output)
+                body.code += loop
+                if compact {
+                    body.code += [.get(value.first), .branch]
+                    let item = Value(type: value.type.payload, first: value.first + 1, count: 1)
+                    arrayCall(kind, .append, output, item)
+                    pop(output)
+                    body.code.append(.end)
+                } else {
+                    arrayCall(kind, .set, output, i, value)
+                    pop(output)
+                }
+                _ = endOperands(mark, preserving: .void)
+            } else {
+                if method == "filter" {
+                    output = allocate(source.type)
+                    arrayCall(element, .make, zero(.scalar(element.scalar)), i)
+                    pop(output)
+                } else {
+                    // The initial answer is also the answer for an empty array.
+                    body.code.append(.literal(.bool, method == "allSatisfy" ? 1 : 0))
+                    output = scalar(.bool)
+                }
+                let item = beginLoop()
+                let predicate = try require(expression, .bool)
+                // Dispose of per-element owned values on both exit paths.
+                _ = endOperands(mark, preserving: .void)
+                push(predicate)
+                if method == "allSatisfy" { body.code.append(.not) }
+                body.code.append(.branch)
+                if method == "filter" {
+                    arrayCall(element, .append, output, item)
+                    pop(output)
+                } else {
+                    body.code += [.get(predicate.first), .set(output.first), .breakLoop]
+                }
+                body.code.append(.end)
+            }
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]
-            return try acceptOwned(result, at: id)
-        default: throw error(id, "expected optional map, optional flatMap or array map")
+            return output.type.isArray ? try acceptOwned(output, at: id) : output
+        default: throw error(id, "unsupported '\(method)' transform on \(source.type.name)")
         }
     }
 }

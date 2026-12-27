@@ -92,3 +92,59 @@ import Testing
     #expect(items[3].lastLine == 10)
     #expect(report.combined.diagnostic != nil)
 }
+
+@Test func transformsAreCountedByArgumentForm() {
+    let report = SourceCounts(source: #"""
+        // mock.map(\.x)
+        let text = "sample.contains { }"
+        let names = rows.filter { $0.enabled }.map(\.name)
+        let visible = flags.contains(where: \.self)
+        let other = values.contains(1)
+        let ok = values.contains(where: { $0 > 0 })
+        let next = item.flatMap({ x in x.next })
+        let sizes = items.map { $0.size }
+        """#)
+    #expect(!report.syntaxErrors)
+    #expect(report.features["closure"] == 4)
+    #expect(report.features["key path"] == 2)
+    for key in ["map key path", "filter trailing closure", "contains key path",
+                "contains closure argument", "flatMap closure argument", "map trailing closure"] {
+        #expect(report.features[key] == 1)
+    }
+}
+
+@Test func inventoryUsesSelectedProfileThroughout() throws {
+    let files = [SourceFile(name: "Units.swift", source: """
+        func addOne(_ x: Int) -> Int { let next = x + 1; return next }
+        func double(_ x: Int) -> Int { let twice = x * 2; return twice }
+        """)]
+    let fast = try ModuleInventory(module: "Units", sources: files, target: .arm64(.linux), declarations: true)
+    let explicit = try ModuleInventory(module: "Units", sources: files, target: .arm64(.linux),
+                                       declarations: true, configuration: .init(typeChecking: .explicit))
+    #expect(fast.counts == explicit.counts)
+    #expect(fast.combined.emittedBytes != nil && fast.files[0].standalone.emittedBytes != nil)
+    #expect(fast.declarationErrors.isEmpty)
+    #expect(fast.files[0].declarations?.map { $0.exports.count } == [1, 1])
+    #expect(explicit.combined.diagnostic != nil && explicit.files[0].standalone.diagnostic != nil)
+    #expect(explicit.firstErrors.values.reduce(0, +) == 1)
+    #expect(explicit.declarationErrors.values.reduce(0, +) == 2)
+    #expect(explicit.files[0].declarations?.map { $0.exports.count } == [0, 0])
+}
+
+@Test func inventoryRespectsInferenceLimit() throws {
+    let files = [SourceFile(name: "Overloads.swift", source: """
+        func make() -> Int { 42 }
+        func make() -> Bool { true }
+        func accept(_ x: Int) -> Int { x }
+        func call() -> Int { accept(make()) }
+        """)]
+    for limit in [1, 2] {
+        let report = try ModuleInventory(module: "Overloads", sources: files, target: .wasm,
+                                         configuration: .init(typeChecking: .compatible, inferenceLimit: limit))
+        if limit == 1 {
+            #expect(report.combined.diagnostic?.message.contains("inference limit") == true)
+        } else {
+            #expect(report.combined.emittedBytes != nil)
+        }
+    }
+}

@@ -100,6 +100,41 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
                 value = value + next
             }
         }
+        struct Details { let name: String }
+        struct Row { let details: Details; let note: String? }
+        public func project(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: text ?? "empty"), note: text) : nil
+            return row.map(\\.details.name)
+        }
+        public func extractNote(_ text: String?, _ present: Bool) -> String? {
+            let row: Row? = present ? Row(details: Details(name: "row"), note: text) : nil
+            return row.flatMap(\\.note)
+        }
+        public func snapshotFilter(_ input: [Int]) -> [Int] {
+            var working = input
+            return working.filter({ working.removeFirst() == $0 })
+        }
+        public func selected(_ input: [Int], _ threshold: Int) -> [Int] {
+            input.filter { value in value > threshold }.map(\\.self)
+        }
+        public func truth(_ flags: [Bool]) -> Int {
+            let all = flags.allSatisfy(\\.self)
+            let some = flags.contains(where: \\.self)
+            return flags.filter(\\.self).count + (all ? 1000 : 0) + (some ? 100 : 0)
+        }
+        public func positive(_ bytes: [UInt8]) -> [Int] {
+            bytes.compactMap({ $0 > 0 ? Int($0) : nil })
+        }
+        public func hasSmall(_ input: [Int]) -> Bool {
+            if input.contains(where: { value in 12 / value > 3 }) { return true }
+            return false
+        }
+        public func allLarge(_ input: [Int]) -> Bool {
+            input.allSatisfy { 12 / $0 <= 3 }
+        }
+        public func keepUnicode(_ input: [UInt8], _ suffix: String) -> [UInt8] {
+            input.filter { ("λ" + suffix).count == Int($0) }
+        }
         public func nestedMutation(_ text: String) -> String? {
             var box = Envelope(text)
             box.combine(box.replace(text + "-next"))
@@ -158,6 +193,28 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         if CommandLine.arguments.count == 2 {
             print(invalidUpdate([1], Int(CommandLine.arguments[1])!))
             exit(1)
+        }
+        for input in [[], [1, 2], Array(-32...32), [Int.min, Int.max]] {
+            precondition(snapshotFilter(input) == input)
+            precondition(selected(input, 1) == input.filter { $0 > 1 })
+        }
+        for flags in [[], [true], [false], [true, false, true]] {
+            let all = flags.allSatisfy(\\.self)
+            let some = flags.contains(where: \\.self)
+            let count = flags.filter(\\.self).count
+            precondition(truth(flags) == count + (all ? 1000 : 0) + (some ? 100 : 0))
+        }
+        precondition(positive([0, 1, 0, 2, 255, 0]) == [1, 2, 255])
+        precondition(positive([]).isEmpty && positive([0, 0]).isEmpty)
+        precondition(hasSmall([4, 2, 0]) && !hasSmall([6, 4]) && !hasSmall([]))
+        precondition(!allLarge([4, 2, 0]) && allLarge([6, 4]) && allLarge([]))
+        precondition(keepUnicode([0, 1, 2, 1], "") == [1, 1])
+        precondition(keepUnicode([0, 129, 2, 129], String(repeating: "📱", count: 128)) == [129, 129])
+        for text: String? in [nil, "", String(repeating: "📱", count: 128)] {
+            precondition(project(text, true) == (text ?? "empty"))
+            precondition(project(text, false) == nil)
+            precondition(extractNote(text, true) == text)
+            precondition(extractNote(text, false) == nil)
         }
         @inline(never) func address(_ input: [UInt8]) -> UInt {
             input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }

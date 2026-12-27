@@ -14,9 +14,13 @@ swift run --package-path Reference Compatibility --module Examples Examples/*.sw
 swift run --package-path Reference Compatibility --module Examples --json --target wasm Examples/*.swift
 ```
 
-The tool independently counts SwiftSyntax nodes and tries FTLS Fast
-compilation. It records the first actual diagnostic for each file and
-the first for the combined module. A standalone failure may just mean
+The tool independently counts SwiftSyntax nodes and tries FTLS compilation.
+The default is Fast. Use `--type-checking explicit` or
+`--type-checking compatible --inference-limit 256` to compare the same
+inputs with a different profile. The optional limit applies only to
+Compatible and ranges from 1 through 100000. The same settings apply to
+isolated files, the combined module and isolated declarations. The tool
+records the first diagnostic for each file and for the combined module. A standalone failure may just mean
 a dependency lives in another file. Conversely, two files that compile
 alone may conflict when compiled together. Use `--require-build` for a
 nonzero exit if the combined module fails.
@@ -41,6 +45,15 @@ and peer declarations. A method can fail for a missing member, or appear
 to succeed when shadowing in the original context would change its
 meaning. The enum and view modes still require host declarations.
 Results can overlap, for example a method inside a probed enum.
+With `--declarations --json`, `firstDeclarationErrors` counts failed
+declaration probes grouped by diagnostic message. Compare this with
+`inventory.firstErrors`, which counts only the first error per file.
+
+For map, flatMap, compactMap, filter, contains and allSatisfy, the syntax
+counts distinguish a trailing closure, a parenthesized closure argument
+and a key path passed directly to the method. These counters include
+custom methods with the same spelling. They overlap the general closure
+and key path counts. Only a compiler probe checks the receiver type.
 
 A successful compile probe alone does not establish application coverage.
 Count only implementations that were emitted by FTLS and linked into the
@@ -53,6 +66,60 @@ prints its compiler metrics as JSON. Use Bazel's action heading to identify
 the module. Cached action output can replay earlier timings, so check
 the execution log for actual worker runs. This option leaves timing
 data out of the object, interface and coverage manifest.
+
+## Profile comparison on application sources
+
+On Nimbus Linux ARM64, FTLS `fa0176452705d195abedddffd1b56f71ca69e848`
+scanned Isomer `66fcdc2fdf8b26561874a2d35164efa8038107ed` and Visor
+`158df38166e31433bd1bf235f0cb855191659a2c`. This scan uses **tracked
+source files** from the directories below. It excludes generated inputs
+such as StorySnippets. The last three columns count isolated probes that
+produced at least one exported symbol.
+
+| Source group | Files | Lines | Probes | Explicit | Fast | Compatible (256) |
+|---|---:|---:|---:|---:|---:|---:|
+| Storybook | 19 | 3,930 | 158 | 17 | 17 | 17 |
+| VisorProtocol | 123 | 5,185 | 134 | 5 | 8 | 8 |
+| VisorClient | 67 | 8,232 | 474 | 8 | 8 | 8 |
+| VisorUI | 101 | 8,042 | 254 | 4 | 9 | 9 |
+| Total | 310 | 25,389 | 1,020 | 34 | 42 | 42 |
+
+The same 42 probes succeeded with Fast and Compatible. No whole file
+or combined group emitted code in these standalone checks. The probe
+counts differ from [linked coverage](HeadlessResults.md) because a
+probe may lose a required peer or produce several symbols. A successful
+candidate can also be absent from the overlay.
+
+The Fast diagnostics point to specific next steps. Of 81 Storybook
+probes that reported `expected 'var'`, 53 stopped at `@State`. Of 214
+VisorClient probes reporting `expected '{'`, 203 stopped at `async`.
+These counts use the token at each diagnostic's original file and
+offset. A single unsupported construct can hide later errors.
+
+VisorProtocol contained 62 key paths, including 29 immediate arguments to
+map and 26 to compactMap. All 26 compactMap sites used
+`compactMap(\.string)`. They need the enclosing JSON representation
+and String arrays. The scalar array and optional projections described
+below do not handle these sites.
+
+To reproduce, build `Compatibility` with `swift build --package-path
+Reference --product Compatibility` in FTLS. Set `tool` to the absolute
+path of `Reference/.build/debug/Compatibility`. In the Visor checkout run
+
+```sh
+for profile in explicit fast compatible; do
+    git ls-files -z -- ':(glob)libraries/visor_protocol/Sources/**/*.swift' |
+        xargs -0 "$tool" --module VisorProtocol --type-checking "$profile" \
+            --declarations --json > "/tmp/VisorProtocol-$profile.json"
+done
+```
+
+Repeat for VisorClient and VisorUI with `visor_client` and `visor_ui`
+in the same path pattern. From the Isomer root, use module Storybook and
+the two paths `':(glob)examples/isomer/storybook/**/*.swift'` and
+`shared/swift_highlighter/SwiftHighlighter.swift` in the same invocation.
+Each file list must fit in a single process invocation. For a larger
+target use the action graph input described below.
 
 ## Native driver
 
@@ -444,12 +511,28 @@ String conversion of the first split component, with a single scalar
 separator, optional omittingEmptySubsequences and a literal fallback.
 The runtime asks Swift for at most one split.
 
-Optional map and flatMap accept a nonescaping trailing closure with a
-single expression and one shorthand or named argument. The compiler
+Optional map and flatMap accept a nonescaping closure with a single
+expression and one shorthand or named argument. Both trailing and
+parenthesized closure syntax work. The compiler
 inlines it in the present branch. Nested optional result types are
-unsupported. Array map lowers to a loop over a snapshot and allocates
-one destination array. Source and destination must both be supported
-native arrays. Closures do not have general first-class values yet.
+unsupported. Immediate calls to optional map and flatMap can take
+inferred-root key paths such as `frame.map(\.size.height)`. The parser
+turns each path into the equivalent shorthand property reads. The
+path never becomes a stored KeyPath value. Explicit roots, subscript
+components, optional chaining and method paths remain unsupported.
+
+Array map, compactMap, filter, contains and allSatisfy accept the same
+single-expression closures and operate on a snapshot. In a condition,
+write `if items.contains(where: { $0 > limit }) { … }` so the closing
+parenthesis separates the predicate from the body. A map
+allocates the output at its final count. Filter and compactMap append
+selected elements in input order. A compactMap closure must produce
+an optional of a supported scalar type. Provide a result array type
+when the closure needs context for a nil literal. Contains and
+allSatisfy stop on the first decisive element. Supported array elements
+are UInt8, Int and Bool. The identity path works with map and with
+Boolean predicates like `flags.contains(where: \.self)`. Arrays of
+arbitrary records and general first-class closures remain unsupported.
 
 A for loop can iterate a string's UTF-8 bytes via an owned byte snapshot.
 Byte switch statements support ASCII or integer constants, ranges and

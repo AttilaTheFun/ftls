@@ -1,3 +1,4 @@
+import Foundation
 import FTLS
 import Testing
 
@@ -65,4 +66,49 @@ import Testing
 func rejectUnsupportedArrays(_ text: String) {
     let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("A", runtime: true))
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: .arm64(.linux)) }
+}
+
+@Test(arguments: [
+    #"input.filter { $0 + 1 }"#,
+    #"input.contains({ $0 > 0 })"#,
+    #"input.contains(when: { $0 > 0 })"#,
+    #"input.allSatisfy(where: { $0 > 0 })"#,
+    #"input.filter({ item in $0 > item })"#,
+    #"input.map({ value in value }, { $0 })"#,
+    #"input.allSatisfy { $0 }"#,
+    #"input.contains(where: \.self)"#,
+    #"input.map(\.missing)"#,
+    #"input.map(\Int.self)"#,
+    #"input.map(\.self.count)"#,
+    #"input.filter(\.self)"#,
+    #"input.compactMap { $0 }"#,
+    #"input.contains(\.self)"#,
+    #"input.allSatisfy(where: \.self)"#,
+    #"input.map(\.[0])"#,
+])
+func rejectInvalidProjections(_ expression: String) {
+    let source = "public func f(_ input: [Int]) -> Int { let result = \(expression); return 1 }"
+    let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("A", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+}
+
+@Test func keyPathProjectsLikeClosure() throws {
+    let path = #"""
+        struct Size { let height: Int32 }
+        struct Frame { let size: Size }
+        func f(_ n: Int32, _ present: Bool) -> Int32 {
+            let item: Frame? = present ? Frame(size: Size(height: n)) : nil
+            return item.map(\.size.height) ?? 0
+        }
+        """#
+    let closure = path.replacingOccurrences(of: #"map(\.size.height)"#, with: "map { $0.size.height }")
+    let parenthesized = path.replacingOccurrences(of: #"map(\.size.height)"#, with: "map({ value in value.size.height })")
+    for mode: Configuration.TypeChecking in [.explicit, .fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode))
+        for target in [Target.wasm, .arm64(.macOS), .arm64(.linux)] {
+            let expected = try compiler.compile(closure, to: target)
+            #expect(try compiler.compile(path, to: target) == expected)
+            #expect(try compiler.compile(parenthesized, to: target) == expected)
+        }
+    }
 }
