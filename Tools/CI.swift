@@ -34,6 +34,28 @@ try check("bazel", "--batch", "test", "//...", "--nobuild_tests_only", "--test_o
 try check("bazel-bin/Benchmarks", "--driver", "bazel-bin/swiftc", "--functions", "200", "--runs", "1")
 
 #if arch(arm64) && (os(Linux) || os(macOS))
+// Compare only declared outputs. The action's parameter file necessarily
+// changes, and the worker's phase metrics vary between invocations.
+func workerOutputs() throws -> [String: Data] {
+    var outputs: [String: Data] = [:]
+    for module in ["Measurements", "Report"] {
+        let base = "bazel-bin/Tests/Toolchain/\(module)_native/\(module)"
+        for suffix in ["o", "ftlsmodule", "swiftinterface", "json"] {
+            let path = base + "." + suffix
+            outputs[path] = try Data(contentsOf: URL(fileURLWithPath: path))
+        }
+    }
+    return outputs
+}
+
+try check("bazel", "--batch", "test", "//Tests/Toolchain:ToolchainTests", "--//Toolchain:enabled",
+          "--strategy=FTLSCompile=worker", "--nocache_test_results", "--test_output=errors")
+let untimed = try workerOutputs()
 try check("bazel", "--batch", "test", "//Tests/Toolchain:ToolchainTests", "--//Toolchain:enabled",
           "--//Toolchain:timings", "--strategy=FTLSCompile=worker", "--nocache_test_results", "--test_output=errors")
+for (path, bytes) in try workerOutputs() where untimed[path] != bytes {
+    print("Worker timing flag changed \(path)")
+    exit(1)
+}
+print("Worker outputs match with timing disabled and enabled.")
 #endif

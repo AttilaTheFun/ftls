@@ -107,3 +107,36 @@ func rejectsInvalidExports(_ source: String) {
         try Compiler().compile("func f(_ x: Int) -> Int { switch x { case 0: return 1 default: 2 } }")
     }
 }
+
+@Test func qualifiedModuleCalls() throws {
+    for platform in [ARM64Platform.linux, .macOS] {
+        let target = Target.arm64(platform)
+        let numbers = try makeLibrary(platform)
+        let other = ModuleInterface(name: "Other", platform: platform, exports: [
+            .init(name: "scale", labels: ["_", "plus"], parameters: ["Int", "Int"], result: "Int", symbol: "other_scale"),
+        ])
+        let module = NativeModule("Client", dependencies: [numbers, other])
+        for mode in [Configuration.TypeChecking.explicit, .fast, .compatible] {
+            let compiler = Compiler(configuration: .init(typeChecking: mode), module: module)
+            let imports = "import Numbers\nimport Other\n"
+            let source = imports + """
+                public func f() -> Int { Numbers.scale(2, plus: Other.scale(3, plus: 4)) }
+                """
+            _ = try compiler.compile(source, to: target)
+            for call in ["scale(2, plus: 3)", "Other.scale(1, 2)", "Numbers.twice(1)", "Bad.scale(1, plus: 2)"] {
+                #expect(throws: CompilerDiagnostic.self) {
+                    try compiler.compile(imports + "func f() -> Int { \(call) }", to: target)
+                }
+            }
+            #expect(throws: CompilerDiagnostic.self) {
+                try compiler.compile(imports + "func f(_ Numbers: Int) -> Int { Numbers.scale(1, plus: 2) }", to: target)
+            }
+            #expect(throws: CompilerDiagnostic.self) {
+                try compiler.compile(sources: [
+                    .init(name: "First", source: source),
+                    .init(name: "Second", source: "func g() -> Int { Numbers.scale(2, plus: 3) }"),
+                ], to: target)
+            }
+        }
+    }
+}

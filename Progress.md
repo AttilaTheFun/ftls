@@ -641,3 +641,18 @@ On the preceding 1eb4785 full Nimbus check, both FTLS worker actions
 printed opt-in phase metrics. Rebuilding Measurements without timing
 output produced byte-identical object, metadata, interface and manifest.
 Only the response file dropped the timing flag.
+
+## Qualified calls across modules
+
+Nimbus Linux ARM64 passed the full compiler check with 88 SwiftPM tests,
+20 differential cases, five inventory tests, Bazel, native execution
+and Node Wasm. A Swift host called FTLS code which used module-qualified
+calls into both an FTLS module and Swift implementations, including an
+optional UInt16 return. The rules_swift test now qualifies both a scalar
+and an Array call. Separate tests cover two imports exporting the same
+name, shadowing, argument labels and per-file visibility on both ARM64
+targets in all three modes.
+
+The expanded worker CI step passed separately. It checks all eight declared
+outputs of Measurements and Report for byte equality with phase timing
+disabled and enabled. The Storybook overlay help now counts eleven views.

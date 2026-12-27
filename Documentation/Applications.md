@@ -83,7 +83,11 @@ currently emits only errors, so `-warnings-as-errors` has no effect.
 The driver emits versioned FTLS metadata for `--ftls-import` and `-I`.
 The latter loads every .ftlsmodule in search order with the first
 filename winning. Prefer named inputs in hermetic builds. Swift imports
-are file scoped. Public free functions can pass supported scalars and, with the runtime
+are file scoped. For an explicitly imported module use a free function
+either unqualified or as `Numbers.scale(x, plus: y)`. Qualify the call
+when two imported modules supply the same name. A local value or nominal
+type shadows a module of the same name. This does not add namespaced
+access to SDK APIs or nested types. Public free functions can pass supported scalars and, with the runtime
 enabled, String and selected Array types in registers. Stock Swift can import a .swiftinterface or
 compile the declarations from `--ftls-declarations` alongside a client.
 Symbols use an explicit Swift calling convention via @_silgen_name.
