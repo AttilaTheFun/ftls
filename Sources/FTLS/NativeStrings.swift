@@ -129,12 +129,13 @@ extension ValueChecker {
 
     /// Fuse immediate consumers of split. No Substring or array of
     /// Substring crosses the compiler's runtime boundary.
-    func splitOperands(_ id: NodeID) throws -> (Value, Value)? {
+    func splitOperands(_ id: NodeID, allowOmitFlag: Bool = false) throws -> (Value, Value)? {
         guard index.runtime, tree[id].kind == .invoke else { return nil }
         let parts = tree.children(id)
-        guard parts.count == 2, let member = parts.first, tree[member].kind == .member,
+        guard parts.count == 2 || (allowOmitFlag && parts.count == 3),
+              let member = parts.first, tree[member].kind == .member,
               tree.text(member) == "split", let base = tree.children(member).first,
-              let label = parts.last, tree[label].kind == .argument, tree.text(label) == "separator",
+              let label = parts.dropFirst().first, tree[label].kind == .argument, tree.text(label) == "separator",
               let separator = tree.children(label).first, tree[separator].kind == .string else { return nil }
         let literal = tree.text(separator)
         guard Self.scalarLiteral(literal) != nil else { throw error(separator, "expected one scalar separator") }
@@ -150,23 +151,16 @@ extension ValueChecker {
            tree[lhs].kind == .member, tree.text(lhs) == "first", let split = tree.children(lhs).first,
            tree[split].kind == .invoke, let fallback = parts.last, tree[fallback].kind == .string {
             let args = tree.children(split)
-            guard (2...3).contains(args.count), let method = args.first,
-                  tree[method].kind == .member, tree.text(method) == "split",
-                  let base = tree.children(method).first else { throw error(node, "expected String split") }
-            let label = args[args.startIndex + 1]
-            guard tree[label].kind == .argument, tree.text(label) == "separator",
-                  let separator = tree.children(label).first, tree[separator].kind == .string,
-                  Self.scalarLiteral(tree.text(separator)) != nil else {
-                throw error(label, "expected one scalar separator")
+            guard let (text, delimiter) = try splitOperands(split, allowOmitFlag: true) else {
+                throw error(split, "expected String split with a separator")
             }
-            let text = try require(base, .string)
-            let delimiter = try require(separator, .string)
             let omit: Value
             if args.count == 3, let flag = args.last {
-                guard tree[flag].kind == .argument, tree.text(flag) == "omittingEmptySubsequences" else {
+                guard tree[flag].kind == .argument, tree.text(flag) == "omittingEmptySubsequences",
+                      let value = tree.children(flag).first else {
                     throw error(flag, "expected omittingEmptySubsequences")
                 }
-                omit = try require(tree.children(flag).first!, .bool)
+                omit = try require(value, .bool)
             } else {
                 body.code.append(.literal(.bool, 1))
                 omit = scalar(.bool)

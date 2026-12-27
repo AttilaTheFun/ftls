@@ -481,6 +481,7 @@ final class ValueChecker {
     private func bindTupleLiteral(_ names: ArraySlice<NodeID>, initializer: NodeID) throws -> Bool {
         let arms = tree.children(initializer)
         let conditional = tree[initializer].kind == .conditional
+        if conditional, arms.count != 3 { throw error(initializer, "invalid tuple conditional") }
         let first = conditional ? arms[arms.startIndex + 1] : initializer
         guard tree[first].kind == .tuple else { return false }
         let elements = tree.children(first)
