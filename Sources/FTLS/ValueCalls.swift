@@ -262,7 +262,7 @@ extension ValueChecker {
             }
             return try invoke(name, value.type, value, place(base), args, context: context, at: id)
         case .subscriptCall:
-            let base = try expr(parts.first!)
+            let base = try scalarReceiver(parts.first!)
             if case .array(let element) = base.type, args.count == 1, args[0].label == "_" {
                 let offset = try require(args[0].value, intType)
                 arrayCall(element, .get, base, offset)
