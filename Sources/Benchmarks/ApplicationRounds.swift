@@ -1,6 +1,31 @@
 import ArgumentParser
 import Foundation
 
+#if os(Linux)
+import Glibc
+
+// Re-exec only the Bazel client. A newly started server otherwise inherits
+// Foundation.Process's completion socket and waitUntilExit can hang even
+// after timeout exits. Keep stdin and both log descriptors, and let the
+// supervising timeout process own the completion socket until client exit.
+func launchBazelClient() throws -> Never {
+    guard CommandLine.arguments.dropFirst(2).first == "bazel" else {
+        throw Failure("expected Bazel client")
+    }
+    let descriptors = try FileManager.default.contentsOfDirectory(atPath: "/proc/self/fd")
+    for name in descriptors {
+        guard let fd = Int32(name), fd > 2 else { continue }
+        // The directory handle may already have been closed.
+        guard fcntl(fd, F_SETFD, FD_CLOEXEC) != -1 || errno == EBADF else {
+            throw Failure("cannot mark descriptor \(fd) close-on-exec")
+        }
+    }
+    let args = CommandLine.unsafeArgv.advanced(by: 2)
+    execvp("bazel", args)
+    throw Failure("cannot start Bazel client (errno \(errno))")
+}
+#endif
+
 /// Run in a disposable Linux checkout after ApplicationOverlay --apply.
 /// Keep the output outside the workspace so it never enters Bazel's inputs.
 struct ApplicationRounds: ParsableCommand {
@@ -100,7 +125,8 @@ struct ApplicationRounds: ParsableCommand {
             let child = Process()
             child.currentDirectoryURL = root
             child.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            child.arguments = ["timeout", "--kill-after=2", "\(remaining)"] + args
+            let launcher = args.first == "bazel" ? [tool, "_bazel"] : []
+            child.arguments = ["timeout", "--kill-after=2", "\(remaining)"] + launcher + args
             child.environment = ProcessInfo.processInfo.environment.merging(env) { _, new in new }
             child.standardOutput = handle
             child.standardError = handle

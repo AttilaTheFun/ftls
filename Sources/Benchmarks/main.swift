@@ -84,6 +84,9 @@ struct Benchmarks: AsyncParsableCommand {
 
 do {
     switch CommandLine.arguments.dropFirst().first {
+    #if os(Linux)
+    case "_bazel": try launchBazelClient()
+    #endif
     case "compare-replies": CompareReplies.main(Array(CommandLine.arguments.dropFirst(2)))
     case "applications": ApplicationRounds.main(Array(CommandLine.arguments.dropFirst(2)))
     case "profile": BazelProfile.main(Array(CommandLine.arguments.dropFirst(2)))

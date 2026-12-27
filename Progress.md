@@ -718,3 +718,12 @@ The native oracle now compares FTLS with stock Swift compiling the same
 functions for all six Float and Double comparisons, including NaN on
 either side. It also checks eight and nine integer arguments, overlapping
 temporaries and a saved value across zero, one and thirteen iterations.
+
+On Nimbus Linux ARM64 the Storybook rehearsal completed three pairs on a
+warm Bazel server. All six edits used the expected uncached compiler
+actions and all 27 JSON pairs matched. Each mixed binary contained all
+14 mapped declarations. The source matched its backup afterward. This
+was a correctness check under load. An earlier cold prepare succeeded
+but its server inherited Foundation's process completion descriptor.
+The Linux runner marks extra descriptors close-on-exec in the Bazel
+client so the daemon cannot hold the parent open.
