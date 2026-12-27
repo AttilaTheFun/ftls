@@ -131,6 +131,8 @@ public struct FileTree: Sendable {
     public var enumerations: [NodeID] = []
     public var stringRawValues: [NodeID: [String]] = [:]
     public var importsFoundation = false
+    /// Literal stored properties keyed by the enclosing view body.
+    public internal(set) var viewStrings: [NodeID: [String: NodeID]] = [:]
     public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []
     public var publicTypeOffset: Int?

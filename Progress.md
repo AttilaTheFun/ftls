@@ -566,3 +566,13 @@ five inventory tests, and the native and Node oracles passed including
 a classification switch for all byte values. Testing caught a regression
 in single-range Unicode switches. The fixed parser keeps those on the
 existing expression path. Full mixed application verification is pending.
+
+## More static Storybook bodies
+
+The Storybook overlay at Isomer 66fcdc2 now selects eight view bodies
+and three highlighter functions. The custom font, label, fitting and
+line layout examples retain the original struct source as input. On
+a Nimbus Linux ARM64 lease the extracted view object exported all eight
+getter adapters. The 85 SwiftPM compiler tests passed, including an edit
+to a stored string constant which rebuilt only its own view. These
+object checks do not establish rendering or full application results.

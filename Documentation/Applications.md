@@ -214,13 +214,15 @@ The grammar is documented in [Swift's ABI manual](https://github.com/swiftlang/s
 
 Add `--views` to ApplicationOverlay's Storybook command on a fresh
 checkout. The additional selection includes TextStylesStory,
-TextWeightsStory, TextTrackingStory and TextMarkdownStory from
+TextWeightsStory, TextTrackingStory, TextMarkdownStory, TextCustomFontStory,
+TextFitStory, LabelStory and TextLinesStory from
 stories/Text.swift. The original file still generates the listings. In
-stock mode it also supplies all four implementations. In mixed mode
-the library sees a copy with just those four structs replaced by host
+stock mode it also supplies all eight implementations. In mixed mode
+the library sees a copy with just those eight structs replaced by host
 witnesses. The extracted structs go to the native FTLS view parser.
 Use `ISO_STORYBOOK_STORY` values `text.styles`, `text.weights`,
-`text.tracking` and `text.markdown` to compare the screens. Check
+`text.tracking`, `text.markdown`, `text.custom`, `text.fit`, `text.label`
+and `text.lines` to compare the screens. Check
 `StoryBodies_native/StoryBodies.json` alongside the predicate manifest.
 
 This is an opt-in lowering of a restricted family of ViewBuilder bodies.
@@ -230,8 +232,10 @@ Swift functions for each operation. The host supplies SwiftUI objects,
 actor isolation, reference counting, View witnesses and type metadata.
 Its stateless stacks use ForEach over type-erased children. Identity and
 layout may differ from a ViewBuilder tuple. Do not use this for stateful
-children. Stored properties, arbitrary closures, interpolation, dynamic
-values and general opaque results are rejected. The host adapter lives
+children. A private let initialized to a plain string literal can supply
+Text. Its value is embedded in the getter as verbatim text. Edits invalidate
+the enclosing getter. Other stored properties, arbitrary closures,
+interpolation, dynamic values and general opaque results are rejected. The host adapter lives
 in Toolchain/Isomer. Only a consuming Isomer graph builds it.
 
 Native module actions accept `-D NAME` or `-DNAME`. A library's
