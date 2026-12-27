@@ -164,7 +164,7 @@ extension ValueChecker {
             stringCall(.splitCount, text, separator)
             return scalar(.nativeInt)
         }
-        let value = try expr(first)
+        let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
         if let field = index.field(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)

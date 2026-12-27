@@ -510,3 +510,12 @@ These checks predate full application verification for these changes.
 The new Visor workload harness matched all five checksums in five
 alternating trials with optimized objects. It measures a single Swift
 caller linked to each implementation. See Documentation/Applications.md.
+
+A follow-up ARM64 test checked the order of a[a.removeFirst()] against
+stock Swift at -Onone and -O. Both read the array after computing the
+index. FTLS now does the same for local arrays. A relocation check of
+a fresh mutable Int array with a[i] = a[0] + a[i] and a.count + a[i]
+showed three gets, one set, one count and one final release with no
+copy calls. All 85 compiler tests, the driver oracle and nine Visor
+workload pairs passed. Shared host timings varied between leases.
+There is no evidence yet of a net runtime speedup.

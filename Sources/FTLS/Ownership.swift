@@ -43,6 +43,19 @@ extension ValueChecker {
         }
     }
 
+    /// A stored array subscript evaluates its index before loading the
+    /// receiver. Swift observes the new array in a[a.removeFirst()].
+    /// Keep the local's slots until the scalar operation pushes them.
+    /// Computed receivers still evaluate once before the index.
+    func scalarReceiver(_ id: NodeID, allowString: Bool = false) throws -> Value {
+        if tree[id].kind == .reference, let owner = local(tree.text(id)),
+           owner.value.type.isArray || (allowString && owner.value.type == .string) {
+            try checkRead(owner.value, at: id)
+            return owner.value
+        }
+        return try expr(id)
+    }
+
     func ownedCopy(_ value: Value) -> Value {
         let result = snapshot(value)
         manage(result, copy: true)

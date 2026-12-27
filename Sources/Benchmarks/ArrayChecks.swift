@@ -57,6 +57,12 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             if b.isEmpty { return a }
             return b
         }
+        public func readOrder(_ input: [Int], _ i: Int) -> Int {
+            var a = input
+            let x = a[0] + a[i] + a.count
+            let y = a[a.removeFirst()]
+            return x + y + a.count
+        }
         public func rotate(_ input: [Int]) -> [Int] {
             var output = input
             if output.isEmpty { return output }
@@ -119,6 +125,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(forward(words) == Array(words.dropFirst()) + [.min])
             precondition(equal(input, original) && !equal(input, input + [1]))
         }
+        precondition(readOrder([1, 7, 9], 2) == 24)
         precondition(forward([]).isEmpty)
         // With no outstanding borrows, Swift should keep the backing
         // storage when mutating a uniquely owned, nonempty native array.
