@@ -253,7 +253,7 @@ struct ARM64: ~Copyable {
                 let type = callee.resultType(i)
                 let dest = register(first + i, type)
                 code.move(dest, Reg(i), type)
-                code.normalize(dest, type, checked: false)
+                code.normalize(dest, type == .bool ? .u8 : type, checked: false)
                 push(type)
             }
         } else if callee.swiftOptional {
@@ -279,7 +279,9 @@ struct ARM64: ~Copyable {
                 stack.append(type)
             }
         } else if callee.result != .void {
-            code.move(register(first, callee.result), 0, callee.result)
+            let dest = register(first, callee.result)
+            code.move(dest, 0, callee.result)
+            code.normalize(dest, callee.result == .bool ? .u8 : callee.result, checked: false)
             push(callee.result)
         }
     }

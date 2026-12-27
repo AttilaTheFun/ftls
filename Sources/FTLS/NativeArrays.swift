@@ -1,10 +1,23 @@
 import FTLSCore
 
 enum ArrayElement: String, CaseIterable {
-    case byte = "[UInt8]", int = "[Int]"
+    case byte = "[UInt8]", int = "[Int]", bool = "[Bool]"
 
-    var scalar: Scalar { self == .byte ? .u8 : .nativeInt }
-    var prefix: String { self == .byte ? "ftls1_bytes_" : "ftls1_ints_" }
+    var scalar: Scalar {
+        switch self {
+        case .byte: .u8
+        case .int: .nativeInt
+        case .bool: .bool
+        }
+    }
+
+    var prefix: String {
+        switch self {
+        case .byte: "ftls1_bytes_"
+        case .int: "ftls1_ints_"
+        case .bool: "ftls1_bools_"
+        }
+    }
 }
 
 extension ValueType {

@@ -41,6 +41,18 @@ public func bytesRemoveFirst(_ input: consuming [UInt8]) -> ([UInt8], UInt8) {
 @_silgen_name("ftls1_bytes_equal")
 public func bytesEqual(_ lhs: [UInt8], _ rhs: [UInt8]) -> Bool { lhs == rhs }
 
+@_silgen_name("ftls1_bytes_concat")
+public func bytesConcat(_ a: [UInt8], _ b: [UInt8]) -> [UInt8] { a + b }
+
+@_silgen_name("ftls1_bytes_dropFirst")
+public func bytesDropFirst(_ a: [UInt8], _ n: Int) -> [UInt8] { Array(a.dropFirst(n)) }
+
+@_silgen_name("ftls1_bytes_insert")
+public func bytesInsert(_ input: consuming [UInt8], _ value: UInt8, _ index: Int) -> [UInt8] {
+    input.insert(value, at: index)
+    return input
+}
+
 @_silgen_name("ftls1_ints_copy")
 public func intsCopy(_ input: [Int]) -> [Int] { input }
 
@@ -79,18 +91,6 @@ public func intsRemoveFirst(_ input: consuming [Int]) -> ([Int], Int) {
 @_silgen_name("ftls1_ints_equal")
 public func intsEqual(_ lhs: [Int], _ rhs: [Int]) -> Bool { lhs == rhs }
 
-@_silgen_name("ftls1_bytes_concat")
-public func bytesConcat(_ a: [UInt8], _ b: [UInt8]) -> [UInt8] { a + b }
-
-@_silgen_name("ftls1_bytes_dropFirst")
-public func bytesDropFirst(_ a: [UInt8], _ n: Int) -> [UInt8] { Array(a.dropFirst(n)) }
-
-@_silgen_name("ftls1_bytes_insert")
-public func bytesInsert(_ input: consuming [UInt8], _ value: UInt8, _ index: Int) -> [UInt8] {
-    input.insert(value, at: index)
-    return input
-}
-
 @_silgen_name("ftls1_ints_concat")
 public func intsConcat(_ a: [Int], _ b: [Int]) -> [Int] { a + b }
 
@@ -99,6 +99,56 @@ public func intsDropFirst(_ a: [Int], _ n: Int) -> [Int] { Array(a.dropFirst(n))
 
 @_silgen_name("ftls1_ints_insert")
 public func intsInsert(_ input: consuming [Int], _ value: Int, _ index: Int) -> [Int] {
+    input.insert(value, at: index)
+    return input
+}
+
+@_silgen_name("ftls1_bools_copy")
+public func boolsCopy(_ input: [Bool]) -> [Bool] { input }
+
+@_silgen_name("ftls1_bools_release")
+public func boolsRelease(_ input: consuming [Bool]) {}
+
+@_silgen_name("ftls1_bools_make")
+public func boolsMake(_ value: Bool, _ count: Int) -> [Bool] {
+    [Bool](repeating: value, count: count)
+}
+
+@_silgen_name("ftls1_bools_count")
+public func boolsCount(_ input: [Bool]) -> Int { input.count }
+
+@_silgen_name("ftls1_bools_get")
+public func boolsGet(_ input: [Bool], _ index: Int) -> Bool { input[index] }
+
+@_silgen_name("ftls1_bools_set")
+public func boolsSet(_ input: consuming [Bool], _ index: Int, _ value: Bool) -> [Bool] {
+    input[index] = value
+    return input
+}
+
+@_silgen_name("ftls1_bools_append")
+public func boolsAppend(_ input: consuming [Bool], _ value: Bool) -> [Bool] {
+    input.append(value)
+    return input
+}
+
+@_silgen_name("ftls1_bools_removeFirst")
+public func boolsRemoveFirst(_ input: consuming [Bool]) -> ([Bool], Bool) {
+    let first = input.removeFirst()
+    return (input, first)
+}
+
+@_silgen_name("ftls1_bools_equal")
+public func boolsEqual(_ lhs: [Bool], _ rhs: [Bool]) -> Bool { lhs == rhs }
+
+@_silgen_name("ftls1_bools_concat")
+public func boolsConcat(_ a: [Bool], _ b: [Bool]) -> [Bool] { a + b }
+
+@_silgen_name("ftls1_bools_dropFirst")
+public func boolsDropFirst(_ a: [Bool], _ n: Int) -> [Bool] { Array(a.dropFirst(n)) }
+
+@_silgen_name("ftls1_bools_insert")
+public func boolsInsert(_ input: consuming [Bool], _ value: Bool, _ index: Int) -> [Bool] {
     input.insert(value, at: index)
     return input
 }

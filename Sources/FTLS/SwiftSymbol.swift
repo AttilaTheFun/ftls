@@ -28,7 +28,9 @@ public enum SwiftSymbol {
             // Swift encodes a single labeled argument as a one-element tuple.
             if parameters.count > 1 || labels[0] != "_" {
                 encoder.tokens.append(.literal("_"))
-                for type in parameters.dropFirst() where !encoder.append(type) { return nil }
+                for type in parameters.dropFirst() {
+                    guard encoder.append(type) else { return nil }
+                }
                 encoder.tokens.append(.literal("t"))
             }
         } else { encoder.tokens.append(.literal("y")) }
@@ -71,7 +73,7 @@ public enum SwiftSymbol {
                 return true
             }
             switch type {
-            case "[Int]", "[UInt8]":
+            case "[Int]", "[UInt8]", "[Bool]":
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
                 tokens.append(.literal("G"))
