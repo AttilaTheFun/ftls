@@ -265,5 +265,5 @@ func rejection(_ source: String) {
     let target = Target.arm64(.linux)
     let a = try Compiler(module: module).compile(text, to: target)
     let b = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: target)
-    #expect(a.bytes == b.bytes)
+    #expect(a == b)
 }

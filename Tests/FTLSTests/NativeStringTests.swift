@@ -55,7 +55,7 @@ func rejectUnsafeStringCases(_ text: String) {
     #expect(second.metrics.functionsReused == 0)
     #expect(second.bytes != first.bytes)
     let clean = try Compiler(module: module).compile(change, to: .arm64(.linux))
-    #expect(second.bytes == clean.bytes)
+    #expect(second.bytes == clean)
     let duplicate = original.replacingOccurrences(of: "in-use", with: "idle")
     #expect(throws: CompilerDiagnostic.self) {
         try Compiler(module: module).compile(duplicate, to: .arm64(.linux))
