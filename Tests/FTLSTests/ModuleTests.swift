@@ -9,7 +9,8 @@ private func makeLibrary(_ platform: ARM64Platform) throws -> ModuleInterface {
         public func scale(_ x: Int, plus y: Int) -> Int { twice(x) + y }
         """))
     let artifact = try session.compile(to: .arm64(platform))
-    let api = try #require(session.moduleInterface)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
     #expect(api.exports.map(\.name) == ["scale"])
     let symbol = try #require(api.exports.first?.symbol)
     #expect(String(decoding: artifact.bytes, as: UTF8.self).contains(symbol))
@@ -51,7 +52,8 @@ private func makeLibrary(_ platform: ARM64Platform) throws -> ModuleInterface {
     let file = SourceFile(name: "File", source: "public func value() -> Int { 3 }")
     session.update(file)
     _ = try session.compile(to: .arm64(.linux))
-    let baseline = try #require(session.moduleInterface)
+    let snapshot = session.moduleInterface
+    let baseline = try #require(snapshot)
     _ = try session.compile(to: .arm64(.linux))
     #expect(baseline == session.moduleInterface)
     session.update(SourceFile(name: "File", source: "func value() -> Int { 3 }"))

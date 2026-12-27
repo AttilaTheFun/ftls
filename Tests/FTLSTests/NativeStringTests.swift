@@ -15,7 +15,8 @@ import Testing
         var session = Compiler(module: module).makeSession()
         session.update(SourceFile(name: "Text", source: text))
         _ = try session.compile(to: .arm64(platform))
-        let api = try #require(session.moduleInterface)
+        let snapshot = session.moduleInterface
+        let api = try #require(snapshot)
         #expect(api.exports.map(\.result) == ["Bool", "String", "Int", "String"])
         #expect(try api.swiftDeclarations().contains("Swift.String"))
     }

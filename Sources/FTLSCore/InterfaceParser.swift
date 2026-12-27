@@ -45,7 +45,12 @@ private struct InterfaceReader: ~Copyable {
     }
 
     mutating func type() throws -> String {
-        if try take("Swift") { try require(".") }
+        // Swift 6.4 prints module-qualified names as Swift::Int.
+        // Accept older interfaces and our own spelling as well.
+        if try take("Swift"), try !take(".") {
+            try require(":")
+            try require(":")
+        }
         var text = try name()
         if text == "Unicode" {
             try require(".")

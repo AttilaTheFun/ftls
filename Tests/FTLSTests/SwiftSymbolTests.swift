@@ -31,6 +31,7 @@ import Testing
     let result = try parse("public func add(_ a: Swift.Int, _ b: Swift.Int) -> Swift.Int")
     #expect(result.exports.first?.symbol == "$s4Demo3addyS2i_SitF")
     #expect(try parse(result.swiftDeclarations()) == result)
+    #expect(try parse("public func add(_ a: Swift::Int, _ b: Swift::Int) -> Swift::Int") == result)
     for invalid in ["public struct A {}", "public func bad(_ x: Swift.String)",
                     "public func bad() async", "public func bad() throws", "public func bad() {}",
                     "public func bad(_ n: Int = 0)", "@_silgen_name(\"bad$\") public func bad(_ c: Swift.Character)"] {
