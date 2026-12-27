@@ -439,3 +439,41 @@ feature_map_tests and 28 in feature_map_chat_tests) and all three
 ExtractionTests. The latter include exhaustive byte-pair multiplication
 for the QR code, grid checks for versions 1 through 40, and enum cases
 that the chat fixture alone cannot cover.
+
+## Isolating the QR remainder cost
+
+The 48-byte workload builds a new divisor for each degree from 1 to 30.
+Its data loops call multiply 48 × 465 = 22,320 times. The divisor loops
+add 9,455 coefficient products and 465 root updates. Each of those
+32,240 calls runs eight steps. The inner data loop also calls the
+FTLS byte array runtime twice for reads and once for a write. The stock
+whole-module object has no external call to multiply from remainder.
+
+Use the same generated Visor overlay as above. From the FTLS root run
+
+```sh
+.build/release/Benchmarks visor --isolate-qr --runs 16 \
+  --driver .build/release/swiftc --sources /root/visor/ftls_extracted
+```
+
+This diagnostic builds two primary files per compiler with optimization,
+checks that each loop object still references an external multiply, and
+cross-links all four pairings with the same Swift caller and array runtime.
+The first round warms all four processes. Subsequent rounds rotate order,
+reversing direction every four rounds. Each sample averages 32 full sweeps.
+Every binary must return the same checksum and the same 465 result bytes.
+Compare only within this experiment. Splitting stock Swift prevents
+whole-module inlining across the multiplication boundary.
+
+On the Nimbus Linux ARM64 diagnostic run, swapping just the multiplier
+had a larger effect than swapping the remaining functions. The shared
+machine was under load, so the magnitude needs a quiet run. Inspecting
+`objdump -dr` on the optimized whole-module SymbolLayout objects showed
+131 instructions in the original FTLS multiplier, including 21 stack
+loads and stores, versus 30 instructions in stock Swift. FTLS emitted
+negative and oversized shift paths inside an eight-step countdown.
+Tracking literal induction bounds, sharing registers between disjoint
+temporaries and emitting operations directly on their registers reduced
+the same function to 62 instructions with no stack accesses. Counts are
+static and include trap paths. Checked products and array helper calls
+remain candidates for further work.

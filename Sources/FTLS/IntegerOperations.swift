@@ -27,6 +27,12 @@ extension ValueChecker {
               case .scalar(let distance) = count.type, distance.integer else {
             throw error(id, "shift requires two scalar integers")
         }
+        if let maximum = loopMaximum[count.first], maximum < type.bits {
+            body.code += [.get(value.first), .get(count.first)]
+            if distance != type { body.code.append(.convert(distance, type)) }
+            body.code.append(.binary(left ? .shl : .shr, type))
+            return scalar(type)
+        }
         let result = allocate(value.type)
         func emit(left: Bool, negative: Bool) {
             let limit = negative ? UInt64(bitPattern: -Int64(type.bits)) : UInt64(type.bits)
