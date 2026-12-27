@@ -381,6 +381,16 @@ struct Parser: ~Copyable {
                            text: binding.text, children: [type, rhs])
     }
 
+    mutating func conditionElement() throws -> NodeID {
+        guard try take("let") else { return try expression().id }
+        tree.needsValues = true
+        let variable = try name()
+        let rhs: NodeID
+        if try take("=") { rhs = try expression().id }
+        else { rhs = tree.append(.reference, at: variable.offset, text: variable.text) }
+        return tree.append(.optionalBinding, at: variable.offset, text: variable.text, children: [rhs])
+    }
+
     mutating func statement() throws -> NodeID {
         let first = token
         switch first.text {
@@ -408,7 +418,10 @@ struct Parser: ~Copyable {
             tree.needsValues = true
             try advance()
             var parts: [NodeID] = []
-            repeat { parts.append(try expression().id) } while try take(",")
+            repeat {
+                guard parts.count < 16 else { throw error("too many guard conditions") }
+                parts.append(try conditionElement())
+            } while try take(",")
             try require("else")
             parts.append(try block())
             return tree.append(.guardStmt, at: first.offset, children: parts)
@@ -453,15 +466,23 @@ struct Parser: ~Copyable {
             return tree.append(.exit, at: first.offset, children: values)
         case "if", "while":
             try advance()
-            var condition = try expression().id
-            var count = 1
+            let start = token.offset
+            var elements = [try conditionElement()]
+            var commas: [Int] = []
             while token.text == "," {
-                let comma = token.offset
-                count += 1
-                guard count <= 16 else { throw error("too many conditions") }
+                guard elements.count < 16 else { throw error("too many conditions") }
+                commas.append(token.offset)
                 try advance()
-                let rhs = try expression().id
-                condition = tree.append(.binary, at: comma, text: "&&", children: [condition, rhs])
+                elements.append(try conditionElement())
+            }
+            var condition = elements[0]
+            if elements.contains(where: { tree[$0].kind == .optionalBinding }) {
+                guard first.text == "if" else { throw error("while let is unsupported") }
+                condition = tree.append(.conditions, at: start, children: elements)
+            } else {
+                for (comma, rhs) in zip(commas, elements.dropFirst()) {
+                    condition = tree.append(.binary, at: comma, text: "&&", children: [condition, rhs])
+                }
             }
             let body = try block()
             var parts = [condition, body]
@@ -593,10 +614,38 @@ struct Parser: ~Copyable {
         return e
     }
 
+    mutating func interpolation() throws -> Expression {
+        let offset = token.offset
+        var height = 1
+        var parts: [NodeID] = []
+        while true {
+            let more = token.kind == .interpolated
+            let bytes = token.text.utf8.dropFirst().dropLast(more ? 2 : 1)
+            let start = token.offset + 1
+            if !bytes.isEmpty {
+                let literal = "\"" + String(decoding: bytes, as: UTF8.self) + "\""
+                parts.append(tree.append(.string, at: start, text: literal))
+            }
+            if !more { break }
+            guard parts.count < 256 else { throw error("too many interpolation segments") }
+            try advance()
+            let part = try expression()
+            height = max(height, part.height + 1)
+            guard height <= 64, token.text == ")" else { throw error("expected one interpolation expression") }
+            parts.append(tree.append(.argument, at: start + bytes.count, children: [part.id]))
+            token = try lexer.stringTail()
+        }
+        try advance()
+        return Expression(id: tree.append(.interpolation, at: offset, children: parts), height: height)
+    }
+
     mutating func primary() throws -> Expression {
         let first = token
         let kind: Operation
         switch first.kind {
+        case .interpolated:
+            tree.needsValues = true
+            return try interpolation()
         case .string:
             tree.needsValues = true
             kind = .string

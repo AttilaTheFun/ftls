@@ -136,6 +136,8 @@ extension ValueChecker {
                     push(value)
                     body.code.append(.convert(from, s))
                     return scalar(s)
+                case .string where args.count == 1 && args[0].label == "_":
+                    return try substringCopy(args[0].value, at: id)
                 case .string where args.map(\.label) == ["decoding", "as"]:
                     let encoding = args[1].value
                     guard tree[encoding].kind == .member, tree.text(encoding) == "self",
@@ -180,6 +182,12 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if name == "contains", args.count == 1, args[0].label == "_", tree[args[0].value].kind == .string,
+               let (text, separator) = try splitOperands(base) {
+                let part = try require(args[0].value, .string)
+                stringCall(.splitContains, text, separator, part)
+                return scalar(.bool)
+            }
             if name == "contains", tree[base].kind == .binary, ["...", "..<"].contains(tree.text(base)),
                args.count == 1, args[0].label == "_" {
                 return try rangeContains(base, argument: args[0].value)

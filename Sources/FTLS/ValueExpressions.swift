@@ -19,6 +19,7 @@ extension ValueChecker {
         let name = tree.text(id)
         let parts = tree.children(id)
         switch tree[id].kind {
+        case .interpolation: return .string
         case .boolean: return .bool
         case .reference: return local(name)?.value.type
         case .prefix, .argument: return hint(parts.first!)
@@ -100,6 +101,7 @@ extension ValueChecker {
         defer { depth -= cost }
         guard depth <= 66 else { throw error(id, "value expression is too deeply nested") }
         switch tree[id].kind {
+        case .interpolation: return try interpolate(id)
         case .string:
             if index.runtime, expected == nil || expected?.payload == .string { return try inlineString(id) }
             guard expected?.payload == .scalar(.unicode), let codepoint = Self.scalarLiteral(name) else {
@@ -158,6 +160,10 @@ extension ValueChecker {
             throw error(id, "unknown static property '\(name)' on \(type.name)")
         }
         guard let first else { throw error(id, "member requires a type context") }
+        if name == "count", let (text, separator) = try splitOperands(first) {
+            stringCall(.splitCount, text, separator)
+            return scalar(.nativeInt)
+        }
         let value = try expr(first)
         if let field = index.field(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
