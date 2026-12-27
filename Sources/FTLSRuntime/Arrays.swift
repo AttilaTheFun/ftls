@@ -78,3 +78,27 @@ public func intsRemoveFirst(_ input: consuming [Int]) -> ([Int], Int) {
 
 @_silgen_name("ftls1_ints_equal")
 public func intsEqual(_ lhs: [Int], _ rhs: [Int]) -> Bool { lhs == rhs }
+
+@_silgen_name("ftls1_bytes_concat")
+public func bytesConcat(_ a: [UInt8], _ b: [UInt8]) -> [UInt8] { a + b }
+
+@_silgen_name("ftls1_bytes_dropFirst")
+public func bytesDropFirst(_ a: [UInt8], _ n: Int) -> [UInt8] { Array(a.dropFirst(n)) }
+
+@_silgen_name("ftls1_bytes_insert")
+public func bytesInsert(_ input: consuming [UInt8], _ value: UInt8, _ index: Int) -> [UInt8] {
+    input.insert(value, at: index)
+    return input
+}
+
+@_silgen_name("ftls1_ints_concat")
+public func intsConcat(_ a: [Int], _ b: [Int]) -> [Int] { a + b }
+
+@_silgen_name("ftls1_ints_dropFirst")
+public func intsDropFirst(_ a: [Int], _ n: Int) -> [Int] { Array(a.dropFirst(n)) }
+
+@_silgen_name("ftls1_ints_insert")
+public func intsInsert(_ input: consuming [Int], _ value: Int, _ index: Int) -> [Int] {
+    input.insert(value, at: index)
+    return input
+}

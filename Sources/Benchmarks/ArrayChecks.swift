@@ -36,7 +36,22 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         public func equal(_ a: [UInt8], _ b: [UInt8]) -> Bool { a == b }
         public func forward(_ input: [Int]) -> [Int] { rotate(input) }
+        public func advanced(_ a: [Int], _ flag: Bool) -> [Int] {
+            var b = flag ? forward(a) : a
+            b = Array(b.dropFirst()) + [a.count]
+            b.insert(7, at: 0)
+            return b
+        }
+        public func choose(_ n: Int, _ a: [Int]) -> [Int] {
+            switch n {
+            case 0: []
+            case 1: a
+            default: advanced(advanced(a, true), false)
+            }
+        }
         public func inspect(_ input: [UInt8]) -> Int {
+            if !equal(copyInput(input), copyInput(input)) { return -1 }
+            if input.isEmpty || copyInput(input).count == 0 { return 0 }
             let alias = input
             for byte in input {
                 let temporary = alias
@@ -58,6 +73,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
                 print(output)
             }
             let words = [Int.min, -k, Int.max] + Array(0..<k)
+            print(choose(k, words), advanced(words, false), advanced([], true))
             precondition(forward(words) == Array(words.dropFirst()) + [.min])
             precondition(equal(input, original) && !equal(input, input + [1]))
         }

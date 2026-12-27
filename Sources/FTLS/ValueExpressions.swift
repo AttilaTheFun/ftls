@@ -79,6 +79,13 @@ extension ValueChecker {
     }
 
     func expr(_ id: NodeID, expected: ValueType? = nil) throws -> Value {
+        let mark = temporaryArrays.count
+        let result = try evaluate(id, expected: expected)
+        endArrayOperands(mark, preserving: result)
+        return result
+    }
+
+    private func evaluate(_ id: NodeID, expected: ValueType?) throws -> Value {
         let name = tree.text(id)
         // Account for the additional argument, overload and projection
         // frames of nested calls on small debug worker stacks.
@@ -285,6 +292,13 @@ extension ValueChecker {
 
     private func arrayExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let parts = tree.children(id)
+        if case .array(let element) = expected { return try arrayLiteral(id, element) }
+        if index.runtime, expected == nil, !parts.isEmpty, configuration.typeChecking != .explicit {
+            let inferred = parts.lazy.compactMap { self.hint($0) }.first ?? .scalar(.nativeInt)
+            if let element = ArrayElement.allCases.first(where: { .scalar($0.scalar) == inferred }) {
+                return try arrayLiteral(id, element)
+            }
+        }
         guard let type = expected?.payload, case .vector(let count, let s) = type,
               count == parts.count else { throw error(id, "expected a matching SIMD literal context") }
         let result = allocate(type)
@@ -300,11 +314,12 @@ extension ValueChecker {
         push(try require(first!, .bool))
         body.code.append(.branch)
         let yes = try expr(parts[parts.startIndex + 1], expected: expected)
-        let result = snapshot(yes)
+        let result = allocate(yes.type)
+        initializeResult(result, from: yes)
         body.code.append(.alternate)
-        copy(try require(parts.last!, result.type), to: result.first)
+        initializeResult(result, from: try require(parts.last!, result.type))
         body.code.append(.end)
-        return result
+        return result.type.isArray ? try acceptOwnedArray(result, at: id) : result
     }
 
     private func selectionExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
@@ -341,17 +356,17 @@ extension ValueChecker {
                 body.code.append(.binary(.eq, s))
             }
             body.code.append(.branch)
-            copy(try require(pair.last!, expected), to: result.first)
+            initializeResult(result, from: try require(pair.last!, expected))
             body.code.append(.alternate)
         }
         if exhaustive {
             guard seen.count == casesOfType?.count else { throw error(id, "non-exhaustive switch") }
             body.code.append(.unreachable)
         } else {
-            copy(try require(parts.last!, expected), to: result.first)
+            initializeResult(result, from: try require(parts.last!, expected))
         }
         for _ in cases { body.code.append(.end) }
-        return result
+        return result.type.isArray ? try acceptOwnedArray(result, at: id) : result
     }
 
     /// Leave a Bool on the evaluation stack. A containing type's synthesized
@@ -429,6 +444,12 @@ extension ValueChecker {
             try equal(lhs, rhs, at: id)
             if op == .ne { body.code.append(.not) }
             return scalar(.bool)
+        }
+        if case .array(let element) = lhs.type, lhs.type == rhs.type, op == .add {
+            arrayCall(element, .concat, lhs, rhs)
+            let result = allocate(lhs.type)
+            pop(result)
+            return try acceptOwnedArray(result, at: id)
         }
         if lhs.type == .string, rhs.type == .string, op.comparison {
             let invert = op == .ge || op == .le

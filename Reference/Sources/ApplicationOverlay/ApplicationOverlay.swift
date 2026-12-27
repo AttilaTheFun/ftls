@@ -35,7 +35,7 @@ enum Application: String, ExpressibleByArgument {
                                 ("libraries/visor_protocol/Sources/SocketFileURL.swift", ["hexValue"])]),
              .init(module: "VisorUI", target: "libraries/visor_ui", library: "SymbolLayout", runtime: true,
                    selections: [("libraries/visor_ui/Sources/QRCode.swift", ["dataLength", "rawDataModules",
-                                                                            "multiply", "divisor", "remainder", "finderPenalty"])])]
+                                                                            "multiply", "divisor", "remainder", "finderPenalty", "finderHistory"])])]
         }
     }
 
@@ -457,6 +457,7 @@ private struct Overlay {
                             for n in 0...9 {
                                 let h = [left, 2, 2, n, 2, 2, right]
                                 #expect(finderPenalty(h) == StockQR.finderPenalty(h))
+                                #expect(finderHistory(h, n) == StockQR.finderHistory(h, n))
                             }
                         }
                     }

@@ -15,7 +15,7 @@ extension ValueType {
 }
 
 enum ArrayOperation: String, CaseIterable {
-    case copy, release, make, count, get, set, append, removeFirst, equal
+    case copy, release, make, count, get, set, append, removeFirst, equal, concat, dropFirst, insert
 
     func signature(_ element: ArrayElement) -> Signature {
         let unit = element.scalar, ref = Scalar.nativeUInt, i = Scalar.nativeInt
@@ -29,6 +29,9 @@ enum ArrayOperation: String, CaseIterable {
         case .append: return Signature(parameters: [ref, unit], result: ref)
         case .removeFirst:
             return Signature(parameters: [ref], result: ref, moreResults: [unit], swiftPair: true)
+        case .concat: return Signature(parameters: [ref, ref], result: ref)
+        case .dropFirst: return Signature(parameters: [ref, i], result: ref)
+        case .insert: return Signature(parameters: [ref, unit, i], result: ref)
         case .equal: return Signature(parameters: [ref, ref], result: .bool)
         }
     }
@@ -54,22 +57,45 @@ extension ValueChecker {
         body.code.append(.call(index.functions.count + slot))
     }
 
-    /// Array-producing calls return +1. Accept them only at the root of
-    /// an initializer or return, so all paths to the next use have a live
-    /// owner. Arguments and ordinary projections are guaranteed (+0).
+    /// Evaluation of each expression owns its operand temporaries. Only
+    /// the result may escape to the enclosing expression, binding or
+    /// return. Control-flow joins transfer one +1 along each incoming edge.
     func acceptOwnedArray(_ value: Value, at id: NodeID) throws -> Value {
-        guard arrayRoot == id, localName == nil, !inDefault else {
-            throw error(id, "bind the owned Array result directly or return it")
+        guard localName == nil, !inDefault else {
+            throw error(id, "owned arrays in local functions and defaults are unsupported")
         }
-        ownedResult = true
+        temporaryArrays.append(value)
         return value
+    }
+
+    func consumeTemporary(_ value: Value) -> Bool {
+        guard value.type.isArray, temporaryArrays.last?.first == value.first else { return false }
+        temporaryArrays.removeLast()
+        return true
+    }
+
+    func endArrayOperands(_ mark: Int, preserving value: Value) {
+        guard temporaryArrays.count > mark else { return }
+        let transfer = consumeTemporary(value)
+        while temporaryArrays.count > mark {
+            let operand = temporaryArrays.removeLast()
+            if case .array(let element) = operand.type { arrayCall(element, .release, operand) }
+        }
+        if transfer { temporaryArrays.append(value) }
+    }
+
+    func initializeResult(_ target: Value, from value: Value) {
+        if case .array(let element) = value.type, !consumeTemporary(value) {
+            arrayCall(element, .copy, value)
+            pop(target)
+        } else { copy(value, to: target.first) }
     }
 
     func arrayBinding(_ value: Value, at id: NodeID) throws -> Value {
         guard case .array(let element) = value.type else { return snapshot(value) }
         guard localName == nil else { throw error(id, "array bindings in local functions are unsupported") }
         let binding: Value
-        if ownedResult {
+        if consumeTemporary(value) {
             binding = value
         } else {
             arrayCall(element, .copy, value)
@@ -84,6 +110,47 @@ extension ValueChecker {
         for value in ownedArrays[mark...].reversed() {
             if case .array(let element) = value.type { arrayCall(element, .release, value) }
         }
+    }
+
+    func arrayLiteral(_ id: NodeID, _ element: ArrayElement) throws -> Value {
+        let values = tree.children(id)
+        guard values.count <= 512 else { throw error(id, "array literal exceeds 512 elements") }
+        let result = allocate(.array(element))
+        let initial = zero(.scalar(element.scalar))
+        body.code.append(.literal(.nativeInt, UInt64(values.count)))
+        let count = scalar(.nativeInt)
+        arrayCall(element, .make, initial, count)
+        pop(result)
+        for (i, child) in values.enumerated() {
+            let item = try require(child, .scalar(element.scalar))
+            body.code.append(.literal(.nativeInt, UInt64(i)))
+            let offset = scalar(.nativeInt)
+            arrayCall(element, .set, result, offset, item)
+            pop(result)
+        }
+        return try acceptOwnedArray(result, at: id)
+    }
+
+    /// Materialize a slice without exposing ArraySlice's storage ABI.
+    func materializeArray(_ argument: NodeID, at id: NodeID) throws -> Value {
+        let parts = tree.children(argument)
+        guard tree[argument].kind == .invoke, let method = parts.first,
+              tree[method].kind == .member, tree.text(method) == "dropFirst",
+              let base = tree.children(method).first, parts.count <= 2 else {
+            throw error(id, "expected Array(value.dropFirst(...))")
+        }
+        let source = try expr(base)
+        guard case .array(let element) = source.type else { throw error(base, "expected an array") }
+        let distance: Value
+        if parts.count == 2 { distance = try require(parts.last!, .scalar(.nativeInt)) }
+        else {
+            body.code.append(.literal(.nativeInt, 1))
+            distance = scalar(.nativeInt)
+        }
+        arrayCall(element, .dropFirst, source, distance)
+        let result = allocate(source.type)
+        pop(result)
+        return try acceptOwnedArray(result, at: id)
     }
 
     func arrayMutation(_ place: Place, at id: NodeID) throws -> ArrayElement {

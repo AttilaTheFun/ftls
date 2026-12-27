@@ -86,6 +86,10 @@ extension ValueChecker {
                     return item.signature.result == .void ? .void : scalar(item.signature.result)
                 }
             }
+            if index.runtime, name == "Array", index.overloads[name] == nil, resolve(name) == nil,
+               args.count == 1, args[0].label == "_" {
+                return try materializeArray(args[0].value, at: id)
+            }
             if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
                 if name == "abs", args.count == 1 {
                     let value = try expr(args[0].value, expected: context)
@@ -180,6 +184,13 @@ extension ValueChecker {
                 if name == "append", args.count == 1, args[0].label == "_" {
                     let newValue = try require(args[0].value, .scalar(element.scalar))
                     arrayCall(element, .append, target.value, newValue)
+                    pop(target.value)
+                    return .void
+                }
+                if name == "insert", args.map(\.label) == ["_", "at"] {
+                    let item = try require(args[0].value, .scalar(element.scalar))
+                    let offset = try require(args[1].value, intType)
+                    arrayCall(element, .insert, target.value, item, offset)
                     pop(target.value)
                     return .void
                 }

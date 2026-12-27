@@ -41,8 +41,7 @@ final class ValueChecker {
     private var loopSteps: [(step: [Instruction], mark: Int)] = []
     var ownedArrays: [Value] = []
     var borrowedArrays: Set<Int> = []
-    var arrayRoot: NodeID?
-    var ownedResult = false
+    var temporaryArrays: [Value] = []
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
@@ -183,14 +182,12 @@ final class ValueChecker {
             push(value)
         } else {
             let result: Value
-            arrayRoot = id
-            ownedResult = false
             if let id { result = try require(id, info.result) }
             else if info.result == .void { result = .void }
             else { throw error(location, "expected return value") }
             if info.mutates { push(receiver!.value) }
             if result.type == .string && info.function.isPublic { stringCall(.copy, result) }
-            else if case .array(let element) = result.type, !ownedResult { arrayCall(element, .copy, result) }
+            else if case .array(let element) = result.type, !consumeTemporary(result) { arrayCall(element, .copy, result) }
             else { push(result) }
         }
         releaseArrays()
@@ -297,8 +294,6 @@ final class ValueChecker {
         var returned = false
         for id in statements {
             borrowedArrays.removeAll(keepingCapacity: true)
-            arrayRoot = nil
-            ownedResult = false
             let parts = tree.children(id)
             let first = parts.first
             if let localResult, tree[id].kind == .exit {
@@ -331,7 +326,6 @@ final class ValueChecker {
                 try bind(id, value, mutable: false)
             case .localFunction: try declareLocal(id)
             case .variable, .constant:
-                arrayRoot = parts.last
                 let type = tree.text(first!)
                 let value: Value
                 if type.isEmpty {
@@ -413,6 +407,7 @@ final class ValueChecker {
                     returned = true
                 } else {
                     _ = try expr(id)
+                    endArrayOperands(0, preserving: .void)
                 }
             }
             if body.locals.count > 40_000 || body.code.count > 500_000 {
@@ -435,7 +430,18 @@ final class ValueChecker {
         }
         guard let target = place(lhs) else { throw error(lhs, "expected stored property or local") }
         let value = target.value
-        if value.type.isArray { throw error(lhs, "whole-array reassignment is unsupported") }
+        if case .array(let element) = value.type {
+            guard target.mutable, op == "=", localName == nil else {
+                throw error(lhs, "array replacement requires mutable storage")
+            }
+            let replacement = try require(rhs, value.type)
+            // Retain before releasing, including when the RHS aliases self.
+            if consumeTemporary(replacement) { push(replacement) }
+            else { arrayCall(element, .copy, replacement) }
+            arrayCall(element, .release, value)
+            pop(value)
+            return
+        }
         if delayed.contains(value.first) {
             guard localName == nil, tree[lhs].kind == .reference, op == "=", loopDepth == 0,
                   possiblyInitialized.isDisjoint(with: value.slots) else {
