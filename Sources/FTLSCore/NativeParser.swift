@@ -390,21 +390,30 @@ private struct Parser: ~Copyable {
             try advance()
             var parts = [try expression().id]
             try require("{")
+            var returns: Bool?
             while token.text == "case" {
                 let offset = token.offset
                 try advance()
                 let pattern = try expression().id
                 try require(":")
+                let exits = try take("return")
+                if let returns, exits != returns { throw error("inconsistent switch returns") }
+                returns = exits
                 let value = try expression().id
                 parts.append(tree.append(.arm, at: offset, children: [pattern, value]))
             }
             let fallback = try take("default")
             if fallback {
                 try require(":")
+                let exits = try take("return")
+                if let returns, exits != returns { throw error("inconsistent switch returns") }
+                returns = exits
                 parts.append(try expression().id)
             }
             try require("}")
-            return tree.append(.selection, at: first.offset, text: fallback ? "" : "exhaustive", children: parts)
+            let result = tree.append(.selection, at: first.offset, text: fallback ? "" : "exhaustive", children: parts)
+            if returns == true { return tree.append(.exit, at: first.offset, children: [result]) }
+            return result
         case "return":
             try advance()
             var values: [NodeID] = []

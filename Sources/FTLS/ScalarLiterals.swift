@@ -43,9 +43,14 @@ extension ValueChecker {
     /// storage. Evaluate bounds once, trap on an invalid range, then evaluate
     /// the argument once. Comparing the upper bound directly avoids overflow.
     func rangeContains(_ range: NodeID, argument: NodeID) throws -> Value {
+        try rangeContains(range, context: hint(argument)) { type in try self.require(argument, type) }
+    }
+
+    func rangeContains(_ range: NodeID, context: ValueType?,
+                       evaluate: (ValueType) throws -> Value) throws -> Value {
         let bounds = tree.children(range)
         let lower = bounds.first!, upper = bounds.last!
-        let context = hint(lower) ?? hint(upper) ?? hint(argument)
+        let context = hint(lower) ?? hint(upper) ?? context
         let lo = snapshot(try expr(lower, expected: context))
         guard case .scalar(let s) = lo.type, s.integer || s == .unicode || s.floating else {
             throw error(range, "range membership requires comparable scalar bounds")
@@ -54,7 +59,7 @@ extension ValueChecker {
         push(lo)
         push(hi)
         body.code += [.binary(.le, s), .not, .branch, .unreachable, .end]
-        let x = try require(argument, lo.type)
+        let x = try evaluate(lo.type)
         push(lo)
         push(x)
         body.code += [.binary(.le, s), .booleanBranch]

@@ -186,3 +186,20 @@ func rejection(_ source: String) {
         }
         """#)])
 }
+
+@Test func switchRanges() throws {
+    try compare([SourceFile(name: "Ranges.swift", source: #"""
+        func position(_ c: Unicode.Scalar) -> UInt32? {
+            switch c {
+            case "α" ... "ω": return c.value - 945
+            default: return nil
+            }
+        }
+        func digit(_ byte: UInt8) -> UInt8? {
+            switch byte {
+            case 48...57: byte - 48
+            default: nil
+            }
+        }
+        """#)])
+}

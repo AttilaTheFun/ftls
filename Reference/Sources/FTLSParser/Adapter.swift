@@ -348,9 +348,14 @@ private struct Adapter: ~Copyable {
             tree.needsValues = true
             var parts = [try expr(s.subject)]
             var fallback = false
+            var returns: Bool?
             for element in s.cases {
                 guard let arm = element.as(SwitchCaseSyntax.self), !fallback, arm.statements.count == 1,
-                      let value = arm.statements.first?.item.as(ExprSyntax.self) else { throw error(element, "expected arm") }
+                      let item = arm.statements.first?.item else { throw error(element, "expected arm") }
+                let exit = item.as(ReturnStmtSyntax.self)
+                guard let value = exit?.expression ?? item.as(ExprSyntax.self),
+                      returns == nil || returns == (exit != nil) else { throw error(element, "expected consistent arms") }
+                returns = exit != nil
                 if let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count == 1,
                    let pattern = label.caseItems.first?.pattern.as(ExpressionPatternSyntax.self) {
                     let pair = try [expr(pattern.expression), expr(value)]
@@ -360,7 +365,9 @@ private struct Adapter: ~Copyable {
                     parts.append(try expr(value))
                 } else { throw error(arm, "unsupported switch case") }
             }
-            return tree.append(.selection, at: base + e.offset, text: fallback ? "" : "exhaustive", children: parts)
+            let result = tree.append(.selection, at: base + e.offset, text: fallback ? "" : "exhaustive", children: parts)
+            if returns == true { return tree.append(.exit, at: base + e.offset, children: [result]) }
+            return result
         }
         return nil
     }

@@ -90,3 +90,18 @@ func rejectsInvalidExports(_ source: String) {
         #expect(throws: CompilerDiagnostic.self) { try api.swiftDeclarations() }
     }
 }
+
+@Test func nativeOptionalResults() throws {
+    for name in ["UInt8", "UInt16", "UInt32", "UInt64", "Int", "Float", "Bool"] {
+        let source = "public func choose(_ x: \(name)) -> \(name)? { x }"
+        let compiler = Compiler(module: NativeModule("Options"))
+        if ["UInt8", "UInt16", "UInt32"].contains(name) {
+            _ = try compiler.compile(source, to: .arm64(.linux))
+        } else {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+        }
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        try Compiler().compile("func f(_ x: Int) -> Int { switch x { case 0: return 1 default: 2 } }")
+    }
+}

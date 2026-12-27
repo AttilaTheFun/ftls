@@ -40,6 +40,7 @@ extension ValueChecker {
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
             if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
+                if item.signature.swiftOptional { return .optional(.scalar(item.signature.moreResults[0])) }
                 return .scalar(item.signature.result)
             }
             return nil
@@ -280,9 +281,9 @@ extension ValueChecker {
         let subject = try expr(first!)
         let s: Scalar
         let casesOfType = index.cases[subject.type]
-        if case .scalar(let scalar) = subject.type, scalar.integer { s = scalar }
+        if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }
         else if casesOfType != nil { s = .i32 }
-        else { throw error(id, "expected integer or enum switch") }
+        else { throw error(id, "expected integer, Unicode scalar or enum switch") }
         let result = allocate(expected)
         let exhaustive = tree.text(id) == "exhaustive"
         let cases = parts.dropFirst().dropLast(exhaustive ? 0 : 1)
@@ -294,10 +295,19 @@ extension ValueChecker {
                 guard tree[key].kind == .member, tree.children(key).isEmpty, names.contains(tree.text(key)),
                       seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
             }
-            let pattern = try require(key, subject.type)
-            push(subject)
-            push(pattern)
-            body.code += [.binary(.eq, s), .branch]
+            if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
+                let matched = try rangeContains(key, context: subject.type) { type in
+                    guard type == subject.type else { throw self.error(key, "range does not match switch subject") }
+                    return subject
+                }
+                push(matched)
+            } else {
+                let pattern = try require(key, subject.type)
+                push(subject)
+                push(pattern)
+                body.code.append(.binary(.eq, s))
+            }
+            body.code.append(.branch)
             copy(try require(pair.last!, expected), to: result.first)
             body.code.append(.alternate)
         }

@@ -38,17 +38,41 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         throw Failure("wrong primary outputs or provenance")
     }
     let api = ModuleInterface(name: "Host", platform: platform, exports: [
+        .init(name: "maybe", labels: ["_"], parameters: ["UInt16"], result: "UInt16?", symbol: "official_maybe"),
         .init(name: "adjust", labels: ["_"], parameters: ["Int"], result: "Int", symbol: "official_adjust"),
     ])
     try JSONEncoder().encode(api).write(to: dir.appendingPathComponent("Host.ftlsmodule"))
     try write("Client.swift", """
         import Numbers
         import Host
+        public func recover(_ x: UInt16) -> UInt16 { maybe(x) ?? 7 }
         public func answer(_ n: Int) -> Int { adjust(scale(n, plus: 1)) }
         """)
     try run([driver, "-module-name", "Client", "-I", dir.path, "-O", "-c", path("Client.swift"),
              "--ftls-declarations", path("Declarations.swift"), "-o", path("Client.o")])
     try write("Symbols.swift", #"""
+        public func decode(_ x: Unicode.Scalar) -> UInt32? {
+            switch x {
+            case "0" ... "9": return x.value - 48
+            case "A" ... "F": return x.value - 55
+            default: return nil
+            }
+        }
+        public func small(_ x: UInt8) -> UInt8? {
+            switch x {
+            case 1...255: x
+            default: nil
+            }
+        }
+        public func same(_ x: UInt16) -> UInt16? {
+            if x == 0 { return nil }
+            return x
+        }
+        public func high(_ x: UInt32) -> UInt32? {
+            if x == 0 { return nil }
+            return x
+        }
+        public func indirect(_ x: UInt32) -> UInt32 { high(x) ?? 9 }
         public func special(_ c: Unicode.Scalar) -> Bool {
             c == "\0" || ("é"..."λ").contains(c) || ("😁"..<"\u{1F610}").contains(c)
         }
@@ -64,6 +88,14 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         import Numbers
         @_silgen_name("official_adjust")
         public func adjust(_ n: Int) -> Int { n + 1 }
+        @_silgen_name("official_maybe")
+        public func maybe(_ n: UInt16) -> UInt16? { n == 0 ? nil : n }
+        precondition(recover(0) == 7 && recover(.max) == .max)
+        precondition(small(0) == nil && small(.max) == .max)
+        precondition(same(0) == nil && same(.max) == .max)
+        precondition(high(0) == nil && high(.max) == .max)
+        precondition(indirect(0) == 9 && indirect(.max) == .max)
+        precondition(decode("F") == 15 && decode("0") == 0 && decode("f") == nil)
         precondition(difference())
         for i in 0...0x10ffff {
             guard let c = Unicode.Scalar(i) else { continue }

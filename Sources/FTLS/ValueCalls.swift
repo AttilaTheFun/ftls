@@ -62,6 +62,11 @@ extension ValueChecker {
                     }
                     for input in inputs { push(input) }
                     body.code.append(.call(index.functions.count + slot))
+                    if item.signature.swiftOptional {
+                        let result = allocate(.optional(.scalar(item.signature.moreResults[0])))
+                        pop(result)
+                        return result
+                    }
                     return item.signature.result == .void ? .void : scalar(item.signature.result)
                 }
             }

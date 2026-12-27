@@ -32,12 +32,18 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
         func signature(on platform: ARM64Platform) -> Signature? {
             let target = Target.arm64(platform)
+            let optional = result.hasSuffix("?")
+            let payload = optional ? String(result.dropLast()) : result
             let args = parameters.compactMap { Scalar.resolve($0, target) }
             guard isIdentifier(name), name != "_", labels.count == args.count, args.count == parameters.count,
                   labels.allSatisfy(isIdentifier), args.map(\.spelling) == parameters, !args.contains(.void),
-                  let output = Scalar.resolve(result, target), output.spelling == result,
+                  let output = Scalar.resolve(payload, target), output.spelling == payload,
                   !symbol.isEmpty, symbol.utf8.allSatisfy({ isNameByte($0) || $0 == 36 }),
                   args.count(where: \.floating) <= 8, args.count(where: { !$0.floating }) <= 8 else { return nil }
+            if optional {
+                guard output.integer, !output.signed, output.bits <= 32 else { return nil }
+                return Signature(parameters: args, result: .bool, moreResults: [output], swiftOptional: true)
+            }
             return Signature(parameters: args, result: output)
         }
     }
@@ -112,7 +118,8 @@ extension Index {
                     declarations[slot].linkName = prefix + "local_\(slot)"
                     continue
                 }
-                let signature = declarations[slot].signature
+                var signature = declarations[slot].signature
+                signature.swiftOptional = fn.result.hasSuffix("?")
                 let labels = fn.parameters.map { p in
                     tree.children(p).dropFirst().first.map(tree.text) ?? "_"
                 }
@@ -124,6 +131,7 @@ extension Index {
                       item.signature(on: platform) == signature else {
                     throw tree.file.error(fn.offset, "native export requires a scalar free function with register arguments and no defaults")
                 }
+                declarations[slot].signature = signature
                 declarations[slot].linkName = symbol
                 exports.append(item)
             }

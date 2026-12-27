@@ -46,6 +46,7 @@ struct Signature: Hashable, Sendable {
     let parameters: [Scalar]
     let result: Scalar
     var moreResults: [Scalar] = []
+    var swiftOptional = false
 
     var resultCount: Int { result == .void ? 0 : 1 + moreResults.count }
 
@@ -54,7 +55,7 @@ struct Signature: Hashable, Sendable {
 
 struct Declaration: Sendable {
     let function: Function
-    let signature: Signature
+    var signature: Signature
     var linkName: String?
     var symbol: String { linkName ?? function.name }
 }
