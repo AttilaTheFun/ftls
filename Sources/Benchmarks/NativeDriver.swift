@@ -161,10 +161,10 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         public func calculate(_ x: Int) -> Int { Numbers.scale(x, plus: 2) }
         """)
     try write("Different.swift", "public func scale(_ x: Int, plus y: Int) -> Bool { x == y }")
-    let api = path("Numbers.swiftinterface")
-    let consumer = ["-module-name", "Caller", "--ftls-import", api,
+    let numbersInterface = path("Numbers.swiftinterface")
+    let consumer = ["-module-name", "Caller", "--ftls-import", numbersInterface,
                     "-incremental", "-typecheck", path("Caller.swift"), "--timings"]
-    let emit = ["-module-name", "Numbers", "-emit-module-interface-path", api]
+    let emit = ["-module-name", "Numbers", "-emit-module-interface-path", numbersInterface]
     let firstConsumer = requests.count
     requests += [consumer, consumer, emit + [path("Different.swift")], consumer, emit + [a, b], consumer]
     struct Request: Encodable { let requestId: Int, arguments: [String] }
