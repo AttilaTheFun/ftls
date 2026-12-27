@@ -23,12 +23,17 @@ private enum ViewOperation: String, CaseIterable {
 
     case depthStack, grid, row, fill, padding
 
+    case toggleTitle, toggleLabel, disabled, readBool, keyString
+
+    var result: Scalar { self == .readBool ? .bool : .void }
     var symbol: String { "ftls_view1_" + rawValue }
 
     var parameters: [Scalar] {
         switch self {
         case .bytes: [.u64, .u64, .nativeInt]
-        case .text: [.bool]
+        case .text, .disabled: [.bool]
+        case .toggleTitle, .toggleLabel, .readBool: [.nativeInt]
+        case .keyString: []
         case .depthStack: [.nativeInt]
         case .grid: [.nativeInt, .bool, .f64, .bool, .f64]
         case .row: []
@@ -53,7 +58,7 @@ private enum ViewOperation: String, CaseIterable {
     var prototype: ModuleInterface.Export {
         let types = ["UInt"] + parameters.map(\.spelling)
         return .init(name: symbol, labels: Array(repeating: "_", count: types.count),
-                     parameters: types, result: "Void", symbol: symbol)
+                     parameters: types, result: result.spelling, symbol: symbol)
     }
 }
 
@@ -64,6 +69,7 @@ struct ViewBody {
     let index: ValueIndex
     private var code = Body(locals: [.nativeUInt])
     private var constants: [String: NodeID] = [:]
+    private var states: [String: UInt64] = [:]
     private var slots: [String: Int] = [:]
 
     init(tree: FileTree, index: ValueIndex) {
@@ -93,6 +99,9 @@ struct ViewBody {
             throw error(root, "expected a single root view")
         }
         constants = tree.viewStrings[root] ?? [:]
+        for (slot, name) in (tree.viewBoolStates[root] ?? []).enumerated() {
+            states[name] = UInt64(slot)
+        }
         _ = try emit(view, depth: 0)
         code.code.append(.exit)
         return code
@@ -100,7 +109,7 @@ struct ViewBody {
 
     private mutating func call(_ op: ViewOperation, _ values: UInt64...) throws {
         guard let slot = slots[op.symbol], index.imports[slot - index.functions.count].signature ==
-              Signature(parameters: [.nativeUInt] + op.parameters, result: .void),
+              Signature(parameters: [.nativeUInt] + op.parameters, result: op.result),
               values.count == op.parameters.count else {
             throw tree.file.error(0, "missing or incompatible view runtime function '\(op.symbol)'")
         }
@@ -173,6 +182,32 @@ struct ViewBody {
         return (UInt64(tag), opacity)
     }
 
+    private func binding(_ arg: NodeID) throws -> UInt64 {
+        let (label, value) = argument(arg)
+        let projected = tree.text(value)
+        guard label == "isOn", tree[value].kind == .reference, projected.hasPrefix("$"),
+              let slot = states[String(projected.dropFirst())] else {
+            throw error(arg, "expected isOn: followed by a projected @State Bool")
+        }
+        return slot
+    }
+
+    /// A String interpolation reads the current binding during each render.
+    /// Keep the branch in the compiled body so only the selected bytes are sent.
+    private mutating func conditionalString(_ expression: NodeID) throws {
+        let parts = tree.children(expression)
+        guard let test = parts.first, tree[test].kind == .reference, let slot = states[tree.text(test)] else {
+            throw error(expression, "expected an @State Bool condition")
+        }
+        try call(.readBool, slot)
+        code.code.append(.branch)
+        try literal(parts.dropFirst().first!)
+        code.code.append(.alternate)
+        try literal(parts.last!)
+        code.code.append(.end)
+        try call(.keyString)
+    }
+
     private mutating func beginLayout(_ callee: NodeID, row: Bool) throws {
         let name = tree.text(callee)
         guard [.reference, .call].contains(tree[callee].kind), (name == "GridRow") == row else {
@@ -220,8 +255,18 @@ struct ViewBody {
         switch tree[id].kind {
         case .builder:
             let callee = parts.first!, name = tree.text(callee)
-            try beginLayout(callee, row: row)
             let children = tree.children(parts.last!)
+            if name == "Toggle", !row, tree[callee].kind == .call {
+                let args = tree.children(callee)
+                guard args.count == 1, let arg = args.first, children.count == 1, let label = children.first else {
+                    throw error(id, "expected one Toggle binding and one label")
+                }
+                let slot = try binding(arg)
+                try emit(label, depth: depth + 1)
+                try call(.toggleLabel, slot)
+                return .view
+            }
+            try beginLayout(callee, row: row)
             guard !children.isEmpty else { throw error(id, "empty view builder") }
             for child in children {
                 if name == "Grid" && tree[child].kind != .builder { throw error(child, "expected a GridRow") }
@@ -231,6 +276,12 @@ struct ViewBody {
             return .stack
         case .call where parts.isEmpty && ["Divider", "Spacer"].contains(tree.text(id)):
             try call(tree.text(id) == "Divider" ? .divider : .spacer)
+            return .view
+        case .call where tree.text(id) == "Toggle" && parts.count == 2:
+            let (first, title) = argument(parts.first!)
+            guard first == "_" else { throw error(id, "expected a Toggle title") }
+            try literal(title)
+            try call(.toggleTitle, binding(parts.last!))
             return .view
         case .call where tree.text(id) == "Label" && parts.count == 2:
             let (first, title) = argument(parts.first!)
@@ -253,13 +304,15 @@ struct ViewBody {
                     } else {
                         let value = tree.children(segment).first!
                         let args = tree.children(value)
-                        if tree[value].kind == .call, tree.text(value) == "Image",
+                        if tree[value].kind == .conditional {
+                            try conditionalString(value)
+                        } else if tree[value].kind == .call, tree.text(value) == "Image",
                            args.count == 1, let arg = args.first, argument(arg).0 == "systemName" {
                             try literal(argument(arg).1)
                             try call(.keyImage)
                         } else {
                             guard try emit(value, depth: depth + 1) == .text else {
-                                throw error(value, "expected interpolated Text or Image")
+                                throw error(value, "expected interpolated Text, Image or conditional String")
                             }
                             try call(.keyText)
                         }
@@ -338,6 +391,9 @@ struct ViewBody {
             }
             if args.count == 1, let arg = args.first, argument(arg).0 == "_" {
                 switch name {
+                case "disabled" where tree[arg].kind == .boolean:
+                    try call(.disabled, tree.text(arg) == "true" ? 1 : 0)
+                    return .view
                 case "layoutPriority":
                     try call(.priority, number(arg))
                     return .view

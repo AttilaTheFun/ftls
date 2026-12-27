@@ -281,16 +281,29 @@ private struct Overlay {
             let range = first.utf8Offset..<last.utf8Offset
             selected.append(String(decoding: bytes[range], as: UTF8.self))
             let name = decl.name.text
-            let wrapper = """
-                struct \(name): View {
-                    var body: some View { renderFTLSBody(ftlsBody\(name)) }
+            // Keep the actual property wrappers on the conforming type.
+            // FTLS and SwiftSyntax both enumerate these in source order.
+            var properties = [String]()
+            var bindings = [String]()
+            for member in decl.memberBlock.members {
+                guard let variable = member.decl.as(VariableDeclSyntax.self),
+                      variable.attributes.contains(where: { $0.trimmedDescription == "@State" }) else { continue }
+                guard variable.bindings.count == 1,
+                      let identifier = variable.bindings.first?.pattern.as(IdentifierPatternSyntax.self)?.identifier else {
+                    throw ValidationError("invalid State declaration in \(name)")
                 }
-                """
+                properties.append(variable.trimmedDescription)
+                bindings.append("$" + identifier.text)
+            }
+            let arguments = bindings.isEmpty ? "" : ", bindings: [" + bindings.joined(separator: ", ") + "]"
+            let witness = "var body: some View { renderFTLSBody(ftlsBody\(name)\(arguments)) }"
+            let members = (properties + [witness]).joined(separator: "\n    ")
+            let wrapper = "struct \(name): View {\n    \(members)\n}"
             bytes.replaceSubrange(range, with: wrapper.utf8)
             records.append(.init(source: file, module: "Storybook", library: "StoryBodies",
                                  generated: input, function: name + ".body",
                                  firstLine: locations.location(for: first).line, lastLine: locations.location(for: last).line,
-                                 implementation: "ftlsBody" + name))
+                                 captures: bindings.isEmpty ? nil : bindings, implementation: "ftlsBody" + name))
         }
         changes[app.prefix + input] = "import SwiftUI\n\n" +
             selected.reversed().joined(separator: "\n\n") + "\n"
@@ -298,7 +311,7 @@ private struct Overlay {
         changes[app.prefix + "ftls_extracted/" + filename] = host
     }
 
-    mutating func views(_ build: inout String) throws {
+    mutating func views(_ build: inout String, controls: Bool) throws {
         let package = "examples/isomer/storybook/"
         try extractViews("Text.swift", names: [
             "TextStylesStory", "TextWeightsStory", "TextTrackingStory", "TextMarkdownStory",
@@ -306,6 +319,15 @@ private struct Overlay {
         ])
         try extractViews("Layout.swift", names: ["FramesStory", "LayoutPriorityStory", "StacksStory", "GridStory"])
         try extractViews("Shapes.swift", names: ["BasicShapesStory"])
+        var files = ["Text.swift", "Layout.swift", "Shapes.swift"]
+        var bodies = ["Bodies.swift", "LayoutBodies.swift", "ShapesBodies.swift"]
+        if controls {
+            try extractViews("Controls.swift", names: ["ToggleStory"])
+            files.append("Controls.swift")
+            bodies.append("ControlsBodies.swift")
+        }
+        let originals = files.map { "stories/" + $0 }
+        let hosts = files.map { "//ftls_extracted:" + $0 }
         let originalBuild = changes[package + "BUILD.bazel"]!
         let sources = "    name = \"storybook\",\n    srcs = _CATALOG,"
         let deps = "        \"//ftls_extracted:HighlightPredicates\","
@@ -314,9 +336,9 @@ private struct Overlay {
         }
         let mixed = """
                 name = "storybook",
-                srcs = [src for src in _CATALOG if src not in ["stories/Text.swift", "stories/Layout.swift", "stories/Shapes.swift"]] + select({
-                    "@ftls//Toolchain:use_ftls": ["//ftls_extracted:Text.swift", "//ftls_extracted:Layout.swift", "//ftls_extracted:Shapes.swift"],
-                    "//conditions:default": ["stories/Text.swift", "stories/Layout.swift", "stories/Shapes.swift"],
+                srcs = [src for src in _CATALOG if src not in \(originals)] + select({
+                    "@ftls//Toolchain:use_ftls": \(hosts),
+                    "//conditions:default": \(originals),
                 }),
             """
         let end = "        \"@isomer//:swift_ui\",\n    ],\n)"
@@ -335,12 +357,12 @@ private struct Overlay {
             .replacingOccurrences(of: "\"swift_test\")", with: "\"swift_library\", \"swift_test\")")
         build += """
 
-            exports_files(["Text.swift", "Layout.swift", "Shapes.swift"])
+            exports_files(\(files))
 
             ftls_view_bodies(
                 name = "StoryBodies",
                 module_name = "StoryBodies",
-                srcs = ["Bodies.swift", "LayoutBodies.swift", "ShapesBodies.swift"],
+                srcs = \(bodies),
                 tags = ["manual"],
             )
 
@@ -523,7 +545,7 @@ private struct Overlay {
                   types: [("VisorAppearance", "VisorAppearance")])
     }
 
-    mutating func prepare(ftls: String, includeViews: Bool, includePaths: Bool) throws {
+    mutating func prepare(ftls: String, includeViews: Bool, includeControls: Bool, includePaths: Bool) throws {
         let module = app.prefix + "MODULE.bazel"
         let temporary = app.prefix + "ftls_extracted/"
         guard !FileManager.default.fileExists(atPath: root.appendingPathComponent(temporary).path) else {
@@ -576,7 +598,7 @@ private struct Overlay {
             }
             changes[path] = original.replacingOccurrences(of: needle, with: replacement)
         }
-        if includeViews { try views(&build) }
+        if includeViews { try views(&build, controls: includeControls) }
         if includePaths { try paths(&build) }
         let libraries = app.groups.map(\.library)
         var deps = libraries.map { ":" + $0 }
@@ -692,6 +714,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Option(help: "Path to the FTLS checkout.") var ftls: String
     @Flag(help: "Also compile Visor path, status and appearance enum members.") var paths = false
     @Flag(help: "Also compile selected stateless Storybook views from Text, Layout and Shapes.") var views = false
+    @Flag(help: "With --views, also project Storybook ToggleStory's Bool bindings.") var controls = false
     @Flag(help: "Write changes to the disposable checkout. The default prints the plan.") var apply = false
 
     func run() throws {
@@ -715,8 +738,9 @@ struct ApplicationOverlay: ParsableCommand {
         }
         var overlay = Overlay(root: root, app: application)
         guard !views || application == .storybook else { throw ValidationError("--views requires storybook") }
+        guard !controls || views else { throw ValidationError("--controls requires --views") }
         guard !paths || application == .visor else { throw ValidationError("--paths requires visor") }
-        try overlay.prepare(ftls: compiler.path, includeViews: views, includePaths: paths)
+        try overlay.prepare(ftls: compiler.path, includeViews: views, includeControls: controls, includePaths: paths)
         for path in overlay.changes.keys.sorted() {
             print(path)
             if apply {

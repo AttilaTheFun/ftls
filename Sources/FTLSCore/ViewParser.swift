@@ -1,4 +1,4 @@
-/// Restricted parsing entry point for stateless View declarations. The
+/// Restricted parsing entry point for View declarations. The
 /// host still provides the View conformance and metadata. Each body is
 /// compiled as a synchronous function taking a borrowed builder context.
 public struct ViewParser: SourceParser {
@@ -35,15 +35,29 @@ extension Parser {
             try require("View")
             try require("{")
             var constants = [String: NodeID]()
-            while try take("private") {
-                try require("let")
+            var states = [String]()
+            var names: Set<String> = ["body"]
+            while token.text == "private" || token.text == "@" {
+                let state = try take("@")
+                if state { try require("State") }
+                try require("private")
+                try require(state ? "var" : "let")
                 let property = try name()
-                guard property.text != "body", constants[property.text] == nil else {
+                guard names.insert(property.text).inserted else {
                     throw error("duplicate view property")
                 }
+                if state, try take(":") { try require("Bool") }
                 try require("=")
-                guard token.kind == .string else { throw error("expected a literal string property") }
-                constants[property.text] = tree.append(.string, at: token.offset, text: token.text)
+                if state {
+                    guard token.text == "true" || token.text == "false" else {
+                        throw error("expected a Boolean literal for @State")
+                    }
+                    // The host initializes and owns the property wrapper.
+                    states.append(property.text)
+                } else {
+                    guard token.kind == .string else { throw error("expected a literal string property") }
+                    constants[property.text] = tree.append(.string, at: token.offset, text: token.text)
+                }
                 try advance()
                 try separator(atTopLevel: true)
             }
@@ -53,6 +67,7 @@ extension Parser {
             try require("some")
             try require("View")
             let body = try block()
+            if !states.isEmpty { tree.viewBoolStates[body] = states }
             if !constants.isEmpty { tree.viewStrings[body] = constants }
             let type = tree.append(.reference, at: view.offset, text: "UInt")
             let parameter = tree.append(.parameter, at: view.offset, text: "context", children: [type])
