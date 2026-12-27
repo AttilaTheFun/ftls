@@ -485,7 +485,10 @@ profiles, execution logs for edits, JSON replies and linked coverage.
 The runner refreshes builds.txt after each successful profile, status
 before each command and completed after each verified pair. The .load
 files record guest CPU counters, memory and load averages with UTC epoch
-timestamps. Record Nimbus host usage separately during the run and save
+timestamps. Where available, they include Linux cgroup anonymous and
+file cache byte counts. These are snapshots across the guest, including
+Bazel and its dependencies. Use the module benchmarks for compiler RSS.
+Record Nimbus host usage separately during the run and save
 progress outside the lease. Guest load alone cannot identify contention
 from other machines.
 

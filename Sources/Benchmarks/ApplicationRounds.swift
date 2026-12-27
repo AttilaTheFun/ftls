@@ -80,8 +80,14 @@ struct ApplicationRounds: ParsableCommand {
             let cpu = try String(contentsOfFile: "/proc/stat", encoding: .utf8).split(separator: "\n").first ?? ""
             let memory = try String(contentsOfFile: "/proc/meminfo", encoding: .utf8)
                 .split(separator: "\n").filter { $0.hasPrefix("MemAvailable:") || $0.hasPrefix("MemTotal:") }
+            var cgroup = ""
+            if let stats = try? String(contentsOfFile: "/sys/fs/cgroup/memory.stat", encoding: .utf8) {
+                for line in stats.split(separator: "\n") where line.hasPrefix("anon ") || line.hasPrefix("file ") {
+                    cgroup += "cgroup_bytes \(line)\n"
+                }
+            }
             try save(name + ".load", "\(Date().timeIntervalSince1970)\n" + load + cpu + "\n" +
-                     memory.joined(separator: "\n") + "\n")
+                     memory.joined(separator: "\n") + "\n" + cgroup)
         }
         func execute(_ name: String, _ args: [String], env: [String: String] = [:]) throws -> String {
             let remaining = seconds - Int(start.duration(to: .now).components.seconds) - 5

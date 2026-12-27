@@ -51,32 +51,32 @@ func compareSingle(_ x: Float, _ y: Float) -> Int32 {
 
 // Eight permanent argument homes leave just x8 for disjoint locals.
 func leafEight(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ e: Int, _ f: Int, _ g: Int, _ h: Int) -> Int {
-    let first = a &* b
-    let second = first &- c
-    let third = second &* d
+    let first: Int = a &* b
+    let second: Int = first &- c
+    let third: Int = second &* d
     return third &+ e &- f &+ g &- h
 }
 
 // The ninth argument arrives on the stack.
 func leafNine(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ e: Int, _ f: Int, _ g: Int, _ h: Int, _ i: Int) -> Int {
-    let first = a &* b
+    let first: Int = a &* b
     return first &- c &+ d &- e &+ f &- g &+ h &- i
 }
 
 // Both products must survive until the return, exceeding nine homes.
 func leafSpill(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ e: Int, _ f: Int, _ g: Int, _ h: Int) -> Int {
-    let left = a &* b
-    let right = c &* d
+    let left: Int = a &* b
+    let right: Int = c &* d
     return left &- right &+ e &* f &- g &* h
 }
 
 func leafLoop(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ count: Int) -> Int {
-    let saved = a &* b
-    var sum = c
-    var i = 0
+    let saved: Int = a &* b
+    var sum: Int = c
+    var i: Int = 0
     while i < count {
-        let product = sum &* d
-        let step = product &+ a
+        let product: Int = sum &* d
+        let step: Int = product &+ a
         sum = step &- b
         i = i &+ 1
     }

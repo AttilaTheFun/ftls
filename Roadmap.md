@@ -5,7 +5,8 @@ partial Storybook and Visor builds. Both improved isolated edit compilation.
 Neither improved whole-application build times. The next steps follow from those measurements.
 
 1. Repeat the [expanded correctness runs](Documentation/HeadlessResults.md#expanded-headless-verification)
-   on a quiet machine for matched clean and incremental timings. Separate
+   on a quiet machine with the [alternating runner](Documentation/Applications.md#paired-application-measurements).
+   Compare QR remainder before and after the ARM64 leaf changes. Separate
    worker compiler phases, Swift module import, link and Bazel overhead.
    The verified selection now includes 14 Storybook and 30 Visor declarations.
    Increase the number of original function bodies per worker request.
@@ -25,7 +26,11 @@ Neither improved whole-application build times. The next steps follow from those
 4. Run Storybook headless and Visor feature-map tests with successively more
    FTLS code. Compare end-to-end and compiler-only results on matching inputs.
    Continue into Isomer libraries, graphical applications and Wasm.
-5. Progress toward self-hosting and toolchain distribution.
+5. Try FTLS as the Playground app’s in-browser Swift compiler. Establish
+   the current LLVM download size, time to first runnable program and
+   edit latency. Verify the same examples with FTLS emitting Wasm in
+   memory before removing LLVM from the page.
+6. Progress toward self-hosting and toolchain distribution.
 
 After ordinary Swift compatibility improves, extend the optional verifier.
 Keep reviewed contracts in separate files outside the implementation.

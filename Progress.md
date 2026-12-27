@@ -703,3 +703,18 @@ stock Swift, including both zero and maximum operands. Separate signed
 and unsigned multiply-assignment probes check representable results and
 overflow traps across all four widths. Nimbus ARM64 passed 9,050 native
 integer cases and Node passed 8,528 at each optimization setting.
+
+## Paired application runner and ARM64 checks
+
+The Linux [measurement command](Documentation/Applications.md#paired-application-measurements)
+alternates stock and mixed builds on the same checkout. Each pair edits
+the same source text, checks the compiler and cache state in the Bazel
+execution log, verifies linked FTLS symbols and compares all nine
+headless replies. The first Storybook rehearsal exposed a second digit
+range in isIdent. The edit now targets isDigit specifically. Regression
+checks exercise both pinned edit forms, ambiguous input and run order.
+
+The native oracle now compares FTLS with stock Swift compiling the same
+functions for all six Float and Double comparisons, including NaN on
+either side. It also checks eight and nine integer arguments, overlapping
+temporaries and a saved value across zero, one and thirteen iterations.
