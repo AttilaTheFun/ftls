@@ -28,6 +28,7 @@ struct Parser: ~Copyable {
     var nesting = 0
     var blockEnd = 0
     var builderClosures = false
+    var beforeBlock = false
 
     func error(_ message: String) -> CompilerDiagnostic { tree.file.error(token.offset, message) }
 
@@ -381,12 +382,21 @@ struct Parser: ~Copyable {
                            text: binding.text, children: [type, rhs])
     }
 
-    mutating func conditionElement() throws -> NodeID {
-        guard try take("let") else { return try expression().id }
+    // At the top level of a control-flow operand the next brace
+    // belongs to the statement. Parentheses start a normal expression.
+    mutating func controlOperand() throws -> NodeID {
+        let previous = beforeBlock
+        beforeBlock = true
+        defer { beforeBlock = previous }
+        return try expression().id
+    }
+
+    mutating func conditionElement(beforeBody: Bool = false) throws -> NodeID {
+        guard try take("let") else { return try beforeBody ? controlOperand() : expression().id }
         tree.needsValues = true
         let variable = try name()
         let rhs: NodeID
-        if try take("=") { rhs = try expression().id }
+        if try take("=") { rhs = try beforeBody ? controlOperand() : expression().id }
         else { rhs = tree.append(.reference, at: variable.offset, text: variable.text) }
         return tree.append(.optionalBinding, at: variable.offset, text: variable.text, children: [rhs])
     }
@@ -411,7 +421,7 @@ struct Parser: ~Copyable {
             let variable = token
             if try !take("_") { _ = try name() }
             try require("in")
-            let range = try expression().id
+            let range = try controlOperand()
             let body = try block()
             return tree.append(.forRange, at: first.offset, text: variable.text, children: [range, body])
         case "guard":
@@ -428,7 +438,7 @@ struct Parser: ~Copyable {
         case "switch":
             tree.needsValues = true
             try advance()
-            let subject = try expression().id
+            let subject = try controlOperand()
             try require("{")
             var arms: [(Int, [NodeID], NodeID)] = []
             while token.text == "case" || token.text == "default" {
@@ -466,13 +476,13 @@ struct Parser: ~Copyable {
         case "if", "while":
             try advance()
             let start = token.offset
-            var elements = [try conditionElement()]
+            var elements = [try conditionElement(beforeBody: true)]
             var commas: [Int] = []
             while token.text == "," {
                 guard elements.count < 16 else { throw error("too many conditions") }
                 commas.append(token.offset)
                 try advance()
-                elements.append(try conditionElement())
+                elements.append(try conditionElement(beforeBody: true))
             }
             var condition = elements[0]
             if elements.contains(where: { tree[$0].kind == .optionalBinding }) {
@@ -550,6 +560,9 @@ struct Parser: ~Copyable {
     }
 
     mutating func arguments(_ close: String, height: inout Int) throws -> [NodeID] {
+        let previous = beforeBlock
+        beforeBlock = false
+        defer { beforeBlock = previous }
         var args: [NodeID] = []
         if try !take(close) {
             repeat {
@@ -600,7 +613,7 @@ struct Parser: ~Copyable {
                 let args = try arguments(subscripted ? "]" : ")", height: &height)
                 e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
                 e.height = max(e.height, height - 1)
-            } else if token.text == "{", tree[e.id].kind == .member,
+            } else if !beforeBlock, token.text == "{", tree[e.id].kind == .member,
                       tree.text(e.id) == "map" || tree.text(e.id) == "flatMap" {
                 try advance()
                 var parameter = "$0"
@@ -629,6 +642,9 @@ struct Parser: ~Copyable {
     }
 
     mutating func interpolation() throws -> Expression {
+        let previous = beforeBlock
+        beforeBlock = false
+        defer { beforeBlock = previous }
         let offset = token.offset
         var height = 1
         var parts: [NodeID] = []
@@ -702,6 +718,9 @@ struct Parser: ~Copyable {
             let args = try arguments("]", height: &height)
             return Expression(id: tree.append(.array, at: first.offset, children: args), height: height)
         case .symbol where first.text == "(":
+            let previous = beforeBlock
+            beforeBlock = false
+            defer { beforeBlock = previous }
             try advance()
             let inner = try expression()
             if token.text != "," {

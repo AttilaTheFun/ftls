@@ -13,6 +13,12 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             let candidate: Int32? = present ? n : nil
             return candidate.map { 42 / $0 }.flatMap { value in value > 0 ? value : nil } ?? -1
         }
+        public func implicit(_ n: UInt8) -> Int32 {
+            switch n {
+            case 1, 2, 3...5: 5
+            default: 7
+            }
+        }
         public func classify(_ n: UInt8) -> Int32 {
             switch n {
             case UInt8(ascii: "A")...UInt8(ascii: "Z"): return 1
@@ -54,7 +60,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         }
         """
     let host = """
-        for i in 0..<256 { print(classify(UInt8(i))) }
+        for i in 0..<256 { print(classify(UInt8(i)), implicit(UInt8(i))) }
         print(mapped(0, false), mapped(-2, true), mapped(6, true))
         print(signedByte(-128), signedByte(127), unsignedWord(0), unsignedWord(32767))
         let counts: [Int64] = [.min, -129, -65, -64, -63, -32, -16, -8, -7, -1, 0, 1, 7, 8, 15, 16, 32, 63, 64, 65, .max]
@@ -75,7 +81,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             try { fn(input); throw Error("invalid conversion accepted"); }
             catch(e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; }
         }
-        for (let i=0; i<256; ++i) console.log(f.classify(i));
+        for (let i=0; i<256; ++i) console.log(f.classify(i), f.implicit(i));
         console.log(f.mapped(0,0), f.mapped(-2,1), f.mapped(6,1));
         console.log(f.signedByte(-128), f.signedByte(127), f.unsignedWord(0), f.unsignedWord(32767));
         const min = -(1n<<63n), max = -min - 1n;

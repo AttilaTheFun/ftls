@@ -311,6 +311,23 @@ func rejection(_ source: String) {
         public func mapped(_ a: String?, _ suffix: String) -> String? {
             a.map { $0 + suffix }.flatMap { text in text.isEmpty ? nil : text }
         }
+        struct Grid {
+            let map: Bool
+            let flatMap: [UInt8]
+        }
+        func inspect(_ grid: Grid) -> UInt8 {
+            if grid.map {
+                for item in grid.flatMap { return item }
+            }
+            return 0
+        }
+        func parenthesized(_ value: UInt8?) -> Bool {
+            if (value.map { $0 > 0 } ?? false) { return true }
+            return false
+        }
+        public func implicit(_ n: UInt8) -> UInt8 {
+            switch n { case 1, 2, 3...5: 5 default: 7 }
+        }
         public func classify(_ text: String) -> [UInt8]? {
             var values: [UInt8] = []
             for c in text.utf8 {
