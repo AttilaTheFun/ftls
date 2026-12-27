@@ -628,3 +628,16 @@ ARM64 a changed first reply failed the CLI with one mismatch and a matching
 follow-up. Restoring that reply passed. The SwiftPM tests and benchmark
 oracles passed with checks for missing files, changed array order and
 equivalent JSON key order.
+
+## Layout views and worker instrumentation
+
+The pinned Storybook object audit on Nimbus Linux ARM64 now maps 14
+declarations and 185 original lines across three files. FramesStory and
+LayoutPriorityStory use separate LayoutBodies.swift input. The 87 compiler
+tests and 20 differential tests passed. ViewRuntime parsed successfully.
+This remains an object audit until the app is built and run.
+
+On the preceding 1eb4785 full Nimbus check, both FTLS worker actions
+printed opt-in phase metrics. Rebuilding Measurements without timing
+output produced byte-identical object, metadata, interface and manifest.
+Only the response file dropped the timing flag.

@@ -17,6 +17,7 @@ private enum ViewOperation: String, CaseIterable {
 
     case labelTitle, label, labelStyle, custom, fixedSize, digits, lines, scale, width
 
+    case priority, dimensions, background, divider, spacer
     case expand, textAlignment, truncation
     case beginKey, keyLiteral, keyText, keyImage, endKey, underline, strike, color, style
 
@@ -30,13 +31,15 @@ private enum ViewOperation: String, CaseIterable {
         case .font, .weight, .lines, .labelStyle, .expand, .textAlignment, .truncation: [.nativeInt]
         case .labelTitle, .label, .digits, .beginKey, .keyLiteral, .keyText, .keyImage, .endKey: []
         case .underline, .strike, .color, .style: [.nativeInt]
-        case .scale: [.f64]
+        case .priority, .scale: [.f64]
         case .width: [.f64, .nativeInt]
+        case .dimensions: [.f64, .f64]
+        case .background: [.nativeInt, .f64]
         case .custom: [.f64, .bool, .bool]
         case .fixedSize: [.bool, .bool]
         case .system: [.f64, .nativeInt, .nativeInt]
         case .tracking, .kerning: [.f64]
-        case .end, .bold, .italic, .monospaced: []
+        case .spacer, .divider, .end, .bold, .italic, .monospaced: []
         }
     }
 
@@ -169,6 +172,9 @@ struct ViewBody {
             for child in children { try emit(child, depth: depth + 1) }
             try call(.end)
             return .stack
+        case .call where parts.isEmpty && ["Divider", "Spacer"].contains(tree.text(id)):
+            try call(tree.text(id) == "Divider" ? .divider : .spacer)
+            return .view
         case .call where tree.text(id) == "Label" && parts.count == 2:
             let (first, title) = argument(parts.first!)
             let (second, image) = argument(parts.last!)
@@ -234,6 +240,10 @@ struct ViewBody {
                 var alignment: UInt64 = 0
                 if args.count == 2 {
                     let (label, value) = argument(args.last!)
+                    if label == "height", argument(first).0 == "width" {
+                        try call(.dimensions, number(argument(first).1), number(value))
+                        return .view
+                    }
                     guard label == "alignment" else { throw error(id, "expected frame alignment") }
                     alignment = try tag(value, ["center", "leading", "trailing"])
                 }
@@ -257,6 +267,20 @@ struct ViewBody {
             }
             if args.count == 1, let arg = args.first, argument(arg).0 == "_" {
                 switch name {
+                case "layoutPriority":
+                    try call(.priority, number(arg))
+                    return .view
+                case "background":
+                    let inputs = tree.children(arg)
+                    guard tree[arg].kind == .invoke, inputs.count == 2,
+                          let opacity = inputs.first, tree[opacity].kind == .member, tree.text(opacity) == "opacity",
+                          let color = tree.children(opacity).first, tree[color].kind == .member,
+                          let type = tree.children(color).first, tree[type].kind == .reference, tree.text(type) == "Color",
+                          let tag = Self.colors.firstIndex(of: tree.text(color)) else {
+                        throw error(arg, "expected Color member with literal opacity")
+                    }
+                    try call(.background, UInt64(tag), number(inputs.last!))
+                    return .view
                 case "tracking": try call(.tracking, number(arg))
                 case "foregroundColor" where kind == .text: try call(.color, tag(arg, Self.colors))
                 case "foregroundStyle" where kind == .text: try call(.style, tag(arg, Self.colors))

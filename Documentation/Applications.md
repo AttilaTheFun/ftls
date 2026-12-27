@@ -254,13 +254,14 @@ Add `--views` to ApplicationOverlay's Storybook command on a fresh
 checkout. The additional selection includes TextStylesStory,
 TextWeightsStory, TextTrackingStory, TextMarkdownStory, TextCustomFontStory,
 TextFitStory, LabelStory, TextDecorationStory and TextLinesStory from
-stories/Text.swift. The original file still generates the listings. In
-stock mode it also supplies all nine implementations. In mixed mode
-the library sees a copy with just those nine structs replaced by host
-witnesses. The extracted structs go to the native FTLS view parser.
+stories/Text.swift, plus FramesStory and LayoutPriorityStory from
+stories/Layout.swift. The original files generate the listings and
+supply all eleven implementations in stock mode. In mixed mode the
+library sees copies with just those structs replaced by host witnesses.
+The extracted structs go to the native FTLS view parser.
 Use `ISO_STORYBOOK_STORY` values `text.styles`, `text.weights`,
-`text.tracking`, `text.markdown`, `text.custom`, `text.fit`, `text.label`, `text.decoration`
-and `text.lines` to compare the screens. Check
+`text.tracking`, `text.markdown`, `text.custom`, `text.fit`, `text.label`, `text.decoration`,
+`text.lines`, `layout.frames` and `layout.priority` to compare the screens. Check
 `StoryBodies_native/StoryBodies.json` alongside the predicate manifest.
 
 This is an opt-in lowering of a restricted family of ViewBuilder bodies.

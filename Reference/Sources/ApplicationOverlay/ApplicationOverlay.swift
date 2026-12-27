@@ -239,17 +239,15 @@ private struct Overlay {
 
     // Preserve the source used to generate the Storybook's code listings.
     // Only the mixed library substitutes a file containing the host witnesses.
-    mutating func views(_ build: inout String) throws {
-        let package = "examples/isomer/storybook/"
-        let file = package + "stories/Text.swift"
+    mutating func extractViews(_ filename: String, names: Set<String>) throws {
+        let file = "examples/isomer/storybook/stories/" + filename
+        let input = "ftls_extracted/" + (filename == "Text.swift" ? "Bodies.swift" : "LayoutBodies.swift")
         let original = try read(file)
         let tree = Parser.parse(source: original)
         let locations = SourceLocationConverter(fileName: file, tree: tree)
-        let names = ["TextStylesStory", "TextWeightsStory", "TextTrackingStory", "TextMarkdownStory",
-                     "TextDecorationStory", "TextLinesStory", "TextCustomFontStory", "TextFitStory", "LabelStory"]
         let declarations = tree.statements.compactMap { $0.item.as(StructDeclSyntax.self) }
             .filter { names.contains($0.name.text) }
-        guard !tree.hasError, Set(declarations.map { $0.name.text }) == Set(names) else {
+        guard !tree.hasError, declarations.count == names.count, Set(declarations.map { $0.name.text }) == names else {
             throw ValidationError("missing or invalid view declarations")
         }
         var bytes = Array(original.utf8)
@@ -267,14 +265,23 @@ private struct Overlay {
                 """
             bytes.replaceSubrange(range, with: wrapper.utf8)
             records.append(.init(source: file, module: "Storybook", library: "StoryBodies",
-                                 generated: "ftls_extracted/Bodies.swift", function: name + ".body",
+                                 generated: input, function: name + ".body",
                                  firstLine: locations.location(for: first).line, lastLine: locations.location(for: last).line,
                                  implementation: "ftlsBody" + name))
         }
-        changes[app.prefix + "ftls_extracted/Bodies.swift"] = "import SwiftUI\n\n" +
+        changes[app.prefix + input] = "import SwiftUI\n\n" +
             selected.reversed().joined(separator: "\n\n") + "\n"
         let host = "import StoryBodies\nimport FTLSViewRuntime\n" + String(decoding: bytes, as: UTF8.self)
-        changes[app.prefix + "ftls_extracted/Text.swift"] = host
+        changes[app.prefix + "ftls_extracted/" + filename] = host
+    }
+
+    mutating func views(_ build: inout String) throws {
+        let package = "examples/isomer/storybook/"
+        try extractViews("Text.swift", names: [
+            "TextStylesStory", "TextWeightsStory", "TextTrackingStory", "TextMarkdownStory",
+            "TextDecorationStory", "TextLinesStory", "TextCustomFontStory", "TextFitStory", "LabelStory",
+        ])
+        try extractViews("Layout.swift", names: ["FramesStory", "LayoutPriorityStory"])
         let originalBuild = changes[package + "BUILD.bazel"]!
         let sources = "    name = \"storybook\",\n    srcs = _CATALOG,"
         let deps = "        \"//ftls_extracted:HighlightPredicates\","
@@ -283,9 +290,9 @@ private struct Overlay {
         }
         let mixed = """
                 name = "storybook",
-                srcs = [src for src in _CATALOG if src != "stories/Text.swift"] + select({
-                    "@ftls//Toolchain:use_ftls": ["//ftls_extracted:Text.swift"],
-                    "//conditions:default": ["stories/Text.swift"],
+                srcs = [src for src in _CATALOG if src not in ["stories/Text.swift", "stories/Layout.swift"]] + select({
+                    "@ftls//Toolchain:use_ftls": ["//ftls_extracted:Text.swift", "//ftls_extracted:Layout.swift"],
+                    "//conditions:default": ["stories/Text.swift", "stories/Layout.swift"],
                 }),
             """
         let end = "        \"@isomer//:swift_ui\",\n    ],\n)"
@@ -304,12 +311,12 @@ private struct Overlay {
             .replacingOccurrences(of: "\"swift_test\")", with: "\"swift_library\", \"swift_test\")")
         build += """
 
-            exports_files(["Text.swift"])
+            exports_files(["Text.swift", "Layout.swift"])
 
             ftls_view_bodies(
                 name = "StoryBodies",
                 module_name = "StoryBodies",
-                srcs = ["Bodies.swift"],
+                srcs = ["Bodies.swift", "LayoutBodies.swift"],
                 tags = ["manual"],
             )
 

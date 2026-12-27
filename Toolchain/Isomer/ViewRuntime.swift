@@ -282,3 +282,28 @@ public func textColor(_ id: UInt, _ color: Int) {
 public func textStyle(_ id: UInt, _ color: Int) {
     Builder.current(id).update { $0.foregroundStyle(Builder.colors[color]) }
 }
+
+@MainActor @_silgen_name("ftls_view1_spacer")
+public func spacer(_ id: UInt) {
+    Builder.current(id).append(.view(AnyView(Spacer())))
+}
+
+@MainActor @_silgen_name("ftls_view1_divider")
+public func divider(_ id: UInt) {
+    Builder.current(id).append(.view(AnyView(Divider())))
+}
+
+@MainActor @_silgen_name("ftls_view1_dimensions")
+public func dimensions(_ id: UInt, _ width: Double, _ height: Double) {
+    Builder.current(id).wrap { $0.frame(width: CGFloat(width), height: CGFloat(height)) }
+}
+
+@MainActor @_silgen_name("ftls_view1_priority")
+public func viewPriority(_ id: UInt, _ value: Double) {
+    Builder.current(id).wrap { $0.layoutPriority(value) }
+}
+
+@MainActor @_silgen_name("ftls_view1_background")
+public func viewBackground(_ id: UInt, _ color: Int, _ opacity: Double) {
+    Builder.current(id).wrap { $0.background(Builder.colors[color].opacity(opacity)) }
+}
