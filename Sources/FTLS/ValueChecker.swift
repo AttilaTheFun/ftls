@@ -356,6 +356,7 @@ final class ValueChecker {
                 guard configuration.typeChecking != .explicit else {
                     throw error(id, "tuple destructuring requires Fast")
                 }
+                if try bindTupleLiteral(parts.dropLast(), initializer: parts.last!) { break }
                 let tuple = try expr(parts.last!)
                 guard case .tuple(let types) = tuple.type, parts.count == types.count + 1 else {
                     throw error(id, "expected a matching tuple")
@@ -472,6 +473,54 @@ final class ValueChecker {
         }
         if !returned { releaseOwners(from: ownerMark) }
         return returned
+    }
+
+    /// A destructured literal has no tuple ABI. Evaluate the selected arm
+    /// once, from left to right. Each element gets its own result slots
+    /// so an owned String can join the branches alongside a scalar.
+    private func bindTupleLiteral(_ names: ArraySlice<NodeID>, initializer: NodeID) throws -> Bool {
+        let arms = tree.children(initializer)
+        let conditional = tree[initializer].kind == .conditional
+        if conditional, arms.count != 3 { throw error(initializer, "invalid tuple conditional") }
+        let first = conditional ? arms[arms.startIndex + 1] : initializer
+        guard tree[first].kind == .tuple else { return false }
+        let elements = tree.children(first)
+        guard (2...32).contains(names.count), elements.count == names.count else {
+            throw error(first, "expected a matching tuple literal")
+        }
+        if conditional {
+            push(try require(arms.first!, .bool))
+            body.code.append(.branch)
+        }
+        var results: [Value] = []
+        for element in elements {
+            let value = try expr(element)
+            guard value.type != .void else { throw error(element, "expected a non-Void tuple element") }
+            let result = allocate(value.type)
+            initializeResult(result, from: value)
+            results.append(result)
+        }
+        if conditional {
+            let other = arms.last!
+            guard tree[other].kind == .tuple, tree.children(other).count == names.count else {
+                throw error(other, "expected matching tuple literals on both branches")
+            }
+            body.code.append(.alternate)
+            for (result, element) in zip(results, tree.children(other)) {
+                initializeResult(result, from: try require(element, result.type))
+            }
+            body.code.append(.end)
+        }
+        // Bind only after both arms have resolved names in the outer scope.
+        for (name, result) in zip(names, results) {
+            if tree.text(name) == "_" {
+                manage(result, copy: false)
+            } else {
+                if index.managed(result.type) { owners.append(result) }
+                try bind(name, result, mutable: false)
+            }
+        }
+        return true
     }
 
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {

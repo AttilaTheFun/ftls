@@ -46,7 +46,7 @@ struct ApplicationRounds: ParsableCommand {
     }
     var modules: [String] {
         story ? ["HighlightPredicates", "StoryBodies"] :
-            ["DigitParsing", "SymbolLayout", "PathBodies", "TextHelpers", "AppearanceBodies"]
+            ["DigitParsing", "SymbolLayout", "PathBodies", "TextHelpers", "AppearanceBodies", "ClientHelpers", "InterfaceHelpers"]
     }
     func options(mixed: Bool) -> [String] {
         var args = story ? ["--@isomer//headless", "--symlink_prefix=/"] : ["--config=headless"]

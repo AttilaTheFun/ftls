@@ -550,3 +550,56 @@ both widths. The two builds also agreed on the reported fill RGBA,
 including the rectangle's 0.25 alpha. This comparison observes the
 headless layout tree before rasterization. It cannot verify pixels,
 clipping in a graphical renderer or view identity across edits.
+
+### Visor client and interface helpers
+
+The Visor overlay at the [same pin](#visor-at-158df38) extracts seven
+additional functions. Each has a direct call in
+`//ftls_extracted:ExtractionTests` in the `extractedFunctions` test.
+Use the full seven-manifest [headless check](Applications.md#timing-and-checking-a-linked-application)
+with `--paths`. The test inputs below establish which paths are exercised
+independently of the chat fixture.
+
+| Module | File and lines | Function | Direct test inputs |
+|---|---|---|---|
+| ClientHelpers | AgentServerConnection.swift 806–808 | retryDelay | Negative, zero, attempts 1–5 and Int.max |
+| ClientHelpers | SavedDrafts.swift 12 | key | Unicode server and session key |
+| ClientHelpers | RelayCourier.swift 96–97 | said | Empty and heap-backed nonempty reply |
+| InterfaceHelpers | FolderPicker.swift 154–156 | join | Root directory and a path without a trailing slash |
+| InterfaceHelpers | BackupSection.swift 69–74 | megabytes | Zero, one byte below 1 MiB, 1 and 1.5 MiB, 1 and 2.5 GiB |
+| InterfaceHelpers | MigrationSheet.swift 103–108 | size | Same six byte counts |
+| InterfaceHelpers | SubSessionList.swift 47–49 | line | Leading blank lines, Unicode text, newline only |
+
+ClientHelpers covers six original lines in VisorClient. InterfaceHelpers
+covers eighteen in VisorUI. The wrappers retain the original isolation,
+access control and enclosing types and still compile with stock Swift.
+
+FTLS `ff810f4bdf697f57bdeae3d70dbc0f6bd71b34ef` and Visor
+`158df38166e31433bd1bf235f0cb855191659a2c` passed the paired headless
+check on Nimbus Linux ARM64. Starting with a clean checkout, apply
+`ApplicationOverlay visor --paths` and run the build and tests in the
+[Visor mixed implementation](#visor-mixed-implementation) section in
+both configurations. The stock overlay compiled five extracted function
+libraries with SwiftCompile and kept the enum bodies in their host
+modules. It ran zero FTLSCompile actions. The mixed app ran seven
+uncached FTLSCompile worker actions and seven SwiftCompileModuleInterface
+actions. Stock Swift compiled the three host modules on both sides.
+
+| Original module | Files contributing | Linked declarations | Lines in original ranges |
+|---|---:|---:|---:|
+| VisorProtocol | 11 | 19 | 128 |
+| VisorClient | 4 | 4 | 13 |
+| VisorUI | 5 | 14 | 81 |
+| Total | 20 | 37 | 222 |
+
+The source map matched 37 original declarations to symbols in the mixed
+executable. Four generated TextHelpers definitions are excluded. All
+seven new helper symbols were also present in the mixed ExtractionTests
+binary. Both configurations passed the uncached feature-map suites
+(53 tests and 28 chat tests) and all three extraction tests. With
+`fixture=snapshot fixture.screen=chat`, five first responses and twenty
+follow-ups matched as complete JSON objects. Every reply contained
+“Offline sync”. A second capture alongside the tests also matched and
+is excluded from the pair count. The previous intermittent startup
+variation remains possible. This run shared the host with CI and
+provides correctness evidence only.
