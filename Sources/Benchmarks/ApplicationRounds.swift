@@ -57,10 +57,14 @@ struct ApplicationRounds: ParsableCommand {
         return args
     }
 
+    var declaration: String { story ? "isDigit" : "hexValue" }
+
     func edit(_ original: String, round: Int) throws -> String {
         let old = story ? #"isDigit(_ c: Unicode.Scalar) -> Bool { ("0"..."9""# : "48...57"
         let new = story ? #"isDigit(_ c: Unicode.Scalar) -> Bool { ("0"..."8""# : "48...56"
-        guard original.components(separatedBy: old).count == 2 else {
+        guard original.components(separatedBy: old).count == 2,
+              original.components(separatedBy: "func \(declaration)(").count == 2,
+              story || original.hasPrefix("public func hexValue(") else {
             throw Failure("expected one original digit bound in \(editFile)")
         }
         // Identical inputs for the pair. A distinct comment prevents reuse
@@ -114,7 +118,9 @@ struct ApplicationRounds: ParsableCommand {
             try save(name + ".load", "\(Date().timeIntervalSince1970)\n" + load + cpu + "\n" +
                      memory.joined(separator: "\n") + "\n" + cgroup)
         }
-        func execute(_ name: String, _ args: [String], env: [String: String] = [:]) throws -> String {
+        struct TimedOut: Error { let step: String }
+        func execute(_ name: String, _ args: [String], env: [String: String] = [:],
+                     limit: Int = 45) throws -> String {
             let remaining = seconds - Int(start.duration(to: .now).components.seconds) - 5
             guard remaining > 0 else { throw Failure("measurement deadline before \(name)") }
             try save("status", "running \(name)\n")
@@ -126,7 +132,9 @@ struct ApplicationRounds: ParsableCommand {
             child.currentDirectoryURL = root
             child.executableURL = URL(fileURLWithPath: "/usr/bin/env")
             let launcher = args.first == "bazel" ? [tool, "_bazel"] : []
-            child.arguments = ["timeout", "--kill-after=2", "\(remaining)"] + launcher + args
+            let budget = min(remaining, limit)
+            try save(name + ".limit", "\(budget)\n")
+            child.arguments = ["timeout", "--kill-after=2", "\(budget)"] + launcher + args
             child.environment = ProcessInfo.processInfo.environment.merging(env) { _, new in new }
             child.standardOutput = handle
             child.standardError = handle
@@ -136,19 +144,25 @@ struct ApplicationRounds: ParsableCommand {
             try save(name + ".exit", "\(child.terminationStatus)\n")
             guard child.terminationStatus == 0 else {
                 try save("status", "failed \(name) exit \(child.terminationStatus)\n")
+                if [124, 137].contains(child.terminationStatus) || child.terminationReason == .uncaughtSignal {
+                    throw TimedOut(step: name)
+                }
                 throw Failure("command failed, see \(log)")
             }
             return try String(contentsOfFile: log, encoding: .utf8)
         }
 
         var report = ""
+        var firstBuild = true
         func build(_ name: String, mixed: Bool, edited: Bool = false) throws {
             try recordLoad(name + ".start")
             let trace = path(name + ".json")
             let actions = path(name + ".actions")
             var command = ["bazel", "build"] + options(mixed: mixed) + ["--profile=" + trace]
             if edited { command.append("--execution_log_json_file=" + actions) }
-            let log = try execute(name, command + [target])
+            let budget = firstBuild ? 405 : 75
+            firstBuild = false
+            let log = try execute(name, command + [target], limit: budget)
             try recordLoad(name + ".end")
             guard let tail = log.components(separatedBy: "Elapsed time: ").dropFirst().last,
                   let number = tail.split(separator: "s").first, let elapsed = Double(number) else {
@@ -193,28 +207,46 @@ struct ApplicationRounds: ParsableCommand {
             try recordLoad(name + ".runtime.end")
         }
 
-        do {
-            for round in 1...rounds {
-                for mixed in order(round: round) {
-                    let name = "\(round)." + (mixed ? "mixed" : "stock")
-                    try build(name + ".prepare", mixed: mixed)
-                    try sample(name, mixed: mixed)
-                    try build(name + ".noop", mixed: mixed)
-                    let source = try edit(original, round: round)
-                    try source.write(to: file, atomically: true, encoding: .utf8)
-                    do {
-                        try build(name + ".edit", mixed: mixed, edited: true)
-                    } catch {
-                        try original.write(to: file, atomically: true, encoding: .utf8)
-                        throw error
-                    }
-                    try original.write(to: file, atomically: true, encoding: .utf8)
-                    try build(name + ".restore", mixed: mixed)
+        func measurePair(_ round: Int) throws {
+            for mixed in order(round: round) {
+                let name = "\(round)." + (mixed ? "mixed" : "stock")
+                try build(name + ".prepare", mixed: mixed)
+                try sample(name, mixed: mixed)
+                try build(name + ".noop", mixed: mixed)
+                guard try Data(contentsOf: file) == Data(original.utf8) else {
+                    throw Failure("source changed before \(name)")
                 }
-                _ = try execute("\(round).compare", [tool, "compare-replies", path("\(round).stock.replies"),
-                    path("\(round).mixed.replies"), "--runs", "3", "--requests", "2"])
-                try save("completed", "\(round)\n")
+                let source = try edit(original, round: round)
+                try save(name + ".edit.source", "\(editFile) \(declaration)\n" + source)
+                try source.write(to: file, atomically: true, encoding: .utf8)
+                do {
+                    try build(name + ".edit", mixed: mixed, edited: true)
+                } catch {
+                    try original.write(to: file, atomically: true, encoding: .utf8)
+                    throw error
+                }
+                try original.write(to: file, atomically: true, encoding: .utf8)
+                try build(name + ".restore", mixed: mixed)
             }
+            _ = try execute("\(round).compare", [tool, "compare-replies", path("\(round).stock.replies"),
+                path("\(round).mixed.replies"), "--runs", "3", "--requests", "2"])
+        }
+
+        do {
+            let prefix = story ? ["--symlink_prefix=/"] : []
+            _ = try execute("server", ["bazel", "info", "server_pid"] + prefix, limit: 60)
+            var completed = "", timeouts = ""
+            for round in 1...rounds {
+                do {
+                    try measurePair(round)
+                    completed += "\(round)\n"
+                    try save("completed", completed)
+                } catch let failure as TimedOut {
+                    timeouts += failure.step + "\n"
+                    try save("timeouts", timeouts)
+                }
+            }
+            guard timeouts.isEmpty else { throw Failure("incomplete pairs, see \(path("timeouts"))") }
             try save("status", "complete\n")
         } catch {
             try save("status", "failed \(error)\n")
@@ -230,12 +262,14 @@ func checkApplicationRounds() throws {
     let ident = #"public func isIdent(_ c: Unicode.Scalar) -> Bool { isIdentStart(c) || ("0"..."9").contains(c) }"#
     let digit = #"public func isDigit(_ c: Unicode.Scalar) -> Bool { ("0"..."9").contains(c) }"#
     let source = ident + "\n" + digit
-    let hex = "case 48...57: byte - 48"
+    let hex = "public func hexValue(_ byte: UInt8) -> UInt8? { switch byte { case 48...57: byte - 48 } }"
     guard story.order(round: 1) == [true, false], story.order(round: 2) == [false, true],
           story.order(round: 3) == story.order(round: 1), visor.order(round: 1) == [false, true],
           try story.edit(source, round: 1) == ident + "\n" + digit.replacingOccurrences(of: "9", with: "8") + "\n// round 1\n",
-          try visor.edit(hex, round: 2) == "case 48...56: byte - 48\n// round 2\n",
-          (try? story.edit(ident, round: 1)) == nil, (try? visor.edit(hex + hex, round: 1)) == nil else {
+          try visor.edit(hex, round: 2) == hex.replacingOccurrences(of: "57", with: "56") + "\n// round 2\n",
+          (try? story.edit(ident, round: 1)) == nil,
+          (try? story.edit(source + digit, round: 1)) == nil,
+          (try? visor.edit(hex + "48...57", round: 1)) == nil else {
         throw Failure("incorrect application benchmark ordering or source edit")
     }
 }

@@ -460,7 +460,9 @@ of the following commands in the FTLS checkout per fresh lease.
   --rounds 3 --seconds 525 --output /tmp/visor --mixed-first
 ```
 
-On a second fresh lease omit `--mixed-first`. Only the very first
+On a second fresh lease omit `--mixed-first`. The runner starts the
+Bazel server with `bazel info server_pid`, capturing its output in
+server.log before the build samples. Only the very first
 prepare action on a fresh build tree is a clean sample. The later
 prepare actions include configuration switches or reuse of a warmed
 configuration. Report them separately. A round runs both compilers,
@@ -472,7 +474,9 @@ steps in order.
 2. Capture three launches with two additional ls queries each. Compare
    all paired replies for text.styles or the Visor chat snapshot.
 3. Measure an unchanged build. Edit the upper bound of the decimal digit
-   predicate from 9 to 8 in the generated source. The round comment
+   predicate from 9 to 8 in the generated source. Require a single
+   matching range in isDigit or hexValue and save the file, declaration
+   and edited source in each .edit.source file. The round comment
    makes the content distinct across rounds and identical within a pair.
 4. Measure the changed build. Require exactly one uncached action for the
    edited library using the expected compiler and execution strategy.
@@ -491,6 +495,13 @@ Bazel and its dependencies. Use the module benchmarks for compiler RSS.
 Record Nimbus host usage separately during the run and save
 progress outside the lease. Guest load alone cannot identify contention
 from other machines.
+
+The per-command limits are 60 seconds for server startup, 405 seconds
+for the initial build, 75 seconds for subsequent builds and 45 seconds
+for the other steps. The remaining invocation budget can shorten each
+limit. A timeout during a pair skips its remaining steps, records the
+failed step in timeouts and allows later rounds to run within budget.
+The command exits with an error if any pair failed.
 
 Reserve time outside the command budget for setup, copying results and
 releasing the lease. A failed edited build restores the source before
