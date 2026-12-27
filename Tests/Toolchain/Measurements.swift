@@ -5,7 +5,7 @@ public func distance(_ minutes: Int, speed: Int) -> Int {
 }
 
 public func samples(_ input: [Int], offset: Int) -> [Int] {
-    var output = input
+    var output: [Int] = input
     for i in 0..<output.count { output[i] += offset }
     return output
 }

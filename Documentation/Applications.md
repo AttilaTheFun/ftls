@@ -132,6 +132,13 @@ output group file records ownership. Query the tested target's dependency
 graph before building these auxiliary targets separately, since requesting
 the manifest itself runs FTLS even when the consuming graph is stock.
 
+Each `ftls_swift_library` can set `type_checking` to `"explicit"`,
+`"fast"` (the Bazel default) or `"compatible"`. With Compatible,
+`inference_limit` sets the maximum number of overload alternatives
+visited per function, from 1 to 100000, default 256. These settings
+affect only FTLS actions. Worker caches separate modules by profile
+and limit. The manifest identifies the profile.
+
 ### Calling a dependency built by stock Swift
 
 For an official `swift_library` whose public API is in the supported

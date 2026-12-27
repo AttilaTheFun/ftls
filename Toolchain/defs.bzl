@@ -45,7 +45,10 @@ def _compile_impl(ctx):
     args.add_all(ctx.attr.defines, before_each = "-D")
     if ctx.attr._timings[FTLSFlagInfo].value:
         args.add("--timings")
-    args.add("--fast")
+    if ctx.attr.type_checking != "explicit":
+        args.add("--" + ctx.attr.type_checking)
+    if ctx.attr.inference_limit:
+        args.add("--inference-limit", str(ctx.attr.inference_limit))
     args.add("-c")
     args.add("-o", obj)
     args.add("-emit-module-path", metadata)
@@ -86,13 +89,29 @@ _compile = rule(
         "runtime": attr.bool(),
         "enum_bodies": attr.bool(),
         "defines": attr.string_list(),
+        "type_checking": attr.string(default = "fast", values = ["explicit", "fast", "compatible"]),
+        "inference_limit": attr.int(),
         "stock_deps": attr.label_list(providers = [SwiftInfo]),
         "imports": attr.label_list(allow_files = [".ftlsmodule"]),
     },
     toolchains = [_TYPE],
 )
 
-def _native_library(name, srcs, module_name, deps, imports, visibility, tags, view_bodies, defines = [], runtime = False, enum_bodies = False, stock_deps = []):
+def _native_library(
+        name,
+        srcs,
+        module_name,
+        deps,
+        imports,
+        visibility,
+        tags,
+        view_bodies,
+        defines = [],
+        runtime = False,
+        enum_bodies = False,
+        stock_deps = [],
+        type_checking = "fast",
+        inference_limit = None):
     """Select a stock swift_library or the FTLS implementation and swift_import.
 
     deps carries link dependencies in both modes. List corresponding FTLS
@@ -107,6 +126,8 @@ def _native_library(name, srcs, module_name, deps, imports, visibility, tags, vi
         srcs = srcs,
         imports = imports,
         stock_deps = stock_deps,
+        type_checking = type_checking,
+        inference_limit = inference_limit,
         view_bodies = view_bodies,
         runtime = runtime,
         enum_bodies = enum_bodies,
@@ -147,9 +168,30 @@ def ftls_view_bodies(name, srcs, module_name, deps = [], visibility = None, tags
     _native_library(name, srcs, module_name, deps, [], visibility, tags, True)
     native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
 
-def ftls_swift_library(name, srcs, module_name, deps = [], imports = [], visibility = None, tags = [], defines = [], runtime = False, stock_deps = []):
+def ftls_swift_library(
+        name,
+        srcs,
+        module_name,
+        deps = [],
+        imports = [],
+        visibility = None,
+        tags = [],
+        defines = [],
+        runtime = False,
+        stock_deps = [],
+        type_checking = "fast",
+        inference_limit = None):
     """Select stock Swift or FTLS. stock_deps stay stock and export public interfaces."""
-    _native_library(name, srcs, module_name, deps, imports, visibility, tags, False, defines, runtime, stock_deps = stock_deps)
+    if inference_limit != None and (type_checking != "compatible" or inference_limit < 1 or inference_limit > 100000):
+        fail("inference_limit requires type_checking = \"compatible\" and a value in 1...100000")
+    _native_library(
+        name, srcs, module_name, deps, imports, visibility, tags, False,
+        defines = defines,
+        runtime = runtime,
+        stock_deps = stock_deps,
+        type_checking = type_checking,
+        inference_limit = inference_limit,
+    )
     swift_library(
         name = name + "_stock",
         module_name = module_name,

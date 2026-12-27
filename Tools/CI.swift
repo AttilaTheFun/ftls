@@ -41,6 +41,7 @@ let workerOutputsFlag = "--remote_download_regex=.*Tests/Toolchain/(Measurements
 struct WorkerManifest: Decodable {
     let compiler: String
     let module: String
+    let profile: String
     let interfaces: [String]
 }
 
@@ -55,9 +56,10 @@ func workerOutputs() -> [String: Data] {
                 if suffix == "json" {
                     let manifest = try JSONDecoder().decode(WorkerManifest.self, from: data)
                     let expected = module == "Measurements" ? "HostUnits.swiftinterface" : "Measurements.ftlsmodule"
-                    guard manifest.compiler == "FTLS", manifest.module == module,
+                    let profile = module == "Measurements" ? "explicit" : "compatible"
+                    guard manifest.profile == profile, manifest.compiler == "FTLS", manifest.module == module,
                           manifest.interfaces.map({ URL(fileURLWithPath: $0).lastPathComponent }) == [expected] else {
-                        print("Expected \(module) to import only \(expected) through FTLS, found \(manifest.interfaces)")
+                        print("Expected \(module) to import only \(expected) in \(profile), found \(manifest.profile) with \(manifest.interfaces)")
                         exit(1)
                     }
                 }

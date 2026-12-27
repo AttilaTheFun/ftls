@@ -14,16 +14,19 @@ swift_library(
 
 ftls_swift_library(
     name = "Measurements",
-    stock_deps = [":HostUnits"],
     srcs = ["Measurements.swift", "Units.swift"],
     module_name = "Measurements",
     runtime = True,
+    stock_deps = [":HostUnits"],
+    type_checking = "explicit",
 )
 
 ftls_swift_library(
     name = "Report",
     srcs = ["Report.swift"],
     module_name = "Report",
+    type_checking = "compatible",
+    inference_limit = 2,
     runtime = True,
     deps = [":Measurements"],
     imports = [":Measurements_metadata"],
