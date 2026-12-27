@@ -338,10 +338,20 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func condition(_ conditions: ConditionElementListSyntax) throws -> NodeID {
-        guard conditions.count == 1, let e = conditions.first?.condition.as(ExprSyntax.self) else {
-            throw error(conditions, "expected a single Boolean condition")
+        guard conditions.count <= 16, let first = conditions.first, let lhs = first.condition.as(ExprSyntax.self) else {
+            throw error(conditions, "expected Boolean conditions")
         }
-        return try expr(e)
+        var result = try expr(lhs)
+        var comma = first.trailingComma
+        for part in conditions.dropFirst() {
+            guard let e = part.condition.as(ExprSyntax.self), let separator = comma else {
+                throw error(part, "expected a Boolean condition")
+            }
+            let rhs = try expr(e)
+            result = tree.append(.binary, at: base + separator.offset, text: "&&", children: [result, rhs])
+            comma = part.trailingComma
+        }
+        return result
     }
 
     mutating func arguments(_ args: LabeledExprListSyntax) throws -> [NodeID] {

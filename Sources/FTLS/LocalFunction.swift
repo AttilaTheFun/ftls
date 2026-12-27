@@ -15,7 +15,7 @@ extension ValueChecker {
         let parts = tree.children(id)
         let name = tree.text(id)
         guard localFunctions[name] == nil, local(name) == nil,
-              let type = resolve(tree.text(parts[parts.endIndex - 2])), type != .void, !type.isArray else {
+              let type = resolve(tree.text(parts[parts.endIndex - 2])), type != .void, !index.managed(type) else {
             throw error(id, "expected a unique local function with a result type")
         }
         // Keep mutable names visible for shadowing, but reject any

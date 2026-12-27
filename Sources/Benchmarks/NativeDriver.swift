@@ -238,6 +238,50 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func width(_ text: String) -> Int { text.count }
         public func fifteen() -> String { "0123456789abcde" }
         public func unicode() -> String { "abcdefghi😊" }
+        public func escaped() -> String { "12345678901234😊\0x\n\t\u{1F30D}more text" }
+        public func joinFive(_ a: String, _ b: String, _ c: String, _ d: String, _ e: String) -> String {
+            a + b + c + d + e
+        }
+        public func nested(_ a: String) -> String { joinFive(a, " ", a, " ", a) }
+        public func joined(_ a: String, _ b: String) -> String {
+            let first = echo(a)
+            var text = first + "\n\n"
+            text += b
+            return text
+        }
+        public func stripped(_ value: String) -> String {
+            var path = value
+            while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+            return path
+        }
+        public func roundTrip(_ s: String) -> String {
+            let bytes = Array(s.utf8)
+            return String(decoding: bytes, as: UTF8.self)
+        }
+        public func repaired(_ b: [UInt8]) -> String { String(decoding: b, as: UTF8.self) }
+        struct Message {
+            var title: String
+            var content: [UInt8]
+            mutating func append(_ other: String) {
+                title += other
+                content.append(65)
+            }
+        }
+        func make(_ value: String) -> Message {
+            Message(title: value.uppercased(), content: Array(value.utf8))
+        }
+        public func rendered(_ a: String, _ b: String) -> String {
+            var text = make(a)
+            let original = text
+            text.append(b)
+            let tail = String(decoding: text.content, as: UTF8.self)
+            return original.title + text.title + tail + make(b).title
+        }
+        func possible(_ x: String) -> String? {
+            if x.isEmpty { return nil }
+            return x.lowercased()
+        }
+        public func fallback(_ x: String) -> String { possible(x) ?? escaped() }
         """#
     let host = #"""
         @inline(never) func output(_ i: Int) -> String {
@@ -253,14 +297,28 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(sameText("Å", "A\u{30a}") && !sameText("aa", "ab"))
         precondition(starts("A-ß") && !starts("A-ss") && !starts(""))
         precondition(width("A👨‍👧β") == 3)
+        precondition(escaped() == "12345678901234😊\0x\n\t\u{1F30D}more text")
+        precondition(stripped("/") == "/" && stripped("abc///") == "abc")
+        precondition(fallback("") == escaped())
+        precondition(repaired([255, 97, 128]) == "�a�")
+        for x in results {
+            let y = "ß😅" + x
+            precondition(roundTrip(y) == y && joined(x, y) == x + "\n\n" + y)
+            precondition(fallback(y) == y.lowercased())
+            precondition(joinFive("a", "b", x, "c", y) == "ab" + x + "c" + y)
+            precondition(nested(y) == y + " " + y + " " + y)
+            let expected = y.uppercased() + y.uppercased() + x + y + "A" + x.uppercased()
+            precondition(rendered(y, x) == expected)
+        }
         print("strings")
         """#
     try library.write(toFile: path("Text.swift"), atomically: true, encoding: .utf8)
     try host.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
     for mode in ["-Onone", "-O"] {
-        try run([driver, "-module-name", "TextTools", "--ftls-runtime", mode,
+        try run([driver, "-module-name", "TextTools", "--ftls-runtime", "--fast", mode,
                  "--ftls-declarations", path("API.swift"), "-c", path("Text.swift"), "-o", path("Text.o")])
         try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
+                 root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
         guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
     }

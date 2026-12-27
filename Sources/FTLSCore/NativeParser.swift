@@ -453,7 +453,16 @@ struct Parser: ~Copyable {
             return tree.append(.exit, at: first.offset, children: values)
         case "if", "while":
             try advance()
-            let condition = try expression().id
+            var condition = try expression().id
+            var count = 1
+            while token.text == "," {
+                let comma = token.offset
+                count += 1
+                guard count <= 16 else { throw error("too many conditions") }
+                try advance()
+                let rhs = try expression().id
+                condition = tree.append(.binary, at: comma, text: "&&", children: [condition, rhs])
+            }
             let body = try block()
             var parts = [condition, body]
             if first.text == "if", try take("else") { parts.append(try block()) }
