@@ -112,6 +112,29 @@ public struct Compiler: Sendable {
     public func makeSession() -> CompilationSession { CompilationSession(compiler: self) }
 }
 
+/// Successful semantic checks can describe a module without claiming
+/// that an object exists or retaining a machine-code buffer.
+public struct TypeCheckResult: Sendable {
+    public let metrics: Metrics
+    fileprivate let index: Index
+    fileprivate let trees: [FileTree]
+
+    public var symbols: [[String]] {
+        var slot = 0
+        return trees.map { tree in
+            let end = slot + tree.functions.count
+            defer { slot = end }
+            return index.declarations[slot..<end].map(\.symbol)
+        }
+    }
+
+    public var declarationNames: [[String]] {
+        trees.map { tree in
+            tree.functions.map { fn in fn.owner.isEmpty ? fn.name : fn.owner + "." + fn.name }
+        }
+    }
+}
+
 /// Single-owner cache. Input order determines export order and function IDs.
 public struct CompilationSession: ~Copyable {
     private struct Symbol: Equatable {
@@ -160,6 +183,13 @@ public struct CompilationSession: ~Copyable {
     }
     private var product = Product.module
     private var valueCache: ValueCache?
+    private struct CheckedBodies {
+        let target: Target
+        let files: [ValueCache.File]
+        let imports: [String]?
+    }
+    private var checkedBodies: CheckedBodies?
+    private var checked: TypeCheckResult?
     private var nativeIndex: Index?
     public var moduleInterface: ModuleInterface? { nativeIndex?.interface }
     private var lastArtifact: Artifact? {
@@ -190,6 +220,7 @@ public struct CompilationSession: ~Copyable {
             names.append(source.name)
         }
         lastArtifact = nil
+        checked = nil
         sources[source.name] = source
         parsed[source.name] = nil
         encoded[source.name]?.stale = true
@@ -197,6 +228,7 @@ public struct CompilationSession: ~Copyable {
 
     public mutating func remove(_ name: String) {
         lastArtifact = nil
+        checked = nil
         sources[name] = nil
         parsed[name] = nil
         encoded[name] = nil
@@ -206,6 +238,78 @@ public struct CompilationSession: ~Copyable {
 
     public mutating func compile(to target: Target = .wasm) throws -> Artifact {
         try build(to: target, product: .module)
+    }
+
+    private mutating func parseFiles(_ metrics: inout Metrics) throws -> [FileTree] {
+        let start = ContinuousClock.now
+        var trees: [FileTree] = []
+        trees.reserveCapacity(names.count)
+        for name in names {
+            try Task.checkCancellation()
+            if let tree = parsed[name] {
+                trees.append(tree)
+            } else {
+                let tree = try compiler.parser.parse(sources[name]!)
+                parsed[name] = tree
+                trees.append(tree)
+                metrics.filesParsed += 1
+            }
+        }
+        metrics.parsingNS = elapsed(start)
+        return trees
+    }
+
+    /// Run the same target-specific front end as compile, including
+    /// plugins and typed IR construction. Discard each body immediately.
+    /// Skip the value optimizer, code generator and object writer.
+    public mutating func typeCheck(for target: Target = .wasm) throws -> TypeCheckResult {
+        try Task.checkCancellation()
+        var metrics = Metrics()
+        if let checked, checked.index.target == target {
+            metrics.functions = checked.metrics.functions
+            metrics.functionsReused = metrics.functions
+            metrics.declarationsReused = metrics.functions
+            metrics.pluginChecks = checked.metrics.pluginChecks
+            return TypeCheckResult(metrics: metrics, index: checked.index, trees: checked.trees)
+        }
+        let trees = try parseFiles(&metrics)
+        let start = ContinuousClock.now
+        let index = try Index(trees, target: target, module: compiler.module,
+                              compatible: compiler.configuration.typeChecking == .compatible)
+        metrics.functions = index.declarations.count
+        // A callee body edit preserves the caller's type check. Only
+        // reuse results for the same declarations, checker kind,
+        // imported operations and target.
+        let files = trees.map(ValueCache.File.init)
+        let imports = index.values?.imports.map(\.symbol)
+        var same: [Bool] = []
+        if let old = checkedBodies, old.target == target, old.imports == imports {
+            same = ValueCache.compare(old.files, files, count: metrics.functions)
+        }
+        metrics.indexingNS = elapsed(start)
+        try compiler.validate(trees, index, &metrics)
+
+        let checking = ContinuousClock.now
+        var slot = 0
+        for tree in trees {
+            for _ in tree.functions {
+                try Task.checkCancellation()
+                if !same.isEmpty, same[slot] {
+                    metrics.functionsReused += 1
+                } else if let values = index.values {
+                    _ = try ValueChecker(values, slot, compiler.configuration).check()
+                } else {
+                    _ = try Checker(tree: tree, index: index, declaration: index.declarations[slot],
+                                    configuration: compiler.configuration).check()
+                }
+                slot += 1
+            }
+        }
+        metrics.checkingAndIRNS = elapsed(checking)
+        let result = TypeCheckResult(metrics: metrics, index: index, trees: trees)
+        checkedBodies = CheckedBodies(target: target, files: files, imports: imports)
+        checked = result
+        return result
     }
 
     /// Symbol ownership for a successful named native build, in source order.
@@ -317,24 +421,21 @@ public struct CompilationSession: ~Copyable {
             return Artifact(bytes: lastArtifact.bytes, metrics: metrics)
         }
         lastArtifact = nil
-        var start = ContinuousClock.now
-        var trees: [FileTree] = []
-        for name in names {
-            try Task.checkCancellation()
-            if let tree = parsed[name] {
-                trees.append(tree)
-            } else {
-                let tree = try compiler.parser.parse(sources[name]!)
-                parsed[name] = tree
-                trees.append(tree)
-                metrics.filesParsed += 1
-            }
-        }
-        metrics.parsingNS = elapsed(start)
-        start = .now
+        let trees = try parseFiles(&metrics)
+        let start = ContinuousClock.now
         let cached = refresh(trees, target: target, &metrics)
-        let index = try cached ?? Index(trees, target: target, module: compiler.module,
-                                        compatible: compiler.configuration.typeChecking == .compatible)
+        let index: Index
+        if let cached {
+            index = cached
+        } else if let checked, checked.index.target == target {
+            // A check has declarations but no object layout. Still run
+            // the normal checks below before touching cached machine code.
+            index = checked.index
+            metrics.declarationsReused = index.declarations.count
+        } else {
+            index = try Index(trees, target: target, module: compiler.module,
+                              compatible: compiler.configuration.typeChecking == .compatible)
+        }
         // Calls encode function indices. Only reuse code when every exported
         // name, slot and signature is unchanged.
         if reusable, cached == nil {
