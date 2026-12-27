@@ -24,6 +24,7 @@ extension ValueChecker {
         case .prefix, .argument: return hint(parts.first!)
         case .member:
             guard let base = parts.first, let type = hint(base) else { return nil }
+            if type == .scalar(.unicode), name == "value" { return .scalar(.u32) }
             return index.field(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
         case .invoke:
             let member = parts.first!
@@ -87,6 +88,12 @@ extension ValueChecker {
         defer { depth -= cost }
         guard depth <= 66 else { throw error(id, "value expression is too deeply nested") }
         switch tree[id].kind {
+        case .string:
+            guard expected?.payload == .scalar(.unicode), let codepoint = Self.scalarLiteral(name) else {
+                throw error(id, "expected a single scalar literal in a Unicode.Scalar context")
+            }
+            body.code.append(.literal(.unicode, UInt64(codepoint.value)))
+            return scalar(.unicode)
         case .integer, .floating: return try literal(id, expected)
         case .boolean:
             body.code.append(.literal(.bool, name == "true" ? 1 : 0))
@@ -137,6 +144,10 @@ extension ValueChecker {
         guard let first else { throw error(id, "member requires a type context") }
         let value = try expr(first)
         if let field = index.field(name, in: value.type) { return project(value, field) }
+        if value.type == .scalar(.unicode), name == "value" {
+            push(value)
+            return scalar(.u32)
+        }
         if name == "isFinite", case .scalar(let s) = value.type, s.floating {
             push(value)
             push(value)
@@ -373,8 +384,8 @@ extension ValueChecker {
             if op == .ne { body.code.append(.not) }
             return scalar(.bool)
         }
-        guard let s = lhs.type.element, s == rhs.type.element, s.floating || s.integer,
-              s.integer || op.comparison || [.add, .sub, .mul, .div].contains(op) else {
+        guard let s = lhs.type.element, s == rhs.type.element, s.floating || s.integer || s == .unicode,
+              s.integer || op.comparison || (s.floating && [.add, .sub, .mul, .div].contains(op)) else {
             throw error(id, "cannot apply '\(name)' to \(lhs.type.name) and \(rhs.type.name)")
         }
         if max(lhs.count, rhs.count) > 1 {

@@ -467,7 +467,7 @@ private struct Adapter: ~Copyable {
             let parts = try [expr(i.leftOperand), expr(i.rightOperand)]
             let op = i.operator.trimmedDescription
             let compound = ["+=", "-=", "*=", "/=", "%=", "&+=", "&-=", "&*="].contains(op)
-            if compound || op == "??" || op == "..<" { tree.needsValues = true }
+            if compound || op == "??" || op == "..<" || op == "..." { tree.needsValues = true }
             return tree.append(op == "=" || compound ? .assign : .binary, at: base + i.operator.offset, text: op, children: parts)
         }
         if let p = e.as(PrefixOperatorExprSyntax.self) {
@@ -483,6 +483,10 @@ private struct Adapter: ~Copyable {
         }
         if let ref = e.as(DeclReferenceExprSyntax.self), ref.argumentNames == nil {
             return tree.append(.reference, at: base + e.offset, text: ref.baseName.text)
+        }
+        if let literal = e.as(StringLiteralExprSyntax.self) {
+            tree.needsValues = true
+            return tree.append(.string, at: base + e.offset, text: literal.trimmedDescription)
         }
         if let i = e.as(IntegerLiteralExprSyntax.self) {
             return tree.append(.integer, at: base + e.offset, text: i.literal.text)

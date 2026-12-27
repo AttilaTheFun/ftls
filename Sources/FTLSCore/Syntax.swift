@@ -38,7 +38,7 @@ public enum Operation: UInt8, Sendable {
     case reference, integer, floating, boolean, prefix, binary
     case tuple, destructure, localFunction, uninitialized
     case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm
-    case breakStmt, continueStmt
+    case breakStmt, continueStmt, string
 }
 
 /// Variable length payloads live in flat side tables. IDs belong to one file.
@@ -162,9 +162,11 @@ public struct FileTree: Sendable {
 
     public mutating func append(_ kind: Operation, at offset: Int, text: String = "",
                                 children: [NodeID] = []) -> NodeID {
-        let symbol = symbols[text] ?? UInt32(strings.count)
+        // Canonical equivalence is correct for identifiers but can merge
+        // different Unicode.Scalar values in quoted source text.
+        let symbol = kind == .string ? UInt32(strings.count) : (symbols[text] ?? UInt32(strings.count))
         if symbol == strings.count {
-            symbols[text] = symbol
+            if kind != .string { symbols[text] = symbol }
             strings.append(text)
         }
         let id = NodeID(index: UInt32(nodes.count))

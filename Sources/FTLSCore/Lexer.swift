@@ -1,6 +1,6 @@
 struct Token {
     enum Kind {
-        case identifier, integer, floating, symbol, oper, end
+        case identifier, integer, floating, string, symbol, oper, end
     }
 
     var kind: Kind = .end
@@ -136,6 +136,28 @@ struct Lexer: ~Copyable {
         return floating ? .floating : .integer
     }
 
+    private mutating func quoted() throws {
+        let start = position
+        position += 1
+        while position < bytes.count {
+            switch peek() {
+            case 34:
+                position += 1
+                return
+            case 10, 13: throw file.error(start, "unterminated string literal")
+            case 92:
+                position += 1
+                if peek() == 40 { throw file.error(position, "string interpolation is unsupported") }
+                guard position < bytes.count, peek() != 10, peek() != 13 else {
+                    throw file.error(start, "unterminated escape")
+                }
+            default: break
+            }
+            position += 1
+        }
+        throw file.error(start, "unterminated string literal")
+    }
+
     mutating func next() throws -> Token {
         let previous = position
         let newline = try trivia()
@@ -148,7 +170,10 @@ struct Lexer: ~Copyable {
             kind = .identifier
         } else if digit(c) {
             kind = try number()
-        } else if c == 46 && peek(1) == 46 && peek(2) == 60 {
+        } else if c == 34 {
+            try quoted()
+            kind = .string
+        } else if c == 46 && peek(1) == 46 && (peek(2) == 60 || peek(2) == 46) {
             position += 3
             kind = .oper
         } else if operatorByte(c) {

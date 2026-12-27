@@ -5,6 +5,7 @@ enum Scalar: String, Hashable, Sendable {
     case u8 = "UInt8", u16 = "UInt16", u32 = "UInt32", u64 = "UInt64", uint = "UInt"
     case f32 = "Float", f64 = "Double", bool = "Bool", void = "Void"
 
+    case unicode = "Unicode.Scalar"
     case nativeInt = "<Int>", nativeUInt = "<UInt>"
 
     static func resolve(_ name: String, _ target: Target) -> Scalar? {
@@ -24,7 +25,7 @@ enum Scalar: String, Hashable, Sendable {
     }
 
     var floating: Bool { self == .f32 || self == .f64 }
-    var integer: Bool { !floating && self != .bool && self != .void }
+    var integer: Bool { !floating && self != .bool && self != .void && self != .unicode }
     var signed: Bool {
         switch self {
         case .i8, .i16, .i32, .i64, .int, .nativeInt: true

@@ -429,7 +429,7 @@ private struct Parser: ~Copyable {
         case "&&": 4
         case "==", "!=", ">", "<", ">=", "<=": 5
         case "??": 6
-        case "..<": 7
+        case "..<", "...": 7
         case "+", "-", "&+", "&-": 8
         case "*", "/", "%", "&*": 9
         default: 0
@@ -528,6 +528,9 @@ private struct Parser: ~Copyable {
         let first = token
         let kind: Operation
         switch first.kind {
+        case .string:
+            tree.needsValues = true
+            kind = .string
         case .integer: kind = .integer
         case .floating: kind = .floating
         case .identifier:

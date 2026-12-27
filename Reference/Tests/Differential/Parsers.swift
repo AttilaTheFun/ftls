@@ -178,3 +178,11 @@ func rejection(_ source: String) {
     let other = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(file.source, to: .arm64(.linux))
     #expect(other == expected)
 }
+
+@Test func scalarRanges() throws {
+    try compare([SourceFile(name: "Ranges.swift", source: #"""
+        public func isLower(_ c: Unicode.Scalar) -> Bool {
+            c == "\t" || ("a"..."z").contains(c) || ("λ"..<"\u{1F640}").contains(c)
+        }
+        """#)])
+}

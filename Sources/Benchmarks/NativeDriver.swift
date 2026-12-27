@@ -48,14 +48,32 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         """)
     try run([driver, "-module-name", "Client", "-I", dir.path, "-O", "-c", path("Client.swift"),
              "--ftls-declarations", path("Declarations.swift"), "-o", path("Client.o")])
+    try write("Symbols.swift", #"""
+        public func special(_ c: Unicode.Scalar) -> Bool {
+            c == "\0" || ("é"..."λ").contains(c) || ("😁"..<"\u{1F610}").contains(c)
+        }
+        public func difference() -> Bool {
+            let a: Unicode.Scalar = "Å"
+            let b: Unicode.Scalar = "Å"
+            return a.value != b.value
+        }
+        """#)
+    try run([driver, "-module-name", "Symbols", "-c", path("Symbols.swift"), "-o", path("Symbols.o"),
+             "--ftls-declarations", path("SymbolsAPI.swift")])
     try write("main.swift", """
         import Numbers
         @_silgen_name("official_adjust")
         public func adjust(_ n: Int) -> Int { n + 1 }
+        precondition(difference())
+        for i in 0...0x10ffff {
+            guard let c = Unicode.Scalar(i) else { continue }
+            let expected = i == 0 || (233...955).contains(i) || (0x1f601..<0x1f610).contains(i)
+            precondition(special(c) == expected)
+        }
         print(answer(20), scale(10, plus: 3))
         """)
     try run(["swiftc", "-I", dir.path, path("main.swift"), path("Declarations.swift"),
-             path("Client.o"), path("A.o"), path("B.o"), "-o", path("integration")])
+             path("SymbolsAPI.swift"), path("Symbols.o"), path("Client.o"), path("A.o"), path("B.o"), "-o", path("integration")])
     guard try run([path("integration")]) == "42 23" else {
         throw Failure("Swift to FTLS to Swift native round trip failed")
     }

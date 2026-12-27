@@ -57,9 +57,10 @@ extension ValueChecker {
                     guard args.map(\.label) == item.labels else {
                         throw error(id, "incorrect argument count or labels for '\(name)'")
                     }
-                    for (arg, type) in zip(args, item.signature.parameters) {
-                        push(try require(arg.value, .scalar(type)))
+                    let inputs = try zip(args, item.signature.parameters).map {
+                        try require($0.value, .scalar($1))
                     }
+                    for input in inputs { push(input) }
                     body.code.append(.call(index.functions.count + slot))
                     return item.signature.result == .void ? .void : scalar(item.signature.result)
                 }
@@ -122,6 +123,10 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if name == "contains", tree[base].kind == .binary, ["...", "..<"].contains(tree.text(base)),
+               args.count == 1, args[0].label == "_" {
+                return try rangeContains(base, argument: args[0].value)
+            }
             if let type = staticBase(base) {
                 return try invoke(name, type, nil, nil, args, at: id)
             }
