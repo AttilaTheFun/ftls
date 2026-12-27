@@ -70,6 +70,11 @@ func rejectUnsupportedArrays(_ text: String) {
 
 @Test(arguments: [
     #"input.filter { $0 + 1 }"#,
+    #"input.contains({ $0 > 0 })"#,
+    #"input.contains(when: { $0 > 0 })"#,
+    #"input.allSatisfy(where: { $0 > 0 })"#,
+    #"input.filter({ item in $0 > item })"#,
+    #"input.map({ value in value }, { $0 })"#,
     #"input.allSatisfy { $0 }"#,
     #"input.contains(where: \.self)"#,
     #"input.map(\.missing)"#,
@@ -97,11 +102,13 @@ func rejectInvalidProjections(_ expression: String) {
         }
         """#
     let closure = path.replacingOccurrences(of: #"map(\.size.height)"#, with: "map { $0.size.height }")
+    let parenthesized = path.replacingOccurrences(of: #"map(\.size.height)"#, with: "map({ value in value.size.height })")
     for mode: Configuration.TypeChecking in [.explicit, .fast, .compatible] {
         let compiler = Compiler(configuration: .init(typeChecking: mode))
         for target in [Target.wasm, .arm64(.macOS), .arm64(.linux)] {
             let expected = try compiler.compile(closure, to: target)
             #expect(try compiler.compile(path, to: target) == expected)
+            #expect(try compiler.compile(parenthesized, to: target) == expected)
         }
     }
 }

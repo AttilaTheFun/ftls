@@ -104,7 +104,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         public func snapshotFilter(_ input: [Int]) -> [Int] {
             var working = input
-            return working.filter { working.removeFirst() == $0 }
+            return working.filter({ working.removeFirst() == $0 })
         }
         public func selected(_ input: [Int], _ threshold: Int) -> [Int] {
             input.filter { value in value > threshold }.map(\\.self)
@@ -115,10 +115,11 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             return flags.filter(\\.self).count + (all ? 1000 : 0) + (some ? 100 : 0)
         }
         public func positive(_ bytes: [UInt8]) -> [Int] {
-            bytes.compactMap { $0 > 0 ? Int($0) : nil }
+            bytes.compactMap({ $0 > 0 ? Int($0) : nil })
         }
         public func hasSmall(_ input: [Int]) -> Bool {
-            input.contains { 12 / $0 > 3 }
+            if input.contains(where: { value in 12 / value > 3 }) { return true }
+            return false
         }
         public func allLarge(_ input: [Int]) -> Bool {
             input.allSatisfy { 12 / $0 <= 3 }

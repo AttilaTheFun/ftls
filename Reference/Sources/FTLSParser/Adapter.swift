@@ -423,10 +423,20 @@ private struct Adapter: ~Copyable {
         return nil
     }
 
+    func transformClosure(_ call: FunctionCallExprSyntax) -> ClosureExprSyntax? {
+        guard call.additionalTrailingClosures.isEmpty,
+              let member = call.calledExpression.as(MemberAccessExprSyntax.self),
+              member.declName.argumentNames == nil else { return nil }
+        let method = member.declName.baseName.text
+        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(method) else { return nil }
+        if call.leftParen == nil { return call.trailingClosure }
+        guard call.trailingClosure == nil, call.arguments.count == 1, let argument = call.arguments.first,
+              argument.label?.text == (method == "contains" ? "where" : nil) else { return nil }
+        return argument.expression.as(ClosureExprSyntax.self)
+    }
+
     mutating func application(_ e: ExprSyntax) throws -> NodeID? {
-        if let c = e.as(FunctionCallExprSyntax.self), let closure = c.trailingClosure, c.leftParen == nil,
-           c.additionalTrailingClosures.isEmpty, let member = c.calledExpression.as(MemberAccessExprSyntax.self),
-           ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(member.declName.baseName.text),
+        if let c = e.as(FunctionCallExprSyntax.self), let closure = transformClosure(c),
            closure.statements.count == 1, let body = closure.statements.first?.item.as(ExprSyntax.self) {
             let name: String
             if let signature = closure.signature {
@@ -438,7 +448,7 @@ private struct Adapter: ~Copyable {
             } else { name = "$0" }
             let parts = try [expr(c.calledExpression), expr(body)]
             tree.needsValues = true
-            return tree.append(.transform, at: base + closure.leftBrace.offset, text: name, children: parts)
+            return tree.append(.transform, at: base + (c.leftParen ?? closure.leftBrace).offset, text: name, children: parts)
         }
         if let c = e.as(FunctionCallExprSyntax.self), c.trailingClosure == nil,
            c.additionalTrailingClosures.isEmpty, let paren = c.leftParen {

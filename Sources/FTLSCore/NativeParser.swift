@@ -598,9 +598,30 @@ struct Parser: ~Copyable {
         return args
     }
 
+    mutating func transformClosure() throws -> (String, Expression) {
+        try advance()
+        var parameter = "$0"
+        var body = try expression()
+        if tree[body.id].kind == .reference, try take("in") {
+            parameter = tree.text(body.id)
+            guard parameter != "$0", parameter != "nil", parameter != "self" else {
+                throw error("expected a closure parameter")
+            }
+            body = try expression()
+        }
+        try require("}")
+        return (parameter, body)
+    }
+
     /// The transform consumes the path directly. Store the same projection
     /// tree as a shorthand closure, with the receiver at the backslash.
     mutating func argumentExpression() throws -> Expression {
+        if token.text == "{" {
+            let start = token.offset
+            let (parameter, body) = try transformClosure()
+            let node = tree.append(.closureArgument, at: start, text: parameter, children: [body.id])
+            return Expression(id: node, height: body.height)
+        }
         guard token.text == "\\" else { return try expression() }
         let slash = token.offset
         try require("\\")
@@ -620,16 +641,21 @@ struct Parser: ~Copyable {
         return Expression(id: tree.append(.keyPath, at: slash, children: [body]), height: depth)
     }
 
-    func projectionArgument(_ arg: NodeID, for method: String) -> NodeID? {
-        let path: NodeID
-        if tree[arg].kind == .argument, method == "contains", tree.text(arg) == "where",
-           let value = tree.children(arg).first {
-            path = value
-        } else if tree[arg].kind == .keyPath, ["map", "flatMap", "filter", "allSatisfy"].contains(method) {
-            path = arg
-        } else { return nil }
-        guard tree[path].kind == .keyPath else { return nil }
-        return tree.children(path).first
+    func transformArgument(_ arg: NodeID, for method: String) -> (String, NodeID)? {
+        let input: NodeID
+        if method == "contains" {
+            guard tree[arg].kind == .argument, tree.text(arg) == "where",
+                  let value = tree.children(arg).first else { return nil }
+            input = value
+        } else {
+            guard ["map", "flatMap", "compactMap", "filter", "allSatisfy"].contains(method) else { return nil }
+            input = arg
+        }
+        switch tree[input].kind {
+        case .keyPath where method != "compactMap": return ("$0", tree.children(input).first!)
+        case .closureArgument: return (tree.text(input), tree.children(input).first!)
+        default: return nil
+        }
     }
 
     mutating func postfix() throws -> Expression {
@@ -647,25 +673,15 @@ struct Parser: ~Copyable {
                 var height = e.height
                 let args = try arguments(subscripted ? "]" : ")", height: &height)
                 if !subscripted, args.count == 1, let arg = args.first, tree[e.id].kind == .member,
-                   let body = projectionArgument(arg, for: tree.text(e.id)) {
-                    e.id = tree.append(.transform, at: whereAt, text: "$0", children: [e.id, body])
+                   let (name, body) = transformArgument(arg, for: tree.text(e.id)) {
+                    e.id = tree.append(.transform, at: whereAt, text: name, children: [e.id, body])
                 } else {
                     e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
                 }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", tree[e.id].kind == .member,
                       ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(tree.text(e.id)) {
-                try advance()
-                var parameter = "$0"
-                var body = try expression()
-                if tree[body.id].kind == .reference, try take("in") {
-                    parameter = tree.text(body.id)
-                    guard parameter != "$0", parameter != "nil", parameter != "self" else {
-                        throw error("expected a closure parameter")
-                    }
-                    body = try expression()
-                }
-                try require("}")
+                let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
                 e.height = max(e.height, body.height)
             } else if builderClosures, token.text == "{" {

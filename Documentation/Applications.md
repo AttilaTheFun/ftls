@@ -380,8 +380,9 @@ that projection from the host fields, or call its static methods. The
 projection and forwarding glue are excluded from original coverage.
 Check the TextHelpers manifest when running the headless app.
 
-Optional map and flatMap accept a nonescaping trailing closure with a
-single expression and one shorthand or named argument. The compiler
+Optional map and flatMap accept a nonescaping closure with a single
+expression and one shorthand or named argument. Both trailing and
+parenthesized closure syntax work. The compiler
 inlines it in the present branch. Nested optional result types are
 unsupported. Immediate calls to optional map and flatMap can take
 inferred-root key paths such as `frame.map(\.size.height)`. The parser
@@ -390,7 +391,9 @@ path never becomes a stored KeyPath value. Explicit roots, subscript
 components, optional chaining and method paths remain unsupported.
 
 Array map, compactMap, filter, contains and allSatisfy accept the same
-single-expression trailing closures and operate on a snapshot. A map
+single-expression closures and operate on a snapshot. In a condition,
+write `if items.contains(where: { $0 > limit }) { … }` so the closing
+parenthesis separates the predicate from the body. A map
 allocates the output at its final count. Filter and compactMap append
 selected elements in input order. A compactMap closure must produce
 an optional of a supported scalar type. Provide a result array type
