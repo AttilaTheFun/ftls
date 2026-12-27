@@ -86,7 +86,7 @@ private struct IntegerProbes {
                     switch op {
                     case "+", "&+": result = lhs.addingReportingOverflow(rhs)
                     case "-", "&-": result = lhs.subtractingReportingOverflow(rhs)
-                    case "*", "&*": result = lhs.multipliedReportingOverflow(by: rhs)
+                    case "*", "&*", "multiplyAssign": result = lhs.multipliedReportingOverflow(by: rhs)
                     case "/": result = lhs.dividedReportingOverflow(by: rhs)
                     case "choose": result = (lhs > rhs ? lhs &+ rhs : lhs, false)
                     case "selectedCall": result = (rhs == 1 ? lhs &+ rhs : lhs, false)
@@ -95,7 +95,7 @@ private struct IntegerProbes {
                     default: result = lhs.remainderReportingOverflow(dividingBy: rhs)
                     }
                     let expected = UInt64(truncatingIfNeeded: T.Magnitude(truncatingIfNeeded: result.partialValue))
-                    let trap = result.overflow && i < 5
+                    let trap = result.overflow && (i < 5 || op == "multiplyAssign")
                     cases += "\(slot) \(UInt64(truncatingIfNeeded: lhs)) \(UInt64(truncatingIfNeeded: rhs)) \(expected) \(trap ? 1 : 0)\n"
                     count += 1
                 }

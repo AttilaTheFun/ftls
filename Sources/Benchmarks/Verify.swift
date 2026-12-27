@@ -119,12 +119,13 @@ private func serverCheck(_ driver: String) throws {
     print("CLI and streaming session passed")
 }
 
-let integerProbeOperations = ["+", "-", "*", "/", "%", "&+", "&-", "&*", "choose", "guarded", "scale", "selectedCall"]
+let integerProbeOperations = ["+", "-", "*", "/", "%", "&+", "&-", "&*", "choose", "guarded", "scale", "selectedCall", "multiplyAssign"]
 
 func integerProbeDefinition(_ name: String, _ type: String, _ op: String) -> String {
     let signature = "func \(name)(_ a: \(type), _ b: \(type)) -> \(type)"
     let code: String
     switch op {
+    case "multiplyAssign": code = "var x: \(type) = a; x *= b; return x"
     case "choose": code = "var x: \(type) = a; if a > b { x = a &+ b }; return x"
     case "selectedCall":
         // Both candidate values are live over a short-circuit condition
@@ -195,9 +196,9 @@ private func arithmeticChecks(_ temp: URL) throws {
         for (const a of values) for (const b of values) for (let i=0;i<\(integerProbeOperations.count);i++) {
             const name = 'op'+(signed?'':'U')+'Int'+width+'_'+i;
             const call = () => e[name](arg(a),arg(b));
-            const v = [a+b,a-b,a*b,b?a/b:0n,b?a%b:0n,a+b,a-b,a*b,a>b?a+b:a,a<b?a+1n:a,a*33n-11n+17n,b===1n?a+b:a][i];
+            const v = [a+b,a-b,a*b,b?a/b:0n,b?a%b:0n,a+b,a-b,a*b,a>b?a+b:a,a<b?a+1n:a,a*33n-11n+17n,b===1n?a+b:a,a*b][i];
             const invalid = (i===3||i===4) && (!b || (signed && a===min && b===-1n));
-            if (invalid || (i<5 && (v<min || v>max))) assert.throws(call,WebAssembly.RuntimeError,name);
+            if (invalid || ((i<5 || i===12) && (v<min || v>max))) assert.throws(call,WebAssembly.RuntimeError,name);
             else assert.equal(BigInt(call()),BigInt.asIntN(Math.max(width,32),wrap(width,v)),name);
             cases++;
         }
