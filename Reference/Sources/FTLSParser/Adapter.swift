@@ -129,13 +129,16 @@ private struct Adapter: ~Copyable {
                     }
                     cases.append(tree.append(.reference, at: element.name.offset, text: element.name.text))
                 }
+            } else if let fn = item.decl.as(FunctionDeclSyntax.self) {
+                try function(fn, owner: name, enumMember: true)
             } else if let v = item.decl.as(VariableDeclSyntax.self), let b = v.bindings.first,
                       let n = b.pattern.as(IdentifierPatternSyntax.self), let t = b.typeAnnotation?.type,
                       let accessor = b.accessorBlock {
                 let code = try getter(accessor)
                 tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
                                                 result: spelling(t), body: code, owner: name, kind: .getter,
-                                                endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
+                                                endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
+                                                isPublic: v.modifiers.contains { $0.name.text == "public" }))
             } else { throw error(item, "unsupported enum declaration") }
         }
         let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)
@@ -212,7 +215,7 @@ private struct Adapter: ~Copyable {
         return params
     }
 
-    mutating func function(_ fn: FunctionDeclSyntax, owner: String) throws {
+    mutating func function(_ fn: FunctionDeclSyntax, owner: String, enumMember: Bool = false) throws {
         guard let body = fn.body, fn.genericParameterClause == nil,
               fn.genericWhereClause == nil, fn.signature.effectSpecifiers == nil, fn.attributes.isEmpty,
               fn.modifiers.allSatisfy({ ["public", "static", "mutating"].contains($0.name.text) }) else {
@@ -231,7 +234,7 @@ private struct Adapter: ~Copyable {
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
             parameters: parameters, result: result, body: code, owner: owner, kind: kind,
             endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
-            isPublic: owner.isEmpty && fn.modifiers.contains { $0.name.text == "public" }))
+            isPublic: (owner.isEmpty || enumMember) && fn.modifiers.contains { $0.name.text == "public" }))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {

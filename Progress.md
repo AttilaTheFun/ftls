@@ -423,3 +423,11 @@ QR layout functions. It records original declaration ranges and emits
 direct integration probes for both compiler configurations. Added bounded
 Compatible overload ranking, Unicode scalars, switch ranges and small
 unsigned Optional returns. App and ABI execution checks still pending.
+
+Additional candidate coverage under review includes four stateless
+Storybook text view bodies and both members of Visor's ConnectionPath.
+Swift still supplies witnesses, conformances, type metadata, SwiftUI
+objects and ownership operations. The optional runtime handles borrowed
+String inputs and owned returns. The action inventory reader, dependency
+flags and standard symbol tests are in place. No Nimbus results yet for
+these changes. The test service is draining release jobs for its restart.

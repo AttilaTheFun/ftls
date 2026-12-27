@@ -221,7 +221,78 @@ private struct Overlay {
             """
     }
 
-    mutating func prepare(ftls: String, includeViews: Bool) throws {
+    // Compile an original, complete enum source. The stock target still
+    // declares the type, synthesizes conformances and translates the tag.
+    mutating func paths(_ build: inout String) throws {
+        let package = "libraries/visor_protocol/"
+        let path = package + "Sources/ConnectionPath.swift"
+        let original = try read(path)
+        let tree = Parser.parse(source: original)
+        guard !tree.hasError, let type = tree.statements.first?.item.as(EnumDeclSyntax.self),
+              type.name.text == "ConnectionPath" else { throw ValidationError("expected ConnectionPath") }
+        let locations = SourceLocationConverter(fileName: path, tree: tree)
+        var host = Array(original.utf8)
+        let tag = "Int32(Self.allCases.firstIndex(of: self)!)"
+        var lifted = 0
+        for item in type.memberBlock.members.reversed() {
+            let name: String, body: Syntax, args: String
+            if let fn = item.decl.as(FunctionDeclSyntax.self), let implementation = fn.body, fn.name.text == "matches" {
+                name = fn.name.text
+                body = Syntax(implementation)
+                args = tag + ", address"
+            } else if let property = item.decl.as(VariableDeclSyntax.self),
+                      let first = property.bindings.first, first.pattern.trimmedDescription == "title",
+                      let implementation = first.accessorBlock {
+                name = "title"
+                body = Syntax(implementation)
+                args = tag
+            } else if item.decl.is(EnumCaseDeclSyntax.self) { continue }
+            else { throw ValidationError("unrecognized ConnectionPath member") }
+            let call = "{ PathBodies.ftls_ConnectionPath_\(name)(\(args)) }"
+            host.replaceSubrange(body.positionAfterSkippingLeadingTrivia.utf8Offset..<body.endPositionBeforeTrailingTrivia.utf8Offset,
+                                 with: call.utf8)
+            records.append(.init(source: path, module: "VisorProtocol", library: "PathBodies", generated: path,
+                                 function: "ConnectionPath." + name,
+                                 firstLine: locations.location(for: item.positionAfterSkippingLeadingTrivia).line,
+                                 lastLine: locations.location(for: item.endPositionBeforeTrailingTrivia).line))
+            lifted += 1
+        }
+        guard lifted == 2 else { throw ValidationError("missing ConnectionPath members") }
+        changes["ftls_extracted/ConnectionPath.swift"] = "import PathBodies\n" + String(decoding: host, as: UTF8.self)
+        let previous = changes[package + "BUILD.bazel"]!
+        let input = "    srcs = glob([\"Sources/*.swift\"]),"
+        let deps = "    deps = [\"//ftls_extracted:DigitParsing\"],"
+        guard previous.contains(input), previous.contains(deps) else { throw ValidationError("missing VisorProtocol anchors") }
+        let sources = """
+                srcs = glob(["Sources/*.swift"], exclude = ["Sources/ConnectionPath.swift"]) + select({
+                    "@ftls//Toolchain:use_ftls": ["//ftls_extracted:ConnectionPath.swift"],
+                    "//conditions:default": ["Sources/ConnectionPath.swift"],
+                }),
+            """
+        let dependencies = """
+                deps = ["//ftls_extracted:DigitParsing"] + select({
+                    "@ftls//Toolchain:use_ftls": ["//ftls_extracted:PathBodies"],
+                    "//conditions:default": [],
+                }),
+            """
+        changes[package + "BUILD.bazel"] = previous.replacingOccurrences(of: input, with: sources)
+            .replacingOccurrences(of: deps, with: dependencies) + "\nexports_files([\"Sources/ConnectionPath.swift\"])\n"
+        build = build.replacingOccurrences(of: "\"ftls_swift_library\")", with: "\"ftls_swift_library\", \"ftls_enum_bodies\")")
+        build += """
+
+            exports_files(["ConnectionPath.swift"])
+
+            ftls_enum_bodies(
+                name = "PathBodies",
+                module_name = "PathBodies",
+                srcs = ["//libraries/visor_protocol:Sources/ConnectionPath.swift"],
+                tags = ["manual"],
+            )
+
+            """
+    }
+
+    mutating func prepare(ftls: String, includeViews: Bool, includePaths: Bool) throws {
         let module = app.prefix + "MODULE.bazel"
         let temporary = app.prefix + "ftls_extracted/"
         guard !FileManager.default.fileExists(atPath: root.appendingPathComponent(temporary).path) else {
@@ -272,20 +343,41 @@ private struct Overlay {
             changes[path] = original.replacingOccurrences(of: needle, with: replacement)
         }
         if includeViews { try views(&build) }
+        if includePaths { try paths(&build) }
         let libraries = app.groups.map(\.library)
+        var deps = libraries.map { ":" + $0 }
+        if includePaths { deps.append("//libraries/visor_protocol") }
         build += """
 
             swift_test(
                 name = "ExtractionTests",
                 srcs = ["Tests.swift"],
                 features = ["swift.enable_v6"],
-                deps = \(libraries.map { ":" + $0 }),
+                deps = \(deps),
             )
 
             """
         changes[temporary + "BUILD.bazel"] = build
         changes[temporary + "Tests.swift"] = libraries.map { "import " + $0 + "\n" }.joined() +
             "import Testing\n@Test func extractedFunctions() {\n" + app.probes + "\n}\n"
+        if includePaths {
+            changes[temporary + "Tests.swift"]! += """
+
+                import VisorProtocol
+                @Test func checkPaths() {
+                    #expect(ConnectionPath.allCases.map { $0.title } == ["HTTP", "HTTPS", "SSH"])
+                    let examples: [(String, ConnectionPath)] = [
+                        ("host", .https), ("user@host", .ssh), ("http://example.org", .http),
+                        ("ssh://host", .ssh), ("https://name@example.org", .https),
+                        (String(repeating: "abc", count: 100), .https),
+                    ]
+                    for (address, kind) in examples {
+                        #expect(ConnectionPath.allCases.filter { $0.matches(address) } == [kind])
+                    }
+                }
+
+                """
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         changes[temporary + "Sources.json"] = String(decoding: try encoder.encode(records), as: UTF8.self) + "\n"
@@ -297,6 +389,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Argument(help: "storybook or visor.") var application: Application
     @Option(help: "Disposable clean checkout of the pinned app revision.") var checkout: String
     @Option(help: "Path to the FTLS checkout.") var ftls: String
+    @Flag(help: "Also compile the original ConnectionPath.swift in Visor.") var paths = false
     @Flag(help: "Also compile four stateless Storybook view bodies.") var views = false
     @Flag(help: "Write changes to the disposable checkout. The default prints the plan.") var apply = false
 
@@ -321,7 +414,8 @@ struct ApplicationOverlay: ParsableCommand {
         }
         var overlay = Overlay(root: root, app: application)
         guard !views || application == .storybook else { throw ValidationError("--views requires storybook") }
-        try overlay.prepare(ftls: compiler.path, includeViews: views)
+        guard !paths || application == .visor else { throw ValidationError("--paths requires visor") }
+        try overlay.prepare(ftls: compiler.path, includeViews: views, includePaths: paths)
         for path in overlay.changes.keys.sorted() {
             print(path)
             if apply {

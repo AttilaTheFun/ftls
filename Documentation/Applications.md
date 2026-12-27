@@ -241,3 +241,15 @@ and [StringObject](https://github.com/swiftlang/swift/blob/main/stdlib/public/co
 Only Linux ARM64 and macOS ARM64 are targeted. A borrowed incoming String
 may be larger. The FTLS compiler never constructs a heap pointer or
 inspects its contents.
+
+Add `--paths` to the Visor overlay to compile the unchanged
+libraries/visor_protocol/Sources/ConnectionPath.swift file using
+`--ftls-enum-bodies --ftls-runtime`. The host still declares the enum
+and synthesizes RawRepresentable, CaseIterable and Sendable. Its method
+and computed property call FTLS with a declaration-order Int32 tag.
+The FTLS parser reads the full original file and emits both member bodies.
+The generated host wrapper remains a separate stock input. Count this as
+one original file processed and two member bodies compiled. Metadata and
+conformances belong to the stock graph. Check PathBodies.json as well
+as the other Visor manifests. The additional tests exercise the public
+enum from the VisorProtocol module in both configurations.

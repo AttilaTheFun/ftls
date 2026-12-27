@@ -128,7 +128,12 @@ struct Parser: ~Copyable {
                     cases.append(tree.append(.reference, at: item.offset, text: item.text))
                 } while try take(",")
             } else {
-                _ = try take("public")
+                let visible = try take("public")
+                if token.text == "func" {
+                    try function(owner: full, kind: .method, isPublic: visible)
+                    try separator()
+                    continue
+                }
                 try require("var")
                 let getter = try name()
                 try require(":")
@@ -136,7 +141,7 @@ struct Parser: ~Copyable {
                 let code = try block()
                 tree.functions.append(Function(name: getter.text, offset: getter.offset, parameters: [],
                                                result: result, body: code, owner: full, kind: .getter,
-                                               endOffset: blockEnd))
+                                               endOffset: blockEnd, isPublic: visible))
             }
             try separator()
         }
@@ -417,6 +422,11 @@ struct Parser: ~Copyable {
             return result
         case "return":
             try advance()
+            if token.text == "switch" {
+                let selected = try statement()
+                guard tree[selected].kind == .selection else { throw error("unexpected return inside switch expression") }
+                return tree.append(.exit, at: first.offset, children: [selected])
+            }
             var values: [NodeID] = []
             if token.text != "}" && token.text != ";" { values.append(try expression().id) }
             return tree.append(.exit, at: first.offset, children: values)

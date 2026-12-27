@@ -216,3 +216,34 @@ func rejection(_ source: String) {
     let b = ConditionalParser(SwiftSyntaxParser(), os: "Linux", architecture: "arm64", defines: ["FAST"])
     #expect(try snapshot(a.parse(file)) == snapshot(b.parse(file)))
 }
+
+@Test func nativeEnumExports() throws {
+    let source = SourceFile(name: "Protocol.swift", source: #"""
+        public enum Transport: String, CaseIterable, Sendable {
+            case stream, datagram
+            public func accepts(_ scheme: String) -> Bool {
+                let plain = !scheme.contains(":")
+                return switch self {
+                case .stream: scheme.hasPrefix("tcp:") || plain
+                case .datagram: scheme.hasPrefix("udp:")
+                }
+            }
+            public var title: String {
+                switch self {
+                case .stream: "TCP"
+                case .datagram: "UDP"
+                }
+            }
+        }
+        """#)
+    let module = NativeModule("TransportLogic", runtime: true, enumBodies: true)
+    let config = Configuration(typeChecking: .fast)
+    let native = Compiler(configuration: config, module: module)
+    let reference = Compiler(configuration: config, parser: SwiftSyntaxParser(), module: module)
+    #expect(try snapshot(native.parser.parse(source)) == snapshot(reference.parser.parse(source)))
+    for target in [Target.arm64(.linux), .arm64(.macOS)] {
+        let lhs = try native.compile(sources: [source], to: target)
+        let rhs = try reference.compile(sources: [source], to: target)
+        #expect(lhs.bytes == rhs.bytes)
+    }
+}

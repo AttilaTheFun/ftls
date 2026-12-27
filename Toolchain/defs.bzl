@@ -25,6 +25,8 @@ def _compile_impl(ctx):
     args.add("-O" if ctx.var["COMPILATION_MODE"] == "opt" else "-Onone")
     if ctx.attr.view_bodies:
         args.add("--ftls-view-bodies")
+    if ctx.attr.enum_bodies:
+        args.add("--ftls-enum-bodies")
     if ctx.attr.runtime:
         args.add("--ftls-runtime")
     args.add_all(ctx.attr.defines, before_each = "-D")
@@ -65,13 +67,14 @@ _compile = rule(
         "module_name": attr.string(mandatory = True),
         "view_bodies": attr.bool(),
         "runtime": attr.bool(),
+        "enum_bodies": attr.bool(),
         "defines": attr.string_list(),
         "imports": attr.label_list(allow_files = [".ftlsmodule"]),
     },
     toolchains = [_TYPE],
 )
 
-def _native_library(name, srcs, module_name, deps, imports, visibility, tags, view_bodies, defines = [], runtime = False):
+def _native_library(name, srcs, module_name, deps, imports, visibility, tags, view_bodies, defines = [], runtime = False, enum_bodies = False):
     """Select a stock swift_library or the FTLS implementation and swift_import.
 
     deps carries link dependencies in both modes. List corresponding FTLS
@@ -87,6 +90,7 @@ def _native_library(name, srcs, module_name, deps, imports, visibility, tags, vi
         imports = imports,
         view_bodies = view_bodies,
         runtime = runtime,
+        enum_bodies = enum_bodies,
         defines = defines,
         visibility = private,
         tags = internal_tags,
@@ -113,6 +117,11 @@ def _native_library(name, srcs, module_name, deps, imports, visibility, tags, vi
         visibility = visibility if view_bodies else private,
         tags = internal_tags,
     )
+
+def ftls_enum_bodies(name, srcs, module_name, visibility = None, tags = []):
+    """Compile enum members. The consumer supplies Swift metadata and declaration-order tags."""
+    _native_library(name, srcs, module_name, [], [], visibility, tags, False, runtime = True, enum_bodies = True)
+    native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
 
 def ftls_view_bodies(name, srcs, module_name, deps = [], visibility = None, tags = []):
     """Compile static view bodies. The consuming target selects the wrappers."""

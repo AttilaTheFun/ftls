@@ -6,8 +6,11 @@ public struct NativeModule: Sendable {
     public let name: String
     public let dependencies: [ModuleInterface]
     public let runtime: Bool
+    public let enumBodies: Bool
 
-    public init(_ name: String, dependencies: [ModuleInterface] = [], runtime: Bool = false) {
+    public init(_ name: String, dependencies: [ModuleInterface] = [], runtime: Bool = false,
+                enumBodies: Bool = false) {
+        self.enumBodies = enumBodies
         self.runtime = runtime
         self.name = name
         self.dependencies = dependencies
@@ -122,7 +125,12 @@ extension Index {
         var exports: [ModuleInterface.Export] = []
         var slot = 0
         for tree in trees {
-            if let offset = tree.publicTypeOffset {
+            if module.enumBodies {
+                guard !tree.enumerations.isEmpty, tree.records.isEmpty, tree.aliases.isEmpty,
+                      tree.functions.allSatisfy({ $0.kind == .method || $0.kind == .getter }) else {
+                    throw tree.file.error(0, "expected enum methods and getters only")
+                }
+            } else if let offset = tree.publicTypeOffset {
                 throw tree.file.error(offset, "exporting nominal types and aliases is unsupported")
             }
             for fn in tree.functions {
@@ -134,16 +142,24 @@ extension Index {
                 var signature = declarations[slot].signature
                 signature.swiftOptional = fn.result.hasSuffix("?")
                 signature.swiftString = fn.result == "String" && module.runtime
-                let labels = fn.parameters.map { p in
+                var labels = fn.parameters.map { p in
                     tree.children(p).dropFirst().first.map(tree.text) ?? "_"
                 }
-                let types = fn.parameters.map { tree.text(tree.children($0).first!) }
-                let symbol = SwiftSymbol.function(module: module.name, name: fn.name, labels: labels,
-                                                  parameters: types, result: fn.result) ?? prefix + "func_" + fn.name
-                let item = ModuleInterface.Export(name: fn.name, labels: labels, parameters: types,
+                var types = fn.parameters.map { tree.text(tree.children($0).first!) }
+                var name = fn.name
+                if module.enumBodies {
+                    // Host metadata and the enum representation stay with
+                    // Swift. The first argument is a declaration-order tag.
+                    types.insert("Int32", at: 0)
+                    labels.insert("_", at: 0)
+                    name = "ftls_" + fn.owner + "_" + name
+                }
+                let symbol = SwiftSymbol.function(module: module.name, name: name, labels: labels,
+                                                  parameters: types, result: fn.result) ?? prefix + "func_" + name
+                let item = ModuleInterface.Export(name: name, labels: labels, parameters: types,
                                                   result: fn.result, symbol: symbol)
                 guard module.runtime || (!types.contains("String") && fn.result != "String"),
-                      fn.kind == .free, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
+                      module.enumBodies || fn.kind == .free, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
                       item.signature(on: platform) == signature else {
                     throw tree.file.error(fn.offset, "native export requires a scalar free function with register arguments and no defaults")
                 }
