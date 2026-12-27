@@ -727,3 +727,18 @@ was a correctness check under load. An earlier cold prepare succeeded
 but its server inherited Foundation's process completion descriptor.
 The Linux runner marks extra descriptors close-on-exec in the Bazel
 client so the daemon cannot hold the parent open.
+
+At FTLS 28017b2 the release runner then completed three Visor pairs
+unattended from a fresh Nimbus lease under load. It started Bazel before
+the first build, verified all six uncached edits to hexValue, recorded
+60 guest load snapshots and restored the source byte for byte. Each
+mixed run linked 30 original declarations plus four generated adapters.
+All 27 chat reply pairs matched. Both rehearsals exclude timing claims
+and cover one headless fixture per app.
+
+The same revision passed swift Tools/CI.swift on Nimbus Linux ARM64,
+including the new stock Swift oracles in both optimization modes.
+Disassembly confirmed immediate conditional branches after Float and
+Double comparisons, reuse of x8 with eight arguments, a stack load for
+the ninth argument and stack storage for the overlapping products.
+Node provided independent Wasm execution. WABT was absent.
