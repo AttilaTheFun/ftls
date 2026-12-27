@@ -197,7 +197,13 @@ final class ValueChecker {
     private func arrayLoop(_ id: NodeID, _ sequence: NodeID, _ block: NodeID, _ element: ArrayElement) throws {
         // Swift iteration uses a snapshot even if the body mutates the input.
         let mark = owners.count
-        let array = try binding(expr(sequence), at: id)
+        let temp = temporaries.count
+        let source: Value
+        if tree[sequence].kind == .member, tree.text(sequence) == "utf8" {
+            source = try materializeArray(sequence, at: id)
+        } else { source = try expr(sequence) }
+        let array = try binding(source, at: id)
+        _ = endOperands(temp, preserving: .void)
         defer { owners.removeLast(owners.count - mark) }
         let i = zero(.scalar(.nativeInt))
         arrayCall(element, .count, array)
@@ -219,6 +225,9 @@ final class ValueChecker {
     }
 
     private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
+        if index.runtime, tree[range].kind == .member, tree.text(range) == "utf8" {
+            return try arrayLoop(id, range, block, .byte)
+        }
         if tree[range].kind == .reference, case .array(let element) = hint(range) {
             return try arrayLoop(id, range, block, element)
         }
@@ -424,6 +433,9 @@ final class ValueChecker {
                     body.code.append(.breakLoop)
                 }
                 returned = true
+            case .statementSwitch:
+                let exits = try byteSwitch(id)
+                returned = returned || exits
             case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:
                 body.code.append(.loop)
