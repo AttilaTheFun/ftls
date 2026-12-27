@@ -45,8 +45,8 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
     try write("Client.swift", """
         import Numbers
         import Host
-        public func recover(_ x: UInt16) -> UInt16 { maybe(x) ?? 7 }
-        public func answer(_ n: Int) -> Int { adjust(scale(n, plus: 1)) }
+        public func recover(_ x: UInt16) -> UInt16 { Host.maybe(x) ?? 7 }
+        public func answer(_ n: Int) -> Int { Host.adjust(Numbers.scale(n, plus: 1)) }
         """)
     try run([driver, "-module-name", "Client", "-I", dir.path, "-O", "-c", path("Client.swift"),
              "--ftls-declarations", path("Declarations.swift"), "-o", path("Client.o")])
@@ -191,7 +191,7 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
              "-c", path("Stock.swift"), "-o", path("Stock.o")])
     try write("Demo.swift", """
         import Stock
-        public func answer() -> Int { offset(40, by: 2) }
+        public func answer() -> Int { Stock.offset(40, by: 2) }
         public func add(_ x: Int, _ y: Int) -> Int { x + y }
         public func runDemo(_ x: Float) -> Double { Double(x) }
         public func pair(_ n: Int, plus other: Int) -> Bool { isEven(n + other) }

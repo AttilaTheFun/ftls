@@ -667,7 +667,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Option(help: "Disposable clean checkout of the pinned app revision.") var checkout: String
     @Option(help: "Path to the FTLS checkout.") var ftls: String
     @Flag(help: "Also compile Visor path, status and appearance enum members.") var paths = false
-    @Flag(help: "Also compile nine stateless Storybook view bodies.") var views = false
+    @Flag(help: "Also compile eleven stateless Storybook view bodies.") var views = false
     @Flag(help: "Write changes to the disposable checkout. The default prints the plan.") var apply = false
 
     func run() throws {

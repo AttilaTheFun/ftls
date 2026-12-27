@@ -29,6 +29,10 @@ extension ValueChecker {
             return index.field(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
         case .invoke:
             let member = parts.first!
+            if tree[member].kind == .member, let base = tree.children(member).first,
+               let module = moduleQualifier(base) {
+                return index.imports.first { $0.module == module && $0.name == tree.text(member) }?.resultType
+            }
             if tree.text(member) == "squareRoot", let base = tree.children(member).first { return hint(base) }
             return nil
         case .subscriptCall:
@@ -42,11 +46,7 @@ extension ValueChecker {
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
             if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
-                if item.signature.nullableResult { return .optional(item.arrayResult.map(ValueType.array) ?? .string) }
-                if item.signature.swiftString { return .string }
-                if let element = item.arrayResult { return .array(element) }
-                if item.signature.swiftOptional { return .optional(.scalar(item.signature.moreResults[0])) }
-                return .scalar(item.signature.result)
+                return item.resultType
             }
             return nil
         case .binary:
@@ -460,5 +460,15 @@ extension ValueChecker {
             body.code.append(.set(result.first + i))
         }
         return result
+    }
+}
+
+private extension ImportedFunction {
+    var resultType: ValueType {
+        if signature.nullableResult { return .optional(arrayResult.map(ValueType.array) ?? .string) }
+        if signature.swiftString { return .string }
+        if let element = arrayResult { return .array(element) }
+        if signature.swiftOptional { return .optional(.scalar(signature.moreResults[0])) }
+        return .scalar(signature.result)
     }
 }

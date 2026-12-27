@@ -21,6 +21,65 @@ extension ValueChecker {
         }
     }
 
+    // A local value or nominal type takes precedence over a module name.
+    // Imports are file scoped even when the module index is shared.
+    func moduleQualifier(_ base: NodeID) -> String? {
+        guard tree[base].kind == .reference, !tree.moduleImports.isEmpty else { return nil }
+        let name = tree.text(base)
+        guard tree.moduleImports.contains(where: { tree.text($0) == name }),
+              local(name) == nil, resolve(name) == nil, localFunctions[name] == nil,
+              index.overloads[name] == nil else { return nil }
+        return name
+    }
+
+    private func importedCall(_ name: String, _ args: [Argument], from module: String? = nil,
+                              at id: NodeID) throws -> Value? {
+        var match: Int?
+        for slot in index.imports.indices {
+            let item = index.imports[slot]
+            guard item.name == name, module == nil || item.module == module,
+                  item.visible(in: tree) else { continue }
+            guard match == nil else { throw error(id, "ambiguous import '\(name)'") }
+            match = slot
+        }
+        guard let slot = match else { return nil }
+        let item = index.imports[slot]
+        guard args.map(\.label) == item.labels else {
+            throw error(id, "incorrect argument count or labels for '\(name)'")
+        }
+        if (item.signature.swiftString || item.signature.nullableResult) && !index.runtime {
+            throw error(id, "managed results require FTLSRuntime")
+        }
+        if !index.runtime && (item.arrayResult != nil || !item.arrayParameters.isEmpty) {
+            throw error(id, "Array imports require FTLSRuntime")
+        }
+        var inputs: [Value] = []
+        var lane = 0
+        for (i, arg) in args.enumerated() {
+            let string = item.stringParameters.contains(i)
+            if string && !index.runtime { throw error(id, "String arguments require FTLSRuntime") }
+            let type = item.arrayParameters[i].map(ValueType.array)
+                ?? (string ? ValueType.string : .scalar(item.signature.parameters[lane]))
+            let nullable = item.signature.nullableTags & (1 << lane) != 0
+            inputs.append(try require(arg.value, nullable ? .optional(type) : type))
+            lane += (string ? 2 : 1) + (nullable ? 1 : 0)
+        }
+        for input in inputs { push(input) }
+        body.code.append(.call(index.functions.count + slot))
+        if item.signature.swiftString || item.signature.nullableResult || item.arrayResult != nil {
+            let type = item.arrayResult.map(ValueType.array) ?? .string
+            let result = allocate(item.signature.nullableResult ? .optional(type) : type)
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
+        if item.signature.swiftOptional {
+            let result = allocate(.optional(.scalar(item.signature.moreResults[0])))
+            pop(result)
+            return result
+        }
+        return item.signature.result == .void ? .void : scalar(item.signature.result)
+    }
+
     private func arguments(_ nodes: ArraySlice<NodeID>) -> [Argument] {
         nodes.map { id in
             if tree[id].kind == .argument {
@@ -47,48 +106,9 @@ extension ValueChecker {
                 body.code += fn.code
                 return snapshot(fn.result)
             }
-            if index.overloads[name] == nil, !index.imports.isEmpty {
-                let slots = index.imports.indices.filter {
-                    index.imports[$0].name == name && index.imports[$0].visible(in: tree)
-                }
-                if let slot = slots.first {
-                    guard slots.count == 1 else { throw error(id, "ambiguous import '\(name)'") }
-                    let item = index.imports[slot]
-                    guard args.map(\.label) == item.labels else {
-                        throw error(id, "incorrect argument count or labels for '\(name)'")
-                    }
-                    if (item.signature.swiftString || item.signature.nullableResult) && !index.runtime {
-                        throw error(id, "managed results require FTLSRuntime")
-                    }
-                    if !index.runtime && (item.arrayResult != nil || !item.arrayParameters.isEmpty) {
-                        throw error(id, "Array imports require FTLSRuntime")
-                    }
-                    var inputs: [Value] = []
-                    var lane = 0
-                    for (i, arg) in args.enumerated() {
-                        let string = item.stringParameters.contains(i)
-                        if string && !index.runtime { throw error(id, "String arguments require FTLSRuntime") }
-                        let type = item.arrayParameters[i].map(ValueType.array)
-                            ?? (string ? ValueType.string : .scalar(item.signature.parameters[lane]))
-                        let nullable = item.signature.nullableTags & (1 << lane) != 0
-                        inputs.append(try require(arg.value, nullable ? .optional(type) : type))
-                        lane += (string ? 2 : 1) + (nullable ? 1 : 0)
-                    }
-                    for input in inputs { push(input) }
-                    body.code.append(.call(index.functions.count + slot))
-                    if item.signature.swiftString || item.signature.nullableResult || item.arrayResult != nil {
-                        let type = item.arrayResult.map(ValueType.array) ?? .string
-                        let result = allocate(item.signature.nullableResult ? .optional(type) : type)
-                        pop(result)
-                        return try acceptOwned(result, at: id)
-                    }
-                    if item.signature.swiftOptional {
-                        let result = allocate(.optional(.scalar(item.signature.moreResults[0])))
-                        pop(result)
-                        return result
-                    }
-                    return item.signature.result == .void ? .void : scalar(item.signature.result)
-                }
+            if index.overloads[name] == nil, !index.imports.isEmpty,
+               let result = try importedCall(name, args, at: id) {
+                return result
             }
             if index.runtime, name == "Array", index.overloads[name] == nil, resolve(name) == nil,
                args.count == 1, args[0].label == "_" {
@@ -186,6 +206,12 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if let module = moduleQualifier(base) {
+                guard let result = try importedCall(name, args, from: module, at: id) else {
+                    throw error(id, "no imported function '\(module).\(name)'")
+                }
+                return result
+            }
             if name == "contains", args.count == 1, args[0].label == "_", tree[args[0].value].kind == .string,
                let (text, separator) = try splitOperands(base) {
                 let part = try require(args[0].value, .string)
