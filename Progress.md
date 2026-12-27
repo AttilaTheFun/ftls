@@ -687,6 +687,29 @@ left the intermediate worker artifacts absent after a passing test.
 The CI command now requests those two modules' files explicitly. On
 Nimbus, both worker tests had remote hits and all eight outputs matched.
 
+## Stock Swift interfaces and check-only workers
+
+At `5db9b5a2c8f69afaa418d764b909e7f5fe7426c8`, Nimbus Linux ARM64
+passed `swift Tools/CI.swift` with 91 SwiftPM tests, both reference suites
+(20 and 5), Bazel and independent Wasm validation and execution in Node.
+The optional WABT validator was absent.
+
+A stock Swift test passed an integer array through Report (Compatible,
+two alternatives per function) and Measurements (Explicit) into a
+stock Swift library, and received its String result back through both
+FTLS modules. The manifests recorded the expected profiles and direct
+imports, including Swift 6.4.2's `HostUnits.swiftinterface`. Both
+worker timing settings produced identical declared outputs. This
+[toolchain option](Documentation/Applications.md#calling-a-dependency-built-by-stock-swift)
+accepts the supported free-function interface subset only.
+
+The worker rejected a caller after its imported result changed in place
+from Int to Bool. Restoring the interface reused the original checked
+caller. Check-only requests reported zero encoding and linking time.
+SwiftPM also verified plugin failure after edits, changed signatures,
+file removal, body reuse and byte equality with a clean compile after
+a check. No wall-time improvement is inferred from the phase counters.
+
 ## QR remainder investigation
 
 The [cross-link experiment](Documentation/HeadlessResults.md#isolating-the-qr-remainder-cost)
