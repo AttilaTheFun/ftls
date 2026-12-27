@@ -315,8 +315,8 @@ struct ARM64: ~Copyable {
                 code.move(register(first + i + 1, type), Reg(i), type)
                 push(type)
             }
-        } else if callee.swiftString || callee.swiftPair {
-            for i in 0..<2 {
+        } else if callee.swiftString || callee.swiftTuple {
+            for i in 0..<callee.resultCount {
                 let type = callee.resultType(i)
                 let dest = register(first + i, type)
                 code.move(dest, Reg(i), type)

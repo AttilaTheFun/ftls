@@ -55,7 +55,7 @@ extension ValueChecker {
             func beginLoop() -> Value {
                 body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
                 arrayCall(element, .get, source, i)
-                let item = scalar(element.scalar)
+                let item = popArrayItem(element)
                 scopes[scopes.count - 1][name] = Place(value: item, mutable: false)
                 return item
             }
@@ -64,26 +64,26 @@ extension ValueChecker {
             if method == "map" || method == "compactMap" {
                 let compact = method == "compactMap"
                 let start = body.code.count
-                _ = beginLoop()
+                let input = beginLoop()
                 let context: ValueType?
                 if case .array(let result) = expected?.payload {
-                    context = compact ? .optional(.scalar(result.scalar)) : .scalar(result.scalar)
+                    context = compact ? .optional(result.type) : result.type
                 } else { context = nil }
                 let value = try expr(expression, expected: context)
                 guard compact == (value.type != value.type.payload),
-                      let kind = ArrayElement.allCases.first(where: { .scalar($0.scalar) == value.type.payload }) else {
+                      let kind = ArrayElement.allCases.first(where: { $0.type == value.type.payload }) else {
                     throw error(expression, "unsupported array \(method) result")
                 }
                 // Allocate before the loop once we know the element type.
                 let loop = Array(body.code[start...])
                 body.code.removeLast(loop.count)
                 output = allocate(.array(kind))
-                arrayCall(kind, .make, zero(.scalar(kind.scalar)), compact ? i : count)
+                arrayCall(kind, .make, arraySeed(kind), compact ? i : count)
                 pop(output)
                 body.code += loop
                 if compact {
                     body.code += [.get(value.first), .branch]
-                    let item = Value(type: value.type.payload, first: value.first + 1, count: 1)
+                    let item = Value(type: value.type.payload, first: value.first + 1, count: value.count - 1)
                     arrayCall(kind, .append, output, item)
                     pop(output)
                     body.code.append(.end)
@@ -92,10 +92,11 @@ extension ValueChecker {
                     pop(output)
                 }
                 _ = endOperands(mark, preserving: .void)
+                manage(input, copy: false)
             } else {
                 if method == "filter" {
                     output = allocate(source.type)
-                    arrayCall(element, .make, zero(.scalar(element.scalar)), i)
+                    arrayCall(element, .make, arraySeed(element), i)
                     pop(output)
                 } else {
                     // The initial answer is also the answer for an empty array.
@@ -106,6 +107,9 @@ extension ValueChecker {
                 let predicate = try require(expression, .bool)
                 // Dispose of per-element owned values on both exit paths.
                 _ = endOperands(mark, preserving: .void)
+                // Filter still needs the item for the append. Short-circuit
+                // predicates release it before either branch.
+                if method != "filter" { manage(item, copy: false) }
                 push(predicate)
                 if method == "allSatisfy" { body.code.append(.not) }
                 body.code.append(.branch)
@@ -116,6 +120,7 @@ extension ValueChecker {
                     body.code += [.get(predicate.first), .set(output.first), .breakLoop]
                 }
                 body.code.append(.end)
+                if method == "filter" { manage(item, copy: false) }
             }
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]

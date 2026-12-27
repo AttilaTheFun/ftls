@@ -98,9 +98,9 @@ offset. A single unsupported construct can hide later errors.
 
 VisorProtocol contained 62 key paths, including 29 immediate arguments to
 map and 26 to compactMap. All 26 compactMap sites used
-`compactMap(\.string)`. They need the enclosing JSON representation
-and String arrays. The scalar array and optional projections described
-below do not handle these sites.
+`compactMap(\.string)`. FTLS can now produce a String array, but
+these sites still need the source array of JSON values and a typed
+projection of its optional String payload.
 
 To reproduce, build `Compatibility` with `swift build --package-path
 Reference --product Compatibility` in FTLS. Set `tool` to the absolute
@@ -441,7 +441,7 @@ or above the operand width yield zero or the sign extension of the input.
 Closed ranges and unit strides stop before stepping past an endpoint.
 Only literal strides of 1 and -1 are supported.
 
-The ARM64 runtime path accepts `[Int]`, `[UInt8]` and `[Bool]`.
+The ARM64 runtime path accepts `[Int]`, `[UInt8]`, `[Bool]` and `[String]`.
 Inputs are borrowed. Results transfer one strong reference to the caller.
 Swift implements bounds checks, copy-on-write and allocation. Mutations
 pass a consuming reference and receive its replacement. The compiler
@@ -453,7 +453,20 @@ checked subscript update after evaluation of the index and right operand.
 Array iteration takes a snapshot, so the body can mutate its source.
 Mutable managed reads preserve a snapshot across subsequent mutations.
 The same cleanup applies to supported struct fields and optionals.
-Generic element types outside these three specializations remain unsupported.
+String elements use two registers. Removing the first element returns the
+updated array and both words of the String. An iteration owns the element
+until its last use, including when the body exits early. Generic element
+types outside these four specializations remain unsupported.
+
+The following expression builds an intermediate String array and joins it
+through FTLSRuntime. The underlying integer formatting is shared with
+interpolation. Calling `joined()` uses an empty separator.
+
+```swift
+public func formatReadings(_ values: [Int]) -> String {
+    values.map { String($0) }.joined(separator: ", ")
+}
+```
 
 To time the expanded QR module from the Visor checkout use
 

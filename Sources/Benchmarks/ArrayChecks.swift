@@ -1,7 +1,7 @@
 import Foundation
 
 /// Exercise both sides of the Swift calling convention, including the
-/// two-register result of removeFirst and cleanup on nonlocal exits.
+/// two- and three-register results of removeFirst and cleanup on nonlocal exits.
 func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     let dir = temp.appendingPathComponent("ArrayABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -10,12 +10,53 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         @_silgen_name("ftls_test_rhs") func mark()
         public func markedMask() -> UInt8 { mark(); return 255 }
         public func stockText(_ value: String?) -> String? { value?.uppercased() }
+        public func stockWords(_ values: [String]?) -> [String]? { values.map { Array($0.reversed()) } }
         public func stockBytes(_ value: [UInt8]?) -> [UInt8]? { value.map { Array($0.reversed()) } }
         public func bounced(_ value: [UInt8]) -> [UInt8] { value }
         public func mirrored(_ flags: [Bool]) -> [Bool] { Array(flags.reversed()) }
         """
     let library = """
         import StockBuffers
+        public func reverseWords(_ words: [String]?) -> [String]? { stockWords(words) }
+        public func editWords(_ words: [String]) -> [String] {
+            var result = words
+            if result.isEmpty { return ["x"] }
+            let first = result.removeFirst()
+            result.append(first)
+            result.insert(first + "!", at: 0)
+            result[0] += first
+            result[1] = result[0]
+            return result
+        }
+        public func copies(_ value: String, _ count: Int) -> [String] {
+            let prefix = ["a", "β"]
+            return prefix + [String](repeating: value, count: count)
+        }
+        public func sameWords(_ a: [String], _ b: [String]) -> Bool { a == b }
+        public func lengths(_ words: [String]) -> [Int] { words.map(\\.count) }
+        public func nonempty(_ words: [String]) -> [String] {
+            words.filter { !$0.isEmpty }.map(\\.self)
+        }
+        public func suffixed(_ words: [String]) -> [String] {
+            words.compactMap { $0.isEmpty ? nil : $0 + "!" }
+        }
+        public func emptyCount(_ words: [String]) -> Int {
+            if words.allSatisfy(\\.isEmpty) { return words.count }
+            if words.contains(where: \\.isEmpty) { return words.filter(\\.isEmpty).count }
+            return 0
+        }
+        public func formatReadings(_ values: [Int]) -> String {
+            values.map { String($0) }.joined(separator: ", ")
+        }
+        public func combined(_ words: [String]) -> String { words.joined() }
+        public func firstMatch(_ words: [String]) -> String? {
+            for word in words {
+                if word.isEmpty { continue }
+                if word == "stop" { break }
+                if word.hasPrefix("λ") { return word }
+            }
+            return nil
+        }
         public func pair(_ input: String, _ flag: Bool, _ divisor: Int) -> String {
             let (word, n) = flag ? (input + "!", 2) : (input, 9 / divisor)
             let (_, result) = (word + input, word)
@@ -194,7 +235,31 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             print(invalidUpdate([1], Int(CommandLine.arguments[1])!))
             exit(1)
         }
+        let long = String(repeating: "λ📱", count: 128)
+        precondition(reverseWords(nil) == nil)
+        precondition(copies(long, 3) == ["a", "β", long, long, long])
+        for words in [[], [""], [long], ["", long, ""], ["é", "", "λ", long], ["stop", long], ["a", "b"]] {
+            let saved = words.map { $0 }
+            precondition(reverseWords(words) == Array(words.reversed()))
+            precondition(sameWords(words, saved) && !sameWords(words, words + [""]))
+            precondition(combined(words) == words.joined())
+            precondition(nonempty(words) == words.filter { !$0.isEmpty })
+            precondition(lengths(words) == words.map(\\.count))
+            precondition(suffixed(words) == words.compactMap { $0.isEmpty ? nil : $0 + "!" })
+            precondition(emptyCount(words) == words.filter(\\.isEmpty).count)
+            precondition(firstMatch(words) == words.prefix { $0 != "stop" }.first { $0.hasPrefix("λ") })
+            var expected = saved
+            if expected.isEmpty { expected = ["x"] }
+            else {
+                let first = expected.removeFirst()
+                expected.append(first)
+                expected.insert(first + "!" + first, at: 0)
+                expected[1] = expected[0]
+            }
+            precondition(editWords(words) == expected && words == saved)
+        }
         for input in [[], [1, 2], Array(-32...32), [Int.min, Int.max]] {
+            precondition(formatReadings(input) == input.map { String($0) }.joined(separator: ", "))
             precondition(snapshotFilter(input) == input)
             precondition(selected(input, 1) == input.filter { $0 > 1 })
         }
@@ -289,6 +354,13 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             var sum = 0
             let large = String(repeating: "x", count: 32768)
             for i in 0..<n {
+                let item = "λ" + large + String(i)
+                let texts = ["", item, "stop"]
+                sum &+= firstMatch(texts)!.utf8.count
+                sum &+= editWords(texts)[0].count
+                sum &+= suffixed(texts)[0].count
+                sum &+= nonempty(texts)[0].count
+                sum &+= emptyCount(texts)
                 sum &+= nestedMutation(large)!.utf8.count
                 let words = [Int](repeating: i, count: 4096)
                 let x = choose(i % 2 + 1, words)

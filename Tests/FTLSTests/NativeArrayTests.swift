@@ -7,6 +7,7 @@ import Testing
         public func fill(_ value: UInt8, count: Int) -> [UInt8] {
             [UInt8](repeating: value, count: count)
         }
+        public func words(_ input: [String]?) -> [String]? { input }
         public func identity(_ words: [Int]) -> [Int] { words }
         """)
     let config = Configuration(typeChecking: .fast)
@@ -18,6 +19,7 @@ import Testing
         let published = session.moduleInterface
         let api = try #require(published)
         let declarations = try api.swiftDeclarations()
+        #expect(declarations.contains("[Swift.String]?"))
         #expect(declarations.contains("[Swift.Int]"))
         #expect(declarations.contains("[Swift.UInt8]"))
         let triple = platform == .linux ? "aarch64-unknown-linux-gnu" : "arm64-apple-macosx15.0"
@@ -31,6 +33,7 @@ import Testing
         #expect(decoded.exports == api.exports)
         let use = SourceFile(name: "Client.swift", source: """
             import Buffers
+            public func names(_ input: [String]) -> [String]? { words(input) }
             public func make(_ n: Int) -> [UInt8] {
                 var a = fill(3, count: n)
                 for i in 0..<n { a[i] ^= UInt8(i & 255) }
@@ -57,7 +60,11 @@ import Testing
     "func f(_ input: [Int]) { var a = input; a[0] = true }",
     "func f(_ input: [Int]) { let a = input; a = input }",
     "func f(_ input: [Int]) -> [Int]?? { input }",
-    "func f(_ input: [String]) -> Int { input.count }",
+    "func f(_ input: [Double]) -> Int { input.count }",
+    #"func f(_ input: [String]) { var a = input; a[0] ^= "x" }"#,
+    "func f(_ input: [String]) -> String { input.joined(separator: 1) }",
+    #"func f(_ input: [String]) -> String { input.joined(",") }"#,
+    "func f(_ input: [Int]) -> String { input.joined() }",
     "func f(_ input: [Int]) -> Int { [Int](repeating: 0, count: true).count }",
     "func f(_ a: [Int]) -> [Int] { a }\nfunc g(_ a: [Int]) -> Bool { f(a) == [true] }",
     "struct X { let a: [Int] }\nfunc f(_ x: X) { x.a.append(3) }",

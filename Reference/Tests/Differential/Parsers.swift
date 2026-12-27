@@ -321,6 +321,13 @@ func rejection(_ source: String) {
             let row: Row? = present ? Row(details: Details(name: "row"), note: text) : nil
             return row.flatMap(\.note)
         }
+        public func strings(_ words: [String]) -> [String] {
+            words.compactMap { $0.isEmpty ? nil : $0 + "!" }
+        }
+        public func readings(_ values: [Int]) -> String {
+            values.map { String($0) }.joined(separator: ", ")
+        }
+        public func wordLengths(_ words: [String]) -> [Int] { words.map(\.count) }
         public func snapshotFilter(_ input: [Int]) -> [Int] {
             var working = input
             return working.filter({ working.removeFirst() == $0 })

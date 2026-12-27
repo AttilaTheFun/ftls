@@ -164,3 +164,54 @@ public func boolsInsert(_ input: consuming [Bool], _ value: Bool, _ index: Int) 
     input.insert(value, at: index)
     return input
 }
+
+// String arguments are borrowed. Reads and removals return an owned String.
+@_silgen_name("ftls1_strings_copy")
+public func stringsCopy(_ input: [String]) -> [String] { input }
+
+@_silgen_name("ftls1_strings_release")
+public func stringsRelease(_ input: consuming [String]) {}
+
+@_silgen_name("ftls1_strings_make")
+public func stringsMake(_ value: String, _ count: Int) -> [String] {
+    [String](repeating: value, count: count)
+}
+
+@_silgen_name("ftls1_strings_count")
+public func stringsCount(_ input: [String]) -> Int { input.count }
+
+@_silgen_name("ftls1_strings_get")
+public func stringsGet(_ input: [String], _ index: Int) -> String { input[index] }
+
+@_silgen_name("ftls1_strings_set")
+public func stringsSet(_ input: consuming [String], _ index: Int, _ value: String) -> [String] {
+    input[index] = value
+    return input
+}
+
+@_silgen_name("ftls1_strings_append")
+public func stringsAppend(_ input: consuming [String], _ value: String) -> [String] {
+    input.append(value)
+    return input
+}
+
+@_silgen_name("ftls1_strings_removeFirst")
+public func stringsRemoveFirst(_ input: consuming [String]) -> ([String], String) {
+    let first = input.removeFirst()
+    return (input, first)
+}
+
+@_silgen_name("ftls1_strings_equal")
+public func stringsEqual(_ lhs: [String], _ rhs: [String]) -> Bool { lhs == rhs }
+
+@_silgen_name("ftls1_strings_concat")
+public func stringsConcat(_ a: [String], _ b: [String]) -> [String] { a + b }
+
+@_silgen_name("ftls1_strings_dropFirst")
+public func stringsDropFirst(_ a: [String], _ n: Int) -> [String] { Array(a.dropFirst(n)) }
+
+@_silgen_name("ftls1_strings_insert")
+public func stringsInsert(_ input: consuming [String], _ value: String, _ index: Int) -> [String] {
+    input.insert(value, at: index)
+    return input
+}

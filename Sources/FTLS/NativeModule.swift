@@ -117,7 +117,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         try validate()
         func spelling(_ type: String) -> String {
             if type.hasSuffix("?") { return spelling(String(type.dropLast())) + "?" }
-            if let element = ArrayElement(rawValue: type) { return "[Swift." + element.scalar.spelling + "]" }
+            if let element = ArrayElement(rawValue: type) { return "[Swift." + element.type.name + "]" }
             return "Swift." + type
         }
         var text = "// FTLS scalar declarations for \(name)\n"

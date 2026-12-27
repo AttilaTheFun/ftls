@@ -48,12 +48,12 @@ struct Signature: Hashable, Sendable {
     var moreResults: [Scalar] = []
     var swiftOptional = false
     var swiftString = false
-    var swiftPair = false
+    var swiftTuple = false
     // Swift uses a null object word for Optional<Array> and Optional<String>.
     // FTLS keeps an explicit tag, including inside a private Swift function.
     var nullableTags: UInt32 = 0
     var nullableResult = false
-    var indirectResult: Bool { resultCount > 1 && !swiftOptional && !swiftString && !swiftPair && !nullableResult }
+    var indirectResult: Bool { resultCount > 1 && !swiftOptional && !swiftString && !swiftTuple && !nullableResult }
 
     var resultCount: Int { result == .void ? 0 : 1 + moreResults.count }
 
