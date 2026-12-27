@@ -110,6 +110,17 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         throw Failure("Swift to FTLS to Swift native round trip failed")
     }
 
+    let range = #"{"source":"Input.swift","module":"App","library":"Numbers","generated":"Public.swift","function":"scale","firstLine":3,"lastLine":5}"#
+    try write("source-map.json", "[" + range + "]")
+    let coverage = try Headless.parse([path("integration"), "--symbols-only", "--manifest", path("coverage.json"),
+                                       "--source-map", path("source-map.json")])
+    try coverage.run()
+    try write("source-map.json", "[" + range + "," + range + "]")
+    do {
+        try coverage.run()
+        throw Failure("duplicate coverage accepted")
+    } catch let error as Failure where error.description.contains("ambiguous definition") {}
+
     try write("cycle", "@\"\(path("cycle"))\"")
     try write("invalid", "'unclosed")
     let base = ["-module-name", "Numbers", "-incremental", "-typecheck", a, b, "--timings"]

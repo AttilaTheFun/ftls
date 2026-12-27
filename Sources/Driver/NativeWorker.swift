@@ -41,6 +41,7 @@ private struct Manifest: Encodable {
         let path: String
         let lines: Int
         let symbols: [String]
+        let declarations: [String]
         let object: String?
     }
     let compiler = "FTLS"
@@ -140,8 +141,9 @@ final class NativeWorker {
         }
         if let path = action.manifest {
             let definitions = try build.session.definitions()
+            let names = try build.session.declarationNames()
             let inputs = paths.indices.map { i in
-                Manifest.Input(path: paths[i], lines: counts[i], symbols: definitions[i],
+                Manifest.Input(path: paths[i], lines: counts[i], symbols: definitions[i], declarations: names[i],
                                object: plan.objects[paths[i]] ?? plan.object)
             }
             let report = Manifest(module: key.name, platform: key.platform, profile: key.views ? "staticViews" : key.profile.rawValue,

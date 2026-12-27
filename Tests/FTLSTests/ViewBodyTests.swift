@@ -37,11 +37,13 @@ private let views = #"""
         var session = compiler.makeSession()
         session.update(input)
         let baseline = try session.compile(to: target)
+        #expect(try session.declarationNames() == [["ftlsBodyTitle", "ftlsBodyFooter"]])
         let parallel = try await compiler.compileConcurrently(sources: [input], to: target)
         #expect(parallel.bytes == baseline.bytes)
         #expect(session.moduleInterface?.exports.map(\.name) == ["ftlsBodyTitle", "ftlsBodyFooter"])
         let changed = SourceFile(name: input.name, source: views.replacingOccurrences(of: "**Done**", with: "Finish"))
         session.update(changed)
+        #expect(throws: CompilerDiagnostic.self) { try session.declarationNames() }
         let edit = try session.compile(to: target)
         #expect(edit.metrics.functionsReused == 1)
         #expect(edit.bytes != baseline.bytes)
