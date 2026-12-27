@@ -436,6 +436,16 @@ Only private Bool state with literal initializers is accepted. Arbitrary
 property wrappers, dynamic child identity and general closures are outside
 this subset.
 
+**Literal toggle titles are verbatim.** The adapter passes a `String`
+to `Toggle(_:isOn:)`. This matches [the pinned Isomer initializer](https://github.com/AttilaTheFun/isomer/blob/66fcdc2fdf8b26561874a2d35164efa8038107ed/shared/swift_ui_core/Controls.swift#L544-L549),
+which converts even a literal to `String` before constructing
+[`Text`](https://github.com/AttilaTheFun/isomer/blob/66fcdc2fdf8b26561874a2d35164efa8038107ed/shared/swift_ui_core/Text.swift#L56-L65).
+[Apple SwiftUI](https://developer.apple.com/documentation/swiftui/localizedstringkey)
+uses a localization key for a literal title. The adapter's title path
+does no translation lookup and displays Markdown punctuation literally.
+The explicit label form `Toggle(isOn: $wifi) { Text("**Wi-Fi**") }`
+uses the adapter's separate localized text path.
+
 To check this body independently on Linux ARM64, use a disposable Isomer
 checkout at `66fcdc2fdf8b26561874a2d35164efa8038107ed`. Run from FTLS.
 
@@ -460,6 +470,15 @@ the body again. It cannot verify SwiftUI state persistence, hit testing
 or Isomer rendering. For those, compare the `controls.toggle` story in
 the stock and mixed headless applications. Keep this workload separate
 from measurements of the earlier `--views` selection.
+
+The plain titles in `ToggleStory` cannot detect this localization limit.
+For a separate diagnostic on a disposable checkout, change the Wi-Fi
+title to `"**Wi-Fi**"` in both the original Controls.swift and the
+extracted ControlsBodies.swift after applying the overlay. Compare the
+visible title in stock and mixed Isomer at the same pin. Both should
+retain the asterisks. Check the explicit `Text` label form separately
+for emphasis. Keep these modified fixtures out of application coverage
+and timing results.
 
 Native module actions accept `-D NAME` or `-DNAME`. A library's
 `defines` list applies to its implementation in either build mode.

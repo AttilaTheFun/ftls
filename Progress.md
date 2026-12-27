@@ -948,3 +948,12 @@ compiler tests, 21 differential tests and 8 inventory tests. Bazel
 passed the compiler suite and reused the cached stock toolchain test.
 Both mixed worker runs passed uncached with matching outputs. Node
 validated and executed Wasm. WABT was unavailable.
+
+### Toggle title compatibility
+
+Source review at Isomer `66fcdc2` confirmed that the literal toggle
+initializer converts the title to String before creating Text. The
+FTLS adapter preserves that behavior. The [binding notes](Documentation/Applications.md#storybook-bool-bindings)
+record the difference from Apple's localization behavior and a separate
+Markdown check for the next application run. The recorder verifies
+title bytes only. Rendering and translation lookup remain unverified.
