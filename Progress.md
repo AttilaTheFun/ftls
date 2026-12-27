@@ -801,3 +801,12 @@ strings, a division by zero in the unselected branch, empty components,
 Unicode and long input in both optimization modes against stock Swift.
 The driver compiled both new helper modules extracted from Visor
 `158df38166e31433bd1bf235f0cb855191659a2c` in Fast mode.
+
+The rebased FTLS code at `ff810f4bdf697f57bdeae3d70dbc0f6bd71b34ef`
+passed the full Linux ARM64 repository checks and a fresh
+[paired Visor build](Documentation/HeadlessResults.md#visor-client-and-interface-helpers).
+Both configurations passed 81 existing tests and 3 extraction tests
+uncached. All 25 paired chat replies matched. Seven FTLS worker actions
+supplied 37 original declarations spanning 222 lines in 20 files. Each
+new helper has direct test coverage. Most app code still uses stock
+Swift. Timings from this shared host are excluded.
