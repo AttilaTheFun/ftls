@@ -266,10 +266,9 @@ Swift implements bounds checks, copy-on-write and allocation. Mutations
 pass a consuming reference and receive its replacement. The compiler
 releases owners on scope exit, including early return, break and continue.
 Array iteration takes a snapshot, so the body can mutate its source.
-Avoid overlapping a read and a mutating method on the same variable
-in one expression. FTLS diagnoses potential invalidation of a borrow.
-Array-valued fields, optional arrays and arbitrary generic element
-types are outside this subset.
+Mutable managed reads preserve a snapshot across subsequent mutations.
+The same cleanup applies to supported struct fields and optionals.
+Generic element types outside these three specializations remain unsupported.
 
 To time the expanded QR module from the Visor checkout use
 
@@ -291,17 +290,39 @@ For native modules, use `runtime = True` in ftls_swift_library, or pass
 `--ftls-runtime` and link FTLSRuntime. The library API is
 `NativeModule("Example", runtime: true)`. Swift host functions implement
 Unicode-aware comparisons, prefix, suffix, substring, count and isEmpty.
-Incoming String arguments are borrowed for the call. Exports make an owned
-copy through Swift before returning a String. FTLS rejects calls that would
-produce independently owned String temporaries inside an FTLS frame.
-There is no general ARC pass yet.
+Incoming String arguments are borrowed. Results transfer ownership.
+FTLS tracks scoped bindings and expression temporaries, including optional
+payloads and struct fields. A borrowed field must outlive its parent only
+when the compiler makes an owned copy. General class ARC remains open.
+Optional String and supported optional arrays use a zero object word for
+nil at Swift call boundaries. Internally FTLS keeps a separate tag.
 
-Unescaped literals up to 15 UTF-8 bytes use the 64-bit little-endian
+Literals up to 15 UTF-8 bytes use the 64-bit little-endian
 inline layout described by Swift's [SmallString](https://github.com/swiftlang/swift/blob/main/stdlib/public/core/SmallString.swift)
 and [StringObject](https://github.com/swiftlang/swift/blob/main/stdlib/public/core/StringObject.swift).
-Only Linux ARM64 and macOS ARM64 are targeted. A borrowed incoming String
-may be larger. The FTLS compiler never constructs a heap pointer or
-inspects its contents.
+Longer literal segments up to 4096 UTF-8 bytes are assembled through
+Swift. Interpolation supports String, Bool and integer values. The runtime
+also handles UTF-8 conversion and selected split, case and slicing operations.
+This ABI targets ARM64. The current application checks run on Linux.
+
+The Visor overlay also extracts two message formatters, the version label
+and two shared-folder path functions into TextHelpers. Marker strings are
+explicit parameters. Check its manifest when running the headless app.
+
+From the FTLS checkout, after generating the Visor overlay, run
+
+```sh
+.build/release/Benchmarks visor --sources ../visor/ftls_extracted \
+  --driver .build/release/swiftc --runs 9
+```
+
+This compares public symbols and links one optimized Swift caller twice
+against the three free-function modules. Both runs use the same stock
+binary module declarations. Only the FTLS link includes FTLSRuntime.
+The tool checks workload checksums, discards the warmup pair and alternates
+the process order. Timers exclude startup, compilation and linking.
+The text checksum measures output lengths. For exact string comparisons
+run the overlay tests.
 
 Add `--paths` to the Visor overlay for three original enum files
 and one nested enum. PathBodies receives unchanged ConnectionPath.swift
