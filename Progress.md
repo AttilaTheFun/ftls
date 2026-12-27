@@ -776,6 +776,15 @@ matched. The two workers contributed 17 original declarations from
 four files spanning 241 lines. Shape rendering and frame layout remain
 unverified.
 
+## Storybook headless geometry
+
+[All six paired layouts](Documentation/HeadlessResults.md#storybook-geometry)
+matched in a fresh Nimbus run. The new probe exercises Grid, Stacks
+and BasicShapes through Isomer's layout service at two window sizes.
+A test-only observer in each disposable checkout reports unnamed
+shapes and their fills after layout. All four grid rows aligned.
+The adapter needed no change. The comparison leaves pixels untested.
+
 ## Visor client and interface helpers
 
 Fast and Compatible can initialize mixed managed and scalar bindings from

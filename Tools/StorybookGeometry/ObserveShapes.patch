@@ -1,0 +1,17 @@
+diff --git a/shared/swift_ui_core/LaidOut.swift b/shared/swift_ui_core/LaidOut.swift
+--- a/shared/swift_ui_core/LaidOut.swift
++++ b/shared/swift_ui_core/LaidOut.swift
+@@ -53,6 +53,13 @@
+             kind = "progress"
+         case .hostView(let spec):
+             kind = spec.kind
++        case .shape(let shape, let fill, _):
++            // Observe the existing node after layout. Leave the tree untouched.
++            kind = "shape"
++            label = String(describing: shape)
++            if let fill {
++                label += " rgba=\(fill.red),\(fill.green),\(fill.blue),\(fill.alpha)"
++            }
+         default:
+             break
+         }
