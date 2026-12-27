@@ -36,11 +36,13 @@ enum Application: String, ExpressibleByArgument {
                                 ("libraries/visor_protocol/Sources/SocketFileURL.swift", ["hexValue"])]),
              .init(module: "VisorProtocol", target: "libraries/visor_protocol", library: "TextHelpers", runtime: true,
                    captures: [
+                       "encode": [("alphabet", "[UInt8]")],
                        "inboundText": [("inboundMarker", "String"), ("separator", "String")],
                        "outboundText": [("outboundMarker", "String"), ("separator", "String")],
                    ],
                    selections: [("libraries/visor_protocol/Sources/AgentMessageMarkers.swift", ["inboundText", "outboundText"]),
-                                ("libraries/visor_protocol/Sources/SharedFolder.swift", ["trimmed", "rest"]),
+                                ("libraries/visor_protocol/Sources/Base64URL.swift", ["encode", "decode"]),
+                                ("libraries/visor_protocol/Sources/SharedFolder.swift", ["trimmed", "rest", "host", "guest"]),
                                 ("libraries/visor_protocol/Sources/VersionTitle.swift", ["of"])]),
              .init(module: "VisorUI", target: "libraries/visor_ui", library: "SymbolLayout", runtime: true,
                    captures: [
@@ -78,6 +80,21 @@ enum Application: String, ExpressibleByArgument {
                 #expect(hexDigit(c) == expected.map { UInt32($0) })
             }
             #expect(hexDigit("λ") == nil)
+            let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+            #expect(TextHelpers.encode(alphabet: alphabet, Array("foo".utf8)) == "Zm9v")
+            #expect(TextHelpers.decode("+/8=") == [251, 255])
+            #expect(TextHelpers.decode("-_8") == [251, 255])
+            #expect(TextHelpers.decode("?") == nil)
+            #expect(TextHelpers.decode("ABCλ") == nil)
+            #expect(TextHelpers.decode("A") == nil)
+            for n in 0...256 {
+                let input = (0..<n).map { UInt8(truncatingIfNeeded: $0 * 19 + n) }
+                #expect(TextHelpers.decode(TextHelpers.encode(alphabet: alphabet, input)) == input)
+            }
+            #expect(TextHelpers.host("/mac", "/guest", forGuest: "/guest/sub") == "/mac/sub")
+            #expect(TextHelpers.guest("/mac", "/guest", forHost: "/mac") == "/guest")
+            #expect(TextHelpers.host("/mac", "/guest", forGuest: "/guests") == nil)
+            #expect(TextHelpers.guest("/mac", "/guest", forHost: "/mac/../sub") == nil)
             #expect(trimmed("////") == "/")
             #expect(trimmed("/folder/😊///") == "/folder/😊")
             #expect(trimmed("") == "")
@@ -137,7 +154,15 @@ private struct Overlay {
         let tree = Parser.parse(source: input)
         guard !tree.hasError else { throw ValidationError("SwiftSyntax failed to parse \(path)") }
         let converter = SourceLocationConverter(fileName: path, tree: tree)
+        // A stored-field projection preserves Self references inside
+        // methods and excludes the unrelated extension on Array.
+        let folder = path.hasSuffix("/SharedFolder.swift")
         var nodes = [Syntax(tree)]
+        if folder {
+            guard let owner = tree.statements.first?.item.as(StructDeclSyntax.self),
+                  owner.name.text == "SharedFolder" else { throw ValidationError("missing SharedFolder") }
+            nodes = [Syntax(owner)]
+        }
         var matches: [String: FunctionDeclSyntax] = [:]
         while let node = nodes.popLast() {
             if let fn = node.as(FunctionDeclSyntax.self), names.contains(fn.name.text) {
@@ -151,6 +176,7 @@ private struct Overlay {
         let filename = group.library + "_" + URL(fileURLWithPath: path).lastPathComponent
         var bytes = Array(input.utf8)
         var lifted: [String] = []
+        var methods: [String] = []
         for fn in matches.values.sorted(by: { $0.position.utf8Offset > $1.position.utf8Offset }) {
             guard let body = fn.body, fn.attributes.isEmpty, fn.signature.effectSpecifiers == nil,
                   fn.genericParameterClause == nil else { throw ValidationError("unsupported declaration \(fn.name.text)") }
@@ -166,20 +192,43 @@ private struct Overlay {
                 declaration.insert(contentsOf: prefix.utf8, at: insertion)
             }
             let text = String(decoding: declaration, as: UTF8.self)
-            lifted.append("public " + text)
+            let instance = folder && ["host", "guest"].contains(fn.name.text)
+            if folder {
+                methods.append((instance ? "" : "static ") + text)
+            } else { lifted.append("public " + text) }
             if group.library == "SymbolLayout" { stockQR.append("static " + text) }
             let args = (fields.map { "\($0.name): self.\($0.name)" } + parameters.parameters.map { p in
                 let local = (p.secondName ?? p.firstName).text
                 return p.firstName.text == "_" ? local : "\(p.firstName.text): \(local)"
             }).joined(separator: ", ")
-            let call = "{ return \(group.library).\(fn.name.text)(\(args)) }"
+            let capture = instance ? "self.host, self.guest, " : ""
+            let call = "{ return \(group.library).\(fn.name.text)(\(capture)\(args)) }"
             bytes.replaceSubrange(body.positionAfterSkippingLeadingTrivia.utf8Offset..<last.utf8Offset, with: call.utf8)
             records.append(.init(source: path, module: group.module, library: group.library,
                                  generated: "ftls_extracted/" + filename, function: fn.name.text,
                                  firstLine: converter.location(for: first).line, lastLine: converter.location(for: last).line,
-                                 captures: fields.isEmpty ? nil : fields.map(\.name)))
+                                 captures: instance ? ["host", "guest"] : (fields.isEmpty ? nil : fields.map(\.name))))
         }
         changes[path] = "import \(group.library)\n" + String(decoding: bytes, as: UTF8.self)
+        if folder {
+            lifted.append("""
+                struct FolderProjection {
+                    var host: String
+                    var guest: String
+                    \(methods.reversed().joined(separator: "\n"))
+                }
+                public func host(_ host: String, _ guest: String, forGuest path: String) -> String? {
+                    FolderProjection(host: host, guest: guest).host(forGuest: path)
+                }
+                public func guest(_ host: String, _ guest: String, forHost path: String) -> String? {
+                    FolderProjection(host: host, guest: guest).guest(forHost: path)
+                }
+                public func trimmed(_ path: String) -> String { FolderProjection.trimmed(path) }
+                public func rest(of path: String, under folder: String) -> String? {
+                    FolderProjection.rest(of: path, under: folder)
+                }
+                """)
+        }
         let generated = lifted.reversed().joined(separator: "\n\n") + "\n"
         guard !SourceCounts(source: generated).syntaxErrors else { throw ValidationError("invalid extraction \(path)") }
         changes[app.prefix + "ftls_extracted/" + filename] = generated

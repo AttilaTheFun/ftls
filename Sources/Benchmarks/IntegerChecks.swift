@@ -9,6 +9,18 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     func path(_ file: String) -> URL { directory.appendingPathComponent(file) }
     let source = """
+        public func mapped(_ n: Int32, _ present: Bool) -> Int32 {
+            let candidate: Int32? = present ? n : nil
+            return candidate.map { 42 / $0 }.flatMap { value in value > 0 ? value : nil } ?? -1
+        }
+        public func classify(_ n: UInt8) -> Int32 {
+            switch n {
+            case UInt8(ascii: "A")...UInt8(ascii: "Z"): return 1
+            case 48..<58: return 2
+            case 95, 45: return 3
+            default: return 4
+            }
+        }
         public func signedByte(_ n: Int32) -> Int8 { Int8(n) }
         public func unsignedWord(_ n: UInt32) -> Int16 { Int16(n) }
         public func narrow(_ n: Int64) -> UInt8 { UInt8(n) }
@@ -42,6 +54,8 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         }
         """
     let host = """
+        for i in 0..<256 { print(classify(UInt8(i))) }
+        print(mapped(0, false), mapped(-2, true), mapped(6, true))
         print(signedByte(-128), signedByte(127), unsignedWord(0), unsignedWord(32767))
         let counts: [Int64] = [.min, -129, -65, -64, -63, -32, -16, -8, -7, -1, 0, 1, 7, 8, 15, 16, 32, 63, 64, 65, .max]
         for n in counts {
@@ -61,6 +75,8 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             try { fn(input); throw Error("invalid conversion accepted"); }
             catch(e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; }
         }
+        for (let i=0; i<256; ++i) console.log(f.classify(i));
+        console.log(f.mapped(0,0), f.mapped(-2,1), f.mapped(6,1));
         console.log(f.signedByte(-128), f.signedByte(127), f.unsignedWord(0), f.unsignedWord(32767));
         const min = -(1n<<63n), max = -min - 1n;
         for (const n of [min,-129n,-65n,-64n,-63n,-32n,-16n,-8n,-7n,-1n,0n,1n,7n,8n,15n,16n,32n,63n,64n,65n,max]) {

@@ -38,7 +38,7 @@ public enum Operation: UInt8, Sendable {
     case reference, integer, floating, boolean, prefix, binary
     case tuple, destructure, localFunction, uninitialized
     case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm
-    case breakStmt, continueStmt, string, builder, interpolation, optionalBinding, conditions
+    case breakStmt, continueStmt, string, builder, interpolation, optionalBinding, conditions, transform, statementSwitch
 }
 
 /// Variable length payloads live in flat side tables. IDs belong to one file.
@@ -176,5 +176,33 @@ public struct FileTree: Sendable {
                           first: UInt32(edges.count), count: UInt32(children.count)))
         edges.append(contentsOf: children)
         return id
+    }
+}
+
+extension FileTree {
+    /// Preserve the compact representation for a switch with one
+    /// expression per arm or consistent explicit returns. A statement
+    /// switch gets a lexical scope for each alternative.
+    public mutating func switchNode(at offset: Int, subject: NodeID,
+                                    arms: [(offset: Int, patterns: [NodeID], statement: NodeID)]) -> NodeID {
+        let fallback = arms.last?.patterns.isEmpty == true
+        let returns = arms.first.map { self[$0.statement].kind == .exit } ?? false
+        let statements = arms.contains { arm in
+            arm.patterns.count > 1 || self[arm.statement].kind == .continueStmt ||
+                (self[arm.statement].kind == .exit) != returns
+        }
+        var parts = [subject]
+        for arm in arms {
+            let value: NodeID
+            if statements { value = append(.block, at: arm.offset, children: [arm.statement]) }
+            else if returns, let result = children(arm.statement).first { value = result }
+            else { value = arm.statement }
+            if arm.patterns.isEmpty { parts.append(value) }
+            else { parts.append(append(.arm, at: arm.offset, children: arm.patterns + [value])) }
+        }
+        let result = append(statements ? .statementSwitch : .selection, at: offset,
+                            text: fallback ? "" : "exhaustive", children: parts)
+        if returns && !statements { return append(.exit, at: offset, children: [result]) }
+        return result
     }
 }

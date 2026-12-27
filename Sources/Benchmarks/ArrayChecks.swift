@@ -57,6 +57,35 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             if b.isEmpty { return a }
             return b
         }
+        struct Envelope {
+            var value: String
+            var previous: String?
+            init(_ text: String) {
+                self.value = text + "-discarded"
+                self.previous = nil
+                self.value = text + "-initial"
+            }
+            mutating func replace(_ next: String) -> String {
+                let old = value
+                previous = old
+                value = next
+                return old
+            }
+            mutating func combine(_ next: String) {
+                value = value + next
+            }
+        }
+        public func nestedMutation(_ text: String) -> String? {
+            var box = Envelope(text)
+            box.combine(box.replace(text + "-next"))
+            return box.previous.map { $0 + box.value }
+        }
+        public func mapped(_ a: String?, _ suffix: String) -> String? {
+            a.map { $0 + suffix }.flatMap { value in value.isEmpty ? nil : value }
+        }
+        public func bumped(_ a: [UInt8], _ delta: Int) -> [Int] {
+            a.map { Int($0) + delta }
+        }
         public func readOrder(_ input: [Int], _ i: Int) -> Int {
             var a = input
             let x = a[0] + a[i] + a.count
@@ -103,6 +132,12 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }
         }
         for text: String? in [nil, "", "👍", String(repeating: "ßλ", count: 79)] {
+            if let text {
+                precondition(nestedMutation(text) == text + "-initial" + text + "-next" + text + "-initial")
+            }
+            for suffix in ["", "📱"] {
+                precondition(mapped(text, suffix) == text.map { $0 + suffix }.flatMap { $0.isEmpty ? nil : $0 })
+            }
             for bytes: [UInt8]? in [nil, [], [0], Array(0...255)] {
                 precondition(maybeBytes(bytes) == bytes.map { Array($0.reversed()) })
                 precondition(maybeText(text, or: nil) == text?.uppercased())
@@ -113,6 +148,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         for k in 0..<32 {
             let input = (0..<k).map { UInt8(truncatingIfNeeded: $0 * (k + 1)) }
+            precondition(bumped(input, k) == input.map { Int($0) + k })
             let flags = input.map { $0 % 5 == 2 }
             print(reorder(flags))
             let original = input.map { $0 }
@@ -145,7 +181,9 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         @inline(never) func stress(_ n: Int) -> Int {
             var sum = 0
+            let large = String(repeating: "x", count: 32768)
             for i in 0..<n {
+                sum &+= nestedMutation(large)!.utf8.count
                 let words = [Int](repeating: i, count: 4096)
                 let x = choose(i % 2 + 1, words)
                 let y = advanced(words, i % 2 == 0)

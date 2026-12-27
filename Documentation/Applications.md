@@ -312,9 +312,26 @@ Swift. Interpolation supports String, Bool and integer values. The runtime
 also handles UTF-8 conversion and selected split, case and slicing operations.
 This ABI targets ARM64. The current application checks run on Linux.
 
-The Visor overlay also extracts two message formatters, the version label
-and two shared-folder path functions into TextHelpers. Marker strings are
-explicit parameters. Check its manifest when running the headless app.
+The Visor overlay also extracts two message formatters, the version label,
+four shared-folder methods and both Base64URL methods into TextHelpers.
+Marker strings and the encoding alphabet are explicit parameters. A generated FolderProjection holds the two path
+fields and the four original method bodies. Public free functions construct
+that projection from the host fields, or call its static methods. The
+projection and forwarding glue are excluded from original coverage.
+Check the TextHelpers manifest when running the headless app.
+
+Optional map and flatMap accept a nonescaping trailing closure with a
+single expression and one shorthand or named argument. The compiler
+inlines it in the present branch. Nested optional result types are
+unsupported. Array map lowers to a loop over a snapshot and allocates
+one destination array. Source and destination must both be supported
+native arrays. Closures do not have general first-class values yet.
+
+A for loop can iterate a string's UTF-8 bytes via an owned byte snapshot.
+Byte switch statements support ASCII or integer constants, ranges and
+comma-separated alternatives, with a required default. A case contains
+one expression, a value return or a continue targeting the enclosing loop.
+The general Swift pattern language remains open.
 
 From the FTLS checkout, after generating the Visor overlay, run
 

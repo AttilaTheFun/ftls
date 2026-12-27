@@ -389,33 +389,55 @@ private struct Adapter: ~Copyable {
     mutating func selection(_ e: ExprSyntax) throws -> NodeID? {
         if let s = e.as(SwitchExprSyntax.self) {
             tree.needsValues = true
-            var parts = [try expr(s.subject)]
-            var fallback = false
-            var returns: Bool?
+            let subject = try expr(s.subject)
+            var arms: [(Int, [NodeID], NodeID)] = []
             for element in s.cases {
-                guard let arm = element.as(SwitchCaseSyntax.self), !fallback, arm.statements.count == 1,
-                      let item = arm.statements.first?.item else { throw error(element, "expected arm") }
-                let exit = item.as(ReturnStmtSyntax.self)
-                guard let value = exit?.expression ?? item.as(ExprSyntax.self),
-                      returns == nil || returns == (exit != nil) else { throw error(element, "expected consistent arms") }
-                returns = exit != nil
-                if let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count == 1,
-                   let pattern = label.caseItems.first?.pattern.as(ExpressionPatternSyntax.self) {
-                    let pair = try [expr(pattern.expression), expr(value)]
-                    parts.append(tree.append(.arm, at: base + arm.offset, children: pair))
-                } else if arm.label.is(SwitchDefaultLabelSyntax.self) {
-                    fallback = true
-                    parts.append(try expr(value))
-                } else { throw error(arm, "unsupported switch case") }
+                guard let arm = element.as(SwitchCaseSyntax.self), arm.statements.count == 1,
+                      arms.last?.1.isEmpty != true, let item = arm.statements.first?.item else {
+                    throw error(element, "expected one statement per case")
+                }
+                var patterns: [NodeID] = []
+                if let label = arm.label.as(SwitchCaseLabelSyntax.self) {
+                    for entry in label.caseItems {
+                        guard let pattern = entry.pattern.as(ExpressionPatternSyntax.self),
+                              entry.whereClause == nil, patterns.count < 64 else { throw error(arm, "unsupported switch pattern") }
+                        patterns.append(try expr(pattern.expression))
+                    }
+                } else if !arm.label.is(SwitchDefaultLabelSyntax.self) {
+                    throw error(arm, "unsupported switch case")
+                }
+                let statement: NodeID
+                if let exit = item.as(ReturnStmtSyntax.self), let value = exit.expression {
+                    let result = try expr(value)
+                    statement = tree.append(.exit, at: base + exit.offset, children: [result])
+                } else if let skip = item.as(ContinueStmtSyntax.self), skip.label == nil {
+                    statement = tree.append(.continueStmt, at: base + skip.offset)
+                } else if let value = item.as(ExprSyntax.self) { statement = try expr(value) }
+                else { throw error(arm, "unsupported switch body") }
+                arms.append((base + arm.offset, patterns, statement))
             }
-            let result = tree.append(.selection, at: base + e.offset, text: fallback ? "" : "exhaustive", children: parts)
-            if returns == true { return tree.append(.exit, at: base + e.offset, children: [result]) }
-            return result
+            return tree.switchNode(at: base + e.offset, subject: subject, arms: arms)
         }
         return nil
     }
 
     mutating func application(_ e: ExprSyntax) throws -> NodeID? {
+        if let c = e.as(FunctionCallExprSyntax.self), let closure = c.trailingClosure, c.leftParen == nil,
+           c.additionalTrailingClosures.isEmpty, let member = c.calledExpression.as(MemberAccessExprSyntax.self),
+           ["map", "flatMap"].contains(member.declName.baseName.text),
+           closure.statements.count == 1, let body = closure.statements.first?.item.as(ExprSyntax.self) {
+            let name: String
+            if let signature = closure.signature {
+                guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil,
+                      signature.returnClause == nil,
+                      let parameters = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
+                      parameters.count == 1, let parameter = parameters.first else { return nil }
+                name = parameter.name.text
+            } else { name = "$0" }
+            let parts = try [expr(c.calledExpression), expr(body)]
+            tree.needsValues = true
+            return tree.append(.transform, at: base + closure.leftBrace.offset, text: name, children: parts)
+        }
         if let c = e.as(FunctionCallExprSyntax.self), c.trailingClosure == nil,
            c.additionalTrailingClosures.isEmpty, let paren = c.leftParen {
             let args = try arguments(c.arguments)

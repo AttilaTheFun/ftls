@@ -93,7 +93,7 @@ extension ValueChecker {
         // frames of nested calls on small debug worker stacks.
         let cost: Int
         switch tree[id].kind {
-        case .invoke, .call, .subscriptCall: cost = 5
+        case .invoke, .call, .subscriptCall, .transform: cost = 5
         case .conditional, .array, .selection: cost = 2
         default: cost = 1
         }
@@ -101,6 +101,7 @@ extension ValueChecker {
         defer { depth -= cost }
         guard depth <= 66 else { throw error(id, "value expression is too deeply nested") }
         switch tree[id].kind {
+        case .transform: return try transform(id, expected)
         case .interpolation: return try interpolate(id)
         case .string:
             if index.runtime, expected == nil || expected?.payload == .string { return try inlineString(id) }
@@ -320,7 +321,13 @@ extension ValueChecker {
         let first = parts.first
         push(try require(first!, .bool))
         body.code.append(.branch)
-        let yes = try expr(parts[parts.startIndex + 1], expected: expected)
+        let thenNode = parts[parts.startIndex + 1]
+        let yes: Value
+        if let expected, case .optional = expected {
+            // Promote the first arm before choosing the join type so
+            // both "flag ? n : nil" and "flag ? nil : n" can typecheck.
+            yes = try require(thenNode, expected)
+        } else { yes = try expr(thenNode, expected: expected) }
         let result = allocate(yes.type)
         initializeResult(result, from: yes)
         body.code.append(.alternate)

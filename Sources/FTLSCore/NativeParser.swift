@@ -428,32 +428,31 @@ struct Parser: ~Copyable {
         case "switch":
             tree.needsValues = true
             try advance()
-            var parts = [try expression().id]
+            let subject = try expression().id
             try require("{")
-            var returns: Bool?
-            while token.text == "case" {
+            var arms: [(Int, [NodeID], NodeID)] = []
+            while token.text == "case" || token.text == "default" {
                 let offset = token.offset
-                try advance()
-                let pattern = try expression().id
+                var patterns: [NodeID] = []
+                if try take("case") {
+                    repeat {
+                        guard patterns.count < 64 else { throw error("too many switch patterns") }
+                        patterns.append(try expression().id)
+                    } while try take(",")
+                } else { try advance() }
                 try require(":")
-                let exits = try take("return")
-                if let returns, exits != returns { throw error("inconsistent switch returns") }
-                returns = exits
-                let value = try expression().id
-                parts.append(tree.append(.arm, at: offset, children: [pattern, value]))
-            }
-            let fallback = try take("default")
-            if fallback {
-                try require(":")
-                let exits = try take("return")
-                if let returns, exits != returns { throw error("inconsistent switch returns") }
-                returns = exits
-                parts.append(try expression().id)
+                let start = token.offset
+                let statement: NodeID
+                if try take("continue") { statement = tree.append(.continueStmt, at: start) }
+                else if try take("return") {
+                    let value = try expression().id
+                    statement = tree.append(.exit, at: start, children: [value])
+                } else { statement = try expression().id }
+                arms.append((offset, patterns, statement))
+                if patterns.isEmpty { break }
             }
             try require("}")
-            let result = tree.append(.selection, at: first.offset, text: fallback ? "" : "exhaustive", children: parts)
-            if returns == true { return tree.append(.exit, at: first.offset, children: [result]) }
-            return result
+            return tree.switchNode(at: first.offset, subject: subject, arms: arms)
         case "return":
             try advance()
             if token.text == "switch" {
@@ -601,6 +600,21 @@ struct Parser: ~Copyable {
                 let args = try arguments(subscripted ? "]" : ")", height: &height)
                 e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
                 e.height = max(e.height, height - 1)
+            } else if token.text == "{", tree[e.id].kind == .member,
+                      tree.text(e.id) == "map" || tree.text(e.id) == "flatMap" {
+                try advance()
+                var parameter = "$0"
+                var body = try expression()
+                if tree[body.id].kind == .reference, try take("in") {
+                    parameter = tree.text(body.id)
+                    guard parameter != "$0", parameter != "nil", parameter != "self" else {
+                        throw error("expected a closure parameter")
+                    }
+                    body = try expression()
+                }
+                try require("}")
+                e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
+                e.height = max(e.height, body.height)
             } else if builderClosures, token.text == "{" {
                 let content = try block()
                 e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
@@ -674,6 +688,8 @@ struct Parser: ~Copyable {
                 }
                 return Expression(id: tree.append(.reference, at: first.offset, text: text))
             }
+        case .symbol where first.text == "$0":
+            kind = .reference
         case .symbol where first.text == ".":
             tree.needsValues = true
             try advance()
