@@ -11,6 +11,8 @@ struct Headless: ParsableCommand {
     @Option(help: "Verify each FTLS definition in these manifests against nm.") var manifest: [String] = []
     @Option(help: "Save the first ls reply for structural comparison.") var screen: String?
 
+    @Option(help: "Require each ls result to match this stock JSON reply.") var compareScreen: String?
+
     private struct Answer: Decodable {
         let ok: Bool?
         let screen: Screen?
@@ -35,15 +37,8 @@ struct Headless: ParsableCommand {
 
     private func definitions() throws {
         guard !manifest.isEmpty else { return }
-        #if os(Linux)
-        let output = try inspectSymbols(["nm", "--defined-only", binary])
-        #else
-        let output = try inspectSymbols(["nm", "-U", binary])
-        #endif
-        let symbols = Set(output.split(separator: "\n").compactMap {
-            $0.split(whereSeparator: \.isWhitespace).last.map(String.init)
-        })
-        var seen = Set<String>()
+        var symbols = Set<String>()
+        var sources: [String] = []
         for path in manifest {
             let bytes = try Data(contentsOf: URL(fileURLWithPath: path))
             let report = try JSONDecoder().decode(Manifest.self, from: bytes)
@@ -56,18 +51,58 @@ struct Headless: ParsableCommand {
                     #else
                     let symbol = name
                     #endif
-                    guard seen.insert(symbol).inserted, symbols.contains(symbol) else {
-                        throw Failure("duplicate or missing linked definition \(symbol)")
+                    guard symbols.insert(symbol).inserted else {
+                        throw Failure("duplicate manifest definition \(symbol)")
                     }
                 }
-                print("linked module=\(report.module) source=\(file.path) lines=\(file.lines) symbols=\(file.symbols)")
+                sources.append("linked module=\(report.module) source=\(file.path) lines=\(file.lines) symbols=\(file.symbols)")
             }
         }
-        guard !seen.isEmpty else { throw Failure("no definitions in supplied manifests") }
+        guard !symbols.isEmpty else { throw Failure("no definitions in supplied manifests") }
+
+        // Consume nm incrementally. Keeping all of a large app's Swift
+        // symbols as Strings would dwarf the report we're checking.
+        let initials = Set(symbols.compactMap { $0.utf8.first })
+        let reader = Process(), output = Pipe()
+        reader.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        #if os(Linux)
+        reader.arguments = ["nm", "--defined-only", binary]
+        #else
+        reader.arguments = ["nm", "-U", binary]
+        #endif
+        reader.standardOutput = output
+        try reader.run()
+        var bytes = Data()
+        while true {
+            let chunk = output.fileHandleForReading.availableData
+            if chunk.isEmpty { break }
+            if symbols.isEmpty { continue }
+            bytes.append(chunk)
+            guard let end = bytes.lastIndex(of: 10) else { continue }
+            for line in bytes[..<end].split(whereSeparator: { $0 == 10 }) {
+                if let space = line.lastIndex(of: 32) {
+                    let name = line[(space + 1)...]
+                    if let first = name.first, initials.contains(first) {
+                        symbols.remove(String(decoding: name, as: UTF8.self))
+                    }
+                }
+            }
+            bytes.removeSubrange(...end)
+        }
+        reader.waitUntilExit()
+        guard reader.terminationStatus == 0 else { throw Failure("nm failed") }
+        guard symbols.isEmpty else { throw Failure("missing linked definitions \(symbols.sorted())") }
+        for source in sources { print(source) }
+    }
+
+    private func canonicalReply(_ bytes: Data) throws -> Data {
+        let object = try JSONSerialization.jsonObject(with: bytes)
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }
 
     func run() throws {
         guard (1...100).contains(runs), (1...1000).contains(requests) else { throw ValidationError("invalid sample count") }
+        let reference = try compareScreen.map { try canonicalReply(Data(contentsOf: URL(fileURLWithPath: $0))) }
         let url = URL(fileURLWithPath: binary).resolvingSymlinksInPath()
         print("headless executable_bytes=\(try fileSize(url))")
         try definitions()
@@ -112,6 +147,9 @@ struct Headless: ParsableCommand {
                 guard !texts.isEmpty, expect.allSatisfy({ item in texts.contains { $0.contains(item) } }) else {
                     throw Failure("unexpected screen from \(binary)")
                 }
+                if let reference, try canonicalReply(data) != reference {
+                    throw Failure("headless response differs from stock on launch \(sample + 1), request \(i + 1)")
+                }
                 if i == 0 { first = data }
             }
             try input.fileHandleForWriting.close()
@@ -127,8 +165,4 @@ struct Headless: ParsableCommand {
             print("sample=\(sample) startup_ms=\(launch) peak_kib=\(rss) ls_ms=\(times) response_bytes=\(first.count)")
         }
     }
-}
-
-private func inspectSymbols(_ args: [String]) throws -> String {
-    try run(args)
 }

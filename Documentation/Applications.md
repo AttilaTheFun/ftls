@@ -147,7 +147,12 @@ ISO_STORYBOOK_STORY=state.observableobject "$tools/Benchmarks" headless \
   --expect 'Taps: 0' --screen /tmp/mixed.json
 ```
 
-For the stock runs omit the manifest and choose another snapshot path.
+For the stock runs omit the manifest and save `--screen /tmp/stock.json`.
+For deterministic fixtures add `--compare-screen /tmp/stock.json` to the
+mixed run. This checks every complete JSON response, including element order,
+ignoring whitespace and object key order. Symbol presence alone cannot
+distinguish two ABI-compatible compilers. Pair the manifest check with the
+app's own action graph and execution log for the same build configuration.
 For Visor set `fixture=snapshot` and `fixture.screen=chat` with env,
 use `bazel-bin/applications/visor_headless/visor_headless`, and pass both
 DigitParsing and SymbolLayout manifests. Use unstripped binaries. The
