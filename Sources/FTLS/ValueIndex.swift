@@ -107,9 +107,9 @@ struct ValueIndex: Sendable {
             }
             for element in ArrayElement.allCases {
                 types[element.rawValue] = .array(element)
-                for operation in ArrayOperation.allCases {
-                    imports.append(ImportedFunction(array: element, operation))
-                }
+            }
+            for (element, operation) in ArrayOperation.entries {
+                imports.append(ImportedFunction(array: element, operation))
             }
         }
         for tree in trees {
