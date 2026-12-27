@@ -413,8 +413,9 @@ The local implementation now includes the Reference inventory, scoped
 ARM64 module exports and imports, output maps, response files, a JSON
 worker and driver provenance. The integration check links two FTLS
 objects from a split map and a second FTLS module into a Swift program,
-including a return call into Swift. Verification is pending the Nimbus
-update. No app execution or speed result has been established yet.
+including a return call into Swift. On Nimbus Linux ARM64 with Swift
+6.4.2, SwiftPM passed 79 compiler and 16 reference tests. Swift Testing
+now observes a copyable interface snapshot from the noncopyable session.
 
 The selectable toolchain uses rules_swift swift_import on interfaces
 and links FTLS objects. The first application overlay lifts Storybook's
@@ -422,12 +423,17 @@ three SwiftHighlighter predicates and Visor's two hex decoders and two
 QR layout functions. It records original declaration ranges and emits
 direct integration probes for both compiler configurations. Added bounded
 Compatible overload ranking, Unicode scalars, switch ranges and small
-unsigned Optional returns. App and ABI execution checks still pending.
+unsigned Optional returns. Bazel 9.1.1 executed ToolchainTests with
+the worker strategy and the native build setting enabled. Re-exporting
+the SwiftPM extension required explicit license and rules_swift mappings.
 
 Additional candidate coverage under review includes four stateless
 Storybook text view bodies and both members of Visor's ConnectionPath.
 Swift still supplies witnesses, conformances, type metadata, SwiftUI
 objects and ownership operations. The optional runtime handles borrowed
 String inputs and owned returns. The action inventory reader, dependency
-flags and standard symbol tests are in place. No Nimbus results yet for
-these changes. The test service is draining release jobs for its restart.
+flags and standard symbol tests are in place. The SwiftPM driver checks
+passed split objects, worker edits, a stock Swift 6.4 interface using
+Swift::Int, bidirectional calls, Unicode and owned String returns. Node
+executed Wasm and the ThreeCore native check matched all 5,796 cases.
+These checks establish compiler behavior separately from the app builds.

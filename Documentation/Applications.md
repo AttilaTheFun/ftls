@@ -258,3 +258,23 @@ one original file processed and two member bodies compiled. Metadata and
 conformances belong to the stock graph. Check PathBodies.json as well
 as the other Visor manifests. The additional tests exercise the public
 enum from the VisorProtocol module in both configurations.
+
+## Reading Bazel traces
+
+Add `--profile=/tmp/build.json` to a single Bazel invocation. Run
+`Benchmarks profile /tmp/build.json --elapsed 12.345 --matching ftls_extracted`
+with the actual Bazel elapsed seconds from the same invocation. Repeat
+`--matching` for other target fragments. The profile reader accepts
+Bazel's uncompressed JSON trace. It measures complete action processing
+events, including any scheduling, sandbox and cache work in each event.
+For overlapping actions the sum of their durations is aggregate work.
+The union counts each instant once. The compile union includes SwiftCompile
+and FTLSCompile events. Interface materialization and links have their own
+mnemonics. A no-op build can have zero compile events.
+
+Time outside recorded actions includes analysis and other Bazel work as
+well as gaps and events omitted by profiling. Avoid attributing it all to
+Bazel overhead. Use the execution log to check which actions ran locally
+and which hit a cache. Measure compiler-only latency and peak RSS with
+`Benchmarks module` separately. The Bazel client's peak RSS cannot
+measure its persistent servers, compilers or workers.
