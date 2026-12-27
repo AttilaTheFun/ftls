@@ -57,7 +57,7 @@ extension ValueChecker {
                     guard args.map(\.label) == item.labels else {
                         throw error(id, "incorrect argument count or labels for '\(name)'")
                     }
-                    guard !item.signature.swiftString else { throw error(id, "owned String call results are unsupported") }
+                    if item.signature.swiftString && !index.runtime { throw error(id, "String results require FTLSRuntime") }
                     if !index.runtime && (item.arrayResult != nil || !item.arrayParameters.isEmpty) {
                         throw error(id, "Array imports require FTLSRuntime")
                     }
@@ -73,10 +73,15 @@ extension ValueChecker {
                     }
                     for input in inputs { push(input) }
                     body.code.append(.call(index.functions.count + slot))
+                    if item.signature.swiftString {
+                        let result = allocate(.string)
+                        pop(result)
+                        return try acceptOwned(result, at: id)
+                    }
                     if let element = item.arrayResult {
                         let result = allocate(.array(element))
                         pop(result)
-                        return try acceptOwnedArray(result, at: id)
+                        return try acceptOwned(result, at: id)
                     }
                     if item.signature.swiftOptional {
                         let result = allocate(.optional(.scalar(item.signature.moreResults[0])))
@@ -132,6 +137,18 @@ extension ValueChecker {
                     push(value)
                     body.code.append(.convert(from, s))
                     return scalar(s)
+                case .string where args.map(\.label) == ["decoding", "as"]:
+                    let encoding = args[1].value
+                    guard tree[encoding].kind == .member, tree.text(encoding) == "self",
+                          let owner = tree.children(encoding).first, tree[owner].kind == .reference,
+                          tree.text(owner) == "UTF8", local("UTF8") == nil, resolve("UTF8") == nil else {
+                        throw error(id, "expected UTF8.self")
+                    }
+                    let bytes = try require(args[0].value, .array(.byte))
+                    stringCall(.decode, bytes)
+                    let result = allocate(.string)
+                    pop(result)
+                    return try acceptOwned(result, at: id)
                 case .vector(let n, let s): return try vector(n, s, args, at: id)
                 case .record: return try construct(type, args, at: id)
                 default: throw error(id, "unsupported constructor '\(name)'")
@@ -158,7 +175,7 @@ extension ValueChecker {
                 arrayCall(element, .make, value, count)
                 let result = allocate(.array(element))
                 pop(result)
-                return try acceptOwnedArray(result, at: id)
+                return try acceptOwned(result, at: id)
             }
             guard tree[member].kind == .member, let base = tree.children(member).first else {
                 throw error(id, "expected a method")
@@ -174,9 +191,18 @@ extension ValueChecker {
             if name == "init", tree.text(base) == "self", info.initializer, let receiver {
                 guard possiblyInitialized.isDisjoint(with: receiver.value.slots), loopDepth == 0 else { throw error(id, "self already initialized") }
                 let value = try construct(receiver.value.type, args, at: id)
-                copy(value, to: receiver.value.first)
+                initializeResult(receiver.value, from: value)
                 initialized.formUnion(receiver.value.slots)
                 possiblyInitialized.formUnion(receiver.value.slots)
+                return .void
+            }
+            if let target = place(base), target.value.type == .string, name == "removeLast", args.isEmpty {
+                guard discardedExpression == id, target.mutable else {
+                    throw error(id, "String.removeLast requires a mutable String and a discarded result")
+                }
+                try checkRead(target.value, at: id)
+                stringCall(.removeLast, target.value)
+                pop(target.value)
                 return .void
             }
             if let target = place(base), target.value.type.isArray {
@@ -203,6 +229,12 @@ extension ValueChecker {
                 throw error(id, "unsupported Array method")
             }
             let value = try expr(base)
+            if value.type == .string, args.isEmpty, name == "uppercased" || name == "lowercased" {
+                stringCall(name == "uppercased" ? .uppercase : .lowercase, value)
+                let result = allocate(.string)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if value.type == .string, args.count == 1, args[0].label == "_",
                let operation = StringOperation(rawValue: name), [.hasPrefix, .hasSuffix, .contains].contains(operation) {
                 let operand = try require(args[0].value, .string)
@@ -245,9 +277,9 @@ extension ValueChecker {
            args.elementsEqual(layout.fields, by: { $0.label == $1.name }) {
             let result = allocate(type)
             for (arg, field) in zip(args, layout.fields) {
-                copy(try require(arg.value, field.type), to: result.first + field.first)
+                initializeResult(project(result, field), from: try require(arg.value, field.type))
             }
-            return result
+            return index.managed(type) ? try acceptOwned(result, at: id) : result
         }
         return try invoke("init", type, nil, nil, args, context: type, at: id)
     }
@@ -413,9 +445,6 @@ extension ValueChecker {
     func emitCall(_ slot: Int, _ base: Value?, _ inputs: [Value], writeback: Value? = nil,
                   at id: NodeID) throws -> Value {
         let callee = index.functions[slot]
-        if callee.function.isPublic && callee.result == .string {
-            throw error(id, "owned String call results are unsupported")
-        }
         guard callee.receiver == base?.type,
               inputs.elementsEqual(callee.parameters, by: { $0.type == $1.type }),
               !callee.mutates || writeback?.type == callee.receiver else {
@@ -427,7 +456,7 @@ extension ValueChecker {
         let result = allocate(callee.result)
         pop(result)
         if callee.mutates { pop(writeback!) }
-        if result.type.isArray { return try acceptOwnedArray(result, at: id) }
+        if index.managed(result.type) { return try acceptOwned(result, at: id) }
         return result
     }
 

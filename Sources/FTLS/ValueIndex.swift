@@ -48,6 +48,7 @@ struct Field: Sendable {
 
 struct Layout: Sendable {
     var fields: [Field] = []
+    var managed = false
     var lanes: [Scalar] = []
     var memberwise: Bool
     var equatable: Bool
@@ -78,7 +79,7 @@ struct Callable: Sendable {
 
 /// Builds a fixed lane layout before checking any bodies. Lanes are the unit
 /// of storage in locals and in the private multi-result convention. There
-/// are no heap objects or pointers into another value.
+/// are no interior pointers. Managed fields own standard Swift values.
 struct ValueIndex: Sendable {
     let target: Target
     private var types: [String: ValueType] = [:]
@@ -224,6 +225,15 @@ struct ValueIndex: Sendable {
         return nil
     }
 
+    func managed(_ type: ValueType) -> Bool {
+        guard runtime else { return false }
+        switch type.payload {
+        case .string, .array: return true
+        case .record: return layouts[type.payload]?.managed == true
+        default: return false
+        }
+    }
+
     func lanes(_ type: ValueType) -> [Scalar] {
         switch type {
         case .string: [.u64, .u64]
@@ -254,7 +264,7 @@ struct ValueIndex: Sendable {
         for id in record.fields {
             let fieldName = tree.text(id)
             let spelling = tree.text(tree.children(id).first!)
-            guard let fieldType = resolve(spelling, owner: type), fieldType != .void, !fieldType.isArray,
+            guard let fieldType = resolve(spelling, owner: type), fieldType != .void,
                   !layout.fields.contains(where: { $0.name == fieldName }) else {
                 throw tree.file.error(Int(tree[id].offset), "invalid or duplicate field '\(fieldName): \(spelling)'")
             }
@@ -264,6 +274,7 @@ struct ValueIndex: Sendable {
                     throw tree.file.error(Int(tree[id].offset), "field does not conform to Equatable")
                 }
             }
+            if managed(fieldType) { layout.managed = true }
             layout.fields.append(Field(name: fieldName, type: fieldType, first: layout.lanes.count,
                                        mutable: tree[id].kind == .variable))
             layout.lanes += lanes(fieldType)

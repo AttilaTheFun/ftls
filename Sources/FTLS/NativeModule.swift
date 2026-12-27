@@ -52,7 +52,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             guard isIdentifier(name), name != "_", labels.count == parameters.count,
                   labels.allSatisfy(isIdentifier),
                   !symbol.isEmpty, symbol.utf8.allSatisfy({ isNameByte($0) || $0 == 36 }),
-                  args.count(where: \.floating) <= 8, args.count(where: { !$0.floating }) <= 8 else { return nil }
+                  args.count(where: \.floating) <= 8 else { return nil }
+            // Additional whole String arguments occupy aligned pairs of
+            // words on the stack. Avoid split aggregates or mixed spills.
+            if args.count(where: { !$0.floating }) > 8 {
+                guard parameters.count <= 8, parameters.allSatisfy({ $0 == "String" }) else { return nil }
+            }
             if ArrayElement(rawValue: result) != nil { return Signature(parameters: args, result: .nativeUInt) }
             if result == "String" {
                 return Signature(parameters: args, result: .u64, moreResults: [.u64], swiftString: true)

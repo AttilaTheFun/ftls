@@ -1,0 +1,84 @@
+import FTLSCore
+
+extension ValueChecker {
+    /// Only initialized owners enter the cleanup stacks. Parameters are
+    /// borrowed, mutable self transfers its reference back to the caller,
+    /// and a return transfers an independent +1, including private calls.
+    func acceptOwned(_ value: Value, at id: NodeID) throws -> Value {
+        guard localName == nil, !inDefault else {
+            throw error(id, "owned temporaries in local functions and defaults are unsupported")
+        }
+        temporaries.append(value)
+        return value
+    }
+
+    /// A simple projection is borrowed. Never transfer the whole parent
+    /// to a field which merely begins at the same lane.
+    func consumeTemporary(_ value: Value) -> Bool {
+        guard let last = temporaries.last, last.first == value.first, last.type == value.type else { return false }
+        temporaries.removeLast()
+        return true
+    }
+
+    /// The copy operation replaces a newly copied bit pattern with a
+    /// Swift-owned reference. Never release the borrowed pattern first.
+    func manage(_ value: Value, copy: Bool) {
+        guard index.managed(value.type) else { return }
+        switch value.type {
+        case .string:
+            stringCall(copy ? .copy : .release, value)
+            if copy { pop(value) }
+        case .array(let element):
+            arrayCall(element, copy ? .copy : .release, value)
+            if copy { pop(value) }
+        case .optional(let payload):
+            body.code += [.get(value.first), .branch]
+            manage(Value(type: payload, first: value.first + 1, count: value.count - 1), copy: copy)
+            body.code.append(.end)
+        case .record:
+            for field in index.layouts[value.type]!.fields where index.managed(field.type) {
+                manage(project(value, field), copy: copy)
+            }
+        default: break
+        }
+    }
+
+    func ownedCopy(_ value: Value) -> Value {
+        let result = snapshot(value)
+        manage(result, copy: true)
+        return result
+    }
+
+    /// A child may give us a borrowed field of a temporary, as in
+    /// make().name. Keep the field alive before destroying the parent.
+    func endOperands(_ mark: Int, preserving value: Value) -> Value {
+        guard temporaries.count > mark else { return value }
+        let transfer = consumeTemporary(value)
+        let projectsTemporary = !transfer && index.managed(value.type)
+            && temporaries[mark...].contains { $0.slots.contains(value.first) }
+        let result = projectsTemporary ? ownedCopy(value) : value
+        while temporaries.count > mark {
+            manage(temporaries.removeLast(), copy: false)
+        }
+        if transfer || projectsTemporary { temporaries.append(result) }
+        return result
+    }
+
+    /// Normalize ownership on both sides of a branch before the join.
+    func initializeResult(_ target: Value, from value: Value) {
+        copy(value, to: target.first)
+        if index.managed(value.type), !consumeTemporary(value) { manage(target, copy: true) }
+    }
+
+    func binding(_ value: Value, at id: NodeID) throws -> Value {
+        guard index.managed(value.type) else { return snapshot(value) }
+        guard localName == nil else { throw error(id, "owned bindings in local functions are unsupported") }
+        let result = consumeTemporary(value) ? value : ownedCopy(value)
+        owners.append(result)
+        return result
+    }
+
+    func releaseOwners(from mark: Int = 0) {
+        for value in owners[mark...].reversed() { manage(value, copy: false) }
+    }
+}

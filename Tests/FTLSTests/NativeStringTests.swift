@@ -25,12 +25,12 @@ import Testing
 }
 
 @Test(arguments: [
-    #"public func f() -> String { "0123456789abcdef" }"#,
-    #"public func f() -> String { "\n" }"#,
+    #"public func f() -> String { "\q" }"#,
+    #"public func f() -> String { "\u{D800}" }"#,
     #"public func f(_ x: Int) -> String { x }"#,
     #"public func f(_ x: String) -> Bool { x.hasPrefix(1) }"#,
-    #"public func f(_ x: String, _ a: String, _ b: String, _ c: String, _ d: String) -> String { x }"#,
-    "public func f(_ x: String) -> String { x }\npublic func g(_ x: String) -> String { f(x) }",
+    #"public func f(_ x: String, _ a: String, _ b: String, _ c: String, _ d: String, _ n: Int) -> String { x }"#,
+    "public func f(_ x: String) -> String { x }\npublic func g(_ x: String) -> String { f(42) }",
 ])
 func rejectUnsafeStringCases(_ text: String) {
     #expect(throws: CompilerDiagnostic.self) {
