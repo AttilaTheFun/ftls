@@ -19,10 +19,13 @@ struct Compatibility: ParsableCommand {
     }
 
     @Option(help: "Module name.") var module: String
+    @Option(help: "Bazel aquery JSON with command lines and parameter files.") var actions: String?
+    @Option(help: "Execution root for Bazel inputs.") var executionRoot: String?
+    @Option(help: "Compile action mnemonic.") var mnemonic = "SwiftCompile"
     @Option var target = Backend.linux
     @Flag(help: "Print the machine-readable report including every file.") var json = false
     @Flag(help: "Exit unsuccessfully if the complete module fails to compile.") var requireBuild = false
-    @Argument(help: "Swift sources in module order.") var paths: [String]
+    @Argument(help: "Swift sources in module order.") var paths: [String] = []
 
     struct Report: Encodable {
         let target: String
@@ -31,11 +34,22 @@ struct Compatibility: ParsableCommand {
     }
 
     func run() throws {
-        guard !paths.isEmpty && Set(paths).count == paths.count else {
-            throw ValidationError("supply one or more distinct Swift source paths")
+        let inputs: [String], base: URL
+        if let actions, let executionRoot, paths.isEmpty {
+            let data = try Data(contentsOf: URL(fileURLWithPath: actions), options: .mappedIfSafe)
+            let graph = try JSONDecoder().decode(ActionGraph.self, from: data)
+            inputs = try graph.inputs(module: module, mnemonic: mnemonic)
+            base = URL(fileURLWithPath: executionRoot, isDirectory: true)
+        } else {
+            guard actions == nil, executionRoot == nil, !paths.isEmpty && Set(paths).count == paths.count else {
+                throw ValidationError("supply distinct Swift files or both --actions and --execution-root")
+            }
+            inputs = paths
+            base = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
         }
-        let sources = try paths.map { path in
-            SourceFile(name: path, source: try String(contentsOfFile: path, encoding: .utf8))
+        let sources = try inputs.map { path in
+            let input = URL(fileURLWithPath: path, relativeTo: base)
+            return SourceFile(name: path, source: try String(contentsOf: input, encoding: .utf8))
         }
         let result = try ModuleInventory(module: module, sources: sources, target: target.target)
         if json {
@@ -45,7 +59,7 @@ struct Compatibility: ParsableCommand {
             FileHandle.standardOutput.write(data + Data([10]))
         } else {
             print("\(module)  \(target.rawValue)  Fast")
-            print("\(paths.count) files, \(result.counts.lines) lines, \(result.counts.functions) function declarations")
+            print("\(inputs.count) files, \(result.counts.lines) lines, \(result.counts.functions) function declarations")
             if let diagnostic = result.combined.diagnostic { print("Module failed  \(diagnostic)") }
             if let bytes = result.combined.emittedBytes { print("Module emitted \(bytes) bytes") }
             print("Files compiling in isolation  \(result.files.count { $0.standalone.emittedBytes != nil })")

@@ -208,3 +208,18 @@ canImport sees Swift, the Foundation subset and the supplied modules.
 Unsupported conditions, including version tests, fail explicitly.
 Inactive branches must still tokenize. The parser preserves byte and
 line offsets by masking inactive text.
+
+To inventory the actual action, run the build first so its generated
+sources exist. In isomer/examples, for example:
+
+```sh
+bazel aquery --@isomer//headless 'mnemonic("SwiftCompile", //isomer/storybook)' \
+  --output=jsonproto --include_param_files > /tmp/Storybook.actions
+../../ftls/Reference/.build/debug/Compatibility --module Storybook \
+  --actions /tmp/Storybook.actions --execution-root "$(bazel info execution_root)" --json
+```
+
+The scanner requires exactly one matching compile action and a distinct,
+expanded list of Swift paths. Use `--mnemonic FTLSCompile` on mixed builds.
+Use the normal target's action for source denominators, before applying
+the overlay. Count generated inputs separately when interpreting results.

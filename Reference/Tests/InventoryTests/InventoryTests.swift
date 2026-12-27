@@ -1,3 +1,4 @@
+import Foundation
 import FTLS
 import Inventory
 import Testing
@@ -48,4 +49,23 @@ import Testing
     #expect(result.counts.features["opaque type"] == 1)
     #expect(SourceCounts(source: "func broken(").syntaxErrors)
     #expect(SourceCounts(source: "").lines == 0)
+}
+
+@Test func actionInputs() throws {
+    let source = """
+        {"actions":[
+          {"mnemonic":"SwiftCompile","arguments":["worker","@app.params","B.swift"],
+           "paramFiles":[{"execPath":"app.params","arguments":["-module-name","App","generated/A.swift"]}]},
+          {"mnemonic":"SwiftCompile","arguments":["worker","-module-name","Bad","@missing"]},
+          {"mnemonic":"SwiftCompile","arguments":["-module-name","Twice","first.swift"]},
+          {"mnemonic":"SwiftCompile","arguments":["-module-name","Twice","other.swift"]},
+          {"mnemonic":"FTLSCompile","arguments":["-module-name","App","Native.swift"]}
+        ]}
+        """
+    let graph = try JSONDecoder().decode(ActionGraph.self, from: Data(source.utf8))
+    #expect(try graph.inputs(module: "App") == ["generated/A.swift", "B.swift"])
+    #expect(try graph.inputs(module: "App", mnemonic: "FTLSCompile") == ["Native.swift"])
+    for name in ["Missing", "Bad", "Twice"] {
+        #expect(throws: ActionGraph.Problem.self) { try graph.inputs(module: name) }
+    }
 }
