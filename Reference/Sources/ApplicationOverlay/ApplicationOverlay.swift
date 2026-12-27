@@ -36,10 +36,12 @@ enum Application: String, ExpressibleByArgument {
                                 ("libraries/visor_protocol/Sources/SocketFileURL.swift", ["hexValue"])]),
              .init(module: "VisorProtocol", target: "libraries/visor_protocol", library: "TextHelpers", runtime: true,
                    captures: [
+                       "encode": [("alphabet", "[UInt8]")],
                        "inboundText": [("inboundMarker", "String"), ("separator", "String")],
                        "outboundText": [("outboundMarker", "String"), ("separator", "String")],
                    ],
                    selections: [("libraries/visor_protocol/Sources/AgentMessageMarkers.swift", ["inboundText", "outboundText"]),
+                                ("libraries/visor_protocol/Sources/Base64URL.swift", ["encode", "decode"]),
                                 ("libraries/visor_protocol/Sources/SharedFolder.swift", ["trimmed", "rest", "host", "guest"]),
                                 ("libraries/visor_protocol/Sources/VersionTitle.swift", ["of"])]),
              .init(module: "VisorUI", target: "libraries/visor_ui", library: "SymbolLayout", runtime: true,
@@ -78,6 +80,17 @@ enum Application: String, ExpressibleByArgument {
                 #expect(hexDigit(c) == expected.map { UInt32($0) })
             }
             #expect(hexDigit("λ") == nil)
+            let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_".utf8)
+            #expect(TextHelpers.encode(alphabet: alphabet, Array("foo".utf8)) == "Zm9v")
+            #expect(TextHelpers.decode("+/8=") == [251, 255])
+            #expect(TextHelpers.decode("-_8") == [251, 255])
+            #expect(TextHelpers.decode("?") == nil)
+            #expect(TextHelpers.decode("ABCλ") == nil)
+            #expect(TextHelpers.decode("A") == nil)
+            for n in 0...256 {
+                let input = (0..<n).map { UInt8(truncatingIfNeeded: $0 * 19 + n) }
+                #expect(TextHelpers.decode(TextHelpers.encode(alphabet: alphabet, input)) == input)
+            }
             #expect(TextHelpers.host("/mac", "/guest", forGuest: "/guest/sub") == "/mac/sub")
             #expect(TextHelpers.guest("/mac", "/guest", forHost: "/mac") == "/guest")
             #expect(TextHelpers.host("/mac", "/guest", forGuest: "/guests") == nil)

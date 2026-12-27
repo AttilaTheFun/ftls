@@ -542,3 +542,17 @@ component boundaries, parent segments, Unicode and a long nested path.
 The Linux memory stress check now includes 32 KiB strings, optional
 members, reassignment during initialization and a mutating method whose
 argument changes the receiver. The host and both FTLS modes passed.
+
+## UTF-8 byte loops and switch alternatives
+
+The pinned Visor overlay now selects 26 declarations. On Nimbus Linux
+ARM64 both original Base64URL bodies compiled into TextHelpers. The
+wrapper linked to FTLS at -Onone and -O matched the original stock
+implementation over lengths 0 through 512, invalid inputs, both alphabets
+and a sweep of 256 scalars. All 21 public Swift symbols across three
+modules matched the optimized Swift objects. The five workload checksums
+matched. SwiftPM passed 87 tests, Reference passed 20 differential and
+five inventory tests, and the native and Node oracles passed including
+a classification switch for all byte values. Testing caught a regression
+in single-range Unicode switches. The fixed parser keeps those on the
+existing expression path. Full mixed application verification is pending.

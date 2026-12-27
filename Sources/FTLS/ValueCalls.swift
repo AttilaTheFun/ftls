@@ -121,6 +121,10 @@ extension ValueChecker {
             }
             if let type = resolve(name) {
                 switch type {
+                case .scalar(.u8) where args.count == 1 && args[0].label == "ascii":
+                    guard let byte = asciiByte(args[0].value) else { throw error(id, "expected a single ASCII literal") }
+                    body.code.append(.literal(.u8, byte))
+                    return scalar(.u8)
                 case .scalar(let s) where (s.integer || s.floating) && args.count == 1 && args[0].label == "_":
                     let child = args[0].value
                     let literalContext = tree[child].kind == .integer || s.floating
