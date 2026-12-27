@@ -102,6 +102,10 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             let row: Row? = present ? Row(details: Details(name: "row"), note: text) : nil
             return row.flatMap(\\.note)
         }
+        public func snapshotFilter(_ input: [Int]) -> [Int] {
+            var working = input
+            return working.filter { working.removeFirst() == $0 }
+        }
         public func selected(_ input: [Int], _ threshold: Int) -> [Int] {
             input.filter { value in value > threshold }.map(\\.self)
         }
@@ -181,10 +185,8 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             print(invalidUpdate([1], Int(CommandLine.arguments[1])!))
             exit(1)
         }
-        @inline(never) func address(_ input: [UInt8]) -> UInt {
-            input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }
-        }
         for input in [[], [1, 2], Array(-32...32), [Int.min, Int.max]] {
+            precondition(snapshotFilter(input) == input)
             precondition(selected(input, 1) == input.filter { $0 > 1 })
         }
         for flags in [[], [true], [false], [true, false, true]] {
@@ -204,6 +206,9 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(project(text, false) == nil)
             precondition(extractNote(text, true) == text)
             precondition(extractNote(text, false) == nil)
+        }
+        @inline(never) func address(_ input: [UInt8]) -> UInt {
+            input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }
         }
         for text: String? in [nil, "", "👍", String(repeating: "ßλ", count: 79)] {
             if let text {

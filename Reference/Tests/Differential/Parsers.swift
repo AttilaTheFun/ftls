@@ -321,6 +321,10 @@ func rejection(_ source: String) {
             let row: Row? = present ? Row(details: Details(name: "row"), note: text) : nil
             return row.flatMap(\.note)
         }
+        public func snapshotFilter(_ input: [Int]) -> [Int] {
+            var working = input
+            return working.filter { working.removeFirst() == $0 }
+        }
         public func selected(_ input: [Int], _ threshold: Int) -> [Int] {
             input.filter { value in value > threshold }.map(\.self)
         }
