@@ -312,7 +312,18 @@ final class ValueChecker {
         defer { scopes.removeLast() }
         for (i, condition) in nodes.enumerated() {
             if i > 0 { body.code.append(.booleanBranch) }
-            if tree[condition].kind == .optionalBinding {
+            if tree[condition].kind == .caseBinding {
+                let parts = tree.children(condition)
+                let subject = try binding(expr(parts.last!), at: condition)
+                let match = try caseMatch(parts.first!, subject: subject)
+                if i > 0 && index.managed(subject.type) {
+                    // A skipped condition owns no value. An impossible tag
+                    // keeps all payload retain/release branches inactive.
+                    initial += [.literal(.i32, UInt64(UInt32.max)), .set(subject.first)]
+                }
+                if let (name, payload) = match.binding { try bind(name, payload, mutable: false) }
+                body.code += [.get(subject.first), .literal(.i32, UInt64(match.tag)), .binary(.eq, .i32)]
+            } else if tree[condition].kind == .optionalBinding {
                 let source = try expr(tree.children(condition).first!)
                 guard case .optional(let payload) = source.type else {
                     throw error(condition, "conditional binding requires an Optional")
@@ -331,7 +342,7 @@ final class ValueChecker {
         return scopes.last!
     }
 
-    func statements(_ block: NodeID, localResult: Value? = nil) throws -> Bool {
+    func statements(_ block: NodeID, localResult: Value? = nil, implicitResult: Bool = false) throws -> Bool {
         depth += 2
         defer { depth -= 2 }
         guard depth <= 64 else { throw error(block, "value block is too deeply nested") }
@@ -405,8 +416,14 @@ final class ValueChecker {
                 body.code.append(.branch)
                 let before = initialized
                 let possibleBefore = possiblyInitialized
+                let valueBranch = (block == info.function.body || implicitResult) && statements.count == 1
+                    && parts.count == 3 && info.result != .void && !info.initializer
+                    && parts.dropFirst().allSatisfy { arm in
+                        let items = tree.children(arm)
+                        return items.count == 1 && tree[items.first!].kind != .exit
+                    }
                 scopes.append(bindings)
-                let yes = try self.statements(parts[parts.startIndex + 1])
+                let yes = try self.statements(parts[parts.startIndex + 1], implicitResult: valueBranch)
                 scopes.removeLast()
                 let afterYes = initialized
                 let possibleAfterYes = possiblyInitialized
@@ -415,7 +432,7 @@ final class ValueChecker {
                 var no = false
                 if parts.count == 3 {
                     body.code.append(.alternate)
-                    no = try self.statements(parts.last!)
+                    no = try self.statements(parts.last!, implicitResult: valueBranch)
                 }
                 if !yes {
                     initialized = no ? afterYes : initialized.intersection(afterYes)
@@ -449,7 +466,7 @@ final class ValueChecker {
                     body.code.append(.breakLoop)
                 }
                 returned = true
-            case .selection where block != info.function.body || statements.count != 1 || info.result == .void || info.initializer,
+            case .selection where (block != info.function.body && !implicitResult) || statements.count != 1 || info.result == .void || info.initializer,
                  .statementSwitch:
                 let exits = try statementSwitch(id)
                 returned = returned || exits
@@ -463,7 +480,7 @@ final class ValueChecker {
                 loopSteps.removeLast()
                 body.code.append(.repeatLoop)
             default:
-                if block == info.function.body && statements.count == 1 &&
+                if (block == info.function.body || implicitResult) && statements.count == 1 &&
                    info.result != .void && !info.initializer {
                     try finish(id, at: id)
                     returned = true

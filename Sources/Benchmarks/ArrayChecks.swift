@@ -17,6 +17,54 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         """
     let library = """
         import StockBuffers
+        struct Detail { let text: String }
+        enum Element: Equatable {
+            case null
+            case string(String)
+            case strings([String])
+            case number(Int)
+            var string: String? {
+                if case .string(let s) = self { return s }
+                return nil
+            }
+        }
+        enum Wrapper { case detail(Detail), element(Element) }
+        func element(_ value: String, _ tag: Int) -> Element {
+            if tag == 0 { return .null }
+            if tag == 1 { return .string(value + "!") }
+            if tag == 2 { return .strings([value, value]) }
+            return .number(tag)
+        }
+        public func sameElement(_ a: String, _ b: String, _ x: Int, _ y: Int) -> Bool {
+            element(a, x) == element(b, y)
+        }
+        public func describe(_ value: String, _ tag: Int) -> String {
+            switch element(value, tag) {
+            case .null: "nil"
+            case .string(let s): s
+            case let .strings(names): names.joined(separator: "/")
+            case .number(let n): String(n)
+            }
+        }
+        public func elementText(_ text: String, _ tag: Int) -> String? {
+            element(text, tag).string
+        }
+        public func nestedText(_ text: String, _ tag: Int) -> String? {
+            let first = Wrapper.detail(Detail(text: text + "!"))
+            let second = Wrapper.element(element(text, tag))
+            guard case .detail(let record) = first, case .element(let value) = second else { return nil }
+            return value.string.map { $0 + record.text }
+        }
+        public func capturePayload(_ text: String, _ tag: Int) -> String? {
+            var input = element(text, tag)
+            guard tag != 0, case let .strings(words) = input, !words.isEmpty else { return nil }
+            input = .string("overwritten")
+            return words[0]
+        }
+        public func selectPayload(_ text: String, _ tag: Int) -> String? {
+            if tag > 0, case .string(let value) = element(text, tag) { return value }
+            return nil
+        }
         public func reverseWords(_ words: [String]?) -> [String]? { stockWords(words) }
         public func editWords(_ words: [String]) -> [String] {
             var result = words
@@ -259,6 +307,22 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             exit(1)
         }
         let long = String(repeating: "λ📱", count: 128)
+        for text in ["", "abc", "📱", long] {
+            for tag in 0...4 {
+                let expected = ["nil", text + "!", text + "/" + text, "3", "4"]
+                precondition(describe(text, tag) == expected[tag])
+                let result: String? = tag == 1 ? text + "!" : nil
+                precondition(elementText(text, tag) == result)
+                precondition(selectPayload(text, tag) == result)
+                precondition(nestedText(text, tag) == result.map { $0 + $0 })
+                precondition(capturePayload(text, tag) == (tag == 2 ? text : nil))
+                for other in 0...4 {
+                    precondition(sameElement(text, text, tag, other) == (tag == other))
+                    let equal = tag == other && tag != 1 && tag != 2
+                    precondition(sameElement(text, text + "x", tag, other) == equal)
+                }
+            }
+        }
         precondition(chainedItem(nil, -1) == nil)
         precondition(chainedWords(nil, long) == nil)
         precondition(chainedProjection(nil) == [] && cleanNames(nil) == [])
@@ -396,6 +460,10 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
                 let texts = ["", item, "stop"]
                 sum &+= chainedWords(texts, item)!.utf8.count
                 sum &+= flattened(item, true)!.utf8.count
+                sum &+= describe(item, 1).utf8.count
+                sum &+= capturePayload(item, 2)!.utf8.count
+                sum &+= selectPayload(item, 1)!.utf8.count
+                sum &+= nestedText(item, 1)!.utf8.count
                 sum &+= firstMatch(texts)!.utf8.count
                 sum &+= editWords(texts)[0].count
                 sum &+= suffixed(texts)[0].count

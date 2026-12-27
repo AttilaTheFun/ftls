@@ -157,7 +157,8 @@ extension ValueChecker {
         let type = first.map { staticBase($0) } ?? expected?.payload
         if let type {
             if let tag = index.cases[type]?.firstIndex(of: name) {
-                let result = allocate(type)
+                guard index.payloads[type]?[tag] == nil else { throw error(id, "missing associated value") }
+                let result = index.payloads[type] == nil ? allocate(type) : zero(type)
                 body.code += [.literal(.i32, UInt64(tag)), .set(result.first)]
                 return result
             }
@@ -393,7 +394,24 @@ extension ValueChecker {
         case .tuple: throw error(id, "tuple equality is unsupported")
         case .record:
             if index.cases[type] != nil {
+                guard index.layouts[type]?.equatable == true else { throw error(id, "expected an Equatable enum") }
                 body.code += [.get(a.first), .get(b.first), .binary(.eq, .i32)]
+                if let fields = index.payloads[type] {
+                    // Different tags compare false without touching a payload.
+                    // A matching tag with no associated value compares true.
+                    body.code.append(.booleanBranch)
+                    var pending = 0
+                    for (tag, field) in fields.enumerated() {
+                        guard let field else { continue }
+                        body.code += [.get(a.first), .literal(.i32, UInt64(tag)), .binary(.eq, .i32), .booleanBranch]
+                        try equal(project(a, field), project(b, field), at: id)
+                        body.code.append(.alternate)
+                        pending += 1
+                    }
+                    body.code.append(.literal(.bool, 1))
+                    for _ in 0..<pending { body.code.append(.end) }
+                    body.code += [.alternate, .literal(.bool, 0), .end]
+                }
                 return
             }
             guard let layout = index.layouts[type], layout.equatable else {

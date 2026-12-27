@@ -9,6 +9,27 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     func path(_ file: String) -> URL { directory.appendingPathComponent(file) }
     let source = """
+        enum Reading: Equatable {
+            case missing, value(Int32), enabled(Bool)
+        }
+        func reading(_ n: Int32) -> Reading {
+            if n == 0 { return .missing }
+            if n < 0 { return .enabled(n == -1) }
+            return Reading.value(n)
+        }
+        public func payload(_ n: Int32) -> Int32 {
+            let sample: Reading = reading(n)
+            if case .missing = sample { return 70 }
+            if case let .value(x) = sample, x > 10 { return x }
+            return switch sample {
+            case .missing: -1
+            case .value(let x): x + 3
+            case let .enabled(flag): flag ? 25 : 9
+            }
+        }
+        public func compareReadings(_ m: Int32, _ n: Int32) -> Bool {
+            reading(m) == reading(n)
+        }
         struct Dimensions { let height: Int32 }
         struct Frame { let size: Dimensions }
         public func projected(_ n: Int32, _ present: Bool) -> Int32 {
@@ -117,6 +138,10 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         for i in 0...6 { print(grouped(Int32(i))) }
         for i in 0..<256 { print(classify(UInt8(i)), implicit(UInt8(i))) }
         print(projected(0, false), projected(-2, true), projected(6, true))
+        for m: Int32 in [-2, -1, 0, 1, 2, 55] {
+            print(payload(m))
+            for n: Int32 in [-2, -1, 0, 1, 2, 55] { print(compareReadings(m, n) ? 1 : 0) }
+        }
         print(chained(0, false), chained(-2, true), chained(6, true))
         print(mapped(0, false), mapped(-2, true), mapped(6, true))
         print(signedByte(-128), signedByte(127), unsignedWord(0), unsignedWord(32767))
@@ -145,6 +170,10 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         for (let i=0; i<=6; ++i) console.log(f.grouped(i));
         for (let i=0; i<256; ++i) console.log(f.classify(i), f.implicit(i));
         console.log(f.projected(0,0), f.projected(-2,1), f.projected(6,1));
+        for (const m of [-2, -1, 0, 1, 2, 55]) {
+            console.log(f.payload(m));
+            for (const n of [-2, -1, 0, 1, 2, 55]) console.log(f.compareReadings(m, n));
+        }
         console.log(f.chained(0,0), f.chained(-2,1), f.chained(6,1));
         console.log(f.mapped(0,0), f.mapped(-2,1), f.mapped(6,1));
         console.log(f.signedByte(-128), f.signedByte(127), f.unsignedWord(0), f.unsignedWord(32767));

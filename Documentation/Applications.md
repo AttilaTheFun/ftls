@@ -617,6 +617,37 @@ can map `allCases` directly to the raw values, in declaration order, via
 and `rawValue` implementations are rejected. The rawValue initializer
 and general synthesis of RawRepresentable remain unsupported.
 
+### Associated values
+
+The private value representation supports one unlabeled associated
+value per case. It uses a declaration-order tag and shares slots between
+cases with identical payload types. Copies, destruction and synthesized
+Equatable inspect only the active payload. Both parsers accept
+`case .text(let value)` and `case let .text(value)` in if, guard and
+switch. A case without a binding checks only its tag. A bound value is
+a snapshot even if its original variable is subsequently reassigned.
+
+```swift
+enum Field: Equatable {
+    case null, text(String), words([String])
+
+    var string: String? {
+        if case .text(let value) = self { return value }
+        return nil
+    }
+}
+```
+
+This example requires the ARM64 Swift runtime. Scalar payloads also
+work on Wasm. The private representation cannot cross an ordinary
+Swift module boundary. In `--ftls-enum-bodies` mode the host may
+call instance bodies by passing an Int32 case number and **one separate
+argument** if the enum has payloads. Every associated value must have
+the same supported nonoptional type. Supply a valid placeholder of that
+type for an empty case. The host keeps the Swift enum and its metadata.
+Recursive types, multiple associated values, labeled payloads and
+bindings shared by multiple switch patterns remain unsupported.
+
 ### Standalone PushKind comparison
 
 In enum body mode a public static String literal or computed type

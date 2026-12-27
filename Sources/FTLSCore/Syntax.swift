@@ -34,7 +34,7 @@ public struct NodeID: Sendable, Hashable {
 }
 
 public enum Operation: UInt8, Sendable {
-    case optionalChain, chainInput
+    case optionalChain, chainInput, casePattern, caseBinding
     case block, parameter, variable, constant, assign, branch, loop, forRange, exit, call
     case reference, integer, floating, boolean, prefix, binary
     case tuple, destructure, localFunction, uninitialized
@@ -130,6 +130,7 @@ public struct FileTree: Sendable {
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
     public var enumerations: [NodeID] = []
+    public var equatableEnums: Set<NodeID> = []
     public var caseIterableEnums: Set<NodeID> = []
     public var stringRawValues: [NodeID: [String]] = [:]
     /// A literal constant has no visible initialization effects. Represent

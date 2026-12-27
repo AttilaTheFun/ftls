@@ -36,6 +36,15 @@ extension ValueChecker {
             manage(Value(type: payload, first: value.first + 1, count: value.count - 1), copy: copy)
             body.code.append(.end)
         case .record:
+            if let payloads = index.payloads[value.type] {
+                for (tag, payload) in payloads.enumerated() {
+                    guard let payload, index.managed(payload.type) else { continue }
+                    body.code += [.get(value.first), .literal(.i32, UInt64(tag)), .binary(.eq, .i32), .branch]
+                    manage(project(value, payload), copy: copy)
+                    body.code.append(.end)
+                }
+                return
+            }
             for field in index.layouts[value.type]!.fields where index.managed(field.type) {
                 manage(project(value, field), copy: copy)
             }

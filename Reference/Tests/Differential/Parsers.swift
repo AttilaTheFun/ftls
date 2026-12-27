@@ -468,3 +468,87 @@ func rejection(_ source: String) {
     let expected = try reference.compile(sources: [file], to: .arm64(.linux))
     #expect(actual.bytes == expected.bytes)
 }
+
+@Test func associatedValues() throws {
+    let source = SourceFile(name: "Payload.swift", source: """
+        enum Reading: Equatable {
+            case missing, value(Int32), enabled(Bool)
+        }
+        func reading(_ n: Int32) -> Reading {
+            if n == 0 { return .missing }
+            if n < 0 { return .enabled(n == -1) }
+            return Reading.value(n)
+        }
+        public func payload(_ n: Int32) -> Int32 {
+            let sample: Reading = reading(n)
+            if case .missing = sample { return 70 }
+            if case let .value(x) = sample, x > 10 { return x }
+            return switch sample {
+            case .missing: -1
+            case .value(let x): x + 3
+            case let .enabled(flag): flag ? 25 : 9
+            }
+        }
+        public func compareReadings(_ m: Int32, _ n: Int32) -> Bool {
+            reading(m) == reading(n)
+        }
+        struct Detail { let text: String }
+        enum Element: Equatable {
+            case null
+            case string(String)
+            case strings([String])
+            case number(Int)
+            var string: String? {
+                if case .string(let s) = self { return s }
+                return nil
+            }
+        }
+        enum Wrapper { case detail(Detail), element(Element) }
+        func element(_ value: String, _ tag: Int) -> Element {
+            if tag == 0 { return .null }
+            if tag == 1 { return .string(value + "!") }
+            if tag == 2 { return .strings([value, value]) }
+            return .number(tag)
+        }
+        public func sameElement(_ a: String, _ b: String, _ x: Int, _ y: Int) -> Bool {
+            element(a, x) == element(b, y)
+        }
+        public func describe(_ value: String, _ tag: Int) -> String {
+            switch element(value, tag) {
+            case .null: "nil"
+            case .string(let s): s
+            case let .strings(names): names.joined(separator: "/")
+            case .number(let n): String(n)
+            }
+        }
+        public func elementText(_ text: String, _ tag: Int) -> String? {
+            element(text, tag).string
+        }
+        public func nestedText(_ text: String, _ tag: Int) -> String? {
+            let first = Wrapper.detail(Detail(text: text + "!"))
+            let second = Wrapper.element(element(text, tag))
+            guard case .detail(let record) = first, case .element(let value) = second else { return nil }
+            return value.string.map { $0 + record.text }
+        }
+        public func capturePayload(_ text: String, _ tag: Int) -> String? {
+            var input = element(text, tag)
+            guard tag != 0, case let .strings(words) = input, !words.isEmpty else { return nil }
+            input = .string("overwritten")
+            return words[0]
+        }
+        public func selectPayload(_ text: String, _ tag: Int) -> String? {
+            if tag > 0, case .string(let value) = element(text, tag) { return value }
+            return nil
+        }
+        """)
+    let module = NativeModule("Payload", runtime: true)
+    let options = Configuration(typeChecking: .fast)
+    let native = Compiler(configuration: options, module: module)
+    let reference = Compiler(configuration: options, parser: SwiftSyntaxParser(), module: module)
+    #expect(try snapshot(native.parser.parse(source)) == snapshot(reference.parser.parse(source)))
+    for target in [Target.arm64(.linux), .arm64(.macOS)] {
+        let a = try native.compile(sources: [source], to: target)
+        let b = try reference.compile(sources: [source], to: target)
+        #expect(a.bytes == b.bytes)
+    }
+}
