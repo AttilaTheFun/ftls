@@ -6,7 +6,7 @@ public enum SwiftSymbol {
                                 parameters: [String], result: String) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
-              labels.allSatisfy(isIdentifier), result == "Void" || standard(result) != nil else { return nil }
+              labels.allSatisfy(isIdentifier) else { return nil }
         var words = Words()
         guard let context = words.encode(module), let identifier = words.encode(name) else { return nil }
         var text = "$s" + context + identifier
@@ -20,22 +20,19 @@ public enum SwiftSymbol {
                 }
             }
         }
-        var types: [String] = []
+        var encoder = Types(words: words, next: words.seen.count)
         if result == "Void" { text += "y" }
-        else { types.append(result) }
+        else if !encoder.append(result) { return nil }
         if let first = parameters.first {
-            types.append(first)
-            guard let head = substitutions(types) else { return nil }
-            text += head
+            guard encoder.append(first) else { return nil }
             // Swift encodes a single labeled argument as a one-element tuple.
             if parameters.count > 1 || labels[0] != "_" {
-                guard let tail = substitutions(parameters.dropFirst()) else { return nil }
-                text += "_" + tail + "t"
+                encoder.tokens.append(.literal("_"))
+                for type in parameters.dropFirst() where !encoder.append(type) { return nil }
+                encoder.tokens.append(.literal("t"))
             }
-        } else {
-            text += (substitutions(types) ?? "") + "y"
-        }
-        return text + "F"
+        } else { encoder.tokens.append(.literal("y")) }
+        return text + encoder.render() + "F"
     }
 
     private static func standard(_ type: String) -> String? {
@@ -45,23 +42,84 @@ public enum SwiftSymbol {
         case "Float": "f"
         case "Double": "d"
         case "Bool": "b"
+        case "String": "S"
         default: nil
         }
     }
 
-    private static func substitutions(_ types: some Sequence<String>) -> String? {
-        var last = "", count = 0, text = ""
-        func flush() -> String { count == 0 ? "" : "S" + (count == 1 ? "" : String(count)) + last }
-        for type in types {
-            guard let code = standard(type) else { return nil }
-            if code != last {
-                text += flush()
-                last = code
-                count = 0
-            }
-            count += 1
+    /// Standard substitutions (Si, SS, ...) and positional substitutions
+    /// (AC, AD, ...) have separate run-length encodings. The latter share
+    /// a table with the module, function and non-wildcard labels.
+    private struct Types {
+        enum Token: Equatable {
+            case literal(String), standard(String), reference(Int)
         }
-        return text + flush()
+
+        var words: Words
+        var next: Int
+        var positions: [String: Int] = [:]
+        var tokens: [Token] = []
+
+        mutating func append(_ type: String) -> Bool {
+            if let code = standard(type) {
+                tokens.append(.standard(code))
+                return true
+            }
+            if let position = positions[type] {
+                guard position < 26 else { return false }
+                tokens.append(.reference(position))
+                return true
+            }
+            switch type {
+            case "[Int]", "[UInt8]":
+                tokens.append(.literal("Say"))
+                guard append(String(type.dropFirst().dropLast())) else { return false }
+                tokens.append(.literal("G"))
+            case "UInt8?", "UInt16?", "UInt32?":
+                guard append(String(type.dropLast())) else { return false }
+                tokens.append(.literal("Sg"))
+            case "Unicode.Scalar":
+                guard let unicode = words.encode("Unicode"), let scalar = words.encode("Scalar") else { return false }
+                tokens.append(.literal("s" + unicode + "O" + scalar + "V"))
+                next += 3 // Unicode identifier and enum, Scalar identifier
+            case "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64":
+                guard let spelling = words.encode(type) else { return false }
+                tokens.append(.literal("s" + spelling + "V"))
+                next += 1 // identifier precedes the nominal type
+            default: return false
+            }
+            positions[type] = next
+            next += 1
+            return true
+        }
+
+        func render() -> String {
+            var text = ""
+            var i = 0
+            var inReferences = false
+            while i < tokens.count {
+                let token = tokens[i]
+                i += 1
+                if case .literal(let spelling) = token {
+                    text += spelling
+                    continue
+                }
+                let start = i - 1
+                while i < tokens.count && tokens[i] == token { i += 1 }
+                let count = i == start + 1 ? "" : String(i - start)
+                switch token {
+                case .standard(let code): text += "S" + count + code
+                case .reference(let index):
+                    if !inReferences { text += "A" }
+                    if i < tokens.count, case .reference = tokens[i] { inReferences = true }
+                    else { inReferences = false }
+                    text += count
+                    text.unicodeScalars.append(Unicode.Scalar(UInt8((inReferences ? 97 : 65) + index)))
+                case .literal: break
+                }
+            }
+            return text
+        }
     }
 
     private struct Words {
