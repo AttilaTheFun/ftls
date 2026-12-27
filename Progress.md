@@ -686,3 +686,20 @@ result (12) from the module's (10). A warm remote cache initially
 left the intermediate worker artifacts absent after a passing test.
 The CI command now requests those two modules' files explicitly. On
 Nimbus, both worker tests had remote hits and all eight outputs matched.
+
+## QR remainder investigation
+
+The [cross-link experiment](Documentation/HeadlessResults.md#isolating-the-qr-remainder-cost)
+matched all 465 bytes and checksums in all four combinations before
+and after optimization on Nimbus Linux ARM64. A release-speed comparison
+still needs quiet hardware. The multiplier went from 131 to 62 emitted
+instructions, with zero remaining stack accesses. The stock Swift,
+FTLS ARM64 and Node Wasm oracles agreed on the new shift workload in
+both optimization modes, including shifts at the operand width and
+negative counts.
+
+The multiplier oracle compares every one of the 65,536 byte pairs with
+stock Swift, including both zero and maximum operands. Separate signed
+and unsigned multiply-assignment probes check representable results and
+overflow traps across all four widths. Nimbus ARM64 passed 9,050 native
+integer cases and Node passed 8,528 at each optimization setting.

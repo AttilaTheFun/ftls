@@ -42,6 +42,8 @@ final class ValueChecker {
     var owners: [Value] = []
     var temporaries: [Value] = []
     var discardedExpression: NodeID?
+    // Immutable induction slots with nonnegative literal bounds.
+    var loopMaximum: [Int: UInt64] = [:]
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
@@ -281,6 +283,12 @@ final class ValueChecker {
             scopes.removeLast()
             loopSteps.removeLast()
         }
+        if configuration.optimize, tree[low].kind == .integer, tree[high].kind == .integer,
+           let a = try? tree.literal(low, s, negative: false, target: index.target).1,
+           let b = try? tree.literal(high, s, negative: false, target: index.target).1 {
+            loopMaximum[lower.first] = descending ? a : (inclusive || b == 0 ? b : b - 1)
+        }
+        defer { loopMaximum[lower.first] = nil }
         try bind(id, lower, mutable: false)
         _ = try statements(block)
         body.code += step

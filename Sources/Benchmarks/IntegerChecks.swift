@@ -53,6 +53,21 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         public func tiny(_ x: Int8, _ n: Int64) -> Int8 { (x >> n) ^ (x << n) }
         public func wide(_ x: Int64, _ n: Int64) -> Int64 { (x << n) ^ (x >> n) }
         public func small(_ x: UInt16, _ n: UInt64) -> UInt16 { x >> n | x << 3 }
+        public func gfProduct(_ x: UInt8, _ y: UInt8) -> UInt8 {
+            var z = 0
+            for shift in stride(from: 7, through: 0, by: -1) {
+                z = (z << 1) ^ ((z >> 7) * 285)
+                z ^= Int((y >> shift) & 1) * Int(x)
+            }
+            return UInt8(z & 255)
+        }
+        public func shifts(_ x: UInt8, _ y: UInt8) -> UInt8 {
+            var bits = gfProduct(x, y)
+            for shift in 0..<8 { bits ^= x << shift }
+            for shift in 0...8 { bits ^= y >> shift }
+            for shift in stride(from: 7, through: -1, by: -1) { bits ^= x >> shift }
+            return bits
+        }
         public func reverse(_ x: UInt8) -> UInt8 {
             var y: UInt8 = 0
             for j in stride(from: 7, through: 0, by: -1) {
@@ -83,7 +98,10 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             }
             for x: Int64 in [.min, -5, -1, 0, 3, .max] { print(wide(x, n)) }
         }
-        for i in 0..<256 { print(reverse(UInt8(i))) }
+        for i in 0..<256 { print(reverse(UInt8(i)), shifts(UInt8(i), UInt8(255-i))) }
+        for x in UInt8.min...UInt8.max {
+            print((UInt8.min...UInt8.max).map { String(gfProduct(x, $0)) }.joined(separator: ","))
+        }
         print(inclusive(-128, 127))
         """
     let wasmHost = """
@@ -103,7 +121,8 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             for (let i=0; i<256; ++i) console.log(f.narrow(BigInt(i)), f.extend(i-128).toString(), f.signed(BigInt(i-128)), f.byte(i,n), f.tiny(i-128,n), f.small(60000+i,n));
             for (const x of [min,-5n,-1n,0n,3n,max]) console.log(f.wide(x,n).toString());
         }
-        for (let i=0; i<256; ++i) console.log(f.reverse(i));
+        for (let i=0; i<256; ++i) console.log(f.reverse(i), f.shifts(i,255-i));
+        for (let x=0; x<256; ++x) console.log(Array.from({length:256}, (_,y) => f.gfProduct(x,y)).join(","));
         console.log(f.inclusive(-128,127));
         """
     try host.write(to: path("main.swift"), atomically: true, encoding: .utf8)

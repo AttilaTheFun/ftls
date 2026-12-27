@@ -5,11 +5,18 @@ struct VisorWorkloads: ParsableCommand {
     @Option(help: "Path to the generated Visor ftls_extracted directory.") var sources: String
     @Option var driver: String
     @Flag(help: "Time interleaved worker edits instead of execution.") var worker = false
+    @Flag(help: "Cross-link QR multiplication and the remaining functions to isolate their cost.")
+    var isolateQR = false
     @Option var runs = 9
 
     func run() throws {
         guard hostPlatform != nil, (1...100).contains(runs) else {
             throw ValidationError("expected 1 to 100 runs on an ARM64 host")
+        }
+        if isolateQR {
+            guard !worker else { throw ValidationError("choose one Visor experiment") }
+            try isolateRemainder(URL(fileURLWithPath: sources), driver: driver, runs: runs)
+            return
         }
         if worker {
             try measureWorkerEdits(URL(fileURLWithPath: sources), driver: driver, runs: runs)

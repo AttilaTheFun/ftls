@@ -96,6 +96,13 @@ private struct Frame {
                 stacked = true
             }
         }
+        if stacked && !savesLink && !signature.indirectResult && body.optimizeSelection && signature.nullableTags == 0 &&
+           body.packedCount == 0 && body.locals.allSatisfy({ !$0.floating }) {
+            if let reused = Self.reuseRegisters(body, parameters: signature.parameters.count) {
+                homes = reused
+                stacked = false
+            }
+        }
         if savesLink && signature.indirectResult {
             savedResultPointer = outgoing + localCount * 8
             localCount += 1
@@ -105,6 +112,47 @@ private struct Frame {
             frameBytes = (outgoing + 8 * (localCount + (spill ? peak : 0)) + 15) & ~15
         }
         savesLink = savesLink || incoming.stackBytes > 0
+    }
+
+    // Reserve permanent homes for arguments and values live across a
+    // control edge. Share the rest only within a straight-line region,
+    // from the first store through the final access. If any slot spills,
+    // keep the original allocation instead of evicting a long-lived value.
+    private static func reuseRegisters(_ body: borrowing Body, parameters: Int) -> [Reg?]? {
+        // x8 is available because this leaf returns directly.
+        let limit = 9
+        guard parameters < limit else { return nil }
+        var first = [Int](repeating: -1, count: body.locals.count)
+        var last = first
+        var boundary = -1
+        for (pc, op) in body.code.enumerated() {
+            switch op {
+            case .set(let slot):
+                if last[slot] == -1 { first[slot] = pc }
+                if first[slot] <= boundary { first[slot] = -1 }
+                last[slot] = pc
+            case .get(let slot):
+                if first[slot] <= boundary { first[slot] = -1 }
+                last[slot] = pc
+            case .literal, .binary, .convert, .negate, .not, .absolute, .squareRoot, .drop, .select: break
+            default: boundary = pc
+            }
+        }
+        var result = [Reg?](repeating: nil, count: first.count)
+        var reserved = 0
+        for i in first.indices where i < parameters || first[i] < 0 {
+            guard reserved < limit else { return nil }
+            result[i] = Reg(reserved)
+            reserved += 1
+        }
+        var occupiedUntil = [Int](repeating: -1, count: limit)
+        for (pc, op) in body.code.enumerated() {
+            guard case .set(let slot) = op, slot >= parameters, first[slot] == pc else { continue }
+            guard let r = (reserved..<limit).first(where: { occupiedUntil[$0] < pc }) else { return nil }
+            result[slot] = Reg(r)
+            occupiedUntil[r] = last[slot]
+        }
+        return result
     }
 
     func local(_ slot: Int) -> Int { outgoing + slot * 8 }
@@ -431,6 +479,12 @@ struct ARM64: ~Copyable {
             let op = body.code[pc]
             switch op {
             case .literal(let type, let bits):
+                if body.optimizeSelection, pc + 1 < body.code.count, case .set(let dst) = body.code[pc + 1],
+                   let target = frame.homes[dst] {
+                    code.literal(type, bits, target)
+                    pc += 1
+                    continue
+                }
                 if body.optimizeSelection, pc + 1 < body.code.count, immediate(type, bits, body.code[pc + 1]) {
                     pc += 1
                     continue
@@ -438,6 +492,55 @@ struct ARM64: ~Copyable {
                 code.literal(type, bits, register(stack.count, type))
                 push(type)
             case .get(let i):
+                // Keep complete, balanced expressions in their register homes.
+                // Compute before overwriting either input, including when
+                // allocation has given the last use and result the same home.
+                if body.optimizeSelection, let a = frame.homes[i], pc + 2 < body.code.count {
+                    if case .convert(let from, let to) = body.code[pc + 1],
+                       case .set(let dst) = body.code[pc + 2], let target = frame.homes[dst] {
+                        code.convert(target, a, from, to)
+                        pc += 2
+                        continue
+                    }
+                    if pc + 3 < body.code.count, case .get(let j) = body.code[pc + 1], let b = frame.homes[j],
+                       case .binary(let op, let t) = body.code[pc + 2], op.comparison {
+                        switch body.code[pc + 3] {
+                        case .branch, .test:
+                            let condition = code.compare(op, t, a, b)
+                            if case .test = body.code[pc + 3] {
+                                controls[controls.count - 1].jump = code.words.count
+                            } else {
+                                controls.append(Control(kind: .branch, jump: code.words.count))
+                            }
+                            // Invert the low condition bit to branch on false.
+                            code.emit(0x54000000 | (condition.rawValue ^ 1))
+                            pc += 3
+                            continue
+                        default: break
+                        }
+                    }
+                    if pc + 3 < body.code.count, case .binary(let op, let t) = body.code[pc + 2],
+                       case .set(let dst) = body.code[pc + 3], let target = frame.homes[dst] {
+                        if case .get(let j) = body.code[pc + 1], let b = frame.homes[j] {
+                            code.binary(op, t, a, b, target)
+                            pc += 3
+                            continue
+                        }
+                        if case .literal(_, let amount) = body.code[pc + 1], op == .shl || op == .shr,
+                           amount < t.bits {
+                            let mask: Reg = t.bits == 64 ? 63 : 31
+                            let width: Reg = t.bits == 64 ? 0x80400000 : 0
+                            let shift = Reg(amount)
+                            let base: Reg = op == .shr && t.signed ? 0x13000000 : 0x53000000
+                            let rotate = op == .shr ? shift : (0 &- shift) & mask
+                            let last = op == .shr ? mask : mask - shift
+                            code.rr(base | width | rotate << 16 | last << 10, target, a)
+                            if op == .shl { code.normalize(target, t, checked: false) }
+                            pc += 3
+                            continue
+                        }
+                    }
+                }
                 let type = body.locals[i]
                 let reg = register(stack.count, type)
                 if body.packedCount != 0, let lane = body.packed[i] {
