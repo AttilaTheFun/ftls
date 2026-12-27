@@ -353,3 +353,89 @@ The text checksum uses output lengths. All times are medians in ms.
 Stock Swift was faster on every workload. QR remainder used roughly
 3.5 times as much time under FTLS. Profile array operations and generated
 arithmetic before drawing conclusions about the source of that cost.
+
+## Expanded headless verification
+
+FTLS `321accd633b15a458e212eceb918713a48adda62` on Nimbus Linux ARM64,
+local/ci:24, 8 vCPUs and 16 GiB. These runs shared the host with CI and
+measure correctness only. Do not use the earlier timing tables for this
+larger selection. Build the pinned mixed configuration first on a fresh
+lease, then omit the mixed flags and rebuild the same overlay with the
+official toolchain. Dependencies may be cached across the switch. Keep
+test result caching off for both. Add `--@ftls//Toolchain:timings` to the
+mixed flags to see the worker's input and function counts.
+
+### Storybook at Isomer 66fcdc2
+
+Both configurations passed all five original headless targets including
+24 Storybook tests, plus ExtractionTests. The execution log showed two
+uncached FTLSCompile worker actions. The stock rebuild ran SwiftCompile
+for the predicates, Storybook and its application. The linked mixed
+binary defined all 14 mapped symbols, with no extra generated functions
+in those manifests. Original declaration ranges span 185 lines in three
+of the 20 Storybook inputs. The host continues to compile the application
+entry point, the view witnesses and the Isomer adapter.
+
+| Original source | Original lines | FTLS implementations |
+|---|---|---|
+| SwiftHighlighter.swift | 75–77 | isIdentStart, isIdent, isDigit |
+| stories/Text.swift | 57–73, 77–94, 98–110, 114–127, 131–139 | Styles, weights, decoration, tracking, Markdown |
+| stories/Text.swift | 168–190, 194–212, 216–230, 234–246 | Lines, custom fonts, label, fitting |
+| stories/Layout.swift | 74–97, 232–248 | Frames and spacers, layout priority |
+
+Run `Benchmarks headless` for each of the eleven [story identifiers](Applications.md#stateless-view-bodies)
+with `--runs 2 --requests 2 --replies "$capture/$story"`, creating
+the capture parent first. Run `Benchmarks compare-replies` on each pair
+of story directories with the same counts. All 22 first replies and
+44 subsequent replies matched, with no variations within a story. These
+checks cover complete headless JSON including control order. Pixel layout,
+font rendering and graphical interaction need separate validation.
+
+### Visor at 158df38
+
+The mixed build ran five uncached worker actions. The headless executable
+defined all 30 mapped original declarations. Four generated adapters are
+excluded. The 198 original lines come from 13 of the 315 action inputs
+in the five-module inventory above. No original module was compiled
+entirely by FTLS.
+
+| Host module | FTLS module | Files | Declarations | Original lines |
+|---|---|---:|---:|---:|
+| VisorProtocol | DigitParsing | 2 | 2 | 16 |
+| VisorProtocol | TextHelpers | 4 | 9 | 68 |
+| VisorProtocol | PathBodies | 5 | 8 | 44 |
+| VisorUI | SymbolLayout | 1 | 10 | 63 |
+| VisorClient | AppearanceBodies | 1 | 1 | 7 |
+
+The original file ranges and declarations below are ordered by source
+position within each file. Counts include getter declarations.
+
+| File | Lines | Implementations |
+|---|---|---|
+| AgentKind.swift | 13–19, 22, 47 | AgentKind.title, AgentKind.startable, AgentKind.tool |
+| AgentMessageMarkers.swift | 37–39, 42–44 | outboundText, inboundText |
+| Base64URL.swift | 6–18, 20–45 | encode, decode |
+| ConnectionPath.swift | 7–14, 17–23 | ConnectionPath.matches, ConnectionPath.title |
+| ContainerState.swift | 16–24 | ContainerState.label |
+| JSONValue.swift | 263–270 | hexDigit |
+| PushKind.swift | 20–29 | PushKind.title |
+| QRCode.swift | 13, 58, 60–68, 136–143, 145–157, 159–168, 192, 230–241, 352, 356–362 | isDark, dataLength, rawDataModules, multiply, divisor, remainder, dark, alignmentPositions, finderHistory, finderPenalty |
+| SharedFolder.swift | 24–26, 30–32, 36–43, 45–49 | host, guest, rest, trimmed |
+| SocketFileURL.swift | 72–79 | hexValue |
+| SuperCompactStatus.swift | 12 | SuperCompactStatus.Phase.ended |
+| VersionTitle.swift | 5–8 | of |
+| VisorAppearance.swift | 9–15 | VisorAppearance.title |
+
+The stock rebuild ran SwiftCompile for DigitParsing, SymbolLayout and
+TextHelpers plus the original host enums in VisorProtocol and VisorClient.
+It ran no FTLSCompile actions. With `env fixture=snapshot fixture.screen=chat`
+and `--runs 5 --requests 4`, the two captures matched on all five first
+responses and twenty follow-up responses. Neither varied in this sample.
+The intermittent first-reply difference described in the earlier run
+remains possible. This fixture does not exercise every mapped function.
+
+Both configurations passed the uncached feature-map tests (53 in
+feature_map_tests and 28 in feature_map_chat_tests) and all three
+ExtractionTests. The latter include exhaustive byte-pair multiplication
+for the QR code, grid checks for versions 1 through 40, and enum cases
+that the chat fixture alone cannot cover.

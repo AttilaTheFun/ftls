@@ -656,3 +656,33 @@ targets in all three modes.
 The expanded worker CI step passed separately. It checks all eight declared
 outputs of Measurements and Report for byte equality with phase timing
 disabled and enabled. The Storybook overlay help now counts eleven views.
+
+## Expanded application correctness
+
+[Full measurements and ranges](Documentation/HeadlessResults.md#expanded-headless-verification)
+at FTLS 321accd, Isomer 66fcdc2 and Visor 158df38. Each Nimbus Linux
+ARM64 lease built the mixed configuration, ran tests, captured replies,
+then rebuilt the overlay with stock Swift and repeated the checks.
+The shared host was under load, so performance comparisons are deferred.
+
+* Storybook linked 14 original declarations, three files and 185 lines
+  via two FTLS worker actions. All six Bazel targets passed in both
+  configurations, including 24 Storybook tests. All 66 paired headless
+  JSON responses matched across eleven stories.
+* Visor linked 30 original declarations, 13 files and 198 lines via five
+  FTLS worker actions. Four generated adapters are excluded. Both builds
+  passed 81 feature-map and three extraction tests. All 25 paired chat
+  replies matched in this sample.
+
+The host still builds each app's entry point, most Swift code and the
+link. The reports count original declaration ranges, including braces
+and comments. They do not measure how much code executed.
+
+## Worker regression checks
+
+A stored Numbers property wins over an imported module of the same
+name inside a method. The ARM64 caller oracle distinguishes the field's
+result (12) from the module's (10). A warm remote cache initially
+left the intermediate worker artifacts absent after a passing test.
+The CI command now requests those two modules' files explicitly. On
+Nimbus, both worker tests had remote hits and all eight outputs matched.

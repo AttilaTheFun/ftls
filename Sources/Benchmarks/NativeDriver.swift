@@ -45,6 +45,15 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
     try write("Client.swift", """
         import Numbers
         import Host
+        struct Offset {
+            let delta: Int
+            func scale(_ n: Int, plus value: Int) -> Int { n + value + delta }
+        }
+        struct Container {
+            let Numbers: Offset
+            func result() -> Int { Numbers.scale(3, plus: 4) }
+        }
+        public func shadowed() -> Int { Container(Numbers: Offset(delta: 5)).result() }
         public func recover(_ x: UInt16) -> UInt16 { Host.maybe(x) ?? 7 }
         public func answer(_ n: Int) -> Int { Host.adjust(Numbers.scale(n, plus: 1)) }
         """)
@@ -90,6 +99,7 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         public func adjust(_ n: Int) -> Int { n + 1 }
         @_silgen_name("official_maybe")
         public func maybe(_ n: UInt16) -> UInt16? { n == 0 ? nil : n }
+        precondition(shadowed() == 12)
         precondition(recover(0) == 7 && recover(.max) == .max)
         precondition(small(0) == nil && small(.max) == .max)
         precondition(same(0) == nil && same(.max) == .max)
