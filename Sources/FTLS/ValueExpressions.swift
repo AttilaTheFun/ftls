@@ -337,56 +337,12 @@ extension ValueChecker {
     }
 
     private func selectionExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
-        let parts = tree.children(id)
-        let first = parts.first
         guard let expected else { throw error(id, "switch requires a result type") }
-        let subject = try expr(first!)
-        let s: Scalar
-        let casesOfType = index.cases[subject.type]
-        if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }
-        else if casesOfType != nil { s = .i32 }
-        else { throw error(id, "expected integer, Unicode scalar or enum switch") }
         let result = allocate(expected)
-        let exhaustive = tree.text(id) == "exhaustive"
-        let cases = parts.dropFirst().dropLast(exhaustive ? 0 : 1)
-        var seen: Set<String> = []
-        for arm in cases {
-            let pair = tree.children(arm)
-            // Each label after the first is evaluated only if every
-            // earlier pattern in this case failed.
-            let patterns = pair.dropLast()
-            for (position, key) in patterns.enumerated() {
-                if position != 0 { body.code += [.booleanBranch, .literal(.bool, 1), .alternate] }
-                if let names = casesOfType {
-                    guard tree[key].kind == .member, tree.children(key).isEmpty, names.contains(tree.text(key)),
-                          seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
-                }
-                if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
-                    if s == .u8 { try validateByteRange(key) }
-                    let matched = try rangeContains(key, context: subject.type) { type in
-                        guard type == subject.type else { throw self.error(key, "range does not match switch subject") }
-                        return subject
-                    }
-                    push(matched)
-                } else {
-                    let pattern = try require(key, subject.type)
-                    push(subject)
-                    push(pattern)
-                    body.code.append(.binary(.eq, s))
-                }
-            }
-            for _ in patterns.dropFirst() { body.code.append(.end) }
-            body.code.append(.branch)
-            initializeResult(result, from: try require(pair.last!, expected))
-            body.code.append(.alternate)
+        _ = try lowerSwitch(id) { node in
+            initializeResult(result, from: try require(node, expected))
+            return false
         }
-        if exhaustive {
-            guard seen.count == casesOfType?.count else { throw error(id, "non-exhaustive switch") }
-            body.code.append(.unreachable)
-        } else {
-            initializeResult(result, from: try require(parts.last!, expected))
-        }
-        for _ in cases { body.code.append(.end) }
         return index.managed(result.type) ? try acceptOwned(result, at: id) : result
     }
 

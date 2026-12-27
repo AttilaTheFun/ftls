@@ -453,7 +453,8 @@ struct Parser: ~Copyable {
                 try require(":")
                 let start = token.offset
                 let statement: NodeID
-                if try take("continue") { statement = tree.append(.continueStmt, at: start) }
+                if try take("break") { statement = tree.append(.breakStmt, at: start) }
+                else if try take("continue") { statement = tree.append(.continueStmt, at: start) }
                 else if try take("return") {
                     let value = try expression().id
                     statement = tree.append(.exit, at: start, children: [value])

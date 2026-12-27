@@ -328,7 +328,8 @@ private struct Overlay {
     // The original Swift toolchain owns metadata, conformances and enum
     // representation. The bridge maps self to a tag without allocating
     // allCases or depending on its order or presence.
-    mutating func enumSource(_ path: String, typeName: String, module: String, library: String) throws -> String {
+    mutating func enumSource(_ path: String, typeName: String, module: String, library: String,
+                             selecting getters: Set<String>?) throws -> String {
         let original = try read(path)
         let tree = Parser.parse(source: original)
         let candidates: [EnumDeclSyntax]
@@ -355,8 +356,34 @@ private struct Overlay {
         let cases = type.memberBlock.members.compactMap { $0.decl.as(EnumCaseDeclSyntax.self) }
             .flatMap { $0.elements.map { $0.name.text } }
         let arms = cases.enumerated().map { "case .\($0.element): \($0.offset)" }.joined(separator: " ")
+        // When the host owns additional conformances or initializers,
+        // keep those members in the original file. The projected enum
+        // needs all cases in source order, even ones absent from allCases.
+        var selected = Set<String>()
+        var projected: [String] = []
+        if let getters {
+            guard owner.isEmpty, !getters.isEmpty,
+                  type.inheritanceClause?.inheritedTypes.first?.type.trimmedDescription == "String" else {
+                throw ValidationError("expected a top-level String enum for projection")
+            }
+            input = "ftls_extracted/" + typeName + "Projection.swift"
+        }
         var lifted = 0
         for item in type.memberBlock.members.reversed() {
+            if let getters {
+                if item.decl.is(EnumCaseDeclSyntax.self) {
+                    projected.append(item.decl.trimmedDescription)
+                    continue
+                }
+                guard let property = item.decl.as(VariableDeclSyntax.self),
+                      let binding = property.bindings.first,
+                      getters.contains(binding.pattern.trimmedDescription) else { continue }
+                guard !property.modifiers.contains(where: { $0.name.text == "static" }),
+                      selected.insert(binding.pattern.trimmedDescription).inserted else {
+                    throw ValidationError("expected a unique instance property")
+                }
+                projected.append(item.decl.trimmedDescription)
+            }
             let name: String, body: Syntax, args: [String]
             if let fn = item.decl.as(FunctionDeclSyntax.self), let implementation = fn.body,
                fn.modifiers.contains(where: { $0.name.text == "public" }) {
@@ -392,6 +419,11 @@ private struct Overlay {
             lifted += 1
         }
         guard lifted > 0, !cases.isEmpty else { throw ValidationError("empty enum selection for \(typeName)") }
+        if let getters {
+            guard getters == selected else { throw ValidationError("missing projected getter") }
+            changes[input] = "public enum " + typeName + ": String {\n" +
+                projected.reversed().joined(separator: "\n") + "\n}\n"
+        }
         let filename = URL(fileURLWithPath: path).lastPathComponent
         let wrapper = "import \(library)\n" + String(decoding: host, as: UTF8.self)
         guard !SourceCounts(source: wrapper).syntaxErrors else { throw ValidationError("invalid \(filename) wrapper") }
@@ -400,7 +432,7 @@ private struct Overlay {
     }
 
     mutating func enums(_ build: inout String, package: String, module: String, library: String,
-                        types: [(file: String, type: String)]) throws {
+                        types: [(file: String, type: String)], getters: [String: Set<String>] = [:]) throws {
         let files = types.map { $0.file + ".swift" }
         let original = files.map { "Sources/" + $0 }
         let wrappers = files.map { "//ftls_extracted:" + $0 }
@@ -408,7 +440,8 @@ private struct Overlay {
         var inputs: [String] = []
         for (i, item) in types.enumerated() {
             let path = package + "/" + original[i]
-            let source = try enumSource(path, typeName: item.type, module: module, library: library)
+            let source = try enumSource(path, typeName: item.type, module: module, library: library,
+                                        selecting: getters[item.type])
             if source == path {
                 exported.append(original[i])
                 inputs.append("//" + package + ":" + original[i])
@@ -453,7 +486,8 @@ private struct Overlay {
         build = build.replacingOccurrences(of: "\"ftls_swift_library\")", with: "\"ftls_swift_library\", \"ftls_enum_bodies\")")
         try enums(&build, package: "libraries/visor_protocol", module: "VisorProtocol", library: "PathBodies",
                   types: [("ConnectionPath", "ConnectionPath"), ("ContainerState", "ContainerState"),
-                          ("SuperCompactStatus", "Phase")])
+                          ("SuperCompactStatus", "Phase"), ("AgentKind", "AgentKind"), ("PushKind", "PushKind")],
+                  getters: ["AgentKind": ["title", "startable", "tool"], "PushKind": ["title"]])
         try enums(&build, package: "libraries/visor_client", module: "VisorClient", library: "AppearanceBodies",
                   types: [("VisorAppearance", "VisorAppearance")])
     }
@@ -588,6 +622,14 @@ private struct Overlay {
                 import VisorProtocol
                 import VisorClient
                 @Test func checkPaths() {
+                    let kinds: [AgentKind] = [.claude, .codex, .unavailable]
+                    #expect(kinds.map { $0.title } == ["Claude Code", "Codex", "Agent no longer available"])
+                    #expect(kinds.map { $0.tool } == ["claude", "codex", "unavailable"])
+                    #expect(kinds.filter { $0.startable } == AgentKind.allCases)
+                    #expect(PushKind.allCases.map { $0.title } == [
+                        "Completed a turn", "Goal achieved", "Stopped with an error",
+                        "Blocked on permissions", "Has a question", "Custom",
+                    ])
                     #expect(ConnectionPath.allCases.map { $0.title } == ["HTTP", "HTTPS", "SSH"])
                     #expect(ContainerState.allCases.map { $0.label } == ["Off", "Starting", "Running", "No egress", "Stopped"])
                     #expect(ContainerState.noEgress.rawValue == "no-egress")

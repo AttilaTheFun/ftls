@@ -410,6 +410,8 @@ private struct Adapter: ~Copyable {
                 if let exit = item.as(ReturnStmtSyntax.self), let value = exit.expression {
                     let result = try expr(value)
                     statement = tree.append(.exit, at: base + exit.offset, children: [result])
+                } else if let stop = item.as(BreakStmtSyntax.self), stop.label == nil {
+                    statement = tree.append(.breakStmt, at: base + stop.offset)
                 } else if let skip = item.as(ContinueStmtSyntax.self), skip.label == nil {
                     statement = tree.append(.continueStmt, at: base + skip.offset)
                 } else if let value = item.as(ExprSyntax.self) { statement = try expr(value) }

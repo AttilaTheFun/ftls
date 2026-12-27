@@ -325,6 +325,29 @@ func rejection(_ source: String) {
             if (value.map { $0 > 0 } ?? false) { return true }
             return false
         }
+        public func grouped(_ n: Int32) -> Int32 {
+            var result: Int32 = 0
+            for i in 0..<n {
+                switch i {
+                case 0, 1: continue
+                case 2...3: break
+                default: return result + i
+                }
+                result += 10
+            }
+            return result
+        }
+        enum Choice: String {
+            case first, second, third
+            var number: Int {
+                switch self {
+                case .first, .second: return 1
+                case .third: break
+                }
+                return 2
+            }
+        }
+        public func choiceNumber() -> Int { Choice.third.number }
         public func implicit(_ n: UInt8) -> UInt8 {
             switch n { case 1, 2, 3...5: 5 default: 7 }
         }
