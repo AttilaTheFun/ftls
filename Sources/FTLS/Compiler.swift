@@ -18,11 +18,14 @@ public enum Target: Sendable, Hashable {
 }
 
 public struct Configuration: Sendable {
-    public enum TypeChecking: String, Sendable { case explicit, fast }
+    public enum TypeChecking: String, Sendable { case explicit, fast, compatible }
     public var typeChecking: TypeChecking
     public var optimize: Bool
+    /// Maximum overload alternatives visited per function by Compatible.
+    public var inferenceLimit: Int
 
-    public init(typeChecking: TypeChecking = .explicit, optimize: Bool = true) {
+    public init(typeChecking: TypeChecking = .explicit, optimize: Bool = true, inferenceLimit: Int = 256) {
+        self.inferenceLimit = inferenceLimit
         self.typeChecking = typeChecking
         self.optimize = optimize
     }
@@ -320,7 +323,8 @@ public struct CompilationSession: ~Copyable {
         metrics.parsingNS = elapsed(start)
         start = .now
         let cached = refresh(trees, target: target, &metrics)
-        let index = try cached ?? Index(trees, target: target, module: compiler.module)
+        let index = try cached ?? Index(trees, target: target, module: compiler.module,
+                                        compatible: compiler.configuration.typeChecking == .compatible)
         // Calls encode function indices. Only reuse code when every exported
         // name, slot and signature is unchanged.
         if reusable, cached == nil {

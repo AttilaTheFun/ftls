@@ -87,7 +87,10 @@ struct ValueIndex: Sendable {
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
 
-    init(_ trees: [FileTree], target: Target, module: NativeModule?) throws {
+    private let compatible: Bool
+
+    init(_ trees: [FileTree], target: Target, module: NativeModule?, compatible: Bool) throws {
+        self.compatible = compatible
         self.target = target
         for tree in trees {
             for op in tree.operators {
@@ -281,6 +284,7 @@ struct ValueIndex: Sendable {
         for slot in overloads[fn.name] ?? [] {
             let other = functions[slot]
             if owner == other.owner, info.receiver == other.receiver,
+               !compatible || other.result == info.result || fn.kind != .free || isOperator,
                parameters.elementsEqual(other.parameters, by: { $0.type == $1.type && $0.label == $1.label }) {
                 throw error("duplicate declaration '\(fn.name)'")
             }

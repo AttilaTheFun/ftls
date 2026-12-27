@@ -415,3 +415,11 @@ worker and driver provenance. The integration check links two FTLS
 objects from a split map and a second FTLS module into a Swift program,
 including a return call into Swift. Verification is pending the Nimbus
 update. No app execution or speed result has been established yet.
+
+The selectable toolchain uses rules_swift swift_import on interfaces
+and links FTLS objects. The first application overlay lifts Storybook's
+three SwiftHighlighter predicates and Visor's two hex decoders and two
+QR layout functions. It records original declaration ranges and emits
+direct integration probes for both compiler configurations. Added bounded
+Compatible overload ranking, Unicode scalars, switch ranges and small
+unsigned Optional returns. App and ABI execution checks still pending.

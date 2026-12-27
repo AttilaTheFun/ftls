@@ -35,6 +35,7 @@ final class ValueChecker {
     var initialized: Set<Int> = []
     var possiblyInitialized: Set<Int> = []
     var depth = 0
+    var alternatives = 0
     // Range loops advance on both ordinary and explicit back edges.
     // A while loop has no increment. The innermost loop owns the jump.
     private var loopSteps: [[Instruction]] = []
@@ -235,7 +236,7 @@ final class ValueChecker {
             }
             switch tree[id].kind {
             case .destructure:
-                guard configuration.typeChecking == .fast else {
+                guard configuration.typeChecking != .explicit else {
                     throw error(id, "tuple destructuring requires Fast")
                 }
                 let tuple = try expr(parts.last!)
@@ -256,7 +257,7 @@ final class ValueChecker {
                 let type = tree.text(first!)
                 let value: Value
                 if type.isEmpty {
-                    guard configuration.typeChecking == .fast else {
+                    guard configuration.typeChecking != .explicit else {
                         throw error(id, "Explicit requires a type annotation")
                     }
                     value = try expr(parts.last!)

@@ -32,7 +32,7 @@ struct NativeAction: ParsableCommand {
     @Flag(name: .customLong("warnings-as-errors", withSingleDash: true)) var strict = false
     @Flag(name: .customLong("Onone", withSingleDash: true)) var unoptimized = false
     @Flag(name: .customShort("O")) var optimized = false
-    @Flag var fast = false
+    @OptionGroup var checking: TypeCheckingOptions
     @Flag var timings = false
     @Argument var files: [String] = []
 

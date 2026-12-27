@@ -8,7 +8,8 @@ private struct ModuleKey: Equatable {
     let sources: [String]
     let imports: [ModuleInterface]
     let optimize: Bool
-    let fast: Bool
+    let profile: FTLS.Configuration.TypeChecking
+    let inferenceLimit: Int
 }
 
 private final class Build {
@@ -17,7 +18,8 @@ private final class Build {
 
     init(_ key: ModuleKey) {
         self.key = key
-        let config = FTLS.Configuration(typeChecking: key.fast ? .fast : .explicit, optimize: key.optimize)
+        let config = FTLS.Configuration(typeChecking: key.profile, optimize: key.optimize,
+                                        inferenceLimit: key.inferenceLimit)
         let module = NativeModule(key.name, dependencies: key.imports)
         session = Compiler(configuration: config, module: module).makeSession()
     }
@@ -53,7 +55,8 @@ final class NativeWorker {
             try JSONDecoder().decode(ModuleInterface.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         }
         let key = ModuleKey(name: plan.module, platform: try action.platform(), sources: paths,
-                            imports: dependencies, optimize: !action.unoptimized, fast: action.fast)
+                            imports: dependencies, optimize: !action.unoptimized, profile: action.checking.profile,
+                            inferenceLimit: action.checking.inferenceLimit ?? 256)
         let build: Build
         if action.incremental, let previous = active, previous.key == key { build = previous }
         else { build = Build(key) }
@@ -100,7 +103,7 @@ final class NativeWorker {
                 Manifest.Input(path: paths[i], lines: counts[i], symbols: definitions[i],
                                object: plan.objects[paths[i]] ?? plan.object)
             }
-            let report = Manifest(module: key.name, platform: key.platform, profile: key.fast ? "fast" : "explicit",
+            let report = Manifest(module: key.name, platform: key.platform, profile: key.profile.rawValue,
                                   optimized: key.optimize, interfaces: interfaces, sources: inputs)
             try write(encoder.encode(report), path)
         }
