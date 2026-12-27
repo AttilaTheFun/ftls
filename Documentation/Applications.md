@@ -105,8 +105,17 @@ discards the session it was updating. Other modules remain cached.
 The worker also caches 16 parsed command lines, each up to 1,024 arguments
 and 64 KiB. Response files are expanded every time. Paths are compared as
 UTF-8 bytes. Output plans and filesystem checks run again on every request. `--timings` reports FTLS phase
-metrics in the worker reply or on standard error. `-typecheck` checks
-by compiling in memory and omits writes of code and interfaces.
+metrics in the worker reply or on standard error. With `-typecheck`,
+the worker stops after semantic checking and typed IR construction.
+It skips the value optimizer, machine code generation and linking. A
+requested manifest lists declarations and symbols without object paths.
+A successful check cannot establish that a backend supports the program.
+
+The same path is available as `try session.typeCheck(for: target)`.
+A repeated check can reuse the same result. After a body edit the
+session reruns plugins and checks changed bodies. Declaration changes
+invalidate all body checks. A subsequent compile reuses parsed files,
+with a separate cache for emitted code and inlining dependencies.
 
 ## Selecting the implementation compiler
 
@@ -131,6 +140,47 @@ FTLS target's `imports` alongside `:X` in its `deps`. The `:X_manifest`
 output group file records ownership. Query the tested target's dependency
 graph before building these auxiliary targets separately, since requesting
 the manifest itself runs FTLS even when the consuming graph is stock.
+
+Each `ftls_swift_library` can set `type_checking` to `"explicit"`,
+`"fast"` (the Bazel default) or `"compatible"`. With Compatible,
+`inference_limit` sets the maximum number of overload alternatives
+visited per function, from 1 to 100000, default 256. These settings
+affect only FTLS actions. Worker caches separate modules by profile
+and limit. The manifest identifies the profile.
+
+### Calling a dependency built by stock Swift
+
+For an official `swift_library` whose public API is in the supported
+free-function subset, enable `swift.emit_swiftinterface` and
+`swift.enable_library_evolution` on that target. Pass its label once in
+`stock_deps` on the consuming `ftls_swift_library`. The dependency builds
+with the configured Swift toolchain and links in both configurations.
+The implementation source still needs an explicit Swift import.
+
+```starlark
+swift_library(
+    name = "HostUnits",
+    srcs = ["HostUnits.swift"],
+    features = ["swift.enable_v6", "swift.enable_library_evolution", "swift.emit_swiftinterface"],
+    module_name = "HostUnits",
+)
+
+ftls_swift_library(
+    name = "Measurements",
+    srcs = ["Measurements.swift", "Units.swift"],
+    module_name = "Measurements",
+    runtime = True,
+    stock_deps = [":HostUnits"],
+)
+```
+
+In mixed mode the compile action reads only the direct public text
+interface from the dependency's SwiftInfo. The dependency's body and
+object are absent from FTLSCompile inputs. The linker still needs the
+stock implementation. Bazel analysis fails for a missing interface or
+an ambiguous direct module. FTLS rejects unsupported public declarations
+even when the caller would use only a subset of the API. Binary
+swiftmodule parsing and transitive re-exports remain unsupported.
 
 ## Reproducing the headless overlays
 

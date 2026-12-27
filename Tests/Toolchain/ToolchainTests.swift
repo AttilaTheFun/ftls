@@ -15,3 +15,10 @@ import Testing
     #expect(shifted([]).isEmpty)
     #expect(input == Array(-64...64))
 }
+
+@Test func roundTripThroughStockDependency() {
+    #expect(summary([]) == "")
+    let values = Array(-64...64)
+    #expect(summary(values) == (-63...65).map { String($0) }.joined(separator: ", "))
+    #expect(values == Array(-64...64))
+}
