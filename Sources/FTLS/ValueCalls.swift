@@ -57,7 +57,9 @@ extension ValueChecker {
                     guard args.map(\.label) == item.labels else {
                         throw error(id, "incorrect argument count or labels for '\(name)'")
                     }
-                    if item.signature.swiftString && !index.runtime { throw error(id, "String results require FTLSRuntime") }
+                    if (item.signature.swiftString || item.signature.nullableResult) && !index.runtime {
+                        throw error(id, "managed results require FTLSRuntime")
+                    }
                     if !index.runtime && (item.arrayResult != nil || !item.arrayParameters.isEmpty) {
                         throw error(id, "Array imports require FTLSRuntime")
                     }
@@ -68,18 +70,15 @@ extension ValueChecker {
                         if string && !index.runtime { throw error(id, "String arguments require FTLSRuntime") }
                         let type = item.arrayParameters[i].map(ValueType.array)
                             ?? (string ? ValueType.string : .scalar(item.signature.parameters[lane]))
-                        inputs.append(try require(arg.value, type))
-                        lane += string ? 2 : 1
+                        let nullable = item.signature.nullableTags & (1 << lane) != 0
+                        inputs.append(try require(arg.value, nullable ? .optional(type) : type))
+                        lane += (string ? 2 : 1) + (nullable ? 1 : 0)
                     }
                     for input in inputs { push(input) }
                     body.code.append(.call(index.functions.count + slot))
-                    if item.signature.swiftString {
-                        let result = allocate(.string)
-                        pop(result)
-                        return try acceptOwned(result, at: id)
-                    }
-                    if let element = item.arrayResult {
-                        let result = allocate(.array(element))
+                    if item.signature.swiftString || item.signature.nullableResult || item.arrayResult != nil {
+                        let type = item.arrayResult.map(ValueType.array) ?? .string
+                        let result = allocate(item.signature.nullableResult ? .optional(type) : type)
                         pop(result)
                         return try acceptOwned(result, at: id)
                     }
