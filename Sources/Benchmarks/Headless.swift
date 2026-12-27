@@ -9,6 +9,10 @@ struct Headless: ParsableCommand {
     @Option(help: "Additional ls round trips per launch.") var requests = 10
     @Option(help: "Required visible text fragment. Repeat for multiple checks.") var expect: [String] = []
     @Option(help: "Verify each FTLS definition in these manifests against nm.") var manifest: [String] = []
+    @Flag(help: "Verify linked definitions without launching the application.")
+    var symbolsOnly = false
+    @Option(help: "Check the overlay Sources.json against linked declarations and summarize original ranges.")
+    var sourceMap: String?
     @Option(help: "Save the first ls reply for structural comparison.") var screen: String?
 
     @Option(help: "Require each ls result to match this stock JSON reply.") var compareScreen: String?
@@ -31,13 +35,18 @@ struct Headless: ParsableCommand {
         struct Input: Decodable {
             let path: String
             let symbols: [String]
+            let declarations: [String]?
             let lines: Int
             let object: String?
         }
     }
 
     private func definitions() throws {
-        guard !manifest.isEmpty else { return }
+        guard !manifest.isEmpty else {
+            if sourceMap != nil { throw ValidationError("--source-map requires --manifest") }
+            return
+        }
+        var implementations: [LinkedBody] = []
         var symbols = Set<String>()
         var sources: [String] = []
         for path in manifest {
@@ -46,6 +55,14 @@ struct Headless: ParsableCommand {
             guard report.compiler == "FTLS", !report.sources.isEmpty else { throw Failure("invalid FTLS report \(path)") }
             for file in report.sources {
                 guard file.object != nil else { throw Failure("no object for \(file.path)") }
+                if sourceMap != nil {
+                    guard let names = file.declarations, names.count == file.symbols.count else {
+                        throw Failure("missing declaration map for " + file.path)
+                    }
+                    for (name, symbol) in zip(names, file.symbols) {
+                        implementations.append(LinkedBody(module: report.module, file: file.path, name: name, symbol: symbol))
+                    }
+                }
                 for name in file.symbols {
                     #if os(macOS)
                     let symbol = "_" + name
@@ -94,6 +111,7 @@ struct Headless: ParsableCommand {
         guard reader.terminationStatus == 0 else { throw Failure("nm failed") }
         guard symbols.isEmpty else { throw Failure("missing linked definitions \(symbols.sorted())") }
         for source in sources { print(source) }
+        if let sourceMap { try reportCoverage(sourceMap, implementations) }
     }
 
     private func canonicalReply(_ bytes: Data) throws -> Data {
@@ -110,7 +128,9 @@ struct Headless: ParsableCommand {
         let reference = try compareScreen.map { try canonicalReply(Data(contentsOf: URL(fileURLWithPath: $0))) }
         let url = URL(fileURLWithPath: binary).resolvingSymlinksInPath()
         print("headless executable_bytes=\(try fileSize(url))")
+        if symbolsOnly && manifest.isEmpty { throw ValidationError("--symbols-only requires a manifest") }
         try definitions()
+        if symbolsOnly { return }
         let measureRSS = FileManager.default.isExecutableFile(atPath: "/usr/bin/time")
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: scratch) }

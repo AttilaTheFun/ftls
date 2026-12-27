@@ -134,6 +134,7 @@ private struct Extraction: Encodable {
     let firstLine: Int
     let lastLine: Int
     var captures: [String]? = nil
+    var implementation: String? = nil
 }
 
 private struct Overlay {
@@ -207,7 +208,8 @@ private struct Overlay {
             records.append(.init(source: path, module: group.module, library: group.library,
                                  generated: "ftls_extracted/" + filename, function: fn.name.text,
                                  firstLine: converter.location(for: first).line, lastLine: converter.location(for: last).line,
-                                 captures: instance ? ["host", "guest"] : (fields.isEmpty ? nil : fields.map(\.name))))
+                                 captures: instance ? ["host", "guest"] : (fields.isEmpty ? nil : fields.map(\.name)),
+                                 implementation: folder ? "FolderProjection." + fn.name.text : nil))
         }
         changes[path] = "import \(group.library)\n" + String(decoding: bytes, as: UTF8.self)
         if folder {
@@ -266,7 +268,8 @@ private struct Overlay {
             bytes.replaceSubrange(range, with: wrapper.utf8)
             records.append(.init(source: file, module: "Storybook", library: "StoryBodies",
                                  generated: "ftls_extracted/Bodies.swift", function: name + ".body",
-                                 firstLine: locations.location(for: first).line, lastLine: locations.location(for: last).line))
+                                 firstLine: locations.location(for: first).line, lastLine: locations.location(for: last).line,
+                                 implementation: "ftlsBody" + name))
         }
         changes[app.prefix + "ftls_extracted/Bodies.swift"] = "import SwiftUI\n\n" +
             selected.reversed().joined(separator: "\n\n") + "\n"
@@ -384,7 +387,8 @@ private struct Overlay {
             records.append(.init(source: path, module: module, library: library, generated: input,
                                  function: owner + typeName + "." + name,
                                  firstLine: locations.location(for: item.positionAfterSkippingLeadingTrivia).line,
-                                 lastLine: locations.location(for: item.endPositionBeforeTrailingTrivia).line))
+                                 lastLine: locations.location(for: item.endPositionBeforeTrailingTrivia).line,
+                                 implementation: typeName + "." + name))
             lifted += 1
         }
         guard lifted > 0, !cases.isEmpty else { throw ValidationError("empty enum selection for \(typeName)") }

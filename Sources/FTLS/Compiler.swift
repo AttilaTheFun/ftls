@@ -220,6 +220,15 @@ public struct CompilationSession: ~Copyable {
         }
     }
 
+    /// Swift declaration names parallel to definitions(), before ABI
+    /// adaptation. An overloaded name can occur more than once.
+    public func declarationNames() throws -> [[String]] {
+        guard nativeIndex != nil else { throw noSnapshot() }
+        return names.map { file in
+            parsed[file]!.functions.map { fn in fn.owner.isEmpty ? fn.name : fn.owner + "." + fn.name }
+        }
+    }
+
     /// Reuse the already checked and encoded native functions for a Swift
     /// driver output file map. The callback may stream each object to disk.
     public func emitObjects(_ write: (String, [UInt8]) throws -> Void) throws {

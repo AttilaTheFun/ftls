@@ -210,6 +210,22 @@ unsigned results, use an explicit symbol in the declaration. A name
 that would require whole-identifier substitution also uses that path.
 The grammar is documented in [Swift's ABI manual](https://github.com/swiftlang/swift/blob/main/docs/ABI/Mangling.rst).
 
+## Checking original coverage
+
+Pass `--source-map ftls_extracted/Sources.json` to `Benchmarks headless`
+with every selected `--manifest`. Add `--symbols-only` for a link audit
+without running the app. Use maps and manifests from the same checkout
+and configuration. The tool checks every manifest symbol using nm, then
+requires exactly one matching module, file and declaration name for
+each extraction. Overloads with ambiguous names fail this check. Each
+symbol can support one original declaration. Per-module totals merge
+overlapping original line ranges within each source. Unmapped definitions,
+such as generated call adapters, appear separately.
+
+These are declaration ranges including comments and braces. The map
+identifies original locations in a pinned checkout. It does not verify
+the contents of an arbitrary map or measure execution coverage.
+
 ## Stateless view bodies
 
 Add `--views` to ApplicationOverlay's Storybook command on a fresh
