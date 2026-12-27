@@ -90,6 +90,14 @@ counts differ from [linked coverage](HeadlessResults.md) because a
 probe may lose a required peer or produce several symbols. A successful
 candidate can also be absent from the overlay.
 
+Rerunning those 1,020 probes with FTLS
+`b56e7be74cde27a3608e695557412081a2208b1c` on the same revisions
+increased the VisorProtocol counts to 6, 9 and 9. The other groups
+kept their counts. Totals are now **35 Explicit, 43 Fast and 43
+Compatible**. PushKind emitted three symbols in all three profiles.
+The [standalone comparison](#standalone-pushkind-comparison) below
+also exercised them against Swift.
+
 The Fast diagnostics point to specific next steps. Of 81 Storybook
 probes that reported `expected 'var'`, 53 stopped at `@State`. Of 214
 VisorClient probes reporting `expected '{'`, 203 stopped at `async`.
@@ -609,6 +617,8 @@ can map `allCases` directly to the raw values, in declaration order, via
 and `rawValue` implementations are rejected. The rawValue initializer
 and general synthesis of RawRepresentable remain unsupported.
 
+### Standalone PushKind comparison
+
 In enum body mode a public static String literal or computed type
 property exports a getter without the instance tag. To compare the
 unchanged PushKind file with Swift independently of the overlay, use a
@@ -627,9 +637,11 @@ for (tag, kind) in PushKind.allCases.enumerated() {
     precondition(ftls_PushKind_title(Int32(tag)) == kind.title)
 }
 SWIFT
-for mode in --fast --compatible; do
+for mode in explicit fast compatible; do
+    set --
+    if [ "$mode" != explicit ]; then set -- "--$mode"; fi
     .build/debug/swiftc -module-name KindProbe --ftls-enum-bodies \
-        --ftls-runtime "$mode" -O -c "$src" -o "$dir/Kind.o" \
+        --ftls-runtime "$@" -O -c "$src" -o "$dir/Kind.o" \
         --ftls-declarations "$dir/Imports.swift"
     swiftc -O "$src" "$dir/Imports.swift" "$dir/main.swift" \
         Sources/FTLSRuntime/Strings.swift Sources/FTLSRuntime/Arrays.swift \
