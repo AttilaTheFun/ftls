@@ -523,3 +523,26 @@ and Stacks included the alignment labels. Shapes exposed its heading,
 source listing and Result label. The headless replies do not establish
 shape geometry, color, frame positions or pixel equality. This run
 shared the host with CI and provides no performance measurements.
+
+### Visor client and interface helpers
+
+The Visor overlay at the [same pin](#visor-at-158df38) extracts seven
+additional functions. Each has a direct call in
+`//ftls_extracted:ExtractionTests` in the `extractedFunctions` test.
+Use the full seven-manifest [headless check](Applications.md#timing-and-checking-a-linked-application)
+with `--paths`. The test inputs below establish which paths are exercised
+independently of the chat fixture.
+
+| Module | File and lines | Function | Direct test inputs |
+|---|---|---|---|
+| ClientHelpers | AgentServerConnection.swift 806–808 | retryDelay | Negative, zero, attempts 1–5 and Int.max |
+| ClientHelpers | SavedDrafts.swift 12 | key | Unicode server and session key |
+| ClientHelpers | RelayCourier.swift 96–97 | said | Empty and heap-backed nonempty reply |
+| InterfaceHelpers | FolderPicker.swift 154–156 | join | Root directory and a path without a trailing slash |
+| InterfaceHelpers | BackupSection.swift 69–74 | megabytes | Zero, one byte below 1 MiB, 1 and 1.5 MiB, 1 and 2.5 GiB |
+| InterfaceHelpers | MigrationSheet.swift 103–108 | size | Same six byte counts |
+| InterfaceHelpers | SubSessionList.swift 47–49 | line | Leading blank lines, Unicode text, newline only |
+
+ClientHelpers covers six original lines in VisorClient. InterfaceHelpers
+covers eighteen in VisorUI. The wrappers retain the original isolation,
+access control and enclosing types and still compile with stock Swift.

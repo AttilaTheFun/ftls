@@ -775,3 +775,20 @@ All [84 reply pairs](Documentation/HeadlessResults.md#storybook-stacks-grids-and
 matched. The two workers contributed 17 original declarations from
 four files spanning 241 lines. Shape rendering and frame layout remain
 unverified.
+
+## Visor client and interface helpers
+
+Fast and Compatible can initialize mixed managed and scalar bindings from
+literal tuples and conditional tuple literals. Explicit rejects these
+inferred bindings. The native runtime can also copy the first component
+of a split into a String with a literal fallback. This avoids exposing
+Substring storage through the ABI.
+
+At `5efbfc5438da1e054c77bcc3fa91f232fb8883fd`, Nimbus Linux ARM64 passed
+`swift Tools/CI.swift` including SwiftPM, Bazel, SwiftSyntax differential
+checks, worker output comparisons and Node Wasm execution. WABT was
+unavailable. The ARM64 host checked borrowed and owned results, discarded
+strings, a division by zero in the unselected branch, empty components,
+Unicode and long input in both optimization modes against stock Swift.
+The driver compiled both new helper modules extracted from Visor
+`158df38166e31433bd1bf235f0cb855191659a2c` in Fast mode.
