@@ -363,6 +363,14 @@ func rejection(_ source: String) {
             }
             return values
         }
+        public func pair(_ input: String, _ flag: Bool, _ divisor: Int) -> String {
+            let (word, n) = flag ? (input + "!", 2) : (input, 9 / divisor)
+            let (_, result) = (word + input, word)
+            return "\(result) \(n)"
+        }
+        public func firstPart(_ text: String, _ omit: Bool) -> String {
+            String(text.split(separator: "/", omittingEmptySubsequences: omit).first ?? "fallback")
+        }
         public func bumped(_ a: [UInt8], _ offset: Int) -> [Int] {
             a.map { value in Int(value) + offset }
         }

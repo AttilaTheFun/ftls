@@ -14,6 +14,14 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         """
     let library = """
         import StockBuffers
+        public func pair(_ input: String, _ flag: Bool, _ divisor: Int) -> String {
+            let (word, n) = flag ? (input + "!", 2) : (input, 9 / divisor)
+            let (_, result) = (word + input, word)
+            return "\\(result) \\(n)"
+        }
+        public func firstPart(_ text: String, _ omit: Bool) -> String {
+            String(text.split(separator: "/", omittingEmptySubsequences: omit).first ?? "fallback")
+        }
         public func maybeText(_ value: String?, or backup: String?) -> String? {
             if value == nil { return stockText(backup) }
             return stockText(value)
@@ -140,6 +148,14 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         import Foundation
         @inline(never) func address(_ input: [UInt8]) -> UInt {
             input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }
+        }
+        for input in ["", "/", "//", "📱/é", "//β/γ", String(repeating: "ßλ", count: 79)] {
+            precondition(pair(input, true, 0) == input + "! 2")
+            precondition(pair(input, false, 3) == input + " 3")
+            for omit in [true, false] {
+                let first = input.split(separator: "/", omittingEmptySubsequences: omit).first
+                precondition(firstPart(input, omit) == String(first ?? "fallback"))
+            }
         }
         for text: String? in [nil, "", "👍", String(repeating: "ßλ", count: 79)] {
             if let text {
