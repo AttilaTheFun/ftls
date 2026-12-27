@@ -76,8 +76,8 @@ currently emits only errors, so `-warnings-as-errors` has no effect.
 The driver emits versioned FTLS metadata for `--ftls-import` and `-I`.
 The latter loads every .ftlsmodule in search order with the first
 filename winning. Prefer named inputs in hermetic builds. Swift imports
-are file scoped. Only public scalar free functions with register arguments
-can cross this boundary. Stock Swift can import a .swiftinterface or
+are file scoped. Public free functions can pass supported scalars and, with the runtime
+enabled, String and selected Array types in registers. Stock Swift can import a .swiftinterface or
 compile the declarations from `--ftls-declarations` alongside a client.
 Symbols use an explicit Swift calling convention via @_silgen_name.
 The interface carries no bodies. Both approaches require linking the
@@ -128,9 +128,10 @@ swift run --package-path Reference ApplicationOverlay visor --checkout ../visor 
 
 The overlay checks the Git revision and clean status first. It uses
 SwiftSyntax source ranges to lift functions from their enclosing scopes
-into small modules in `ftls_extracted`. Everything from the func keyword
-through the final brace is copied byte for byte. The original sites retain
-forwarding functions. `Sources.json` maps the extracted functions to their
+into small modules in `ftls_extracted`. Function bodies are copied byte for byte. Most signatures are unchanged.
+Read-only methods using grid state gain explicit arguments for the
+stored fields, recorded under `captures` in the source map. Original sites
+forward those fields from self. `Sources.json` maps the extracted functions to their
 original files and line numbers. No source from either app is vendored.
 
 From isomer/examples use:
@@ -250,6 +251,39 @@ The scanner requires exactly one matching compile action and a distinct,
 expanded list of Swift paths. Use `--mnemonic FTLSCompile` on mixed builds.
 Use the normal target's action for source denominators, before applying
 the overlay. Count generated inputs separately when interpreting results.
+
+## Integer operations and arrays
+
+Both backends support bitwise operations, checked integer conversions
+and smart shifts. Negative counts reverse the direction. Magnitudes at
+or above the operand width yield zero or the sign extension of the input.
+Closed ranges and unit strides stop before stepping past an endpoint.
+Only literal strides of 1 and -1 are supported.
+
+The ARM64 runtime path accepts `[Int]`, `[UInt8]` and `[Bool]`.
+Inputs are borrowed. Results transfer one strong reference to the caller.
+Swift implements bounds checks, copy-on-write and allocation. Mutations
+pass a consuming reference and receive its replacement. The compiler
+releases owners on scope exit, including early return, break and continue.
+Array iteration takes a snapshot, so the body can mutate its source.
+Avoid overlapping a read and a mutating method on the same variable
+in one expression. FTLS diagnoses potential invalidation of a borrow.
+Array-valued fields, optional arrays and arbitrary generic element
+types are outside this subset.
+
+To time the expanded QR module from the Visor checkout use
+
+```sh
+tools=../ftls/.build/release
+"$tools/Benchmarks" module --runtime --module SymbolLayout --runs 9 \
+  --driver "$tools/swiftc" ftls_extracted/SymbolLayout_*.swift
+```
+
+The extraction test includes a second, stock-compiled copy of the QR
+helpers scoped to the test binary. It compares every byte pair,
+multiple message lengths at each error-correction degree from 1 to 30,
+finder patterns and all 40 QR grid versions. The application itself
+links only the selected implementation of each extracted helper.
 
 ## String runtime
 
