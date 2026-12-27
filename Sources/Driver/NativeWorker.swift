@@ -11,6 +11,7 @@ private struct ModuleKey: Equatable {
     let profile: FTLS.Configuration.TypeChecking
     let inferenceLimit: Int
     let views: Bool
+    let defines: Set<String>
 }
 
 private final class Build {
@@ -24,7 +25,12 @@ private final class Build {
         let module = NativeModule(key.name, dependencies: key.imports)
         let compiler = key.views ? Compiler.staticViews(module: key.name, platform: key.platform, configuration: config)
                                  : Compiler(configuration: config, module: module)
-        session = compiler.makeSession()
+        var modules = Set(key.imports.map(\.name))
+        modules.insert("Foundation")
+        if key.views { modules.insert("SwiftUI") }
+        let parser = ConditionalParser(compiler.parser, os: key.platform == .linux ? "Linux" : "macOS",
+                                       architecture: "arm64", modules: modules, defines: key.defines)
+        session = Compiler(configuration: config, parser: parser, module: compiler.module).makeSession()
     }
 }
 
@@ -40,6 +46,7 @@ private struct Manifest: Encodable {
     let platform: ARM64Platform
     let profile: String
     let optimized: Bool
+    let defines: [String]
     let interfaces: [String]
     let sources: [Input]
 }
@@ -67,7 +74,8 @@ final class NativeWorker {
         }
         let key = ModuleKey(name: plan.module, platform: target, sources: paths,
                             imports: dependencies, optimize: !action.unoptimized, profile: action.checking.profile,
-                            inferenceLimit: action.checking.inferenceLimit ?? 256, views: action.views)
+                            inferenceLimit: action.checking.inferenceLimit ?? 256, views: action.views,
+                            defines: Set(action.defines))
         let build: Build
         if action.incremental, let previous = active, previous.key == key { build = previous }
         else { build = Build(key) }
@@ -115,7 +123,7 @@ final class NativeWorker {
                                object: plan.objects[paths[i]] ?? plan.object)
             }
             let report = Manifest(module: key.name, platform: key.platform, profile: key.views ? "staticViews" : key.profile.rawValue,
-                                  optimized: key.optimize, interfaces: interfaces, sources: inputs)
+                                  optimized: key.optimize, defines: key.defines.sorted(), interfaces: interfaces, sources: inputs)
             try write(encoder.encode(report), path)
         }
         if !plan.dependencies.isEmpty {

@@ -203,3 +203,16 @@ func rejection(_ source: String) {
         }
         """#)])
 }
+
+@Test func conditionalAdapter() throws {
+    let file = SourceFile(name: "Input", source: """
+        #if os(Linux) && FAST
+        func selected() -> Int { 7 }
+        #else
+        func other() -> Bool { false }
+        #endif
+        """)
+    let a = ConditionalParser(os: "Linux", architecture: "arm64", defines: ["FAST"])
+    let b = ConditionalParser(SwiftSyntaxParser(), os: "Linux", architecture: "arm64", defines: ["FAST"])
+    #expect(try snapshot(a.parse(file)) == snapshot(b.parse(file)))
+}

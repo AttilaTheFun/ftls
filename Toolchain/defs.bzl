@@ -25,6 +25,7 @@ def _compile_impl(ctx):
     args.add("-O" if ctx.var["COMPILATION_MODE"] == "opt" else "-Onone")
     if ctx.attr.view_bodies:
         args.add("--ftls-view-bodies")
+    args.add_all(ctx.attr.defines, before_each = "-D")
     args.add("--fast")
     args.add("-c")
     args.add("-o", obj)
@@ -61,12 +62,13 @@ _compile = rule(
         "srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
         "module_name": attr.string(mandatory = True),
         "view_bodies": attr.bool(),
+        "defines": attr.string_list(),
         "imports": attr.label_list(allow_files = [".ftlsmodule"]),
     },
     toolchains = [_TYPE],
 )
 
-def _native_library(name, srcs, module_name, deps, imports, visibility, tags, view_bodies):
+def _native_library(name, srcs, module_name, deps, imports, visibility, tags, view_bodies, defines = []):
     """Select a stock swift_library or the FTLS implementation and swift_import.
 
     deps carries link dependencies in both modes. List corresponding FTLS
@@ -81,6 +83,7 @@ def _native_library(name, srcs, module_name, deps, imports, visibility, tags, vi
         srcs = srcs,
         imports = imports,
         view_bodies = view_bodies,
+        defines = defines,
         visibility = private,
         tags = internal_tags,
     )
@@ -112,15 +115,16 @@ def ftls_view_bodies(name, srcs, module_name, deps = [], visibility = None, tags
     _native_library(name, srcs, module_name, deps, [], visibility, tags, True)
     native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
 
-def ftls_swift_library(name, srcs, module_name, deps = [], imports = [], visibility = None, tags = []):
+def ftls_swift_library(name, srcs, module_name, deps = [], imports = [], visibility = None, tags = [], defines = []):
     """Select the original Swift implementation or FTLS via a Bazel flag."""
-    _native_library(name, srcs, module_name, deps, imports, visibility, tags, False)
+    _native_library(name, srcs, module_name, deps, imports, visibility, tags, False, defines)
     swift_library(
         name = name + "_stock",
         module_name = module_name,
         srcs = srcs,
         features = ["swift.enable_v6"],
         deps = deps,
+        copts = ["-D" + symbol for symbol in defines],
         visibility = ["//visibility:private"],
         tags = tags + ["manual"],
     )

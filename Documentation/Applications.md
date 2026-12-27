@@ -198,3 +198,13 @@ layout may differ from a ViewBuilder tuple. Do not use this for stateful
 children. Stored properties, arbitrary closures, interpolation, dynamic
 values and general opaque results are rejected. The host adapter lives
 in Toolchain/Isomer. Only a consuming Isomer graph builds it.
+
+Native module actions accept `-D NAME` or `-DNAME`. A library's
+`defines` list applies to its implementation in either build mode.
+The conditional parser supports line-oriented #if, #elseif, #else and
+#endif, with flags, booleans, arch, os, canImport, parentheses, !, &&
+and ||. The worker cache key includes definitions and interface contents.
+canImport sees Swift, the Foundation subset and the supplied modules.
+Unsupported conditions, including version tests, fail explicitly.
+Inactive branches must still tokenize. The parser preserves byte and
+line offsets by masking inactive text.

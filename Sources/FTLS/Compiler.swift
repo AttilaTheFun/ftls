@@ -7,6 +7,7 @@ public typealias NodeID = FTLSCore.NodeID
 public typealias Function = FTLSCore.Function
 public typealias SourceParser = FTLSCore.SourceParser
 public typealias NativeParser = FTLSCore.NativeParser
+public typealias ConditionalParser = FTLSCore.ConditionalParser
 
 public enum ARM64Platform: String, Sendable, Hashable, Codable {
     case macOS, linux

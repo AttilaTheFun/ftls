@@ -13,6 +13,7 @@ struct NativeAction: ParsableCommand {
     @Option(name: .customShort("o")) var output: String?
     @Option(name: .customLong("output-file-map", withSingleDash: true)) var outputMap: String?
     @Option(name: .customLong("filelist", withSingleDash: true)) var fileLists: [String] = []
+    @Option(name: .customShort("D", allowingJoined: true)) var defines: [String] = []
     @Option(name: .customShort("I", allowingJoined: true)) var searchPaths: [String] = []
     @Option(name: .customLong("ftls-import")) var imports: [String] = []
     @Option(name: .customLong("emit-module-path", withSingleDash: true)) var interface: String?

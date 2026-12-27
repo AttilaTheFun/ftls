@@ -113,9 +113,18 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
     try write("cycle", "@\"\(path("cycle"))\"")
     try write("invalid", "'unclosed")
     let base = ["-module-name", "Numbers", "-incremental", "-typecheck", a, b, "--timings"]
+    try write("Conditional.swift", """
+        #if ENABLED
+        func enabled() -> Bool { true }
+        #else
+        func disabled() -> Bool { unknown }
+        #endif
+        """)
+    let conditional = ["-incremental", "-typecheck", path("Conditional.swift")]
     let requests = [base, base, ["@" + path("cycle")], ["@" + path("invalid")],
                     ["-c", a, b, "-o", a], ["-c", a, b, "-unknown-option"],
-                    ["-emit-module-path", path("Numbers.swiftmodule"), a, b], base]
+                    ["-emit-module-path", path("Numbers.swiftmodule"), a, b], base,
+                    conditional + ["-DENABLED"], conditional, conditional + ["-D", "ENABLED"]]
     struct Request: Encodable { let requestId: Int, arguments: [String] }
     struct Response: Decodable { let requestId: Int, exitCode: Int, output: String }
     let input = try requests.enumerated().map { i, args in
@@ -125,7 +134,7 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         try JSONDecoder().decode(Response.self, from: Data($0.utf8))
     }
     guard replies.map(\.requestId) == Array(1...requests.count),
-          replies.map(\.exitCode) == [0, 0, 1, 1, 1, 1, 1, 0],
+          replies.map(\.exitCode) == [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0],
           try JSONDecoder().decode(Metrics.self, from: Data(replies[0].output.utf8)).filesParsed == 2,
           try JSONDecoder().decode(Metrics.self, from: Data(replies[1].output.utf8)).functionsReused == 2,
           replies[2].output.contains("recursive"), replies[4].output.contains("overwriting") else {
