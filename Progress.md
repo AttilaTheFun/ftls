@@ -921,3 +921,24 @@ Nimbus Linux ARM64 passed `swift Tools/CI.swift` with 102 compiler,
 (the stock toolchain test was cached) and both mixed worker runs
 executed uncached with matching outputs. Node executed the Wasm
 comparisons. WABT was unavailable.
+
+## Storybook Bool state and toggle bindings
+
+At `066a7d9ead852de895e50e2f93a069d50c9b138c` on Nimbus Linux ARM64,
+`--views --controls` extracted the unmodified ToggleStory declaration
+from Controls.swift at Isomer `66fcdc2fdf8b26561874a2d35164efa8038107ed`.
+The generated witness retained the three private state properties and
+passed their projections in declaration order. FTLS compiled the body and
+the [recording host](Documentation/Applications.md#storybook-bool-bindings)
+passed all eight initial states and 24 simulated actions per optimization
+mode (`-Onone` and `-O`). This checks toggle slots, the disabled flag,
+titles, the Bluetooth icon and both interpolated status values after
+each change.
+
+All four extracted view files compiled together to 15 native body exports.
+The 48 distinct imported runtime symbol names matched the adapter's
+declarations. The stock frontend parsed the adapter and generated host
+source. This run did not type-check the adapter against Isomer or exercise
+real SwiftUI bindings, layout, event dispatch or state lifetime.
+Linked Storybook coverage remains at the previously verified 17 original
+declarations. The existing `--views` selection is unchanged.
