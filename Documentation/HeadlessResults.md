@@ -310,3 +310,46 @@ and one CppLink. Restoring the change took 74.66 and 25.55 ms of
 compilation respectively. The fast compile did not offset linking and
 build system costs. Both apps need substantially more code running through
 FTLS before whole-app compile throughput is a useful comparison.
+
+## Follow-up on interleaved Visor edits
+
+The later overlay at the same Visor pin includes SymbolLayout, TextHelpers
+and DigitParsing. These measurements concern six extracted files and
+17 free functions. They do not change the headless coverage totals above.
+
+On Nimbus Linux ARM64 with eight vCPUs and 16 GiB, run the release build of
+`Benchmarks visor --worker` as in [Applications](Applications.md) with
+31 rounds. Each round changed one comment in the first function in each
+module, then replayed the three requests with fresh and incremental
+sessions in alternating order. Every object matched the original bytes.
+Medians include three worker round trips and object writes.
+
+| Session | Files parsed | Functions reused | Median ms |
+| --- | ---: | ---: | ---: |
+| Fresh, repeated arguments parsed each time | 6 | 0 | 4.962 |
+| Incremental, repeated arguments parsed each time | 3 | 14 | 4.811 |
+| Fresh, cached argument parsing | 6 | 0 | 4.290 |
+| Incremental, cached argument parsing | 3 | 14 | 3.976 |
+
+The two configurations ran sequentially on one lease. A separate debug
+comparison with the old single-session driver confirmed six files were
+parsed and zero functions reused even with incremental mode enabled.
+A Bazel action can land on a different worker. These timings exclude
+Bazel scheduling, linking, materialization and UI work.
+
+With `--worker` omitted and nine rounds, a single optimized Swift caller
+linked to each implementation produced matching checksums. Both object
+sets were optimized. The results below include runtime helper calls.
+The text checksum uses output lengths. All times are medians in ms.
+
+| Workload | Stock Swift | FTLS |
+| --- | ---: | ---: |
+| Digit parsing | 0.102 | 0.267 |
+| QR grid reads | 0.565 | 0.866 |
+| QR multiplication | 0.373 | 1.008 |
+| QR remainder | 0.178 | 0.622 |
+| Message, version and path text | 10.616 | 11.388 |
+
+Stock Swift was faster on every workload. QR remainder used roughly
+3.5 times as much time under FTLS. Profile array operations and generated
+arithmetic before drawing conclusions about the source of that cost.

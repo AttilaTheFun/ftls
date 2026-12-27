@@ -121,10 +121,16 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         #endif
         """)
     let conditional = ["-incremental", "-typecheck", path("Conditional.swift")]
-    let requests = [base, base, ["@" + path("cycle")], ["@" + path("invalid")],
+    var requests = [base, base, ["@" + path("cycle")], ["@" + path("invalid")],
                     ["-c", a, b, "-o", a], ["-c", a, b, "-unknown-option"],
                     ["-emit-module-path", path("Numbers.swiftmodule"), a, b], base,
                     conditional + ["-DENABLED"], conditional, conditional + ["-D", "ENABLED"]]
+    let alternate = ["-module-name", "Other", "-incremental", "-typecheck", a, b, "--timings"]
+    let cold = ["-module-name", "Numbers", "-typecheck", a, b, "--timings"]
+    requests += [alternate, base, cold, base, alternate]
+    // Eight distinct new keys must evict even the newest older key.
+    requests += (0..<8).map { ["-module-name", "Fresh" + String($0), "-incremental", "-typecheck", a, b] }
+    requests.append(alternate)
     struct Request: Encodable { let requestId: Int, arguments: [String] }
     struct Response: Decodable { let requestId: Int, exitCode: Int, output: String }
     let input = try requests.enumerated().map { i, args in
@@ -134,11 +140,15 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         try JSONDecoder().decode(Response.self, from: Data($0.utf8))
     }
     guard replies.map(\.requestId) == Array(1...requests.count),
-          replies.map(\.exitCode) == [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0],
+          replies.map(\.exitCode) == [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0] + Array(repeating: 0, count: 14),
           try JSONDecoder().decode(Metrics.self, from: Data(replies[0].output.utf8)).filesParsed == 2,
           try JSONDecoder().decode(Metrics.self, from: Data(replies[1].output.utf8)).functionsReused == 2,
           replies[2].output.contains("recursive"), replies[4].output.contains("overwriting") else {
         throw Failure("persistent worker failed response, reuse or recovery checks")
+    }
+    for (slot, expected) in [(11, 2), (12, 0), (13, 2), (14, 0), (15, 0), (24, 2)] {
+        let metrics = try JSONDecoder().decode(Metrics.self, from: Data(replies[slot].output.utf8))
+        guard metrics.filesParsed == expected else { throw Failure("wrong worker cache state at request " + String(slot + 1)) }
     }
     print("native driver split objects, module round trip and worker passed")
 }

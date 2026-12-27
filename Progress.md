@@ -529,3 +529,13 @@ A Linux array stress check passed for stock Swift and both FTLS modes.
 After warming the allocator, 1,024 calls each to mix, advanced and
 choose stayed below 16 MiB of RSS growth. This detects sustained growth
 of large buffers and cannot prove individual retain counts.
+
+## Interleaved module edits
+
+The Nimbus Linux ARM64 debug and release driver checks passed 25 JSON
+requests covering errors, recovery, alternating modules, fresh sessions
+and eviction. A 31-round release replay of the pinned Visor modules
+reused 14 of 17 functions on comment edits and verified byte-identical
+objects. Three incremental requests took a median 3.976 ms against
+4.290 ms fresh. See [measurement details](Documentation/HeadlessResults.md)
+for the command-line parsing comparison and runtime costs.

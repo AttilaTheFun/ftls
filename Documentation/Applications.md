@@ -84,9 +84,16 @@ The interface carries no bodies. Both approaches require linking the
 FTLS object. Binary .swiftmodule and .swiftdeps outputs are rejected.
 
 `--persistent_worker` takes one Bazel JSON WorkRequest per line. With
-`-incremental` it retains one in-memory compilation session and checks
-file contents on each request. Neither a separate CLI process nor an
-unrelated module reuses that session. `--timings` reports FTLS phase
+`-incremental` the worker retains up to eight recently used module
+sessions and rechecks file contents on every request. It evicts the
+least recently used sessions when their combined source and imported
+interface inputs exceed 2 MiB. A larger module occupies the cache alone.
+This budget estimates retained work and does not bound process RSS.
+A request without `-incremental` uses a fresh session. A failed build
+discards the session it was updating. Other modules remain cached.
+The worker also caches 16 parsed command lines, each up to 1,024 arguments
+and 64 KiB. Response files are expanded every time. Paths are compared as
+UTF-8 bytes. Output plans and filesystem checks run again on every request. `--timings` reports FTLS phase
 metrics in the worker reply or on standard error. `-typecheck` checks
 by compiling in memory and omits writes of code and interfaces.
 
@@ -316,7 +323,15 @@ From the FTLS checkout, after generating the Visor overlay, run
   --driver .build/release/swiftc --runs 9
 ```
 
-This compares public symbols and links one optimized Swift caller twice
+Add `--worker` to replay one comment edit per module per round. This
+mode makes scratch copies and runs the three modules in order, comparing
+fresh and incremental requests inside one JSON worker. It alternates the
+order of the two passes, verifies byte-identical objects, and reports
+the sum of three request latencies, parsed files and reused functions.
+The timing includes IPC, file reads and object writes. It excludes
+process startup, Bazel, module materialization and application linking.
+
+Without `--worker` the tool compares public symbols and links one optimized Swift caller twice
 against the three free-function modules. Both runs use the same stock
 binary module declarations. Only the FTLS link includes FTLSRuntime.
 The tool checks workload checksums, discards the warmup pair and alternates

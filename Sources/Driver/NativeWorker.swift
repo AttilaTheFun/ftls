@@ -53,23 +53,38 @@ private struct Manifest: Encodable {
     let sources: [Input]
 }
 
-/// One module per singleplex worker. The key includes ordered source names
+/// A singleplex worker can receive interleaved modules. The key includes ordered source names
 /// and decoded interface contents. Always reload the sandbox's files, even
 /// when Bazel supplies no digest or gives two inputs identical timestamps.
 final class NativeWorker {
-    private var active: Build?
+    // Most recently used last. Cap raw input bytes as a proxy for tree
+    // size. A large module retains the original single-session behavior.
+    private var recent: [(build: Build, bytes: Int)] = []
+
+    private func remember(_ build: Build, bytes: Int) {
+        let limit = 2 * 1024 * 1024
+        var total = recent.reduce(bytes) { $0 + $1.bytes }
+        while !recent.isEmpty && (recent.count >= 8 || total > limit) {
+            total -= recent.removeFirst().bytes
+        }
+        recent.append((build, bytes))
+    }
 
     func compile(_ action: NativeAction) throws -> String {
         let paths = try action.sources()
         let interfaces = try action.interfaces()
         let plan = try OutputPlan(action, sources: paths, interfaces: interfaces)
         let target = try action.platform()
+        var inputBytes = 0
         let dependencies = try interfaces.map { path -> ModuleInterface in
             if path.hasSuffix(".swiftinterface") {
                 let input = SourceFile(name: path, source: try String(contentsOfFile: path, encoding: .utf8))
+                inputBytes += input.source.utf8.count
                 return try ModuleInterface(swiftInterface: input, platform: target)
             }
-            return try JSONDecoder().decode(ModuleInterface.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+            let data = try Data(contentsOf: URL(fileURLWithPath: path))
+            inputBytes += data.count
+            return try JSONDecoder().decode(ModuleInterface.self, from: data)
         }
         guard !action.views || (dependencies.isEmpty && !action.runtime && !action.enumBodies) else {
             throw ValidationError("view body builds accept only the built-in view runtime interface")
@@ -79,12 +94,17 @@ final class NativeWorker {
                             inferenceLimit: action.checking.inferenceLimit ?? 256, views: action.views, runtime: action.runtime, enumBodies: action.enumBodies,
                             defines: Set(action.defines))
         let build: Build
-        if action.incremental, let previous = active, previous.key == key { build = previous }
-        else { build = Build(key) }
-        active = action.incremental ? build : nil
+        // Check out before mutating. A failed request must never leave
+        // a partially updated session available to a subsequent request.
+        if action.incremental, let slot = recent.lastIndex(where: { $0.build.key == key }) {
+            build = recent.remove(at: slot).build
+        } else {
+            build = Build(key)
+        }
         var counts: [Int] = []
         for path in paths {
             let source = try String(contentsOfFile: path, encoding: .utf8)
+            inputBytes += source.utf8.count
             if action.manifest != nil {
                 let lf = source.utf8.count(where: { $0 == 10 })
                 counts.append(lf + (source.isEmpty || source.utf8.last == 10 ? 0 : 1))
@@ -137,6 +157,7 @@ final class NativeWorker {
                 try write(Data("\(targets): \(inputs)\n".utf8), path)
             }
         }
+        if action.incremental { remember(build, bytes: inputBytes) }
         guard action.timings else { return "" }
         return String(decoding: try encoder.encode(product.metrics), as: UTF8.self) + "\n"
     }
@@ -166,6 +187,28 @@ final class NativeWorker {
         let output: String
     }
 
+    // Only cache the pure parse step. Expand response files before
+    // lookup, then rebuild the output plan and reload all inputs. Compare
+    // path spellings byte-for-byte even on normalizing file systems.
+    private var actions: [(args: [String], action: NativeAction)] = []
+
+    private func parse(_ args: [String]) throws -> NativeAction {
+        guard args.count <= 1024, args.reduce(0, { $0 + $1.utf8.count }) <= 65536 else {
+            return try NativeAction.parse(args)
+        }
+        if let index = actions.lastIndex(where: { entry in
+            entry.args.elementsEqual(args) { $0.utf8.elementsEqual($1.utf8) }
+        }) {
+            let hit = actions.remove(at: index)
+            actions.append(hit)
+            return hit.action
+        }
+        let action = try NativeAction.parse(args)
+        if actions.count == 16 { actions.removeFirst() }
+        actions.append((args, action))
+        return action
+    }
+
     func serve() throws {
         let decoder = JSONDecoder()
         let encoder = JSONEncoder()
@@ -177,7 +220,7 @@ final class NativeWorker {
                 if request.cancel == true { continue }  // Only completed requests can be cancelled.
                 id = request.requestId ?? 0
                 let args = try ResponseFiles.expand(request.arguments ?? [])
-                let action = try NativeAction.parse(args)
+                let action = try parse(args)
                 let output = try compile(action)
                 reply = Reply(requestId: id, exitCode: 0, output: output)
             } catch {
