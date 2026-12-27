@@ -98,6 +98,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         """
     let host = """
         import Buffers
+        import Foundation
         @inline(never) func address(_ input: [UInt8]) -> UInt {
             input.withUnsafeBufferPointer { UInt(bitPattern: $0.baseAddress!) }
         }
@@ -134,6 +135,31 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         for _ in 0..<10000 { precondition(inspect(buffer) == 1024) }
         buffer[0] = 42
         precondition(address(buffer) == initial)
+        #if os(Linux)
+        // A leaked 32 KiB buffer per pass retains at least 32 MiB.
+        // Warm the allocator and touch the results before sampling RSS.
+        func residentKiB() throws -> Int {
+            let status = try String(contentsOfFile: "/proc/self/status", encoding: .utf8)
+            let row = status.split(separator: "\\n").first { $0.hasPrefix("VmRSS:") }!
+            return Int(row.split(whereSeparator: { $0.isWhitespace })[1])!
+        }
+        @inline(never) func stress(_ n: Int) -> Int {
+            var sum = 0
+            for i in 0..<n {
+                let words = [Int](repeating: i, count: 4096)
+                let x = choose(i % 2 + 1, words)
+                let y = advanced(words, i % 2 == 0)
+                let z = mix([9], 32768)
+                sum &+= x[0] &+ y[0] &+ Int(z[0])
+            }
+            return sum
+        }
+        print(stress(128))
+        let before = try residentKiB()
+        print(stress(1024))
+        let growth = try residentKiB() - before
+        precondition(growth < 16 * 1024, "array stress RSS grew by \\(growth) KiB")
+        #endif
         """
     try dependency.write(toFile: path("StockBuffers.swift"), atomically: true, encoding: .utf8)
     try library.write(toFile: path("Buffers.swift"), atomically: true, encoding: .utf8)

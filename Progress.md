@@ -519,3 +519,13 @@ showed three gets, one set, one count and one final release with no
 copy calls. All 85 compiler tests, the driver oracle and nine Visor
 workload pairs passed. Shared host timings varied between leases.
 There is no evidence yet of a net runtime speedup.
+
+On Nimbus Linux ARM64 the expanded native integer oracle passed
+8,394 cases per optimization mode. The matrix checks all 64 pairs
+of signed and unsigned fixed-width integer types using Swift exact
+conversion as the reference and observing native traps. Node also
+checks Int32 to Int8 and UInt32 to Int16 at and beyond their boundaries.
+A Linux array stress check passed for stock Swift and both FTLS modes.
+After warming the allocator, 1,024 calls each to mix, advanced and
+choose stayed below 16 MiB of RSS growth. This detects sustained growth
+of large buffers and cannot prove individual retain counts.
