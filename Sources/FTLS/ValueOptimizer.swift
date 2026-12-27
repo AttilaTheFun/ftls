@@ -96,8 +96,10 @@ private extension Body {
     mutating func forwardCopies(_ parameters: Int) {
         var writes = [Int](repeating: 0, count: locals.count)
         for i in 0..<parameters { writes[i] = 1 }
+        var hasProducts = false
         for op in code {
             if case .set(let i) = op { writes[i] += 1 }
+            if case .binary(.mul, let type) = op, type.integer { hasProducts = true }
         }
         var source = Array(locals.indices)
         var output: [Instruction] = []
@@ -115,7 +117,46 @@ private extension Body {
             default: output.append(op)
             }
         }
+        if hasProducts { Self.simplifyProducts(&output, locals: locals, writes: writes) }
         code = output
+    }
+
+    /// Track inclusive bounds for nonnegative integers. The only facts
+    /// retained for mutable slots come from the scalar type itself, so
+    /// neither control-flow joins nor loop back edges need special cases.
+    private static func simplifyProducts(_ code: inout [Instruction], locals: [Scalar], writes: [Int]) {
+        func limit(_ type: Scalar) -> UInt64 {
+            UInt64.max >> (64 - type.bits + (type.signed ? 1 : 0))
+        }
+        var bounds: [UInt64?] = locals.map { $0.integer && !$0.signed ? limit($0) : nil }
+        for pc in code.indices {
+            switch code[pc] {
+            case .set(let dest) where writes[dest] == 1 && pc > 0 && locals[dest].integer:
+                let type = locals[dest]
+                switch code[pc - 1] {
+                case .literal(let t, let value) where t == type && value <= limit(type):
+                    bounds[dest] = value
+                case .convert(let from, let to) where to == type && from.integer && pc >= 2:
+                    if case .get(let src) = code[pc - 2], let value = bounds[src], value <= limit(type) {
+                        bounds[dest] = value
+                    }
+                case .binary(.bitAnd, let t) where t == type && pc >= 3:
+                    // A mask with one nonnegative operand cannot set the
+                    // sign bit or introduce bits absent from that operand.
+                    if case .get(let a) = code[pc - 3], case .get(let b) = code[pc - 2] {
+                        let value = min(bounds[a] ?? .max, bounds[b] ?? .max)
+                        if value <= limit(type) { bounds[dest] = value }
+                    }
+                default: break
+                }
+            case .binary(.mul, let type) where type.integer && pc >= 2:
+                guard case .get(let a) = code[pc - 2], case .get(let b) = code[pc - 1],
+                      let x = bounds[a], let y = bounds[b] else { continue }
+                let (maximum, overflow) = x.multipliedReportingOverflow(by: y)
+                if !overflow && maximum <= limit(type) { code[pc] = .binary(.wrapMul, type) }
+            default: break
+            }
+        }
     }
 
     /// Borrow a mutable source only when every use of the snapshot is
