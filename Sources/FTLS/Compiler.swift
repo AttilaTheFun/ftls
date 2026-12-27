@@ -156,9 +156,10 @@ public struct CompilationSession: ~Copyable {
     }
     private var product = Product.module
     private var valueCache: ValueCache?
-    public private(set) var moduleInterface: ModuleInterface?
+    private var nativeIndex: Index?
+    public var moduleInterface: ModuleInterface? { nativeIndex?.interface }
     private var lastArtifact: Artifact? {
-        didSet { if lastArtifact == nil { moduleInterface = nil } }
+        didSet { if lastArtifact == nil { nativeIndex = nil } }
     }
     private var scalarIndex: Index?
     private var wasmHeader: [UInt8]?
@@ -201,6 +202,48 @@ public struct CompilationSession: ~Copyable {
 
     public mutating func compile(to target: Target = .wasm) throws -> Artifact {
         try build(to: target, product: .module)
+    }
+
+    /// Symbol ownership for a successful named native build, in source order.
+    /// An edit invalidates the snapshot before the next compile.
+    public func definitions() throws -> [[String]] {
+        guard let nativeIndex else { throw noSnapshot() }
+        var slot = 0
+        return names.map { name in
+            let end = slot + parsed[name]!.functions.count
+            defer { slot = end }
+            return nativeIndex.declarations[slot..<end].map(\.symbol)
+        }
+    }
+
+    /// Reuse the already checked and encoded native functions for a Swift
+    /// driver output file map. The callback may stream each object to disk.
+    public func emitObjects(_ write: (String, [UInt8]) throws -> Void) throws {
+        guard let index = nativeIndex, case .arm64(let platform) = index.target else { throw noSnapshot() }
+        let bodies: [MachineFunction]
+        if let cache = valueCache, case .arm64(let functions) = cache.code, index.values != nil {
+            bodies = functions
+        } else {
+            var all: [MachineFunction] = []
+            all.reserveCapacity(index.declarations.count)
+            for name in names {
+                guard let file = encoded[name], case .arm64(let functions) = file.code else { throw noSnapshot() }
+                all += functions
+            }
+            bodies = all
+        }
+        let writer = ObjectFile(index: index, bodies: bodies)
+        var slot = 0
+        for name in names {
+            try Task.checkCancellation()
+            let end = slot + parsed[name]!.functions.count
+            try write(name, writer.emit(platform, range: slot..<end).bytes)
+            slot = end
+        }
+    }
+
+    private func noSnapshot() -> CompilerDiagnostic {
+        SourceFile(name: "<module>", source: "").error(0, "compile a named ARM64 module first")
     }
 
     /// Link an ELF executable. A stable layout preserves unchanged functions
@@ -307,7 +350,7 @@ public struct CompilationSession: ~Copyable {
         if reusable {
             if index.values == nil && compiler.module == nil { scalarIndex = index }
             lastArtifact = artifact
-            moduleInterface = index.interface
+            if compiler.module != nil { nativeIndex = index }
         }
         return artifact
     }

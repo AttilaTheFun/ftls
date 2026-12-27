@@ -30,3 +30,40 @@ A successful compile probe alone does not establish application coverage.
 Count only implementations that were emitted by FTLS and linked into the
 tested application. Track library declarations, generated source and
 official Swift modules separately.
+
+## Native driver
+
+The native driver accepts an ARM64 module action. For example, in a
+scratch directory containing two library sources, on ARM64 Linux:
+
+```sh
+swiftc_ftls -target aarch64-unknown-linux-gnu -module-name Numbers \
+  -parse-as-library -incremental -emit-module-path Numbers.ftlsmodule \
+  -emit-module-interface-path Numbers.swiftinterface \
+  --ftls-manifest Numbers.json -c A.swift B.swift -o Numbers.o
+```
+
+Here `swiftc_ftls` names the FTLS swiftc executable. Its regular Wasm,
+link and server options remain available outside module actions. Paths
+can also come from a newline-delimited `-filelist` and shell-quoted
+`@response` files. Output maps accept `object` and `dependencies` keys
+under either the empty module key or each input path. Per-source
+objects keep cross-file calls as undefined relocations. Dependencies
+conservatively include all sources and provided interfaces.
+
+The driver emits versioned FTLS metadata for `--ftls-import` and `-I`.
+The latter loads every .ftlsmodule in search order with the first
+filename winning. Prefer named inputs in hermetic builds. Swift imports
+are file scoped. Only public scalar free functions with register arguments
+can cross this boundary. Stock Swift can import a .swiftinterface or
+compile the declarations from `--ftls-declarations` alongside a client.
+Symbols use an explicit Swift calling convention via @_silgen_name.
+The interface carries no bodies. Both approaches require linking the
+FTLS object. Binary .swiftmodule and .swiftdeps outputs are rejected.
+
+`--persistent_worker` takes one Bazel JSON WorkRequest per line. With
+`-incremental` it retains one in-memory compilation session and checks
+file contents on each request. Neither a separate CLI process nor an
+unrelated module reuses that session. `--timings` reports FTLS phase
+metrics in the worker reply or on standard error. `-typecheck` checks
+by compiling in memory and omits writes of code and interfaces.

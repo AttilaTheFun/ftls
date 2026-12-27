@@ -20,6 +20,7 @@ struct ObjectFile {
     }
 
     private struct Table {
+        var definitions = 0
         var text = Bytes()
         var strings = Bytes()
         var entries: [Entry] = []
@@ -57,10 +58,14 @@ struct ObjectFile {
         }
     }
 
-    func emit(_ platform: ARM64Platform, keepOffsets: Bool = false) throws -> Image {
+    func emit(_ platform: ARM64Platform, keepOffsets: Bool = false, range: Range<Int>? = nil) throws -> Image {
+        let definitions = range ?? bodies.indices
         var table = Table()
+        table.definitions = definitions.count
         table.strings.zeroes(1)
-        for (decl, body) in zip(index.declarations, bodies) {
+        for slot in definitions {
+            let decl = index.declarations[slot]
+            let body = bodies[slot]
             let start = table.text.count
             let name = decl.symbol
             let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
@@ -70,9 +75,33 @@ struct ObjectFile {
                 table.calls.append(.init(offset: start + site.offset, symbol: site.symbol))
             }
         }
-        for item in index.values?.imports ?? [] {
-            let symbol = table.strings.string(platform == .macOS ? "_" + item.symbol : item.symbol)
-            table.entries.append(Entry(offset: 0, size: 0, name: symbol))
+        let imports = index.values?.imports ?? []
+        if range != nil {
+            // Calls use module-wide indices. A file defines only its own
+            // range and has undefined entries for other symbols it uses.
+            var external: [Int: Int] = [:]
+            for i in table.calls.indices {
+                let call = table.calls[i]
+                let slot: Int
+                if definitions.contains(call.symbol) {
+                    slot = call.symbol - definitions.lowerBound
+                } else if let known = external[call.symbol] {
+                    slot = known
+                } else {
+                    slot = table.entries.count
+                    external[call.symbol] = slot
+                    let name = call.symbol < bodies.count ? index.declarations[call.symbol].symbol
+                        : imports[call.symbol - bodies.count].symbol
+                    let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
+                    table.entries.append(Entry(offset: 0, size: 0, name: symbol))
+                }
+                table.calls[i] = .init(offset: call.offset, symbol: slot)
+            }
+        } else {
+            for item in imports {
+                let symbol = table.strings.string(platform == .macOS ? "_" + item.symbol : item.symbol)
+                table.entries.append(Entry(offset: 0, size: 0, name: symbol))
+            }
         }
         // Mach-O's r_symbolnum is 24 bits and r_address is signed. Keep
         // every file offset representable, including tables and alignment.
@@ -106,7 +135,7 @@ struct ObjectFile {
         out.words(text, 2, table.calls.isEmpty ? 0 : relocations, table.calls.count, 0x80000400, 0, 0, 0)
         out.words(0x32, 24, 1, 14 << 16, 0, 0) // LC_BUILD_VERSION, macOS 14
         out.words(2, 24, symbols, table.entries.count, strings, table.strings.count) // LC_SYMTAB
-        out.words(0xb, 80, 0, 0, 0, bodies.count, bodies.count, table.entries.count - bodies.count) // LC_DYSYMTAB
+        out.words(0xb, 80, 0, 0, 0, table.definitions, table.definitions, table.entries.count - table.definitions) // LC_DYSYMTAB
         out.zeroes(48)
         out.append(table.text)
         out.align(8)
@@ -115,7 +144,7 @@ struct ObjectFile {
             out.words(call.offset, 0x2d000000 | call.symbol)
         }
         for (slot, entry) in table.entries.enumerated() {
-            out.words(entry.name, slot < bodies.count ? 0x010f : 0x01) // N_SECT or N_UNDF, N_EXT
+            out.words(entry.name, slot < table.definitions ? 0x010f : 0x01) // N_SECT or N_UNDF, N_EXT
             out.quads(entry.offset)
         }
         out.append(table.strings)
@@ -149,7 +178,7 @@ struct ObjectFile {
         }
         out.zeroes(24) // STN_UNDEF
         for (slot, entry) in table.entries.enumerated() {
-            out.words(entry.name, slot < bodies.count ? 0x00010012 : 0x12) // STB_GLOBAL, STT_FUNC
+            out.words(entry.name, slot < table.definitions ? 0x00010012 : 0x12) // STB_GLOBAL, STT_FUNC
             out.quads(entry.offset, entry.size)
         }
         out.append(table.strings)

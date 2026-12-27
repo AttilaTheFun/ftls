@@ -43,6 +43,7 @@ func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws 
         print("swiftc \(mode) execution_ms=\(time)")
     }
     if let platform = hostPlatform {
+        if let driver { try verifyNativeDriver(temp, driver, platform) }
         try verifyARM64(root, temp, platform, files: files, expected: expected, driver: driver, paths: urls)
     } else if nativeOnly { throw Failure("--native-only requires an ARM64 Linux or macOS host") }
     if nativeOnly { return }

@@ -408,3 +408,10 @@ Isomer 66fcdc2fdf8b26561874a2d35164efa8038107ed and Visor at
 158df38166e31433bd1bf235f0cb855191659a2c. The headless flag differs
 between the two Bazel modules. Disable test-result caching and separate
 baseline and candidate outputs. See [Roadmap.md](Roadmap.md).
+
+The local implementation now includes the Reference inventory, scoped
+ARM64 module exports and imports, output maps, response files, a JSON
+worker and driver provenance. The integration check links two FTLS
+objects from a split map and a second FTLS module into a Swift program,
+including a return call into Swift. Verification is pending the Nimbus
+update. No app execution or speed result has been established yet.

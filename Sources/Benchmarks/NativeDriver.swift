@@ -1,0 +1,85 @@
+import Foundation
+import FTLS
+
+/// Exercise the shipped driver twice (SwiftPM and Bazel in Tools/CI.swift).
+/// The linker gets only the split objects, so an incorrect primary-file
+/// relocation cannot be hidden by the whole-module image.
+func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform) throws {
+    let dir = temp.appendingPathComponent("native module")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    func write(_ name: String, _ contents: String) throws {
+        try contents.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    let a = path("Public.swift"), b = path("Private.swift")
+    try write("Public.swift", "public func scale(_ x: Int, plus y: Int) -> Int { twice(x) + y }")
+    try write("Private.swift", "func twice(_ x: Int) -> Int { x * 2 }")
+    try write("sources", a + "\n" + b + "\n")
+    let map = [a: ["object": path("A.o"), "dependencies": path("A.d")], b: ["object": path("B.o")]]
+    try JSONEncoder().encode(map).write(to: dir.appendingPathComponent("outputs.json"))
+    try write("files", "-filelist \"\(path("sources"))\" -output-file-map \"\(path("outputs.json"))\"")
+    try write("options", """
+        -parse-as-library -module-name Numbers -c -swift-version 6 -Onone
+        -emit-module-path "\(path("Numbers.ftlsmodule"))"
+        -emit-module-interface-path "\(path("Numbers.swiftinterface"))"
+        --ftls-manifest "\(path("coverage.json"))"
+        @"\(path("files"))"
+        """)
+    try run([driver, "@" + path("options")])
+    let deps = try String(contentsOfFile: path("A.d"), encoding: .utf8)
+    struct Manifest: Decodable {
+        struct Source: Decodable { let path: String, object: String, lines: Int, symbols: [String] }
+        let compiler: String, module: String, sources: [Source]
+    }
+    let report = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: dir.appendingPathComponent("coverage.json")))
+    guard deps.contains("native\\ module/Private.swift"), report.compiler == "FTLS", report.module == "Numbers",
+          report.sources.map(\.path) == [a, b], report.sources.map(\.object) == [path("A.o"), path("B.o")],
+          report.sources.allSatisfy({ $0.lines == 1 && $0.symbols.count == 1 }) else {
+        throw Failure("wrong primary outputs or provenance")
+    }
+    let api = ModuleInterface(name: "Host", platform: platform, exports: [
+        .init(name: "adjust", labels: ["_"], parameters: ["Int"], result: "Int", symbol: "official_adjust"),
+    ])
+    try JSONEncoder().encode(api).write(to: dir.appendingPathComponent("Host.ftlsmodule"))
+    try write("Client.swift", """
+        import Numbers
+        import Host
+        public func answer(_ n: Int) -> Int { adjust(scale(n, plus: 1)) }
+        """)
+    try run([driver, "-module-name", "Client", "-I", dir.path, "-O", "-c", path("Client.swift"),
+             "--ftls-declarations", path("Declarations.swift"), "-o", path("Client.o")])
+    try write("main.swift", """
+        import Numbers
+        @_silgen_name("official_adjust")
+        public func adjust(_ n: Int) -> Int { n + 1 }
+        print(answer(20), scale(10, plus: 3))
+        """)
+    try run(["swiftc", "-I", dir.path, path("main.swift"), path("Declarations.swift"),
+             path("Client.o"), path("A.o"), path("B.o"), "-o", path("integration")])
+    guard try run([path("integration")]) == "42 23" else {
+        throw Failure("Swift to FTLS to Swift native round trip failed")
+    }
+
+    try write("cycle", "@\"\(path("cycle"))\"")
+    try write("invalid", "'unclosed")
+    let base = ["-module-name", "Numbers", "-incremental", "-typecheck", a, b, "--timings"]
+    let requests = [base, base, ["@" + path("cycle")], ["@" + path("invalid")],
+                    ["-c", a, b, "-o", a], ["-c", a, b, "-unknown-option"],
+                    ["-emit-module-path", path("Numbers.swiftmodule"), a, b], base]
+    struct Request: Encodable { let requestId: Int, arguments: [String] }
+    struct Response: Decodable { let requestId: Int, exitCode: Int, output: String }
+    let input = try requests.enumerated().map { i, args in
+        String(decoding: try JSONEncoder().encode(Request(requestId: i + 1, arguments: args)), as: UTF8.self)
+    }.joined(separator: "\n") + "\n"
+    let replies = try run([driver, "--persistent_worker"], input: input).split(separator: "\n").map {
+        try JSONDecoder().decode(Response.self, from: Data($0.utf8))
+    }
+    guard replies.map(\.requestId) == Array(1...requests.count),
+          replies.map(\.exitCode) == [0, 0, 1, 1, 1, 1, 1, 0],
+          try JSONDecoder().decode(Metrics.self, from: Data(replies[0].output.utf8)).filesParsed == 2,
+          try JSONDecoder().decode(Metrics.self, from: Data(replies[1].output.utf8)).functionsReused == 2,
+          replies[2].output.contains("recursive"), replies[4].output.contains("overwriting") else {
+        throw Failure("persistent worker failed response, reuse or recovery checks")
+    }
+    print("native driver split objects, module round trip and worker passed")
+}

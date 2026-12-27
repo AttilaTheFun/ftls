@@ -148,8 +148,23 @@ private func serve(_ compiler: Compiler, defaultTarget: OutputTarget) throws {
 }
 
 do {
-    let command = try await Driver.asyncParse()
-    try await command.run()
+    let arguments = try ResponseFiles.expand(Array(CommandLine.arguments.dropFirst()))
+    if arguments == ["--persistent_worker"] {
+        try NativeWorker().serve()
+    } else if NativeAction.matches(arguments) {
+        do {
+            let action = try NativeAction.parse(arguments)
+            try action.run()
+        } catch let issue as CompilerDiagnostic {
+            FileHandle.standardError.write(Data(NativeWorker.diagnostic(issue).utf8))
+            throw ExitCode.failure
+        } catch {
+            NativeAction.exit(withError: error)
+        }
+    } else {
+        let command = try await Driver.asyncParse(arguments)
+        try await command.run()
+    }
 } catch {
     Driver.exit(withError: error)
 }
