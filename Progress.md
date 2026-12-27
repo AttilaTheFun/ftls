@@ -414,7 +414,7 @@ ARM64 module exports and imports, output maps, response files, a JSON
 worker and driver provenance. The integration check links two FTLS
 objects from a split map and a second FTLS module into a Swift program,
 including a return call into Swift. On Nimbus Linux ARM64 with Swift
-6.4.2, SwiftPM passed 79 compiler, 16 reference and 5 inventory tests. Swift Testing
+6.4.2, SwiftPM passed 80 compiler, 17 reference and 5 inventory tests. Swift Testing
 now observes a copyable interface snapshot from the noncopyable session.
 
 The selectable toolchain uses rules_swift swift_import on interfaces
@@ -449,3 +449,20 @@ isDigit edit failed the probe at U+0039. Restoring it passed. See
 [headless measurements](Documentation/HeadlessResults.md) for the action
 inventory, timings and remaining host responsibilities. The faster isolated
 compile action did not improve wall time for this edit.
+
+## Visor headless
+
+The unmodified application built and ran on Linux ARM64. Both feature-map
+targets passed all 81 tests. Inventory covers five application modules.
+The overlay now selects nine declarations. The CLI benchmark ran on the
+exact extracted DigitParsing and SymbolLayout sources. String enum raw
+values passed independent SwiftSyntax, edit invalidation, Unicode and
+native Swift runtime checks. On the mixed build, all nine symbols were
+linked into the app. All
+81 feature-map tests and two extraction tests passed with stock and
+mixed overlays. Twenty-five mixed chat replies matched the unmodified
+fixture in the first measurement. Extended recording caught a first
+reply missing “Waiting for approval” on both configurations. Later replies
+matched. Both the clean and edit timings were slower end to end with the
+mixed build, despite the smaller compile time for the selected module.
+See [results and limitations](Documentation/HeadlessResults.md).

@@ -12,6 +12,7 @@ struct Headless: ParsableCommand {
     @Option(help: "Save the first ls reply for structural comparison.") var screen: String?
 
     @Option(help: "Require each ls result to match this stock JSON reply.") var compareScreen: String?
+    @Option(help: "Record each JSON response for diagnosing startup differences.") var replies: String?
 
     private struct Answer: Decodable {
         let ok: Bool?
@@ -102,6 +103,10 @@ struct Headless: ParsableCommand {
 
     func run() throws {
         guard (1...100).contains(runs), (1...1000).contains(requests) else { throw ValidationError("invalid sample count") }
+        let directory = replies.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        if let directory {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        }
         let reference = try compareScreen.map { try canonicalReply(Data(contentsOf: URL(fileURLWithPath: $0))) }
         let url = URL(fileURLWithPath: binary).resolvingSymlinksInPath()
         print("headless executable_bytes=\(try fileSize(url))")
@@ -141,6 +146,9 @@ struct Headless: ParsableCommand {
                     data.append(piece)
                 } while data.last != 10
                 times.append(milliseconds(before))
+                if let directory {
+                    try data.write(to: directory.appendingPathComponent("\(sample + 1)-\(i + 1).json"), options: .atomic)
+                }
                 let answer = try JSONDecoder().decode(Answer.self, from: data)
                 guard answer.ok == true, let view = answer.screen else { throw Failure("ls failed") }
                 let texts = (view.texts ?? []) + (view.elements ?? []).compactMap(\.label)
@@ -148,6 +156,10 @@ struct Headless: ParsableCommand {
                     throw Failure("unexpected screen from \(binary)")
                 }
                 if let reference, try canonicalReply(data) != reference {
+                    if let screen {
+                        let mismatch = URL(fileURLWithPath: screen).appendingPathExtension("mismatch")
+                        try data.write(to: mismatch, options: .atomic)
+                    }
                     throw Failure("headless response differs from stock on launch \(sample + 1), request \(i + 1)")
                 }
                 if i == 0 { first = data }

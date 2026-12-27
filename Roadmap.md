@@ -1,11 +1,15 @@
 # FTLS application roadmap
 
-1. Inventory the real Swift actions, files, declarations and unsupported
-   syntax in Storybook, then Visor. Measure official builds before changing
-   toolchains. Keep raw syntax frequency separate from compiler failures.
-2. Select FTLS in Bazel, consume Swift driver inputs and produce native
-   objects, module interfaces and provenance. Exercise workers and edited
-   builds. Preserve the stock path for explicitly chosen dependencies.
+The [first headless comparison](Documentation/HeadlessResults.md) measured
+partial Storybook and Visor builds. Both improved isolated edit compilation.
+Neither improved whole-application build times. The next steps follow from those measurements.
+
+1. Increase the number of original function bodies per worker request.
+   Use declaration probes and the actual app actions to select candidates.
+   Recheck the unmodified Swift baseline whenever pins change.
+2. Expand the driver and selectable toolchain beyond the current
+   ftls_swift_library boundary. Reuse the same host interface across body
+   edits. Investigate the cost of mandatory whole-program relinks.
 3. Grow Swift ABI interoperability in both directions. Test symbols,
    conventions and layout with the official compiler. Extend ownership,
    collections, generics, protocols, closures and result builders against

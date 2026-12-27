@@ -9,7 +9,8 @@ generated wrappers, adapters and tests compiled by stock Swift.
 
 ## Method
 
-Nimbus Linux ARM64, local/ci:24, 8 vCPUs and 16 GiB. Swift 6.4.2.
+Nimbus Linux ARM64, local/ci:24. Storybook and the original Visor
+baseline used 8 vCPUs and 16 GiB. Visor overlay settings are below. Swift 6.4.2.
 [Application instructions](Applications.md) give the pinned overlay,
 inventory, driver, worker and measurement commands. Build at Bazel's
 default fastbuild setting. All application invocations used six jobs,
@@ -181,9 +182,131 @@ conformances or unexpected top-level syntax.
 | VisorClient | 67 | 8,232 | 551 | 278 | 293 | 245 | 474 | 3 |
 | VisorUI | 101 | 8,042 | 217 | 1,019 | 11 | 82 | 254 | 2 |
 
-Of the 889 probes, 13 produced candidate exports. The scanner attempts independent
+In the first inventory at 9c1f2cc, 13 of 889 probes produced candidate
+exports. Raw String enum support was added after that inventory. The scanner attempts independent
 functions, enum declarations and direct View conformers. It can identify
 empty functions that contribute no behavior and miss functions requiring
 peer declarations. Six Visor results are empty fixture or service methods.
 In Storybook six of 158 declaration probes produced exports. The seventh
 tested implementation, isIdent, needs isIdentStart in the same module.
+
+### Visor baseline and isolated modules
+
+The original fixture launched with `env fixture=snapshot fixture.screen=chat`.
+The two feature-map test targets passed 53 and 28 tests respectively.
+The app reported the offline sync conversation in its first ls reply.
+
+The following measurements used a separate six-CPU, 12 GiB Nimbus
+container on the same image. DigitParsing is two files and SymbolLayout
+one. Each has two functions. As with Storybook, use nine warm CLI samples
+and nine in-memory samples. All builds used the selected source text
+from the same pinned revision.
+
+| Module and mode | Compiler | CLI ms | Peak KiB | Object bytes | FTLS in-memory µs | FTLS comment edit µs |
+|---|---|---:|---:|---:|---:|---:|
+| DigitParsing -Onone | Swift | 57.695 | 116,536 | 6,096 | | |
+| DigitParsing -Onone | FTLS | 8.252 | 21,452 | 2,104 | 40.29 | 26.29 |
+| DigitParsing -O | Swift | 56.986 | 123,428 | 1,512 | | |
+| DigitParsing -O | FTLS | 8.405 | 21,444 | 1,840 | 47.96 | 31.33 |
+| SymbolLayout -Onone | Swift | 61.018 | 116,580 | 2,416 | | |
+| SymbolLayout -Onone | FTLS | 8.918 | 21,324 | 1,480 | 39.29 | 26.87 |
+| SymbolLayout -O | Swift | 56.671 | 123,508 | 1,624 | | |
+| SymbolLayout -O | FTLS | 6.834 | 21,324 | 1,352 | 39.71 | 27.79 |
+
+Median FTLS parse, index, check/lower and encode times in µs were
+9.88, 5.42, 15.42 and 7.50 for DigitParsing -Onone, and 10.38, 6.63,
+14.71 and 4.67 for SymbolLayout -Onone. Each edit reused one function.
+Stock Swift produced the smaller optimized DigitParsing object.
+
+### Visor mixed implementation
+
+Use `ApplicationOverlay visor --paths` with the pinned revision. FTLS
+80bd9ec on a fresh 6 CPU, 8 GiB lease analyzed the mixed application
+and ExtractionTests with `--nobuild` before timing the clean pair.
+Use the same six job limit, remote cache settings and execution log
+options as Storybook. In the Visor root, build
+`--config=headless //applications/visor_headless` and test
+`--config=headless //tests/feature_map_tests/... //ftls_extracted:ExtractionTests`
+with the two compiler configurations. No drive config is needed.
+
+| Host module | FTLS module | File | Original declaration lines | Implementations |
+|---|---|---|---|---|
+| VisorProtocol | DigitParsing | JSONValue.swift | 263–270 | hexDigit |
+| VisorProtocol | DigitParsing | SocketFileURL.swift | 72–79 | hexValue |
+| VisorProtocol | PathBodies | ConnectionPath.swift | 7–14, 17–23 | matches, title |
+| VisorProtocol | PathBodies | ContainerState.swift | 16–24 | label |
+| VisorProtocol | PathBodies | SuperCompactStatus.swift | 12 | Phase.ended |
+| VisorClient | AppearanceBodies | VisorAppearance.swift | 9–15 | title |
+| VisorUI | SymbolLayout | QRCode.swift | 58, 60–68 | dataLength, rawDataModules |
+
+These are nine implementations in seven files, 58 original declaration
+lines including signatures and braces. Five are explicit functions and
+four are getters. Three original files were parsed whole by the FTLS enum
+front end. Phase is an extracted nested declaration. The other inputs
+were lifted functions. The seven FTLS input files occupy 98 physical
+lines. Host wrappers remain stock. This is partial coverage of three
+of the five inventoried modules. VisorServices and VisorHeadless remain
+entirely stock.
+
+All four FTLSCompile actions used workers, taking 11 ms for DigitParsing,
+52 ms for PathBodies, 13 ms for AppearanceBodies and 48 ms for SymbolLayout
+in the clean run's execution log. Stock Swift materialized their interfaces
+in 48, 51, 39 and 47 ms respectively. The app defined all nine manifest
+symbols. All 25 mixed chat screen replies in the first five launches matched
+the original snapshot. A longer check exposed a transient difference,
+described below.
+
+Both stock and mixed overlays ran the same feature-map and extraction
+tests. Both passed all 81 feature-map tests and both extraction tests. Intentionally editing the upper bound for hexValue's decimal case
+from 57 to 56 produced an incorrect answer for 9, caught by the extraction
+test. Restoring it passed. This is a check of invalidation and of actual
+native behavior through the Swift module boundary.
+
+| Clean Visor overlay | Bazel s | Recorded action union s | Recorded compile union s | Outside recorded actions s |
+|---|---:|---:|---:|---:|
+| Stock | 316.354 | 314.074 | 268.436 | 2.280 |
+| Mixed | 320.704 | 318.177 | 280.710 | 2.527 |
+
+The mixed run came first. It was 4.35 s slower overall. The stock
+DigitParsing and SymbolLayout spawns took 81 and 102 ms. The unchanged
+stock compiler was still responsible for large modules. Its VisorUI
+compile alone took 11.01 s on the stock overlay and 12.17 s on the
+mixed one. The timings show no end-to-end win on this workload.
+
+| Chat fixture | Unstripped bytes | Startup ms | ls ms | Peak KiB |
+|---|---:|---:|---:|---:|
+| Original, separate lease | 167,746,224 | 653.93 | 447.11 | 67,664 |
+| Stock overlay | 167,747,784 | 636.61 | 449.31 | 67,816 |
+| Mixed | 167,751,864 | 676.86 | 487.67 | 67,688 |
+
+For each row the fixture ran five times with four more requests per
+launch. The first stock-overlay attempt reported a different first
+response and stopped. It did not save that response. The next full run,
+reported here, saved a first reply identical to the original. A separate
+repeat compared all 25 replies successfully. After adding mismatch
+capture another stock launch differed on its first reply. Exactly one
+entry in screen.texts, “Waiting for approval”, was absent. All other text
+and the element tree matched. The original
+cause is unresolved. When comparing with `--screen`, a mismatch also
+saves the offending reply to a sibling file ending in .mismatch.
+
+A further 20 launches per overlay used `--runs 20 --requests 2` with
+`--replies` pointing to a new directory for each. The stock overlay
+matched on all 60 replies. The mixed overlay matched on 59 of 60. Its
+fourth launch omitted the same line on the first reply. Both subsequent
+replies matched. Thus both configurations exhibited the first-response
+difference. Every second and third reply matched in this check. No
+fields were removed or ignored in the comparison.
+
+| Visor overlay | No-op s | Edit s | Compile action ms | Link action union ms | Outside recorded actions s | Restore s |
+|---|---:|---:|---:|---:|---:|---:|
+| Stock | 0.282 | 2.212 | 88.92 | 1,844 | 0.252 | 1.835 |
+| Mixed | 0.414 | 2.331 | 15.31 | 2,025 | 0.289 | 2.234 |
+
+The edit was to the extracted DigitParsing_SocketFileURL.swift file.
+The mixed execution log recorded one FTLSCompile worker and two CppLink
+spawns. The stock log recorded one SwiftCompile, one SwiftAutolinkExtract
+and one CppLink. Restoring the change took 74.66 and 25.55 ms of
+compilation respectively. The fast compile did not offset linking and
+build system costs. Both apps need substantially more code running through
+FTLS before whole-app compile throughput is a useful comparison.

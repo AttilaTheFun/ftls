@@ -27,7 +27,7 @@ Functions are explicit `func` declarations including local functions,
 excluding accessors, closures and initializers. Initializers have their
 own count. Attributes are counted by spelling since only the declaring
 module can distinguish macros from property wrappers. Syntax counts
-measure prevalence, not the number of compiler errors. In particular a
+measure prevalence. Compiler errors are counted separately. In particular a
 struct or an array literal need not fail. The tool records syntax errors
 reported by SwiftSyntax even if FTLS accepts the source.
 
