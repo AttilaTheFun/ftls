@@ -11,3 +11,11 @@ public func shifted(_ input: [Int]) -> [Int] {
     output.append(head)
     return output
 }
+
+func adjustment() -> Int { 1 }
+func adjustment() -> Bool { true }
+
+public func summary(_ input: [Int]) -> String {
+    let delta: Int = adjustment()
+    return Measurements.render(input, offset: delta)
+}

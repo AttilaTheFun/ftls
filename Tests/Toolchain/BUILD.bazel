@@ -1,17 +1,32 @@
-load("@build_bazel_rules_swift//swift:swift.bzl", "swift_test")
+load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library", "swift_test")
 load("//Toolchain:defs.bzl", "ftls_swift_library")
+
+swift_library(
+    name = "HostUnits",
+    srcs = ["HostUnits.swift"],
+    features = [
+        "swift.enable_v6",
+        "swift.enable_library_evolution",
+        "swift.emit_swiftinterface",
+    ],
+    module_name = "HostUnits",
+)
 
 ftls_swift_library(
     name = "Measurements",
     srcs = ["Measurements.swift", "Units.swift"],
     module_name = "Measurements",
     runtime = True,
+    stock_deps = [":HostUnits"],
+    type_checking = "explicit",
 )
 
 ftls_swift_library(
     name = "Report",
     srcs = ["Report.swift"],
     module_name = "Report",
+    type_checking = "compatible",
+    inference_limit = 2,
     runtime = True,
     deps = [":Measurements"],
     imports = [":Measurements_metadata"],

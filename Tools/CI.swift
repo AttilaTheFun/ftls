@@ -38,6 +38,13 @@ try check("bazel-bin/Benchmarks", "--driver", "bazel-bin/swiftc", "--functions",
 // changes, and the worker's phase metrics vary between invocations.
 // A remote cache hit can leave intermediate outputs unmaterialized.
 let workerOutputsFlag = "--remote_download_regex=.*Tests/Toolchain/(Measurements|Report)_native/.*"
+struct WorkerManifest: Decodable {
+    let compiler: String
+    let module: String
+    let profile: String
+    let interfaces: [String]
+}
+
 func workerOutputs() -> [String: Data] {
     var outputs: [String: Data] = [:]
     for module in ["Measurements", "Report"] {
@@ -45,7 +52,18 @@ func workerOutputs() -> [String: Data] {
         for suffix in ["o", "ftlsmodule", "swiftinterface", "json"] {
             let path = base + "." + suffix
             do {
-                outputs[path] = try Data(contentsOf: URL(fileURLWithPath: path))
+                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                if suffix == "json" {
+                    let manifest = try JSONDecoder().decode(WorkerManifest.self, from: data)
+                    let expected = module == "Measurements" ? "HostUnits.swiftinterface" : "Measurements.ftlsmodule"
+                    let profile = module == "Measurements" ? "explicit" : "compatible"
+                    guard manifest.profile == profile, manifest.compiler == "FTLS", manifest.module == module,
+                          manifest.interfaces.map({ URL(fileURLWithPath: $0).lastPathComponent }) == [expected] else {
+                        print("Expected \(module) to import only \(expected) in \(profile), found \(manifest.profile) with \(manifest.interfaces)")
+                        exit(1)
+                    }
+                }
+                outputs[path] = data
             } catch {
                 print("Cannot read worker output \(path) for comparison. \(error)")
                 exit(1)
