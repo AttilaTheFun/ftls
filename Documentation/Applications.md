@@ -47,6 +47,13 @@ Count only implementations that were emitted by FTLS and linked into the
 tested application. Track library declarations, generated source and
 official Swift modules separately.
 
+For FTLS phase measurements add `--@ftls//Toolchain:timings` to both
+the initial build and subsequent edits. Each executed FTLSCompile action
+prints its compiler metrics as JSON. Use Bazel's action heading to identify
+the module. Cached action output can replay earlier timings, so check
+the execution log for actual worker runs. This option leaves timing
+data out of the object, interface and coverage manifest.
+
 ## Native driver
 
 The native driver accepts an ARM64 module action. For example, in a
@@ -193,6 +200,21 @@ ls commands separately. JSON decoding and assertions run outside each
 sample. Linux peak resident size is from GNU time if available, with its
 launch overhead included in both startup samples.
 
+For fixtures that can change on startup, add `--replies /tmp/stock` and
+`--replies /tmp/mixed` respectively. Use fresh directories per fixture
+and the same run counts. Compare saved captures even when the two
+executables run on separate leases.
+
+```sh
+Benchmarks compare-replies /tmp/stock /tmp/mixed --runs 5 --requests 4
+```
+
+The comparison checks every launch and request in order and reports the
+first replies separately from later ones. A mismatch in either group
+fails the command. Both variation columns count replies differing from
+stock launch 1, request 2, including differences shared by both binaries.
+Missing replies, extra JSON files and invalid screens also fail.
+
 The module benchmark times in-memory compilation and comment-only edits,
 checking object identity and the parse count. It alternates FTLS and Swift
 CLI object builds on the same inputs and flags, after one warmup each.
@@ -210,17 +232,36 @@ unsigned results, use an explicit symbol in the declaration. A name
 that would require whole-identifier substitution also uses that path.
 The grammar is documented in [Swift's ABI manual](https://github.com/swiftlang/swift/blob/main/docs/ABI/Mangling.rst).
 
+## Checking original coverage
+
+Pass `--source-map ftls_extracted/Sources.json` to `Benchmarks headless`
+with every selected `--manifest`. Add `--symbols-only` for a link audit
+without running the app. Use maps and manifests from the same checkout
+and configuration. The tool checks every manifest symbol using nm, then
+requires exactly one matching module, file and declaration name for
+each extraction. Overloads with ambiguous names fail this check. Each
+symbol can support one original declaration. Per-module totals merge
+overlapping original line ranges within each source. Unmapped definitions,
+such as generated call adapters, appear separately.
+
+These are declaration ranges including comments and braces. The map
+identifies original locations in a pinned checkout. It does not verify
+the contents of an arbitrary map or measure execution coverage.
+
 ## Stateless view bodies
 
 Add `--views` to ApplicationOverlay's Storybook command on a fresh
 checkout. The additional selection includes TextStylesStory,
-TextWeightsStory, TextTrackingStory and TextMarkdownStory from
-stories/Text.swift. The original file still generates the listings. In
-stock mode it also supplies all four implementations. In mixed mode
-the library sees a copy with just those four structs replaced by host
-witnesses. The extracted structs go to the native FTLS view parser.
+TextWeightsStory, TextTrackingStory, TextMarkdownStory, TextCustomFontStory,
+TextFitStory, LabelStory, TextDecorationStory and TextLinesStory from
+stories/Text.swift, plus FramesStory and LayoutPriorityStory from
+stories/Layout.swift. The original files generate the listings and
+supply all eleven implementations in stock mode. In mixed mode the
+library sees copies with just those structs replaced by host witnesses.
+The extracted structs go to the native FTLS view parser.
 Use `ISO_STORYBOOK_STORY` values `text.styles`, `text.weights`,
-`text.tracking` and `text.markdown` to compare the screens. Check
+`text.tracking`, `text.markdown`, `text.custom`, `text.fit`, `text.label`, `text.decoration`,
+`text.lines`, `layout.frames` and `layout.priority` to compare the screens. Check
 `StoryBodies_native/StoryBodies.json` alongside the predicate manifest.
 
 This is an opt-in lowering of a restricted family of ViewBuilder bodies.
@@ -230,8 +271,13 @@ Swift functions for each operation. The host supplies SwiftUI objects,
 actor isolation, reference counting, View witnesses and type metadata.
 Its stateless stacks use ForEach over type-erased children. Identity and
 layout may differ from a ViewBuilder tuple. Do not use this for stateful
-children. Stored properties, arbitrary closures, interpolation, dynamic
-values and general opaque results are rejected. The host adapter lives
+children. A private let initialized to a plain string literal can supply
+Text. Its value is embedded in the getter as verbatim text. Edits invalidate
+the enclosing getter. Localized keys support interpolation of static
+Text views and system images. The adapter appends each interpolation
+to Isomer's LocalizedStringKey builder, preserving inline styles. Other
+stored properties, arbitrary closures, dynamic values and general opaque
+results are rejected. The host adapter lives
 in Toolchain/Isomer. Only a consuming Isomer graph builds it.
 
 Native module actions accept `-D NAME` or `-DNAME`. A library's
@@ -356,9 +402,12 @@ the process order. Timers exclude startup, compilation and linking.
 The text checksum measures output lengths. For exact string comparisons
 run the overlay tests.
 
-Add `--paths` to the Visor overlay for three original enum files
-and one nested enum. PathBodies receives unchanged ConnectionPath.swift
+Add `--paths` to the Visor overlay for six enums. PathBodies receives unchanged ConnectionPath.swift
 and ContainerState.swift, plus the declaration of SuperCompactStatus.Phase.
+For AgentKind and PushKind the overlay copies the case declarations and
+selected getters into PathBodies. The host retains custom decoding,
+initializers, static members and case lists. In particular AgentKind's
+unavailable case still gets its own tag even though allCases omits it.
 AppearanceBodies receives VisorAppearance.swift. The flags are
 `--ftls-enum-bodies --ftls-runtime`. The generated stock wrappers retain
 their original types and synthesize conformances. Each maps self to an

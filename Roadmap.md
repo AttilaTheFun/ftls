@@ -6,14 +6,17 @@ Neither improved whole-application build times. The next steps follow from those
 
 1. Increase the number of original function bodies per worker request.
    Use declaration probes and the actual app actions to select candidates.
-   Recheck the unmodified Swift baseline whenever pins change.
+   Recheck the unmodified Swift baseline whenever pins change. Use
+   the linked coverage report to count original declarations separately
+   from projection and forwarding code.
 2. Expand the driver and selectable toolchain beyond the current
    ftls_swift_library boundary. Reuse the same host interface across body
    edits. Investigate the cost of mandatory whole-program relinks.
 3. Grow Swift ABI interoperability in both directions. Test symbols,
    conventions and layout with the official compiler. Extend ownership,
    collections beyond the initial ARM64 byte, integer and Boolean arrays.
-   Exercise generics, protocols, closures and result builders against
+   Extend single-expression transforms to typed closures, captured
+   mutation and escaping contexts. Exercise generics, protocols and builders against
    application sources. Keep Explicit and Fast available as Compatible grows.
 4. Run Storybook headless and Visor feature-map tests with successively more
    FTLS code. Compare end-to-end and compiler-only results on matching inputs.

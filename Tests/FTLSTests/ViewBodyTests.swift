@@ -7,6 +7,17 @@ private let views = #"""
     struct Title: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 6) {
+                Text("Try \(Text("nested \(Image(systemName: "star"))").bold()) here")
+                    .underline(color: .red).strikethrough().foregroundStyle(.orange)
+                Text("Fitted").monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).frame(width: 220, alignment: .leading)
+                Text("Font").font(.custom("Karla", fixedSize: 17).bold()).fixedSize(horizontal: false, vertical: true)
+                Label("Folders", systemImage: "folder").labelStyle(.iconOnly).font(.title2)
+                Divider()
+                HStack {
+                    Spacer()
+                    Text("Priority").layoutPriority(1)
+                }
+                .frame(width: 160, height: 44).background(Color.green.opacity(0.2))
                 Text("A short title").font(.title)
                 HStack {
                     Text("The 16th byte: ✨").fontWeight(.heavy)
@@ -18,7 +29,11 @@ private let views = #"""
         }
     }
     struct Footer: View {
-        var body: some View { Text("**Done**") }
+        private let value = "**Done**"
+        var body: some View {
+            Text(value).lineLimit(2).truncationMode(.middle).multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
     """#
 
@@ -30,11 +45,13 @@ private let views = #"""
         var session = compiler.makeSession()
         session.update(input)
         let baseline = try session.compile(to: target)
+        #expect(try session.declarationNames() == [["ftlsBodyTitle", "ftlsBodyFooter"]])
         let parallel = try await compiler.compileConcurrently(sources: [input], to: target)
         #expect(parallel.bytes == baseline.bytes)
         #expect(session.moduleInterface?.exports.map(\.name) == ["ftlsBodyTitle", "ftlsBodyFooter"])
         let changed = SourceFile(name: input.name, source: views.replacingOccurrences(of: "**Done**", with: "Finish"))
         session.update(changed)
+        #expect(throws: CompilerDiagnostic.self) { try session.declarationNames() }
         let edit = try session.compile(to: target)
         #expect(edit.metrics.functionsReused == 1)
         #expect(edit.bytes != baseline.bytes)
@@ -44,6 +61,13 @@ private let views = #"""
 }
 
 @Test(arguments: [
+    #"Text("x").background(Other.green.opacity(0.4))"#, #"Spacer(minLength: 4)"#,
+    #"Text("x").frame(height: 1, width: 2)"#, #"Divider(3)"#,
+    #"Label("X", image: "x")"#, #"Label("X", systemImage: "x").labelStyle(.wrong)"#,
+    #"Text("x").lineLimit(1.5)"#, #"Text("x").lineLimit(1).kerning(1)"#,
+    #"Text("x").font(.custom("Karla", scale: 4))"#, #"Text("x").frame(width: 1, alignment: .top)"#,
+    #"Text("x").frame(maxWidth: .greatestFiniteMagnitude)"#, #"Text("x").truncationMode(.end)"#,
+    #"Text("bad \(Text("title").frame(width: 4))")"#, #"Text("bad").foregroundColor(.unknown)"#,
     #"Text(input)"#, #"Text("hi").font(.notAStyle)"#, #"Text("hi").bold(true)"#,
     #"VStack { Button("Tap") {} }"#, #"VStack { }"#, #"VStack(alignment: .top) { Text("bad") }"#,
     #"HStack(spacing: 3, spacing: 1) { Text("bad") }"#, #"Text("hi \(world)")"#,

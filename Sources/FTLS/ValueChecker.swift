@@ -435,7 +435,7 @@ final class ValueChecker {
                 returned = true
             case .selection where block != info.function.body || statements.count != 1 || info.result == .void || info.initializer,
                  .statementSwitch:
-                let exits = try byteSwitch(id)
+                let exits = try statementSwitch(id)
                 returned = returned || exits
             case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:

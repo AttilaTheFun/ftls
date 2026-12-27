@@ -35,5 +35,5 @@ try check("bazel-bin/Benchmarks", "--driver", "bazel-bin/swiftc", "--functions",
 
 #if arch(arm64) && (os(Linux) || os(macOS))
 try check("bazel", "--batch", "test", "//Tests/Toolchain:ToolchainTests", "--//Toolchain:enabled",
-          "--strategy=FTLSCompile=worker", "--nocache_test_results", "--test_output=errors")
+          "--//Toolchain:timings", "--strategy=FTLSCompile=worker", "--nocache_test_results", "--test_output=errors")
 #endif

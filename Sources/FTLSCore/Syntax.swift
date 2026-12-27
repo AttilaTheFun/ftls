@@ -131,6 +131,8 @@ public struct FileTree: Sendable {
     public var enumerations: [NodeID] = []
     public var stringRawValues: [NodeID: [String]] = [:]
     public var importsFoundation = false
+    /// Literal stored properties keyed by the enclosing view body.
+    public internal(set) var viewStrings: [NodeID: [String: NodeID]] = [:]
     public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []
     public var publicTypeOffset: Int?
@@ -188,13 +190,14 @@ extension FileTree {
         let fallback = arms.last?.patterns.isEmpty == true
         let returns = arms.first.map { self[$0.statement].kind == .exit } ?? false
         let statements = arms.contains { arm in
-            self[arm.statement].kind == .continueStmt ||
+            self[arm.statement].kind == .continueStmt || self[arm.statement].kind == .breakStmt ||
                 (self[arm.statement].kind == .exit) != returns
         }
         var parts = [subject]
         for arm in arms {
             let value: NodeID
-            if statements { value = append(.block, at: arm.offset, children: [arm.statement]) }
+            if self[arm.statement].kind == .breakStmt { value = append(.block, at: arm.offset) }
+            else if statements { value = append(.block, at: arm.offset, children: [arm.statement]) }
             else if returns, let result = children(arm.statement).first { value = result }
             else { value = arm.statement }
             if arm.patterns.isEmpty { parts.append(value) }

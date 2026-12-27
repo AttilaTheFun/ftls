@@ -34,12 +34,26 @@ extension Parser {
             try require(":")
             try require("View")
             try require("{")
+            var constants = [String: NodeID]()
+            while try take("private") {
+                try require("let")
+                let property = try name()
+                guard property.text != "body", constants[property.text] == nil else {
+                    throw error("duplicate view property")
+                }
+                try require("=")
+                guard token.kind == .string else { throw error("expected a literal string property") }
+                constants[property.text] = tree.append(.string, at: token.offset, text: token.text)
+                try advance()
+                try separator(atTopLevel: true)
+            }
             try require("var")
             try require("body")
             try require(":")
             try require("some")
             try require("View")
             let body = try block()
+            if !constants.isEmpty { tree.viewStrings[body] = constants }
             let type = tree.append(.reference, at: view.offset, text: "UInt")
             let parameter = tree.append(.parameter, at: view.offset, text: "context", children: [type])
             tree.functions.append(.init(name: "ftlsBody" + view.text, offset: view.offset,

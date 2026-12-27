@@ -13,6 +13,18 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             let candidate: Int32? = present ? n : nil
             return candidate.map { 42 / $0 }.flatMap { value in value > 0 ? value : nil } ?? -1
         }
+        public func grouped(_ n: Int32) -> Int32 {
+            var result: Int32 = 0
+            for i in 0..<n {
+                switch i {
+                case 0, 1: continue
+                case 2...3: break
+                default: return result + i
+                }
+                result += 10
+            }
+            return result
+        }
         public func implicit(_ n: UInt8) -> Int32 {
             switch n {
             case 1, 2, 3...5: 5
@@ -60,6 +72,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         }
         """
     let host = """
+        for i in 0...6 { print(grouped(Int32(i))) }
         for i in 0..<256 { print(classify(UInt8(i)), implicit(UInt8(i))) }
         print(mapped(0, false), mapped(-2, true), mapped(6, true))
         print(signedByte(-128), signedByte(127), unsignedWord(0), unsignedWord(32767))
@@ -81,6 +94,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             try { fn(input); throw Error("invalid conversion accepted"); }
             catch(e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; }
         }
+        for (let i=0; i<=6; ++i) console.log(f.grouped(i));
         for (let i=0; i<256; ++i) console.log(f.classify(i), f.implicit(i));
         console.log(f.mapped(0,0), f.mapped(-2,1), f.mapped(6,1));
         console.log(f.signedByte(-128), f.signedByte(127), f.unsignedWord(0), f.unsignedWord(32767));

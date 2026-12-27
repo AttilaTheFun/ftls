@@ -84,12 +84,14 @@ struct Benchmarks: AsyncParsableCommand {
 
 do {
     switch CommandLine.arguments.dropFirst().first {
+    case "compare-replies": CompareReplies.main(Array(CommandLine.arguments.dropFirst(2)))
     case "profile": BazelProfile.main(Array(CommandLine.arguments.dropFirst(2)))
     case "headless": Headless.main(Array(CommandLine.arguments.dropFirst(2)))
     case "visor": VisorWorkloads.main(Array(CommandLine.arguments.dropFirst(2)))
     case "module": ApplicationModule.main(Array(CommandLine.arguments.dropFirst(2)))
     default:
         try checkProfileIntervals()
+        try checkReplyComparison()
         let command = try await Benchmarks.asyncParse()
         try await command.run()
     }

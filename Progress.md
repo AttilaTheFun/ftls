@@ -577,3 +577,67 @@ and closure examples. All 87 compiler, 20 differential and five inventory
 tests passed. Node and native execution matched stock Swift for grouped
 implicit results over all 256 byte inputs at both optimization levels.
 The compiler still diagnoses reversed literal byte case ranges.
+
+## More static Storybook bodies
+
+The Storybook overlay at Isomer 66fcdc2 now selects eight view bodies
+and three highlighter functions. The custom font, label, fitting and
+line layout examples retain the original struct source as input. On
+a Nimbus Linux ARM64 lease the extracted view object exported all eight
+getter adapters. The 85 SwiftPM compiler tests passed, including an edit
+to a stored string constant which rebuilt only its own view. These
+object checks do not establish rendering or full application results.
+
+## Original source coverage and styled text
+
+FTLS manifests now include the declaration name for each native symbol.
+Nimbus Linux ARM64 link audits of relocatable objects found 26 mapped
+Visor declarations and four generated adapters. Module counts were
+VisorProtocol 15 across nine files and 109 lines, VisorUI ten across
+one file and 63 lines, and VisorClient one across one file and seven
+lines. Omitting SymbolLayout failed the audit. A duplicate source-map
+entry also failed in the Swift caller integration test.
+
+The pinned Storybook object audit found nine view bodies and three
+predicates spanning 144 lines in two files. That includes styled Text
+interpolation and color modifiers. SwiftPM passed the compiler tests.
+The Isomer adapter was syntax checked. These object results are
+independent of the pending full application build and screen checks.
+
+## Visor enum getters and switch statements
+
+On Nimbus Linux ARM64 at Visor 158df38, FTLS compiled AgentKind.title,
+tool and startable and PushKind.title. Official Swift callers importing
+the PathBodies interface agreed with the unmodified sources at -Onone
+and -O for every declared case and the ori and openrouter wire aliases.
+The relocatable object audit now maps 30 declarations across 13 files
+and 198 original lines, including 19 in VisorProtocol across 11 files
+and 128 lines. Four generated adapters stay outside the count.
+
+Statement and expression switches now share pattern checking and code
+generation. A sole break in a switch arm ends that arm. Continue still
+advances the enclosing loop. SwiftPM passed 87 compiler tests and 20
+parser comparisons. Grouped Int32 switch runs agreed with stock Swift
+on ARM64 and Node Wasm, including early returns from a range loop.
+
+## Headless response comparisons
+
+Benchmarks compare-replies checks complete paired fixtures across launches
+and separates first-response differences from later ones. On Nimbus Linux
+ARM64 a changed first reply failed the CLI with one mismatch and a matching
+follow-up. Restoring that reply passed. The SwiftPM tests and benchmark
+oracles passed with checks for missing files, changed array order and
+equivalent JSON key order.
+
+## Layout views and worker instrumentation
+
+The pinned Storybook object audit on Nimbus Linux ARM64 now maps 14
+declarations and 185 original lines across three files. FramesStory and
+LayoutPriorityStory use separate LayoutBodies.swift input. The 87 compiler
+tests and 20 differential tests passed. ViewRuntime parsed successfully.
+This remains an object audit until the app is built and run.
+
+On the preceding 1eb4785 full Nimbus check, both FTLS worker actions
+printed opt-in phase metrics. Rebuilding Measurements without timing
+output produced byte-identical object, metadata, interface and manifest.
+Only the response file dropped the timing flag.
