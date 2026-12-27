@@ -539,3 +539,16 @@ reused 14 of 17 functions on comment edits and verified byte-identical
 objects. Three incremental requests took a median 3.976 ms against
 4.290 ms fresh. See [measurement details](Documentation/HeadlessResults.md)
 for the command-line parsing comparison and runtime costs.
+
+## Inline transforms and shared-folder methods
+
+The two parsers agreed on optional map, flatMap and a cross-element array
+map. The Nimbus Linux ARM64 driver passed native calls to the transforms.
+The pinned Visor overlay selected 24 declarations and matched all 19
+public Swift symbols across the three free-function modules. A stock host
+using the original SharedFolder and one using the wrapped source linked
+to FTLS printed identical results at -Onone and -O. Cases included path
+component boundaries, parent segments, Unicode and a long nested path.
+The Linux memory stress check now includes 32 KiB strings, optional
+members, reassignment during initialization and a mutating method whose
+argument changes the receiver. The host and both FTLS modes passed.

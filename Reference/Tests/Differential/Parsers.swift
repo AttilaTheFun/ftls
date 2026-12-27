@@ -308,6 +308,12 @@ func rejection(_ source: String) {
 
 @Test func nativeOwnershipSyntax() throws {
     let file = SourceFile(name: "Text.swift", source: #"""
+        public func mapped(_ a: String?, _ suffix: String) -> String? {
+            a.map { $0 + suffix }.flatMap { text in text.isEmpty ? nil : text }
+        }
+        public func bumped(_ a: [UInt8], _ offset: Int) -> [Int] {
+            a.map { value in Int(value) + offset }
+        }
         public func maybe(_ a: String?, _ b: String?) -> String {
             guard let a, let other = b, !a.isEmpty else { return "none" }
             if let bound = b { return "\(a + other):\(bound)" }

@@ -77,3 +77,18 @@ func diagnoseInterpolationAndBindings(_ text: String) {
     let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Bad", runtime: true))
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: .arm64(.linux)) }
 }
+
+@Test(arguments: [
+    "x.map { 0 }",
+    "x.map { $1 }",
+    "x.map { item in $0 }",
+    "x.flatMap { $0 + 1 }",
+    "x.map { $0; $0 }",
+    "x.map { $0 }.map { item in unknown }",
+    "x.map { $0.map { $0 } }",
+    "x.map { $0 } + $0",
+])
+func diagnoseClosure(_ expression: String) {
+    let source = "func invalid(_ x: Int32?) -> Int32? { \(expression) }"
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
+}
