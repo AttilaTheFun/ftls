@@ -238,7 +238,12 @@ public struct CompilationSession: ~Copyable {
             lastArtifact = nil
             objectImage = nil
             self.product = product
-            if case .module = product { linker = NativeLinker() }
+            // Link inputs use a fresh session today. Also drop the previous
+            // image if a reusable session ever starts producing link inputs.
+            switch product {
+            case .module, .linkInput: linker = NativeLinker()
+            case .executable: break
+            }
         }
         if let lastArtifact, lastTarget == target {
             metrics.pluginChecks = lastArtifact.metrics.pluginChecks
@@ -282,6 +287,8 @@ public struct CompilationSession: ~Copyable {
         }
         metrics.indexingNS = elapsed(start)
         try compiler.validate(trees, index, &metrics)
+        // refresh takes the index. Only a successful assembly restores it,
+        // so a partial failure always forces a full layout on the next link.
         let patchLink: Bool
         if case .executable(let entry) = product {
             patchLink = cached != nil && entry == linker.currentEntry

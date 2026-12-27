@@ -399,3 +399,12 @@ Swift -Onone. Node validated and ran Wasm with maximum absolute error
 8.94e-8. The separate wasm-validate tool was absent on this lease.
 The Apple Silicon results above predate the final three follow-ups.
 The Linux lease was released.
+
+## Application builds, milestones 4 through 6
+
+Baseline FTLS 89e1474. The two application sessions and Manager were
+contacted. Use disposable Nimbus checkouts only. Pinned Storybook at
+Isomer 66fcdc2fdf8b26561874a2d35164efa8038107ed and Visor at
+158df38166e31433bd1bf235f0cb855191659a2c. The headless flag differs
+between the two Bazel modules. Disable test-result caching and separate
+baseline and candidate outputs. See [Roadmap.md](Roadmap.md).
