@@ -44,6 +44,15 @@ enum Application: String, ExpressibleByArgument {
                                 ("libraries/visor_protocol/Sources/Base64URL.swift", ["encode", "decode"]),
                                 ("libraries/visor_protocol/Sources/SharedFolder.swift", ["trimmed", "rest", "host", "guest"]),
                                 ("libraries/visor_protocol/Sources/VersionTitle.swift", ["of"])]),
+             .init(module: "VisorClient", target: "libraries/visor_client", library: "ClientHelpers", runtime: true,
+                   selections: [("libraries/visor_client/Sources/AgentServerConnection.swift", ["retryDelay"]),
+                                ("libraries/visor_client/Sources/SavedDrafts.swift", ["key"]),
+                                ("libraries/visor_client/Sources/RelayCourier.swift", ["said"])]),
+             .init(module: "VisorUI", target: "libraries/visor_ui", library: "InterfaceHelpers", runtime: true,
+                   selections: [("libraries/visor_ui/Sources/FolderPicker.swift", ["join"]),
+                                ("libraries/visor_ui/Sources/BackupSection.swift", ["megabytes"]),
+                                ("libraries/visor_ui/Sources/MigrationSheet.swift", ["size"]),
+                                ("libraries/visor_ui/Sources/SubSessionList.swift", ["line"])]),
              .init(module: "VisorUI", target: "libraries/visor_ui", library: "SymbolLayout", runtime: true,
                    captures: [
                        "alignmentPositions": [("version", "Int"), ("size", "Int")],
@@ -107,6 +116,20 @@ enum Application: String, ExpressibleByArgument {
             #expect(TextHelpers.of(version: "0.35", build: nil) == "0.35")
             #expect(TextHelpers.of(version: "0.35", build: "") == "0.35")
             #expect(TextHelpers.of(version: "0.38.7", build: "1") == "0.38.7")
+            #expect(ClientHelpers.key("📱", "test") == "draft.📱.test")
+            #expect(ClientHelpers.said("") == nil)
+            #expect(ClientHelpers.said("long string from the server") == "long string from the server")
+            #expect([-1, 0, 1, 2, 3, 4, 5, Int.max].map { ClientHelpers.retryDelay(afterAttempt: $0) }
+                == [2, 2, 2, 4, 8, 16, 30, 30])
+            #expect(InterfaceHelpers.join("/", "file") == "/file")
+            #expect(InterfaceHelpers.join("remote", "📱") == "remote/📱")
+            #expect(InterfaceHelpers.line("\\n\\nHello 📱\\nBye") == "Hello 📱")
+            #expect(InterfaceHelpers.line("\\n") == "")
+            for (bytes, expected) in [(0, "1 KB"), (1_048_575, "1023 KB"), (1 << 20, "1.0 MB"),
+                                      (3 << 19, "1.5 MB"), (1 << 30, "1.0 GB"), (5 << 29, "2.5 GB")] {
+                #expect(InterfaceHelpers.size(bytes) == expected)
+                #expect(InterfaceHelpers.megabytes(bytes) == expected)
+            }
             let name = "compiler on Mac"
             for n in [0, 1, 15, 1024] {
                 let body = String(repeating: "Hello λ! ", count: n)

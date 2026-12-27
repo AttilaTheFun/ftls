@@ -5,7 +5,7 @@ import FTLSCore
 enum StringOperation: String, CaseIterable {
     case copy, release, concat, append, removeLast, uppercase, lowercase, utf8, decode
     case signed, unsigned, boolean, splitCount, splitContains, dropFirst
-    case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty
+    case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty, splitFirst
 
     var symbol: String { "ftls1_string_" + rawValue }
 
@@ -16,6 +16,9 @@ enum StringOperation: String, CaseIterable {
         case .signed, .unsigned, .boolean:
             let input: Scalar = self == .boolean ? .bool : (self == .signed ? .i64 : .u64)
             return Signature(parameters: [input], result: .u64, moreResults: [.u64], swiftString: true)
+        case .splitFirst:
+            return Signature(parameters: string + string + [.bool] + string, result: .u64,
+                             moreResults: [.u64], swiftString: true)
         case .splitCount: return Signature(parameters: string + string, result: .nativeInt)
         case .splitContains: return Signature(parameters: string + string + string, result: .bool)
         case .dropFirst: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
@@ -141,6 +144,38 @@ extension ValueChecker {
 
     func substringCopy(_ node: NodeID, at id: NodeID) throws -> Value {
         let parts = tree.children(node)
+        // Materialize the first component as a String. Restrict the
+        // fallback to a plain literal so evaluating it cannot run effects.
+        if tree[node].kind == .binary, tree.text(node) == "??", let lhs = parts.first,
+           tree[lhs].kind == .member, tree.text(lhs) == "first", let split = tree.children(lhs).first,
+           tree[split].kind == .invoke, let fallback = parts.last, tree[fallback].kind == .string {
+            let args = tree.children(split)
+            guard (2...3).contains(args.count), let method = args.first,
+                  tree[method].kind == .member, tree.text(method) == "split",
+                  let base = tree.children(method).first else { throw error(node, "expected String split") }
+            let label = args[args.startIndex + 1]
+            guard tree[label].kind == .argument, tree.text(label) == "separator",
+                  let separator = tree.children(label).first, tree[separator].kind == .string,
+                  Self.scalarLiteral(tree.text(separator)) != nil else {
+                throw error(label, "expected one scalar separator")
+            }
+            let text = try require(base, .string)
+            let delimiter = try require(separator, .string)
+            let omit: Value
+            if args.count == 3, let flag = args.last {
+                guard tree[flag].kind == .argument, tree.text(flag) == "omittingEmptySubsequences" else {
+                    throw error(flag, "expected omittingEmptySubsequences")
+                }
+                omit = try require(tree.children(flag).first!, .bool)
+            } else {
+                body.code.append(.literal(.bool, 1))
+                omit = scalar(.bool)
+            }
+            stringCall(.splitFirst, text, delimiter, omit, try require(fallback, .string))
+            let result = allocate(.string)
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
         guard tree[node].kind == .invoke, let method = parts.first, tree[method].kind == .member,
               tree.text(method) == "dropFirst", let base = tree.children(method).first,
               parts.count <= 2 else { throw error(node, "expected String(value.dropFirst(...))") }

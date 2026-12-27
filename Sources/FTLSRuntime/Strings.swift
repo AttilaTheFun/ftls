@@ -78,3 +78,10 @@ public func containsComponent(_ input: String, _ separator: String, _ part: Stri
 public func droppingPrefix(_ text: String, _ count: Int) -> String {
     String(text.dropFirst(count))
 }
+
+@_silgen_name("ftls1_string_splitFirst")
+public func firstComponent(_ input: String, _ separator: String, _ omit: Bool, _ fallback: String) -> String {
+    let pieces = input.split(separator: Character(separator), maxSplits: 1, omittingEmptySubsequences: omit)
+    guard let first = pieces.first else { return fallback }
+    return String(first)
+}
