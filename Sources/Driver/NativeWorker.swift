@@ -51,10 +51,15 @@ final class NativeWorker {
         let paths = try action.sources()
         let interfaces = try action.interfaces()
         let plan = try OutputPlan(action, sources: paths, interfaces: interfaces)
-        let dependencies = try interfaces.map { path in
-            try JSONDecoder().decode(ModuleInterface.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        let target = try action.platform()
+        let dependencies = try interfaces.map { path -> ModuleInterface in
+            if path.hasSuffix(".swiftinterface") {
+                let input = SourceFile(name: path, source: try String(contentsOfFile: path, encoding: .utf8))
+                return try ModuleInterface(swiftInterface: input, platform: target)
+            }
+            return try JSONDecoder().decode(ModuleInterface.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         }
-        let key = ModuleKey(name: plan.module, platform: try action.platform(), sources: paths,
+        let key = ModuleKey(name: plan.module, platform: target, sources: paths,
                             imports: dependencies, optimize: !action.unoptimized, profile: action.checking.profile,
                             inferenceLimit: action.checking.inferenceLimit ?? 256)
         let build: Build

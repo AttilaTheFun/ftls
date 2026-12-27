@@ -133,3 +133,44 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
     }
     print("native driver split objects, module round trip and worker passed")
 }
+
+/// Compile standard Swift declarations to a *binary* swiftmodule with
+/// official Swift. Compile their actual definitions to objects only with
+/// FTLS. In the opposite direction, read the official textual interface.
+func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("SwiftInterop")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    func write(_ name: String, _ contents: String) throws {
+        try contents.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    try write("Stock.swift", """
+        public func offset(_ n: Int, by k: Int) -> Int { n + k }
+        public func isEven(_ n: Int) -> Bool { n % 2 == 0 }
+        """)
+    try run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-name", "Stock",
+             "-enable-library-evolution", "-emit-module-path", path("Stock.swiftmodule"),
+             "-emit-module-interface-path", path("Stock.swiftinterface"),
+             "-c", path("Stock.swift"), "-o", path("Stock.o")])
+    try write("Demo.swift", """
+        import Stock
+        public func answer() -> Int { offset(40, by: 2) }
+        public func add(_ x: Int, _ y: Int) -> Int { x + y }
+        public func runDemo(_ x: Float) -> Double { Double(x) }
+        public func pair(_ n: Int, plus other: Int) -> Bool { isEven(n + other) }
+        public func flag(_ x: Bool) -> Bool { !x }
+        """)
+    try run(["swiftc", "-parse-as-library", "-I", dir.path, "-module-name", "Demo", "-swift-version", "6",
+             "-emit-module", "-emit-module-path", path("Demo.swiftmodule"), path("Demo.swift")])
+    try run([driver, "-module-name", "Demo", "--ftls-import", path("Stock.swiftinterface"),
+             "-c", path("Demo.swift"), "-o", path("Demo.o")])
+    try write("main.swift", """
+        import Demo
+        print(answer(), add(19, 23), pair(15, plus: 17), flag(true), runDemo(1.5))
+        """)
+    try run(["swiftc", "-I", dir.path, path("main.swift"), path("Demo.o"), path("Stock.o"), "-o", path("app")])
+    guard try run([path("app")]) == "42 42 true false 1.5" else {
+        throw Failure("stock module and FTLS symbol results differ")
+    }
+    print("bidirectional Swift interface and Swift symbol round trip passed")
+}

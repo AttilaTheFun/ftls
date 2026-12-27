@@ -95,7 +95,7 @@ private func isNameByte(_ b: UInt8) -> Bool {
     b == 95 || (65...90).contains(b) || (97...122).contains(b) || (48...57).contains(b)
 }
 
-private func isIdentifier(_ name: String) -> Bool {
+func isIdentifier(_ name: String) -> Bool {
     guard let b = name.utf8.first, !(48...57).contains(b) else { return false }
     return name.utf8.allSatisfy(isNameByte)
 }
@@ -124,7 +124,8 @@ extension Index {
                     tree.children(p).dropFirst().first.map(tree.text) ?? "_"
                 }
                 let types = fn.parameters.map { tree.text(tree.children($0).first!) }
-                let symbol = prefix + "func_" + fn.name
+                let symbol = SwiftSymbol.function(module: module.name, name: fn.name, labels: labels,
+                                                  parameters: types, result: fn.result) ?? prefix + "func_" + fn.name
                 let item = ModuleInterface.Export(name: fn.name, labels: labels, parameters: types,
                                                   result: fn.result, symbol: symbol)
                 guard fn.kind == .free, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
@@ -174,5 +175,40 @@ struct ImportedFunction: Sendable {
     func visible(in tree: FileTree) -> Bool {
         if module == "Foundation" { return tree.importsFoundation }
         return tree.moduleImports.contains { tree.text($0) == module }
+    }
+}
+
+extension ModuleInterface {
+    /// Read a whole free-function interface. Reject an unsupported declaration
+    /// rather than dropping it and accidentally changing overload resolution.
+    public init(swiftInterface file: SourceFile, platform: ARM64Platform) throws {
+        let lines = file.source.split(whereSeparator: \.isNewline)
+        let prefix = "// swift-module-flags:"
+        let headers = lines.filter { $0.hasPrefix(prefix) }
+        guard lines.first == "// swift-interface-format-version: 1.0", headers.count == 1 else {
+            throw file.error(0, "expected a Swift 1.0 text interface header")
+        }
+        let flags = headers[0].dropFirst(prefix.count).split(whereSeparator: \.isWhitespace)
+        func value(_ flag: Substring) -> String? {
+            let indices = flags.indices.filter { flags[$0] == flag }
+            guard indices.count == 1, let i = indices.first, i + 1 < flags.count else { return nil }
+            return String(flags[i + 1])
+        }
+        guard let name = value("-module-name"), let triple = value("-target") else {
+            throw file.error(0, "expected interface module name and target")
+        }
+        let linux = ["aarch64-unknown-linux-gnu", "arm64-unknown-linux-gnu"].contains(triple)
+        let mac = triple.hasPrefix("arm64-apple-macosx") &&
+            triple.dropFirst("arm64-apple-macosx".count).allSatisfy { $0.isNumber || $0 == "." }
+        guard platform == .linux ? linux : mac else { throw file.error(0, "incompatible interface target") }
+        let exports = try FunctionPrototype.parse(file).map { fn -> Export in
+            guard let symbol = fn.symbol ?? SwiftSymbol.function(module: name, name: fn.name, labels: fn.labels,
+                                                                parameters: fn.parameters, result: fn.result) else {
+                throw file.error(fn.offset, "unsupported Swift symbol for '\(fn.name)'")
+            }
+            return Export(name: fn.name, labels: fn.labels, parameters: fn.parameters, result: fn.result, symbol: symbol)
+        }
+        self.init(name: name, platform: platform, exports: exports)
+        try validate()
     }
 }

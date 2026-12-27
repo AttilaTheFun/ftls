@@ -163,3 +163,14 @@ checking object identity and the parse count. It alternates FTLS and Swift
 CLI object builds on the same inputs and flags, after one warmup each.
 Keep the first launch, subsequent samples and Bazel builds separate.
 Use Bazel profiles to distinguish wall time from concurrent action work.
+
+The driver also accepts an explicit `--ftls-import Vendor.swiftinterface`.
+The reader checks the header and platform and consumes scalar free
+functions with no default arguments, effects or implementation bodies.
+An unsupported declaration rejects the interface. FTLS uses standard
+Swift symbols when the signature consists of Int, UInt, Bool, Float,
+Double and Void results with supported ASCII identifiers and labels.
+Other supported signatures, including Unicode.Scalar and small optional
+unsigned results, use an explicit symbol in the declaration. A name
+that would require whole-identifier substitution also uses that path.
+The grammar is documented in [Swift's ABI manual](https://github.com/swiftlang/swift/blob/main/docs/ABI/Mangling.rst).

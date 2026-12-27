@@ -1,0 +1,102 @@
+/// Declaration-only input from the Swift text interface format. Keep it
+/// separate from FileTree so a signature can never be compiled as a body.
+public struct FunctionPrototype: Sendable {
+    public let name: String
+    public let offset: Int
+    public let labels: [String]
+    public let parameters: [String]
+    public let result: String
+    public let symbol: String?
+
+    public static func parse(_ file: SourceFile) throws -> [Self] {
+        var text = file.source
+        return try text.withUTF8 { bytes in
+            var reader = InterfaceReader(lexer: Lexer(file: file, bytes: bytes))
+            return try reader.read()
+        }
+    }
+}
+
+private struct InterfaceReader: ~Copyable {
+    var lexer: Lexer
+    var token = Token()
+
+    mutating func advance() throws { token = try lexer.next() }
+
+    mutating func take(_ text: String) throws -> Bool {
+        guard token.text == text else { return false }
+        try advance()
+        return true
+    }
+
+    mutating func require(_ text: String) throws {
+        guard try take(text) else {
+            throw lexer.file.error(token.offset, "expected '\(text)' in Swift interface")
+        }
+    }
+
+    mutating func name() throws -> String {
+        let escaped = try take("`")
+        guard token.kind == .identifier else { throw lexer.file.error(token.offset, "expected an identifier") }
+        let result = token.text
+        try advance()
+        if escaped { try require("`") }
+        return result
+    }
+
+    mutating func type() throws -> String {
+        if try take("Swift") { try require(".") }
+        var text = try name()
+        if text == "Unicode" {
+            try require(".")
+            try require("Scalar")
+            text += ".Scalar"
+        }
+        if try take("?") { text += "?" }
+        return text
+    }
+
+    mutating func read() throws -> [FunctionPrototype] {
+        try advance()
+        var functions: [FunctionPrototype] = []
+        while token.kind != .end {
+            let offset = token.offset
+            if try take("import") {
+                let module = try name()
+                guard ["Swift", "SwiftOnoneSupport", "_Concurrency", "_StringProcessing",
+                       "_SwiftConcurrencyShims", "_Builtin_float", "_SwiftConcurrency"].contains(module) else {
+                    throw lexer.file.error(offset, "unexpected interface dependency '\(module)'")
+                }
+                continue
+            }
+            var symbol: String?
+            if try take("@") {
+                try require("_silgen_name")
+                try require("(")
+                guard token.kind == .string else { throw lexer.file.error(token.offset, "expected a symbol") }
+                symbol = String(token.text.dropFirst().dropLast())
+                try advance()
+                try require(")")
+            }
+            try require("public")
+            try require("func")
+            let function = try name()
+            try require("(")
+            var labels: [String] = [], types: [String] = []
+            if try !take(")") {
+                repeat {
+                    labels.append(try name())
+                    if token.text != ":" { _ = try name() }
+                    try require(":")
+                    types.append(try type())
+                } while try take(",")
+                try require(")")
+            }
+            let output = try take("->") ? type() : "Void"
+            functions.append(.init(name: function, offset: offset, labels: labels, parameters: types,
+                                   result: output, symbol: symbol))
+            if token.kind != .end && !token.newline { throw lexer.file.error(token.offset, "unexpected declaration suffix") }
+        }
+        return functions
+    }
+}
