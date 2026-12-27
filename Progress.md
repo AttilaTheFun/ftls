@@ -758,3 +758,20 @@ all byte masks, alias preservation and a mutating index expression.
 The test inspects call relocations because the object symbol table
 lists even unused imports. The [QR follow-up](Documentation/HeadlessResults.md#bounded-products-and-array-updates)
 details the remaining checked product and the array calls.
+
+## Storybook grids and shapes
+
+FTLS now lowers stateless ZStack, Grid and GridRow calls, uniform numeric
+padding and five filled shapes for the opt-in Isomer adapter. Repository
+checks passed on Nimbus Linux ARM64 via `swift Tools/CI.swift` including
+SwiftPM, Bazel, SwiftSyntax differential tests, native execution and
+independent Wasm execution with Node. WABT was unavailable. The new array
+probe also verified exactly one observable right-hand-side evaluation
+before a bounds trap at indices -1 and 1 of a one-element array in stock
+Swift and in FTLS with optimization off and on.
+
+Both Storybook configurations passed all six Bazel test targets.
+All [84 reply pairs](Documentation/HeadlessResults.md#storybook-stacks-grids-and-shapes)
+matched. The two workers contributed 17 original declarations from
+four files spanning 241 lines. Shape rendering and frame layout remain
+unverified.

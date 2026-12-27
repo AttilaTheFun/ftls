@@ -496,3 +496,30 @@ removes one runtime call per iteration of the 22,320 inner data steps
 in a sweep. These are code generation observations, with no runtime
 speed claim. All four cross-linked variants produced the same checksum
 and 465 bytes on the pinned Visor input.
+
+### Storybook stacks, grids and shapes
+
+With FTLS `b101a8269171247d90beb37747ddeb48c8b6d5c5` and the same
+Isomer pin (`66fcdc2fdf8b26561874a2d35164efa8038107ed`), the two
+uncached FTLS workers supplied 17 linked definitions spanning 241 lines
+in four original files. This includes the 14 declarations from the
+[previous run](#storybook-at-isomer-66fcdc2) and these three getters.
+
+| Story | Original declaration | Source |
+|---|---|---|
+| layout.stacks | StacksStory.body | stories/Layout.swift 52–70 |
+| layout.grid | GridStory.body | stories/Layout.swift 124–149 |
+| shapes.basic | BasicShapesStory.body | stories/Shapes.swift 64–74 |
+
+The stock overlay reran SwiftCompile for the predicate library,
+Storybook and the headless application. The mixed build still uses
+stock Swift for the witnesses, Isomer view adapter and entry point.
+
+All six uncached Bazel test targets passed in both configurations.
+Following the same procedure for the fourteen stories produced 28 first
+and 56 later reply pairs. Every pair matched with no within-story
+variation. Grid included the three column headings and all planet rows,
+and Stacks included the alignment labels. Shapes exposed its heading,
+source listing and Result label. The headless replies do not establish
+shape geometry, color, frame positions or pixel equality. This run
+shared the host with CI and provides no performance measurements.
