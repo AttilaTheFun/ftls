@@ -105,7 +105,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     try library.write(toFile: path("Buffers.swift"), atomically: true, encoding: .utf8)
     try host.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
     let app = path("app")
-    try run(["swiftc", "-parse-as-library", "-module-name", "StockBuffers", "-enable-library-evolution",
+    try run(["swiftc", "-parse-as-library", "-module-name", "StockBuffers", "-swift-version", "6", "-enable-library-evolution",
              "-emit-module-path", path("StockBuffers.swiftmodule"),
              "-emit-module-interface-path", path("StockBuffers.swiftinterface"),
              "-c", path("StockBuffers.swift"), "-o", path("StockBuffers.o")])
