@@ -1,0 +1,152 @@
+"""Selectable implementation compiler for rules_swift libraries."""
+
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@build_bazel_rules_swift//swift:swift.bzl", "swift_import", "swift_library")
+
+_TYPE = Label("//Toolchain:type")
+_ENABLED = Label("//Toolchain:use_ftls")
+
+def _compile_impl(ctx):
+    toolchain = ctx.toolchains[_TYPE]
+    module = ctx.attr.module_name
+    base = ctx.label.name + "/" + module
+    obj = ctx.actions.declare_file(base + ".o")
+    metadata = ctx.actions.declare_file(base + ".ftlsmodule")
+    interface = ctx.actions.declare_file(base + ".swiftinterface")
+    manifest = ctx.actions.declare_file(base + ".json")
+    args = ctx.actions.args()
+    args.use_param_file("@%s", use_always = True)
+    args.set_param_file_format("multiline")
+    args.add("-target", toolchain.triple)
+    args.add("-module-name", module)
+    args.add("-swift-version", "6")
+    args.add("-parse-as-library")
+    args.add("-incremental")
+    args.add("-O" if ctx.var["COMPILATION_MODE"] == "opt" else "-Onone")
+    if ctx.attr.view_bodies:
+        args.add("--ftls-view-bodies")
+    if ctx.attr.enum_bodies:
+        args.add("--ftls-enum-bodies")
+    if ctx.attr.runtime:
+        args.add("--ftls-runtime")
+    args.add_all(ctx.attr.defines, before_each = "-D")
+    args.add("--fast")
+    args.add("-c")
+    args.add("-o", obj)
+    args.add("-emit-module-path", metadata)
+    args.add("-emit-module-interface-path", interface)
+    args.add("--ftls-manifest", manifest)
+    args.add_all(ctx.files.imports, before_each = "--ftls-import")
+    args.add_all(ctx.files.srcs)
+    ctx.actions.run(
+        executable = toolchain.compiler,
+        arguments = ["--ftls-multiline", args],
+        inputs = ctx.files.srcs + ctx.files.imports,
+        outputs = [obj, metadata, interface, manifest],
+        mnemonic = "FTLSCompile",
+        progress_message = "Compiling Swift module %s with FTLS" % module,
+        execution_requirements = {
+            "supports-workers": "1",
+            "requires-worker-protocol": "json",
+        },
+        toolchain = _TYPE,
+    )
+    return [
+        DefaultInfo(files = depset([obj])),
+        OutputGroupInfo(
+            interface = depset([interface]),
+            metadata = depset([metadata]),
+            manifest = depset([manifest]),
+        ),
+    ]
+
+_compile = rule(
+    implementation = _compile_impl,
+    attrs = {
+        "srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
+        "module_name": attr.string(mandatory = True),
+        "view_bodies": attr.bool(),
+        "runtime": attr.bool(),
+        "enum_bodies": attr.bool(),
+        "defines": attr.string_list(),
+        "imports": attr.label_list(allow_files = [".ftlsmodule"]),
+    },
+    toolchains = [_TYPE],
+)
+
+def _native_library(name, srcs, module_name, deps, imports, visibility, tags, view_bodies, defines = [], runtime = False, enum_bodies = False):
+    """Select a stock swift_library or the FTLS implementation and swift_import.
+
+    deps carries link dependencies in both modes. List corresponding FTLS
+    metadata targets in imports for named imports in the implementation.
+    """
+    private = ["//visibility:private"]
+    internal_tags = tags + ["manual"]
+    native_impl = name + "_native"
+    _compile(
+        name = native_impl,
+        module_name = module_name,
+        srcs = srcs,
+        imports = imports,
+        view_bodies = view_bodies,
+        runtime = runtime,
+        enum_bodies = enum_bodies,
+        defines = defines,
+        visibility = private,
+        tags = internal_tags,
+    )
+    for group in ["interface", "metadata", "manifest"]:
+        native.filegroup(
+            name = name + "_" + group,
+            srcs = [":" + native_impl],
+            output_group = group,
+            visibility = private if group == "interface" else visibility,
+            tags = internal_tags,
+        )
+    cc_library(
+        name = name + "_objects",
+        srcs = [":" + native_impl],
+        visibility = private,
+        tags = internal_tags,
+    )
+    swift_import(
+        name = name + "_ftls",
+        module_name = module_name,
+        swiftinterface = ":" + name + "_interface",
+        deps = deps + [":" + name + "_objects"] + ([Label("//:FTLSRuntime")] if runtime else []),
+        visibility = visibility if view_bodies else private,
+        tags = internal_tags,
+    )
+
+def ftls_enum_bodies(name, srcs, module_name, visibility = None, tags = []):
+    """Compile enum members. The consumer supplies Swift metadata and declaration-order tags."""
+    _native_library(name, srcs, module_name, [], [], visibility, tags, False, runtime = True, enum_bodies = True)
+    native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
+
+def ftls_view_bodies(name, srcs, module_name, deps = [], visibility = None, tags = []):
+    """Compile static view bodies. The consuming target selects the wrappers."""
+    _native_library(name, srcs, module_name, deps, [], visibility, tags, True)
+    native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
+
+def ftls_swift_library(name, srcs, module_name, deps = [], imports = [], visibility = None, tags = [], defines = [], runtime = False):
+    """Select the original Swift implementation or FTLS via a Bazel flag."""
+    _native_library(name, srcs, module_name, deps, imports, visibility, tags, False, defines, runtime)
+    swift_library(
+        name = name + "_stock",
+        module_name = module_name,
+        srcs = srcs,
+        features = ["swift.enable_v6"],
+        deps = deps,
+        copts = ["-D" + symbol for symbol in defines],
+        visibility = ["//visibility:private"],
+        tags = tags + ["manual"],
+    )
+    native.alias(
+        name = name,
+        actual = select({
+            _ENABLED: ":" + name + "_ftls",
+            "//conditions:default": ":" + name + "_stock",
+        }),
+        visibility = visibility,
+        tags = tags,
+    )

@@ -1,0 +1,306 @@
+# Application compatibility
+
+See [headless results](HeadlessResults.md) for measured coverage and timings.
+In Isomer examples keep Bazel's generated symlinks outside the checkout.
+Use `--symlink_prefix=/` from the first build and substitute the path
+from `bazel info bazel-bin` for bazel-bin in the examples.
+
+The optional Reference package contains a source inventory tool. Run it
+on the ordered Swift inputs of one target, including generated files.
+For example, from the FTLS root on a Linux build machine:
+
+```sh
+swift run --package-path Reference Compatibility --module Examples Examples/*.swift
+swift run --package-path Reference Compatibility --module Examples --json --target wasm Examples/*.swift
+```
+
+The tool independently counts SwiftSyntax nodes and tries FTLS Fast
+compilation. It records the first actual diagnostic for each file and
+the first for the combined module. A standalone failure may just mean
+a dependency lives in another file. Conversely, two files that compile
+alone may conflict when compiled together. Use `--require-build` for a
+nonzero exit if the combined module fails.
+
+Counts include every conditional branch before macro expansion. Lines
+are physical LF-delimited lines including comments and blank lines.
+Functions are explicit `func` declarations including local functions,
+excluding accessors, closures and initializers. Initializers have their
+own count. Attributes are counted by spelling since only the declaring
+module can distinguish macros from property wrappers. Syntax counts
+measure prevalence. Compiler errors are counted separately. In particular a
+struct or an array literal need not fail. The tool records syntax errors
+reported by SwiftSyntax even if FTLS accepts the source.
+
+For ARM64 use `--declarations` to search within files that fail early.
+The scanner traverses the same parsed SwiftSyntax tree, lifts each
+unattributed function with a body into public scope, tries enums with
+members and submits direct View conformers to the stateless builder
+parser. It reports exported symbols or the first diagnostic mapped back
+to the original file. This deliberately loses enclosing scopes, imports
+and peer declarations. A method can fail for a missing member, or appear
+to succeed when shadowing in the original context would change its
+meaning. The enum and view modes still require host declarations.
+Results can overlap, for example a method inside a probed enum.
+
+A successful compile probe alone does not establish application coverage.
+Count only implementations that were emitted by FTLS and linked into the
+tested application. Track library declarations, generated source and
+official Swift modules separately.
+
+## Native driver
+
+The native driver accepts an ARM64 module action. For example, in a
+scratch directory containing two library sources, on ARM64 Linux:
+
+```sh
+swiftc_ftls -target aarch64-unknown-linux-gnu -module-name Numbers \
+  -parse-as-library -incremental -emit-module-path Numbers.ftlsmodule \
+  -emit-module-interface-path Numbers.swiftinterface \
+  --ftls-manifest Numbers.json -c A.swift B.swift -o Numbers.o
+```
+
+Here `swiftc_ftls` names the FTLS swiftc executable. Its regular Wasm,
+link and server options remain available outside module actions. Paths
+can also come from a newline-delimited `-filelist` and shell-quoted
+`@response` files. Output maps accept `object` and `dependencies` keys
+under either the empty module key or each input path. Per-source
+objects keep cross-file calls as undefined relocations. Dependencies
+conservatively include all sources and provided interfaces.
+
+Native actions already treat the inputs as library sources and check the
+whole module together. The flags `-parse-as-library`, `-wmo` and
+`-whole-module-optimization` have no additional effect. Use `-O` to enable
+optimization and the output map to choose how objects are split. FTLS
+currently emits only errors, so `-warnings-as-errors` has no effect.
+
+The driver emits versioned FTLS metadata for `--ftls-import` and `-I`.
+The latter loads every .ftlsmodule in search order with the first
+filename winning. Prefer named inputs in hermetic builds. Swift imports
+are file scoped. Only public scalar free functions with register arguments
+can cross this boundary. Stock Swift can import a .swiftinterface or
+compile the declarations from `--ftls-declarations` alongside a client.
+Symbols use an explicit Swift calling convention via @_silgen_name.
+The interface carries no bodies. Both approaches require linking the
+FTLS object. Binary .swiftmodule and .swiftdeps outputs are rejected.
+
+`--persistent_worker` takes one Bazel JSON WorkRequest per line. With
+`-incremental` it retains one in-memory compilation session and checks
+file contents on each request. Neither a separate CLI process nor an
+unrelated module reuses that session. `--timings` reports FTLS phase
+metrics in the worker reply or on standard error. `-typecheck` checks
+by compiling in memory and omits writes of code and interfaces.
+
+## Selecting the implementation compiler
+
+```sh
+bazel test //Tests/Toolchain:ToolchainTests --nocache_test_results
+bazel test //Tests/Toolchain:ToolchainTests --//Toolchain:enabled --strategy=FTLSCompile=worker --nocache_test_results
+bazel aquery 'mnemonic("FTLSCompile", deps(//Tests/Toolchain:ToolchainTests))' --//Toolchain:enabled --include_param_files
+```
+
+Use `ftls_swift_library` from `@ftls//Toolchain:defs.bzl` in a consuming
+module and select it with `--@ftls//Toolchain:enabled`. Without the flag,
+each library is a stock swift_library. With it, Bazel resolves the ARM64
+FTLS toolchain and executes FTLSCompile on the original sources. The
+rules_swift swift_import rule compiles the generated .swiftinterface
+with the host toolchain for downstream consumers. The FTLS object is
+linked via cc_library. Existing swift_library and swift_binary targets
+remain with their configured Swift toolchain. An unsupported implementation
+fails the build. The flag does not globally replace rules_swift's toolchain.
+
+For each opted-in library `X`, use `:X_metadata` as an input to another
+FTLS target's `imports` alongside `:X` in its `deps`. The `:X_manifest`
+output group file records ownership. Query the tested target's dependency
+graph before building these auxiliary targets separately, since requesting
+the manifest itself runs FTLS even when the consuming graph is stock.
+
+## Reproducing the headless overlays
+
+Work on a disposable Linux ARM64 lease. Start with clean checkouts at
+the revisions in Progress.md. Keep the FTLS checkout outside the app
+roots. Record the unmodified headless build and test results first. From
+the FTLS root run one of the following, omitting `--apply` to preview:
+
+```sh
+swift run --package-path Reference ApplicationOverlay storybook --checkout ../isomer --ftls . --apply
+swift run --package-path Reference ApplicationOverlay visor --checkout ../visor --ftls . --apply
+```
+
+The overlay checks the Git revision and clean status first. It uses
+SwiftSyntax source ranges to lift functions from their enclosing scopes
+into small modules in `ftls_extracted`. Everything from the func keyword
+through the final brace is copied byte for byte. The original sites retain
+forwarding functions. `Sources.json` maps the extracted functions to their
+original files and line numbers. No source from either app is vendored.
+
+From isomer/examples use:
+
+```sh
+bazel build --@isomer//headless //isomer/headless/storybook_headless_application
+bazel test --@isomer//headless --nocache_test_results --test_output=errors //isomer/headless/... //ftls_extracted:ExtractionTests
+```
+
+From visor use:
+
+```sh
+bazel build --config=headless //applications/visor_headless
+bazel test --config=headless --nocache_test_results --test_output=errors //tests/feature_map_tests/... //ftls_extracted:ExtractionTests
+```
+
+Run each pair in the stock configuration, then again with
+`--@ftls//Toolchain:enabled --strategy=FTLSCompile=worker` before the
+target labels. The extracted sources are the same in both configurations.
+Use the same job limit in both and disable remote uploads. In addition to
+the app tests, ExtractionTests calls each lifted function through its
+module interface. This verifies inputs the UI tests might never exercise.
+It does not establish that the app took those paths during the UI tests.
+
+## Timing and checking a linked application
+
+Use release builds of FTLS and Benchmarks. In isomer/examples, with the
+FTLS checkout at ../../ftls, a mixed build can be checked as follows:
+
+```sh
+tools=../../ftls/.build/release
+"$tools/Benchmarks" module --module HighlightPredicates --driver "$tools/swiftc" ftls_extracted/HighlightPredicates_*.swift
+ISO_STORYBOOK_STORY=state.observableobject "$tools/Benchmarks" headless \
+  bazel-bin/isomer/headless/storybook_headless_application/storybook_headless_application \
+  --manifest bazel-bin/ftls_extracted/HighlightPredicates_native/HighlightPredicates.json \
+  --expect 'Taps: 0' --screen /tmp/mixed.json
+```
+
+For the stock runs omit the manifest and save `--screen /tmp/stock.json`.
+For deterministic fixtures add `--compare-screen /tmp/stock.json` to the
+mixed run. This checks every complete JSON response, including element order,
+ignoring whitespace and object key order. Symbol presence alone cannot
+distinguish two ABI-compatible compilers. Pair the manifest check with the
+app's own action graph and execution log for the same build configuration.
+For Visor set `fixture=snapshot` and `fixture.screen=chat` with env,
+use `bazel-bin/applications/visor_headless/visor_headless`, and pass both
+DigitParsing and SymbolLayout manifests. Use unstripped binaries. The
+headless check requires a nonempty successful screen for every request,
+checks that every manifest symbol is defined in the linked executable,
+and measures startup through the first complete ls response and subsequent
+ls commands separately. JSON decoding and assertions run outside each
+sample. Linux peak resident size is from GNU time if available, with its
+launch overhead included in both startup samples.
+
+The module benchmark times in-memory compilation and comment-only edits,
+checking object identity and the parse count. It alternates FTLS and Swift
+CLI object builds on the same inputs and flags, after one warmup each.
+Keep the first launch, subsequent samples and Bazel builds separate.
+Use Bazel profiles to distinguish wall time from concurrent action work.
+
+The driver also accepts an explicit `--ftls-import Vendor.swiftinterface`.
+The reader checks the header and platform and consumes scalar free
+functions with no default arguments, effects or implementation bodies.
+An unsupported declaration rejects the interface. FTLS uses standard
+Swift symbols when the signature consists of Int, UInt, Bool, Float,
+Double and Void results with supported ASCII identifiers and labels.
+Other supported signatures, including Unicode.Scalar and small optional
+unsigned results, use an explicit symbol in the declaration. A name
+that would require whole-identifier substitution also uses that path.
+The grammar is documented in [Swift's ABI manual](https://github.com/swiftlang/swift/blob/main/docs/ABI/Mangling.rst).
+
+## Stateless view bodies
+
+Add `--views` to ApplicationOverlay's Storybook command on a fresh
+checkout. The additional selection includes TextStylesStory,
+TextWeightsStory, TextTrackingStory and TextMarkdownStory from
+stories/Text.swift. The original file still generates the listings. In
+stock mode it also supplies all four implementations. In mixed mode
+the library sees a copy with just those four structs replaced by host
+witnesses. The extracted structs go to the native FTLS view parser.
+Use `ISO_STORYBOOK_STORY` values `text.styles`, `text.weights`,
+`text.tracking` and `text.markdown` to compare the screens. Check
+`StoryBodies_native/StoryBodies.json` alongside the predicate manifest.
+
+This is an opt-in lowering of a restricted family of ViewBuilder bodies.
+FTLS parses the original declarations, verifies the stack, text and
+modifier arguments, embeds UTF-8 chunks as native constants and calls
+Swift functions for each operation. The host supplies SwiftUI objects,
+actor isolation, reference counting, View witnesses and type metadata.
+Its stateless stacks use ForEach over type-erased children. Identity and
+layout may differ from a ViewBuilder tuple. Do not use this for stateful
+children. Stored properties, arbitrary closures, interpolation, dynamic
+values and general opaque results are rejected. The host adapter lives
+in Toolchain/Isomer. Only a consuming Isomer graph builds it.
+
+Native module actions accept `-D NAME` or `-DNAME`. A library's
+`defines` list applies to its implementation in either build mode.
+The conditional parser supports line-oriented #if, #elseif, #else and
+#endif, with flags, booleans, arch, os, canImport, parentheses, !, &&
+and ||. The worker cache key includes definitions and interface contents.
+canImport sees Swift, the Foundation subset and the supplied modules.
+Unsupported conditions, including version tests, fail explicitly.
+Inactive branches must still tokenize. The parser preserves byte and
+line offsets by masking inactive text.
+
+To inventory the actual action, run the build first so its generated
+sources exist. In isomer/examples, for example:
+
+```sh
+bazel aquery --@isomer//headless 'mnemonic("SwiftCompile", //isomer/storybook)' \
+  --output=jsonproto --include_param_files > /tmp/Storybook.actions
+../../ftls/Reference/.build/debug/Compatibility --module Storybook \
+  --actions /tmp/Storybook.actions --execution-root "$(bazel info execution_root)" --json
+```
+
+The scanner requires exactly one matching compile action and a distinct,
+expanded list of Swift paths. Use `--mnemonic FTLSCompile` on mixed builds.
+Use the normal target's action for source denominators, before applying
+the overlay. Count generated inputs separately when interpreting results.
+
+## String runtime
+
+For native modules, use `runtime = True` in ftls_swift_library, or pass
+`--ftls-runtime` and link FTLSRuntime. The library API is
+`NativeModule("Example", runtime: true)`. Swift host functions implement
+Unicode-aware comparisons, prefix, suffix, substring, count and isEmpty.
+Incoming String arguments are borrowed for the call. Exports make an owned
+copy through Swift before returning a String. FTLS rejects calls that would
+produce independently owned String temporaries inside an FTLS frame.
+There is no general ARC pass yet.
+
+Unescaped literals up to 15 UTF-8 bytes use the 64-bit little-endian
+inline layout described by Swift's [SmallString](https://github.com/swiftlang/swift/blob/main/stdlib/public/core/SmallString.swift)
+and [StringObject](https://github.com/swiftlang/swift/blob/main/stdlib/public/core/StringObject.swift).
+Only Linux ARM64 and macOS ARM64 are targeted. A borrowed incoming String
+may be larger. The FTLS compiler never constructs a heap pointer or
+inspects its contents.
+
+Add `--paths` to the Visor overlay for three original enum files
+and one nested enum. PathBodies receives unchanged ConnectionPath.swift
+and ContainerState.swift, plus the declaration of SuperCompactStatus.Phase.
+AppearanceBodies receives VisorAppearance.swift. The flags are
+`--ftls-enum-bodies --ftls-runtime`. The generated stock wrappers retain
+their original types and synthesize conformances. Each maps self to an
+Int32 with an exhaustive switch in declaration order. This avoids relying
+on the compiler's storage width or on CaseIterable's allCases. The
+additional tests exercise all cases via VisorProtocol and VisorClient.
+Check both manifests alongside DigitParsing and SymbolLayout.
+
+In the native String runtime subset, enums accept implicit or unescaped
+explicit String raw values. FTLS diagnoses duplicates. Reading rawValue
+supports up to 64 cases with inline values. The rawValue initializer
+and general synthesis of RawRepresentable remain unsupported.
+
+## Reading Bazel traces
+
+Add `--profile=/tmp/build.json` to a single Bazel invocation. Run
+`Benchmarks profile /tmp/build.json --elapsed 12.345 --matching ftls_extracted`
+with the actual Bazel elapsed seconds from the same invocation. Repeat
+`--matching` for other target fragments. The profile reader accepts
+Bazel's uncompressed JSON trace. It measures complete action processing
+events, including any scheduling, sandbox and cache work in each event.
+For overlapping actions the sum of their durations is aggregate work.
+The union counts each instant once. The compile union includes SwiftCompile
+and FTLSCompile events. Interface materialization and links have their own
+mnemonics. A no-op build can have zero compile events.
+
+Time outside recorded actions includes analysis and other Bazel work as
+well as gaps and events omitted by profiling. Avoid attributing it all to
+Bazel overhead. Use the execution log to check which actions ran locally
+and which hit a cache. Measure compiler-only latency and peak RSS with
+`Benchmarks module` separately. The Bazel client's peak RSS cannot
+measure its persistent servers, compilers or workers.

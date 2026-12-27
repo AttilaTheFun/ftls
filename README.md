@@ -10,8 +10,12 @@ FTLS is a separate project with an independent implementation.
 
 The goal is fast feedback when developers and agents edit large Swift
 applications. The compiler covers numeric functions, control flow, fixed-layout structs,
-methods, extensions, overloads and SIMD math. It cannot yet compile itself, import the Swift standard library or
-replace Apple's toolchain for an application.
+methods, extensions, overloads and SIMD math. The experimental
+[ARM64 Bazel integration](Documentation/Applications.md) compiles selected
+application functions and stateless view bodies alongside stock Swift.
+See the [headless measurements](Documentation/HeadlessResults.md) for
+coverage, tests and timings. FTLS still needs the host toolchain for
+general Swift modules, application linking and its own bootstrap.
 
 ## Try it
 
@@ -37,6 +41,9 @@ to disable IR optimizations and target Wasm engines without SIMD.
 Explicit is the default.
 Use `--fast` or `Compiler(configuration: .init(typeChecking: .fast))`
 to infer local types from their initializers, including in server mode.
+Use `--compatible` for bounded overload inference with result context.
+`--inference-limit` controls its budget. This profile supports a subset
+of the Swift type system.
 
 ## Try the ThreeCore workload
 

@@ -399,3 +399,78 @@ Swift -Onone. Node validated and ran Wasm with maximum absolute error
 8.94e-8. The separate wasm-validate tool was absent on this lease.
 The Apple Silicon results above predate the final three follow-ups.
 The Linux lease was released.
+
+## Application builds, milestones 4 through 6
+
+Baseline FTLS 89e1474. The two application sessions and Manager were
+contacted. Use disposable Nimbus checkouts only. Pinned Storybook at
+Isomer 66fcdc2fdf8b26561874a2d35164efa8038107ed and Visor at
+158df38166e31433bd1bf235f0cb855191659a2c. The headless flag differs
+between the two Bazel modules. Disable test-result caching and separate
+baseline and candidate outputs. See [Roadmap.md](Roadmap.md).
+
+The local implementation now includes the Reference inventory, scoped
+ARM64 module exports and imports, output maps, response files, a JSON
+worker and driver provenance. The integration check links two FTLS
+objects from a split map and a second FTLS module into a Swift program,
+including a return call into Swift. On Nimbus Linux ARM64 with Swift
+6.4.2, SwiftPM passed 80 compiler, 17 reference and 5 inventory tests. Swift Testing
+now observes a copyable interface snapshot from the noncopyable session.
+
+The selectable toolchain uses rules_swift swift_import on interfaces
+and links FTLS objects. The first application overlay lifts Storybook's
+three SwiftHighlighter predicates and Visor's two hex decoders and two
+QR layout functions. It records original declaration ranges and emits
+direct integration probes for both compiler configurations. Added bounded
+Compatible overload ranking, Unicode scalars, switch ranges and small
+unsigned Optional returns. Bazel 9.1.1 executed ToolchainTests with
+the worker strategy and the native build setting enabled. Re-exporting
+the SwiftPM extension required explicit license and rules_swift mappings.
+
+Additional candidate coverage under review includes four stateless
+Storybook text view bodies and both members of Visor's ConnectionPath.
+Swift still supplies witnesses, conformances, type metadata, SwiftUI
+objects and ownership operations. The optional runtime handles borrowed
+String inputs and owned returns. The action inventory reader, dependency
+flags and standard symbol tests are in place. The SwiftPM driver checks
+passed split objects, worker edits, a stock Swift 6.4 interface using
+Swift::Int, bidirectional calls, Unicode and owned String returns. Node
+executed Wasm and the ThreeCore native check matched all 5,796 cases.
+These checks establish compiler behavior separately from the app builds.
+
+A follow-up ARM64 comparison found a missing tuple suffix for one labeled
+argument. Fixed that spelling and compared eleven exported and nine
+imported function symbols with stock Swift object files on Nimbus. The
+test covers no arguments, single arguments with and without labels,
+mixed and fully labeled pairs, different scalar types and a Void return.
+The host imports Swift's binary module and links only the FTLS definitions
+of the consumer module. Both call directions passed.
+
+## Storybook headless
+
+On Linux ARM64 all five original headless targets passed, including 24
+Storybook tests. Both the stock overlay and the FTLS overlay passed all
+six targets with the added scalar classification test. The mixed worker
+actions emitted three predicates and four text view bodies. The linked
+definitions were present, all four text screens matched and an intentional
+isDigit edit failed the probe at U+0039. Restoring it passed. See
+[headless measurements](Documentation/HeadlessResults.md) for the action
+inventory, timings and remaining host responsibilities. The faster isolated
+compile action did not improve wall time for this edit.
+
+## Visor headless
+
+The unmodified application built and ran on Linux ARM64. Both feature-map
+targets passed all 81 tests. Inventory covers five application modules.
+The overlay now selects nine declarations. The CLI benchmark ran on the
+exact extracted DigitParsing and SymbolLayout sources. String enum raw
+values passed independent SwiftSyntax, edit invalidation, Unicode and
+native Swift runtime checks. On the mixed build, all nine symbols were
+linked into the app. All
+81 feature-map tests and two extraction tests passed with stock and
+mixed overlays. Twenty-five mixed chat replies matched the unmodified
+fixture in the first measurement. Extended recording caught a first
+reply missing “Waiting for approval” on both configurations. Later replies
+matched. Both the clean and edit timings were slower end to end with the
+mixed build, despite the smaller compile time for the selected module.
+See [results and limitations](Documentation/HeadlessResults.md).

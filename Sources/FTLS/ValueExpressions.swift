@@ -24,6 +24,7 @@ extension ValueChecker {
         case .prefix, .argument: return hint(parts.first!)
         case .member:
             guard let base = parts.first, let type = hint(base) else { return nil }
+            if type == .scalar(.unicode), name == "value" { return .scalar(.u32) }
             return index.field(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
         case .invoke:
             let member = parts.first!
@@ -38,6 +39,10 @@ extension ValueChecker {
         case .call:
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
+            if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
+                if item.signature.swiftOptional { return .optional(.scalar(item.signature.moreResults[0])) }
+                return .scalar(item.signature.result)
+            }
             return nil
         case .binary:
             if Binary(rawValue: name)?.comparison == true || name == "&&" || name == "||" { return .bool }
@@ -84,6 +89,13 @@ extension ValueChecker {
         defer { depth -= cost }
         guard depth <= 66 else { throw error(id, "value expression is too deeply nested") }
         switch tree[id].kind {
+        case .string:
+            if index.runtime, expected == nil || expected?.payload == .string { return try inlineString(id) }
+            guard expected?.payload == .scalar(.unicode), let codepoint = Self.scalarLiteral(name) else {
+                throw error(id, "expected a single scalar literal in a Unicode.Scalar context")
+            }
+            body.code.append(.literal(.unicode, UInt64(codepoint.value)))
+            return scalar(.unicode)
         case .integer, .floating: return try literal(id, expected)
         case .boolean:
             body.code.append(.literal(.bool, name == "true" ? 1 : 0))
@@ -107,6 +119,9 @@ extension ValueChecker {
         let name = tree.text(id)
         if name == "nil", let expected, case .optional = expected { return zero(expected) }
         if let value = local(name) { return try read(value, at: id) }
+        if name == "rawValue", let receiver, index.stringRawValues[receiver.value.type] != nil {
+            return try rawValue(read(receiver, at: id), at: id)
+        }
         if let receiver, let slot = getter(name, owner: receiver.value.type, static: false) {
             return try emitCall(slot, try read(receiver, at: id), [], at: id)
         }
@@ -134,6 +149,18 @@ extension ValueChecker {
         guard let first else { throw error(id, "member requires a type context") }
         let value = try expr(first)
         if let field = index.field(name, in: value.type) { return project(value, field) }
+        if name == "rawValue", index.stringRawValues[value.type] != nil {
+            return try rawValue(value, at: id)
+        }
+        if value.type == .string, name == "count" || name == "isEmpty" {
+            let count = name == "count"
+            stringCall(count ? .count : .isEmpty, value)
+            return scalar(count ? .nativeInt : .bool)
+        }
+        if value.type == .scalar(.unicode), name == "value" {
+            push(value)
+            return scalar(.u32)
+        }
         if name == "isFinite", case .scalar(let s) = value.type, s.floating {
             push(value)
             push(value)
@@ -266,9 +293,9 @@ extension ValueChecker {
         let subject = try expr(first!)
         let s: Scalar
         let casesOfType = index.cases[subject.type]
-        if case .scalar(let scalar) = subject.type, scalar.integer { s = scalar }
+        if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }
         else if casesOfType != nil { s = .i32 }
-        else { throw error(id, "expected integer or enum switch") }
+        else { throw error(id, "expected integer, Unicode scalar or enum switch") }
         let result = allocate(expected)
         let exhaustive = tree.text(id) == "exhaustive"
         let cases = parts.dropFirst().dropLast(exhaustive ? 0 : 1)
@@ -280,10 +307,19 @@ extension ValueChecker {
                 guard tree[key].kind == .member, tree.children(key).isEmpty, names.contains(tree.text(key)),
                       seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
             }
-            let pattern = try require(key, subject.type)
-            push(subject)
-            push(pattern)
-            body.code += [.binary(.eq, s), .branch]
+            if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
+                let matched = try rangeContains(key, context: subject.type) { type in
+                    guard type == subject.type else { throw self.error(key, "range does not match switch subject") }
+                    return subject
+                }
+                push(matched)
+            } else {
+                let pattern = try require(key, subject.type)
+                push(subject)
+                push(pattern)
+                body.code.append(.binary(.eq, s))
+            }
+            body.code.append(.branch)
             copy(try require(pair.last!, expected), to: result.first)
             body.code.append(.alternate)
         }
@@ -316,6 +352,7 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .string: stringCall(.equal, a, b)
         case .tuple: throw error(id, "tuple equality is unsupported")
         case .record:
             if index.cases[type] != nil {
@@ -370,8 +407,15 @@ extension ValueChecker {
             if op == .ne { body.code.append(.not) }
             return scalar(.bool)
         }
-        guard let s = lhs.type.element, s == rhs.type.element, s.floating || s.integer,
-              s.integer || op.comparison || [.add, .sub, .mul, .div].contains(op) else {
+        if lhs.type == .string, rhs.type == .string, op.comparison {
+            let invert = op == .ge || op == .le
+            if op == .lt || op == .ge { stringCall(.less, lhs, rhs) }
+            else { stringCall(.less, rhs, lhs) }
+            if invert { body.code.append(.not) }
+            return scalar(.bool)
+        }
+        guard let s = lhs.type.element, s == rhs.type.element, s.floating || s.integer || s == .unicode,
+              s.integer || op.comparison || (s.floating && [.add, .sub, .mul, .div].contains(op)) else {
             throw error(id, "cannot apply '\(name)' to \(lhs.type.name) and \(rhs.type.name)")
         }
         if max(lhs.count, rhs.count) > 1 {

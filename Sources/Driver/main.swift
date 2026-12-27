@@ -29,7 +29,7 @@ struct Driver: AsyncParsableCommand {
     @Option(help: "Link a Linux ARM64 executable using this () -> Int32 function.") var linkEntry: String?
     @Flag(help: "Read one JSON request per line on stdin.") var server = false
     @Flag(help: "Print phase metrics as JSON on stderr.") var timings = false
-    @Flag(help: "Infer local binding types from their initializers.") var fast = false
+    @OptionGroup var checking: TypeCheckingOptions
     @Flag(help: "Require and check ftls:prove integer range contracts.") var prove = false
     @Option(help: "Check reviewed typed contracts from this file before inline contracts.") var proofPolicy: String?
     @Flag(help: "Disable IR optimizations.") var noOptimize = false
@@ -41,14 +41,15 @@ struct Driver: AsyncParsableCommand {
             let source = try String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8)
             plugins.append(RangeProofs(policy: SourceFile(name: path, source: source)))
         } else if prove { plugins.append(RangeProofs()) }
-        let compiler = Compiler(configuration: .init(typeChecking: fast ? .fast : .explicit, optimize: !noOptimize),
+        let compiler = Compiler(configuration: .init(typeChecking: checking.profile, optimize: !noOptimize,
+                                                     inferenceLimit: checking.inferenceLimit ?? 256),
                                 plugins: plugins)
         if (linkEntry != nil || emitLinkInput || fromLinkInput) && (target != .linux || jobs != 1 || server) {
             throw ValidationError("link options require a one-shot --target arm64-linux build with one job")
         }
         if emitLinkInput && linkEntry != nil { throw ValidationError("choose either --emit-link-input or --link-entry") }
         if fromLinkInput {
-            guard let linkEntry, files.count == 1, files[0] != "-", plugins.isEmpty, !fast, !noOptimize else {
+            guard let linkEntry, files.count == 1, files[0] != "-", plugins.isEmpty, checking.profile == .explicit, !noOptimize else {
                 throw ValidationError("--from-link-input requires one trusted file, --link-entry and no frontend flags")
             }
             let input = try Data(contentsOf: URL(fileURLWithPath: files[0]), options: .alwaysMapped)
@@ -148,8 +149,36 @@ private func serve(_ compiler: Compiler, defaultTarget: OutputTarget) throws {
 }
 
 do {
-    let command = try await Driver.asyncParse()
-    try await command.run()
+    let raw = Array(CommandLine.arguments.dropFirst())
+    let arguments: [String]
+    if raw.first == "--ftls-multiline" {
+        // Bazel expands the same param file itself for WorkRequest.arguments.
+        guard raw.count == 2 else { throw ValidationError("expected one Bazel param file") }
+        if raw[1] == "--persistent_worker" { arguments = [raw[1]] }
+        else {
+            guard raw[1].hasPrefix("@") else { throw ValidationError("expected @path") }
+            let contents = try String(contentsOfFile: String(raw[1].dropFirst()), encoding: .utf8)
+            arguments = contents.split(whereSeparator: \.isNewline).map(String.init)
+        }
+    } else {
+        arguments = try ResponseFiles.expand(raw)
+    }
+    if arguments == ["--persistent_worker"] {
+        try NativeWorker().serve()
+    } else if NativeAction.matches(arguments) {
+        do {
+            let action = try NativeAction.parse(arguments)
+            try action.run()
+        } catch let issue as CompilerDiagnostic {
+            FileHandle.standardError.write(Data(NativeWorker.diagnostic(issue).utf8))
+            throw ExitCode.failure
+        } catch {
+            NativeAction.exit(withError: error)
+        }
+    } else {
+        let command = try await Driver.asyncParse(arguments)
+        try await command.run()
+    }
 } catch {
     Driver.exit(withError: error)
 }

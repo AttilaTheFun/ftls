@@ -32,3 +32,8 @@ try check(".build/debug/Benchmarks", "--driver", ".build/debug/swiftc", "--funct
 // Batch mode keeps the CI command self-contained and builds non-test targets too.
 try check("bazel", "--batch", "test", "//...", "--nobuild_tests_only", "--test_output=errors")
 try check("bazel-bin/Benchmarks", "--driver", "bazel-bin/swiftc", "--functions", "200", "--runs", "1")
+
+#if arch(arm64) && (os(Linux) || os(macOS))
+try check("bazel", "--batch", "test", "//Tests/Toolchain:ToolchainTests", "--//Toolchain:enabled",
+          "--strategy=FTLSCompile=worker", "--nocache_test_results", "--test_output=errors")
+#endif

@@ -1,0 +1,2 @@
+# This Swift source is compiled by the consuming Isomer application.
+exports_files(["ViewRuntime.swift"])

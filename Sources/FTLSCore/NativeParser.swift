@@ -16,17 +16,18 @@ public struct NativeParser: SourceParser {
     }
 }
 
-private struct Expression {
+struct Expression {
     var id: NodeID
     var height = 1
 }
 
-private struct Parser: ~Copyable {
+struct Parser: ~Copyable {
     var lexer: Lexer
     var tree: FileTree
     var token = Token()
     var nesting = 0
     var blockEnd = 0
+    var builderClosures = false
 
     func error(_ message: String) -> CompilerDiagnostic { tree.file.error(token.offset, message) }
 
@@ -61,12 +62,18 @@ private struct Parser: ~Copyable {
     mutating func parse() throws {
         try advance()
         while token.kind != .end {
-            _ = try take("public")
+            let isPublic = try take("public")
+            if isPublic && token.text != "func" { tree.publicTypeOffset = token.offset }
             switch token.text {
             case "import":
                 try advance()
-                try require("Foundation")
-                tree.importsFoundation = true
+                guard !isPublic else { throw error("unsupported public import") }
+                let module = try name()
+                if module.text == "Foundation" { tree.importsFoundation = true }
+                else {
+                    let node = tree.append(.reference, at: module.offset, text: module.text)
+                    tree.moduleImports.append(node)
+                }
                 tree.needsValues = true
             case "enum":
                 tree.needsValues = true
@@ -94,7 +101,7 @@ private struct Parser: ~Copyable {
                 // precedence if the parser can resolve it without a second pass.
                 if try take(":") { try require("DefaultPrecedence") }
                 tree.operators.append(tree.append(.reference, at: op.offset, text: op.text))
-            default: try function(owner: "", kind: .free)
+            default: try function(owner: "", kind: .free, isPublic: isPublic)
             }
             try separator(atTopLevel: true)
         }
@@ -104,8 +111,13 @@ private struct Parser: ~Copyable {
         try require("enum")
         let type = try name()
         let full = owner.isEmpty ? type.text : owner + "." + type.text
+        var hasStrings = false
         if try take(":") {
             repeat {
+                if token.text == "String" {
+                    guard !hasStrings else { throw error("duplicate enum raw type") }
+                    hasStrings = true
+                }
                 guard ["String", "Sendable", "CaseIterable", "Equatable"].contains(token.text) else {
                     throw error("unsupported enum inheritance")
                 }
@@ -114,14 +126,27 @@ private struct Parser: ~Copyable {
         }
         try require("{")
         var cases: [NodeID] = []
+        var raw: [String] = []
         while try !take("}") {
             if try take("case") {
                 repeat {
                     let item = try name()
                     cases.append(tree.append(.reference, at: item.offset, text: item.text))
+                    if try take("=") {
+                        guard hasStrings, token.kind == .string, !token.text.utf8.contains(92) else {
+                            throw error("expected an unescaped String raw value")
+                        }
+                        raw.append(String(decoding: token.text.utf8.dropFirst().dropLast(), as: UTF8.self))
+                        try advance()
+                    } else if hasStrings { raw.append(item.text) }
                 } while try take(",")
             } else {
-                _ = try take("public")
+                let visible = try take("public")
+                if token.text == "func" {
+                    try function(owner: full, kind: .method, isPublic: visible)
+                    try separator()
+                    continue
+                }
                 try require("var")
                 let getter = try name()
                 try require(":")
@@ -129,12 +154,13 @@ private struct Parser: ~Copyable {
                 let code = try block()
                 tree.functions.append(Function(name: getter.text, offset: getter.offset, parameters: [],
                                                result: result, body: code, owner: full, kind: .getter,
-                                               endOffset: blockEnd))
+                                               endOffset: blockEnd, isPublic: visible))
             }
             try separator()
         }
         let id = tree.append(.reference, at: type.offset, text: full, children: cases)
         tree.enumerations.append(id)
+        if hasStrings { tree.stringRawValues[id] = raw }
     }
 
     mutating func record() throws {
@@ -210,7 +236,7 @@ private struct Parser: ~Copyable {
         }
     }
 
-    mutating func function(owner: String, kind: Function.Kind) throws {
+    mutating func function(owner: String, kind: Function.Kind, isPublic: Bool = false) throws {
         let fn: Token
         if kind == .initializer || kind == .subscriptGetter {
             fn = token
@@ -254,7 +280,8 @@ private struct Parser: ~Copyable {
         else { result = try take("->") ? typeName() : "Void" }
         let body = try block()
         tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
-                                       result: result, body: body, owner: owner, kind: kind, endOffset: blockEnd))
+                                       result: result, body: body, owner: owner, kind: kind,
+                                       endOffset: blockEnd, isPublic: isPublic))
     }
 
     mutating func typeName() throws -> String {
@@ -383,23 +410,37 @@ private struct Parser: ~Copyable {
             try advance()
             var parts = [try expression().id]
             try require("{")
+            var returns: Bool?
             while token.text == "case" {
                 let offset = token.offset
                 try advance()
                 let pattern = try expression().id
                 try require(":")
+                let exits = try take("return")
+                if let returns, exits != returns { throw error("inconsistent switch returns") }
+                returns = exits
                 let value = try expression().id
                 parts.append(tree.append(.arm, at: offset, children: [pattern, value]))
             }
             let fallback = try take("default")
             if fallback {
                 try require(":")
+                let exits = try take("return")
+                if let returns, exits != returns { throw error("inconsistent switch returns") }
+                returns = exits
                 parts.append(try expression().id)
             }
             try require("}")
-            return tree.append(.selection, at: first.offset, text: fallback ? "" : "exhaustive", children: parts)
+            let result = tree.append(.selection, at: first.offset, text: fallback ? "" : "exhaustive", children: parts)
+            if returns == true { return tree.append(.exit, at: first.offset, children: [result]) }
+            return result
         case "return":
             try advance()
+            if token.text == "switch" {
+                let selected = try statement()
+                guard tree[selected].kind == .selection else { throw error("unexpected return inside switch expression") }
+                return tree.append(.exit, at: first.offset, children: [selected])
+            }
             var values: [NodeID] = []
             if token.text != "}" && token.text != ";" { values.append(try expression().id) }
             return tree.append(.exit, at: first.offset, children: values)
@@ -422,7 +463,7 @@ private struct Parser: ~Copyable {
         case "&&": 4
         case "==", "!=", ">", "<", ">=", "<=": 5
         case "??": 6
-        case "..<": 7
+        case "..<", "...": 7
         case "+", "-", "&+", "&-": 8
         case "*", "/", "%", "&*": 9
         default: 0
@@ -507,6 +548,9 @@ private struct Parser: ~Copyable {
                 let args = try arguments(subscripted ? "]" : ")", height: &height)
                 e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
                 e.height = max(e.height, height - 1)
+            } else if builderClosures, token.text == "{" {
+                let content = try block()
+                e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
             } else if !token.leadingSpace, try take("!") {
                 tree.needsValues = true
                 e.id = tree.append(.unwrap, at: whereAt, children: [e.id])
@@ -521,6 +565,9 @@ private struct Parser: ~Copyable {
         let first = token
         let kind: Operation
         switch first.kind {
+        case .string:
+            tree.needsValues = true
+            kind = .string
         case .integer: kind = .integer
         case .floating: kind = .floating
         case .identifier:

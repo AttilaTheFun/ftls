@@ -38,7 +38,7 @@ public enum Operation: UInt8, Sendable {
     case reference, integer, floating, boolean, prefix, binary
     case tuple, destructure, localFunction, uninitialized
     case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm
-    case breakStmt, continueStmt
+    case breakStmt, continueStmt, string, builder
 }
 
 /// Variable length payloads live in flat side tables. IDs belong to one file.
@@ -71,6 +71,7 @@ public struct Function: Sendable {
         case free, method, mutatingMethod, typeMethod, initializer, getter, typeGetter, subscriptGetter
     }
     public let owner: String
+    public let isPublic: Bool
     public let kind: Kind
     public let name: String
     public let offset: Int
@@ -81,7 +82,8 @@ public struct Function: Sendable {
     public let endOffset: Int
 
     public init(name: String, offset: Int, parameters: [NodeID], result: String, body: NodeID,
-                owner: String = "", kind: Kind = .free, endOffset: Int = 0) {
+                owner: String = "", kind: Kind = .free, endOffset: Int = 0, isPublic: Bool = false) {
+        self.isPublic = isPublic
         self.endOffset = endOffset
         self.owner = owner
         self.kind = kind
@@ -127,7 +129,11 @@ public struct FileTree: Sendable {
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
     public var enumerations: [NodeID] = []
+    public var stringRawValues: [NodeID: [String]] = [:]
     public var importsFoundation = false
+    public internal(set) var viewBodies = false
+    public var moduleImports: [NodeID] = []
+    public var publicTypeOffset: Int?
     public var needsValues = false
 
     public var calledNames: Set<String> {
@@ -158,9 +164,11 @@ public struct FileTree: Sendable {
 
     public mutating func append(_ kind: Operation, at offset: Int, text: String = "",
                                 children: [NodeID] = []) -> NodeID {
-        let symbol = symbols[text] ?? UInt32(strings.count)
+        // Canonical equivalence is correct for identifiers but can merge
+        // different Unicode.Scalar values in quoted source text.
+        let symbol = kind == .string ? UInt32(strings.count) : (symbols[text] ?? UInt32(strings.count))
         if symbol == strings.count {
-            symbols[text] = symbol
+            if kind != .string { symbols[text] = symbol }
             strings.append(text)
         }
         let id = NodeID(index: UInt32(nodes.count))

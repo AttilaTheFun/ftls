@@ -5,6 +5,7 @@ enum Scalar: String, Hashable, Sendable {
     case u8 = "UInt8", u16 = "UInt16", u32 = "UInt32", u64 = "UInt64", uint = "UInt"
     case f32 = "Float", f64 = "Double", bool = "Bool", void = "Void"
 
+    case unicode = "Unicode.Scalar"
     case nativeInt = "<Int>", nativeUInt = "<UInt>"
 
     static func resolve(_ name: String, _ target: Target) -> Scalar? {
@@ -24,7 +25,7 @@ enum Scalar: String, Hashable, Sendable {
     }
 
     var floating: Bool { self == .f32 || self == .f64 }
-    var integer: Bool { !floating && self != .bool && self != .void }
+    var integer: Bool { !floating && self != .bool && self != .void && self != .unicode }
     var signed: Bool {
         switch self {
         case .i8, .i16, .i32, .i64, .int, .nativeInt: true
@@ -45,6 +46,9 @@ struct Signature: Hashable, Sendable {
     let parameters: [Scalar]
     let result: Scalar
     var moreResults: [Scalar] = []
+    var swiftOptional = false
+    var swiftString = false
+    var indirectResult: Bool { resultCount > 1 && !swiftOptional && !swiftString }
 
     var resultCount: Int { result == .void ? 0 : 1 + moreResults.count }
 
@@ -53,7 +57,7 @@ struct Signature: Hashable, Sendable {
 
 struct Declaration: Sendable {
     let function: Function
-    let signature: Signature
+    var signature: Signature
     var linkName: String?
     var symbol: String { linkName ?? function.name }
 }
@@ -64,17 +68,23 @@ struct Index: Sendable {
 
     let target: Target
     var values: ValueIndex?
+    var interface: ModuleInterface?
 
-    init(_ trees: [FileTree], target: Target) throws {
+    init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, compatible: Bool = false) throws {
+        try self.init(trees, for: target, module: module, compatible: compatible)
+        if let module { try publish(module, trees: trees) }
+    }
+
+    private init(_ trees: [FileTree], for target: Target, module: NativeModule?, compatible: Bool) throws {
         self.target = target
-        if trees.contains(where: { $0.needsValues }) {
-            try indexValues(trees)
+        if module?.runtime == true || trees.contains(where: { $0.needsValues }) {
+            try indexValues(trees, module, compatible: compatible)
             return
         }
         for tree in trees {
             for f in tree.functions {
                 if names[f.name] != nil {
-                    try indexValues(trees)
+                    try indexValues(trees, module, compatible: compatible)
                     return
                 }
                 guard Scalar(rawValue: f.name) == nil else {
@@ -94,8 +104,8 @@ struct Index: Sendable {
         return values!.imports[slot - declarations.count].signature
     }
 
-    private mutating func indexValues(_ trees: [FileTree]) throws {
-        let index = try ValueIndex(trees, target: target)
+    private mutating func indexValues(_ trees: [FileTree], _ module: NativeModule?, compatible: Bool) throws {
+        let index = try ValueIndex(trees, target: target, module: module, compatible: compatible)
         values = index
         names.removeAll()
         declarations = try index.functions.indices.map(index.declaration)

@@ -50,7 +50,8 @@ extension Compiler {
         metrics.parsingNS = elapsed(start)
         metrics.filesParsed = trees.count
         start = .now
-        let index = try Index(trees, target: target)
+        let index = try Index(trees, target: target, module: module,
+                              compatible: configuration.typeChecking == .compatible)
         let count = index.declarations.count
         metrics.functions = count
         metrics.indexingNS = elapsed(start)
@@ -83,13 +84,13 @@ extension Compiler {
         }
         metrics.parallelBodyWallNS = elapsed(start)
         start = .now
-        var module = ModuleEncoder(index)
+        var output = ModuleEncoder(index)
         for chunk in chunks {
-            module.reuse(chunk.code)
+            output.reuse(chunk.code)
             metrics.checkingAndIRNS += chunk.checking
             metrics.encodingNS += chunk.encoding
         }
-        let bytes = try module.finish()
+        let bytes = try output.finish()
         metrics.encodingNS += elapsed(start)
         return Artifact(bytes: bytes, metrics: metrics)
     }

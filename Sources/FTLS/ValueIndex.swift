@@ -4,6 +4,7 @@ import FTLSCore
 /// particular, two structs with identical fields remain distinct types.
 enum ValueType: Hashable, Sendable {
     case scalar(Scalar)
+    case string
     case vector(Int, Scalar)
     case tuple([Scalar])
     case record(String)
@@ -14,6 +15,7 @@ enum ValueType: Hashable, Sendable {
 
     var name: String {
         switch self {
+        case .string: "String"
         case .scalar(let type): type.spelling
         case .tuple(let parts): "(" + parts.map(\.spelling).joined(separator: ",") + ")"
         case .record(let name): name
@@ -72,15 +74,6 @@ struct Callable: Sendable {
     var initializer: Bool { function.kind == .initializer }
 }
 
-/// Narrow runtime imports. The platform or Wasm host supplies Float math.
-struct MathImport: Sendable {
-    let name: String
-    var symbol: String { name + "f" }
-    var signature: Signature {
-        Signature(parameters: name == "atan2" ? [.f32, .f32] : [.f32], result: .f32)
-    }
-}
-
 /// Builds a fixed lane layout before checking any bodies. Lanes are the unit
 /// of storage in locals and in the private multi-result convention. There
 /// are no heap objects or pointers into another value.
@@ -91,13 +84,25 @@ struct ValueIndex: Sendable {
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
     private(set) var cases: [ValueType: [String]] = [:]
+    private(set) var stringRawValues: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
-    private(set) var imports: [MathImport] = []
+    private(set) var imports: [ImportedFunction] = []
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
 
-    init(_ trees: [FileTree], target: Target) throws {
+    private let compatible: Bool
+    let runtime: Bool
+
+    init(_ trees: [FileTree], target: Target, module: NativeModule?, compatible: Bool) throws {
+        runtime = module?.runtime == true
+        self.compatible = compatible
         self.target = target
+        if runtime {
+            types["String"] = .string
+            for function in StringOperation.allCases {
+                imports.append(ImportedFunction(string: function))
+            }
+        }
         for tree in trees {
             for op in tree.operators {
                 guard operators.insert(tree.text(op)).inserted else {
@@ -115,6 +120,12 @@ struct ValueIndex: Sendable {
                 let type = ValueType.record(name)
                 types[name] = type
                 cases[type] = names
+                if let raw = tree.stringRawValues[id] {
+                    guard raw.count == names.count, Set(raw).count == raw.count else {
+                        throw tree.file.error(offset, "expected distinct String raw values")
+                    }
+                    stringRawValues[type] = raw
+                }
                 layouts[type] = Layout(lanes: [.i32], memberwise: false, equatable: true)
             }
             for record in tree.records {
@@ -143,12 +154,32 @@ struct ValueIndex: Sendable {
         var calls: Set<String> = []
         for tree in trees where tree.importsFoundation { calls.formUnion(tree.calledNames) }
         for name in ["sin", "cos", "asin", "acos", "atan2"] where calls.contains(name) && overloads[name] == nil {
-            let item = MathImport(name: name)
+            let item = ImportedFunction(math: name)
             if let slot = overloads[item.symbol]?.first {
                 let fn = functions[slot]
                 throw fn.tree.file.error(fn.function.offset, "symbol conflicts with runtime import '\(item.symbol)'")
             }
             imports.append(item)
+        }
+        var seen = Set<String>()
+        var linked = Set(imports.map(\.symbol))
+        for tree in trees {
+            for node in tree.moduleImports {
+                let name = tree.text(node)
+                guard seen.insert(name).inserted else { continue }
+                let matches = module?.dependencies.filter { $0.name == name } ?? []
+                guard matches.count == 1, let dependency = matches.first,
+                      dependency.name != module?.name, target == .arm64(dependency.platform) else {
+                    throw tree.file.error(Int(tree[node].offset), "expected a unique compatible module '\(name)'")
+                }
+                try dependency.validate()
+                for item in dependency.exports {
+                    guard linked.insert(item.symbol).inserted, let signature = item.signature(on: dependency.platform) else {
+                        throw tree.file.error(Int(tree[node].offset), "conflicting import '\(item.symbol)'")
+                    }
+                    imports.append(ImportedFunction(module: name, export: item, signature: signature))
+                }
+            }
         }
     }
 
@@ -187,6 +218,7 @@ struct ValueIndex: Sendable {
 
     func lanes(_ type: ValueType) -> [Scalar] {
         switch type {
+        case .string: [.u64, .u64]
         case .scalar(let s): s == .void ? [] : [s]
         case .vector(let n, let s): Array(repeating: s, count: n)
         case .record: layouts[type]!.lanes
@@ -270,6 +302,7 @@ struct ValueIndex: Sendable {
         for slot in overloads[fn.name] ?? [] {
             let other = functions[slot]
             if owner == other.owner, info.receiver == other.receiver,
+               !compatible || other.result == info.result || fn.kind != .free || isOperator,
                parameters.elementsEqual(other.parameters, by: { $0.type == $1.type && $0.label == $1.label }) {
                 throw error("duplicate declaration '\(fn.name)'")
             }

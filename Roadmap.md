@@ -1,0 +1,25 @@
+# FTLS application roadmap
+
+The [first headless comparison](Documentation/HeadlessResults.md) measured
+partial Storybook and Visor builds. Both improved isolated edit compilation.
+Neither improved whole-application build times. The next steps follow from those measurements.
+
+1. Increase the number of original function bodies per worker request.
+   Use declaration probes and the actual app actions to select candidates.
+   Recheck the unmodified Swift baseline whenever pins change.
+2. Expand the driver and selectable toolchain beyond the current
+   ftls_swift_library boundary. Reuse the same host interface across body
+   edits. Investigate the cost of mandatory whole-program relinks.
+3. Grow Swift ABI interoperability in both directions. Test symbols,
+   conventions and layout with the official compiler. Extend ownership,
+   collections, generics, protocols, closures and result builders against
+   application sources. Keep Explicit and Fast available as Compatible grows.
+4. Run Storybook headless and Visor feature-map tests with successively more
+   FTLS code. Compare end-to-end and compiler-only results on matching inputs.
+   Continue into Isomer libraries, graphical applications and Wasm.
+5. Progress toward self-hosting and toolchain distribution.
+
+After ordinary Swift compatibility improves, extend the optional verifier.
+Keep reviewed contracts in separate files outside the implementation.
+Explore proof certificates and richer conditions without slowing down
+unannotated builds.

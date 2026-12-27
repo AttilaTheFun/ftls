@@ -65,8 +65,16 @@ private struct Adapter: ~Copyable {
             return
         }
         tree.needsValues = true
-        if let module = item.item.as(ImportDeclSyntax.self), module.path.trimmedDescription == "Foundation" {
-            tree.importsFoundation = true
+        if item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" { tree.publicTypeOffset = item.offset }
+        if let module = item.item.as(ImportDeclSyntax.self) {
+            guard module.modifiers.isEmpty, module.attributes.isEmpty, module.importKindSpecifier == nil,
+                  module.path.count == 1 else { throw error(module, "expected an unqualified import") }
+            let name = module.path.trimmedDescription
+            if name == "Foundation" { tree.importsFoundation = true }
+            else {
+                let node = tree.append(.reference, at: base + module.path.offset, text: name)
+                tree.moduleImports.append(node)
+            }
         } else if let decl = item.item.as(EnumDeclSyntax.self) {
             try enumeration(decl, owner: "")
         } else if let record = item.item.as(StructDeclSyntax.self) {
@@ -113,25 +121,38 @@ private struct Adapter: ~Copyable {
     mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
         let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
         var cases: [NodeID] = []
+        let strings = decl.inheritanceClause?.inheritedTypes.contains { spelling($0.type) == "String" } == true
+        var raw: [String] = []
         for item in decl.memberBlock.members {
             if let group = item.decl.as(EnumCaseDeclSyntax.self) {
                 for element in group.elements {
-                    guard element.parameterClause == nil, element.rawValue == nil else {
-                        throw error(element, "expected a simple enum case")
-                    }
+                    guard element.parameterClause == nil else { throw error(element, "expected a simple enum case") }
+                    if let value = element.rawValue?.value {
+                        guard strings, let literal = value.as(StringLiteralExprSyntax.self),
+                              literal.openingPounds == nil, literal.openingQuote.text == "\"",
+                              !literal.trimmedDescription.utf8.contains(92) else {
+                            throw error(value, "expected an unescaped String raw value")
+                        }
+                        let text = literal.trimmedDescription
+                        raw.append(String(decoding: text.utf8.dropFirst().dropLast(), as: UTF8.self))
+                    } else if strings { raw.append(element.name.text) }
                     cases.append(tree.append(.reference, at: element.name.offset, text: element.name.text))
                 }
+            } else if let fn = item.decl.as(FunctionDeclSyntax.self) {
+                try function(fn, owner: name, enumMember: true)
             } else if let v = item.decl.as(VariableDeclSyntax.self), let b = v.bindings.first,
                       let n = b.pattern.as(IdentifierPatternSyntax.self), let t = b.typeAnnotation?.type,
                       let accessor = b.accessorBlock {
                 let code = try getter(accessor)
                 tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
                                                 result: spelling(t), body: code, owner: name, kind: .getter,
-                                                endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
+                                                endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
+                                                isPublic: v.modifiers.contains { $0.name.text == "public" }))
             } else { throw error(item, "unsupported enum declaration") }
         }
         let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)
         tree.enumerations.append(id)
+        if strings { tree.stringRawValues[id] = raw }
     }
 
     mutating func members(_ block: MemberBlockSyntax, owner: String) throws -> [NodeID] {
@@ -204,7 +225,7 @@ private struct Adapter: ~Copyable {
         return params
     }
 
-    mutating func function(_ fn: FunctionDeclSyntax, owner: String) throws {
+    mutating func function(_ fn: FunctionDeclSyntax, owner: String, enumMember: Bool = false) throws {
         guard let body = fn.body, fn.genericParameterClause == nil,
               fn.genericWhereClause == nil, fn.signature.effectSpecifiers == nil, fn.attributes.isEmpty,
               fn.modifiers.allSatisfy({ ["public", "static", "mutating"].contains($0.name.text) }) else {
@@ -222,7 +243,8 @@ private struct Adapter: ~Copyable {
         let code = try block(body)
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
             parameters: parameters, result: result, body: code, owner: owner, kind: kind,
-            endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
+            endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
+            isPublic: (owner.isEmpty || enumMember) && fn.modifiers.contains { $0.name.text == "public" }))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {
@@ -339,9 +361,14 @@ private struct Adapter: ~Copyable {
             tree.needsValues = true
             var parts = [try expr(s.subject)]
             var fallback = false
+            var returns: Bool?
             for element in s.cases {
                 guard let arm = element.as(SwitchCaseSyntax.self), !fallback, arm.statements.count == 1,
-                      let value = arm.statements.first?.item.as(ExprSyntax.self) else { throw error(element, "expected arm") }
+                      let item = arm.statements.first?.item else { throw error(element, "expected arm") }
+                let exit = item.as(ReturnStmtSyntax.self)
+                guard let value = exit?.expression ?? item.as(ExprSyntax.self),
+                      returns == nil || returns == (exit != nil) else { throw error(element, "expected consistent arms") }
+                returns = exit != nil
                 if let label = arm.label.as(SwitchCaseLabelSyntax.self), label.caseItems.count == 1,
                    let pattern = label.caseItems.first?.pattern.as(ExpressionPatternSyntax.self) {
                     let pair = try [expr(pattern.expression), expr(value)]
@@ -351,7 +378,9 @@ private struct Adapter: ~Copyable {
                     parts.append(try expr(value))
                 } else { throw error(arm, "unsupported switch case") }
             }
-            return tree.append(.selection, at: base + e.offset, text: fallback ? "" : "exhaustive", children: parts)
+            let result = tree.append(.selection, at: base + e.offset, text: fallback ? "" : "exhaustive", children: parts)
+            if returns == true { return tree.append(.exit, at: base + e.offset, children: [result]) }
+            return result
         }
         return nil
     }
@@ -458,7 +487,7 @@ private struct Adapter: ~Copyable {
             let parts = try [expr(i.leftOperand), expr(i.rightOperand)]
             let op = i.operator.trimmedDescription
             let compound = ["+=", "-=", "*=", "/=", "%=", "&+=", "&-=", "&*="].contains(op)
-            if compound || op == "??" || op == "..<" { tree.needsValues = true }
+            if compound || op == "??" || op == "..<" || op == "..." { tree.needsValues = true }
             return tree.append(op == "=" || compound ? .assign : .binary, at: base + i.operator.offset, text: op, children: parts)
         }
         if let p = e.as(PrefixOperatorExprSyntax.self) {
@@ -474,6 +503,10 @@ private struct Adapter: ~Copyable {
         }
         if let ref = e.as(DeclReferenceExprSyntax.self), ref.argumentNames == nil {
             return tree.append(.reference, at: base + e.offset, text: ref.baseName.text)
+        }
+        if let literal = e.as(StringLiteralExprSyntax.self) {
+            tree.needsValues = true
+            return tree.append(.string, at: base + e.offset, text: literal.trimmedDescription)
         }
         if let i = e.as(IntegerLiteralExprSyntax.self) {
             return tree.append(.integer, at: base + e.offset, text: i.literal.text)

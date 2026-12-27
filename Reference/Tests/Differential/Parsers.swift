@@ -13,13 +13,14 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
         for child in children { visit(child) }
     }
+    for id in tree.moduleImports { visit(id) }
     for record in tree.records {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
         for field in record.fields { visit(field) }
     }
     for id in tree.aliases + tree.operators + tree.enumerations { visit(id) }
     for f in tree.functions {
-        nodes.append("\(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
+        nodes.append("\(f.isPublic) \(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
         for p in f.parameters { visit(p) }
         visit(f.body)
     }
@@ -158,4 +159,111 @@ func rejection(_ source: String) {
             #expect(throws: CompilerDiagnostic.self) { try compiler.compile(input) }
         }
     }
+}
+
+@Test func moduleSymbolsAndImports() throws {
+    let file = SourceFile(name: "Source", source: """
+        import Helpers
+        public func apply(_ x: Int) -> Int { transform(x, by: 2) }
+        func hidden() -> Int { apply(3) }
+        """)
+    let helpers = ModuleInterface(name: "Helpers", platform: .linux, exports: [
+        .init(name: "transform", labels: ["_", "by"], parameters: ["Int", "Int"], result: "Int", symbol: "transformInt"),
+    ])
+    let module = NativeModule("Example", dependencies: [helpers])
+    let native = try NativeParser().parse(file)
+    let reference = try SwiftSyntaxParser().parse(file)
+    #expect(snapshot(native) == snapshot(reference))
+    let expected = try Compiler(module: module).compile(file.source, to: .arm64(.linux))
+    let other = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(file.source, to: .arm64(.linux))
+    #expect(other == expected)
+}
+
+@Test func scalarRanges() throws {
+    try compare([SourceFile(name: "Ranges.swift", source: #"""
+        public func isLower(_ c: Unicode.Scalar) -> Bool {
+            c == "\t" || ("a"..."z").contains(c) || ("λ"..<"\u{1F640}").contains(c)
+        }
+        """#)])
+}
+
+@Test func switchRanges() throws {
+    try compare([SourceFile(name: "Ranges.swift", source: #"""
+        func position(_ c: Unicode.Scalar) -> UInt32? {
+            switch c {
+            case "α" ... "ω": return c.value - 945
+            default: return nil
+            }
+        }
+        func digit(_ byte: UInt8) -> UInt8? {
+            switch byte {
+            case 48...57: byte - 48
+            default: nil
+            }
+        }
+        """#)])
+}
+
+@Test func conditionalAdapter() throws {
+    let file = SourceFile(name: "Input", source: """
+        #if os(Linux) && FAST
+        func selected() -> Int { 7 }
+        #else
+        func other() -> Bool { false }
+        #endif
+        """)
+    let a = ConditionalParser(os: "Linux", architecture: "arm64", defines: ["FAST"])
+    let b = ConditionalParser(SwiftSyntaxParser(), os: "Linux", architecture: "arm64", defines: ["FAST"])
+    #expect(try snapshot(a.parse(file)) == snapshot(b.parse(file)))
+}
+
+@Test func nativeEnumExports() throws {
+    let source = SourceFile(name: "Protocol.swift", source: #"""
+        public enum Transport: String, CaseIterable, Sendable {
+            case stream, datagram
+            public func accepts(_ scheme: String) -> Bool {
+                let plain = !scheme.contains(":")
+                return switch self {
+                case .stream: scheme.hasPrefix("tcp:") || plain
+                case .datagram: scheme.hasPrefix("udp:")
+                }
+            }
+            public var title: String {
+                switch self {
+                case .stream: "TCP"
+                case .datagram: "UDP"
+                }
+            }
+        }
+        """#)
+    let module = NativeModule("TransportLogic", runtime: true, enumBodies: true)
+    let config = Configuration(typeChecking: .fast)
+    let native = Compiler(configuration: config, module: module)
+    let reference = Compiler(configuration: config, parser: SwiftSyntaxParser(), module: module)
+    #expect(try snapshot(native.parser.parse(source)) == snapshot(reference.parser.parse(source)))
+    for target in [Target.arm64(.linux), .arm64(.macOS)] {
+        let lhs = try native.compile(sources: [source], to: target)
+        let rhs = try reference.compile(sources: [source], to: target)
+        #expect(lhs.bytes == rhs.bytes)
+    }
+}
+
+@Test func stringRawValues() throws {
+    let text = """
+        public enum State: String, Equatable, Sendable {
+            case waiting, ready = "prêt"
+            public var title: String { self.rawValue }
+        }
+        """
+    let file = SourceFile(name: "State.swift", source: text)
+    let native = try NativeParser().parse(file)
+    let reference = try SwiftSyntaxParser().parse(file)
+    #expect(snapshot(native) == snapshot(reference))
+    #expect(native.stringRawValues[native.enumerations[0]] == ["waiting", "prêt"])
+    #expect(reference.stringRawValues[reference.enumerations[0]] == ["waiting", "prêt"])
+    let module = NativeModule("Statuses", runtime: true, enumBodies: true)
+    let target = Target.arm64(.linux)
+    let a = try Compiler(module: module).compile(text, to: target)
+    let b = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: target)
+    #expect(a == b)
 }

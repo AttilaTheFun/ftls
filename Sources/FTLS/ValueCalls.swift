@@ -47,16 +47,37 @@ extension ValueChecker {
                 body.code += fn.code
                 return snapshot(fn.result)
             }
-            if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
-                if tree.importsFoundation, let slot = index.imports.firstIndex(where: { $0.name == name }) {
-                    let signature = index.imports[slot].signature
-                    guard args.count == signature.parameters.count else {
-                        throw error(id, "invalid math argument count")
-                    }
-                    for arg in args { push(try require(arg.value, .scalar(.f32))) }
-                    body.code.append(.call(index.functions.count + slot))
-                    return scalar(.f32)
+            if index.overloads[name] == nil, !index.imports.isEmpty {
+                let slots = index.imports.indices.filter {
+                    index.imports[$0].name == name && index.imports[$0].visible(in: tree)
                 }
+                if let slot = slots.first {
+                    guard slots.count == 1 else { throw error(id, "ambiguous import '\(name)'") }
+                    let item = index.imports[slot]
+                    guard args.map(\.label) == item.labels else {
+                        throw error(id, "incorrect argument count or labels for '\(name)'")
+                    }
+                    guard !item.signature.swiftString else { throw error(id, "owned String call results are unsupported") }
+                    var inputs: [Value] = []
+                    var lane = 0
+                    for (i, arg) in args.enumerated() {
+                        let string = item.stringParameters.contains(i)
+                        if string && !index.runtime { throw error(id, "String arguments require FTLSRuntime") }
+                        let type = string ? ValueType.string : .scalar(item.signature.parameters[lane])
+                        inputs.append(try require(arg.value, type))
+                        lane += string ? 2 : 1
+                    }
+                    for input in inputs { push(input) }
+                    body.code.append(.call(index.functions.count + slot))
+                    if item.signature.swiftOptional {
+                        let result = allocate(.optional(.scalar(item.signature.moreResults[0])))
+                        pop(result)
+                        return result
+                    }
+                    return item.signature.result == .void ? .void : scalar(item.signature.result)
+                }
+            }
+            if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
                 if name == "abs", args.count == 1 {
                     let value = try expr(args[0].value, expected: context)
                     guard case .scalar(let type) = value.type, type.floating else {
@@ -105,17 +126,21 @@ extension ValueChecker {
             if let owner = info.owner, let slots = index.overloads[name],
                slots.contains(where: { index.functions[$0].owner == owner }) {
                 let base = try receiver.map { try read($0, at: id) }
-                return try invoke(name, owner, base, receiver, args, at: id)
+                return try invoke(name, owner, base, receiver, args, context: context, at: id)
             }
-            return try invoke(name, nil, nil, nil, args, at: id)
+            return try invoke(name, nil, nil, nil, args, context: context, at: id)
         case .invoke:
             let member = parts.first!
             guard tree[member].kind == .member, let base = tree.children(member).first else {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if name == "contains", tree[base].kind == .binary, ["...", "..<"].contains(tree.text(base)),
+               args.count == 1, args[0].label == "_" {
+                return try rangeContains(base, argument: args[0].value)
+            }
             if let type = staticBase(base) {
-                return try invoke(name, type, nil, nil, args, at: id)
+                return try invoke(name, type, nil, nil, args, context: context, at: id)
             }
             if name == "init", tree.text(base) == "self", info.initializer, let receiver {
                 guard possiblyInitialized.isDisjoint(with: receiver.value.slots), loopDepth == 0 else { throw error(id, "self already initialized") }
@@ -126,6 +151,12 @@ extension ValueChecker {
                 return .void
             }
             let value = try expr(base)
+            if value.type == .string, args.count == 1, args[0].label == "_",
+               let operation = StringOperation(rawValue: name), [.hasPrefix, .hasSuffix, .contains].contains(operation) {
+                let operand = try require(args[0].value, .string)
+                stringCall(operation, value, operand)
+                return scalar(.bool)
+            }
             if args.isEmpty {
                 if case .scalar(let s) = value.type, s.floating, name == "squareRoot" {
                     push(value)
@@ -138,7 +169,7 @@ extension ValueChecker {
                     return scalar(s)
                 }
             }
-            return try invoke(name, value.type, value, place(base), args, at: id)
+            return try invoke(name, value.type, value, place(base), args, context: context, at: id)
         case .subscriptCall:
             let base = try expr(parts.first!)
             if case .vector(_, let type) = base.type, args.count == 1, args[0].label == "_" {
@@ -147,7 +178,7 @@ extension ValueChecker {
                 selectLane(base, index) { lane in self.copy(lane, to: output.first) }
                 return output
             }
-            return try invoke("subscript", base.type, base, nil, args, at: id)
+            return try invoke("subscript", base.type, base, nil, args, context: context, at: id)
         default: throw error(id, "expected a call")
         }
     }
@@ -161,7 +192,7 @@ extension ValueChecker {
             }
             return result
         }
-        return try invoke("init", type, nil, nil, args, at: id)
+        return try invoke("init", type, nil, nil, args, context: type, at: id)
     }
 
     private func vector(_ n: Int, _ element: Scalar?, _ args: [Argument], at id: NodeID) throws -> Value {
@@ -196,29 +227,84 @@ extension ValueChecker {
         return result
     }
 
+    /// Rank a bounded set of concrete signatures before emitting any
+    /// argument code. Unknown expressions remain tied. Never break a tie
+    /// using declaration order, and recheck the winner when lowering.
+    private func conversionCost(_ node: NodeID, to type: ValueType) -> Int? {
+        if let known = hint(node) {
+            if known == type { return 0 }
+            return known == type.payload ? 1 : nil
+        }
+        let payload = type.payload
+        let inject = payload == type ? 0 : 1
+        let name = tree.text(node)
+        switch tree[node].kind {
+        case .reference where name == "nil": return inject == 1 ? 0 : nil
+        case .string:
+            if payload == .string { return inject }
+            return payload == .scalar(.unicode) ? inject + 2 : nil
+        case .member where tree.children(node).isEmpty:
+            guard let cases = index.cases[payload] else { return 0 }
+            return cases.contains(name) ? inject : nil
+        case .integer, .floating, .prefix:
+            let negative = tree[node].kind == .prefix
+            if negative && name != "-" { return 0 }
+            let value = negative ? tree.children(node).first! : node
+            let kind = tree[value].kind
+            guard kind == .integer || kind == .floating else { return 0 }
+            guard case .scalar(let scalar) = payload,
+                  (try? tree.literal(value, scalar, negative: negative, target: index.target)) != nil else { return nil }
+            let preferred = kind == .integer ? intType : .scalar(.f64)
+            return inject + (payload == preferred ? 0 : 2)
+        default: return 0
+        }
+    }
+
     /// Resolve labels and concrete types without evaluating an argument more
     /// than once. Prefer the candidate using the fewest default arguments.
     private func invoke(_ name: String, _ owner: ValueType?, _ base: Value?, _ location: Place?,
-                        _ args: [Argument], at id: NodeID) throws -> Value {
+                        _ args: [Argument], context: ValueType?, at id: NodeID) throws -> Value {
         let candidates = index.overloads[name] ?? []
         var matches: [(Int, [NodeID?])] = []
+        var bestPenalty = Int.max
+        let searching = configuration.typeChecking == .compatible && candidates.count > 1
         for slot in candidates {
             let fn = index.functions[slot]
             guard fn.owner == owner, (fn.receiver == nil) == (base == nil),
                   fn.function.kind != .getter, fn.function.kind != .typeGetter else { continue }
+            var penalty = 0
+            if searching {
+                guard alternatives < configuration.inferenceLimit else {
+                    throw error(id, "inference limit reached for '\(name)'. Split the expression or use distinct labels")
+                }
+                alternatives += 1
+                if let context, fn.result != context {
+                    guard fn.result == context.payload else { continue }
+                    penalty += 1
+                }
+            }
             var next = 0
             var bindings: [NodeID?] = []
             for parameter in fn.parameters {
                 if next < args.count, args[next].label == parameter.label {
                     let value = args[next].value
-                    if candidates.count > 1, let type = hint(value),
-                       type != parameter.type && type != parameter.type.payload { break }
+                    if searching {
+                        guard let cost = conversionCost(value, to: parameter.type) else { break }
+                        penalty += cost
+                    } else if candidates.count > 1, let type = hint(value),
+                              type != parameter.type && type != parameter.type.payload { break }
                     bindings.append(value)
                     next += 1
                 } else if parameter.defaultValue != nil { bindings.append(nil) }
                 else { break }
             }
-            if next == args.count && bindings.count == fn.parameters.count { matches.append((slot, bindings)) }
+            if next == args.count && bindings.count == fn.parameters.count, penalty <= bestPenalty {
+                if penalty < bestPenalty {
+                    matches.removeAll(keepingCapacity: true)
+                    bestPenalty = penalty
+                }
+                matches.append((slot, bindings))
+            }
         }
         guard let best = matches.map({ $0.1.count }).min() else { throw error(id, "no matching '\(name)'") }
         matches.removeAll { $0.1.count != best }
@@ -270,6 +356,9 @@ extension ValueChecker {
     func emitCall(_ slot: Int, _ base: Value?, _ inputs: [Value], writeback: Value? = nil,
                   at id: NodeID) throws -> Value {
         let callee = index.functions[slot]
+        if callee.function.isPublic && callee.result == .string {
+            throw error(id, "owned String call results are unsupported")
+        }
         guard callee.receiver == base?.type,
               inputs.elementsEqual(callee.parameters, by: { $0.type == $1.type }),
               !callee.mutates || writeback?.type == callee.receiver else {

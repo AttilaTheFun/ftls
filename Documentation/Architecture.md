@@ -1,16 +1,26 @@
 # Language and design
 
-## Explicit and Fast profiles
+## Type checking profiles
 
-Both profiles use the same syntax tree. Explicit requires annotations on
+All three profiles use the same syntax tree. Explicit requires annotations on
 local bindings. Fast can infer a binding from its initializer in one forward
 pass. A concrete operand supplies context for a literal. Unconstrained
 integer and floating literals default to Int and Double. Later uses never
 change an established type, so `let n = 1` cannot satisfy an Int32 return.
 Use `let n: Int32 = 1` in that case. Function signatures stay explicit.
 
+Compatible (`--compatible`) adds a bounded local search among concrete
+overloads. It uses the expected result, labels, known argument types,
+literal representability and default literal types. A free function can
+be overloaded by result. Each function may visit at most 256 alternatives
+by default. Set `--inference-limit N` or `Configuration.inferenceLimit`
+to change it. Equally ranked matches and exhausted searches are diagnosed.
+The selected call is fully checked and arguments are lowered once. Generic
+constraints and global inference across statements remain future work.
+
 A module can contain multiple files. Functions can be public or unmarked.
-A unique top-level name is exported directly. Overloads and methods have
+An unnamed compilation exports a unique top-level name directly. Named
+ARM64 modules use the interface described in [Applications](Applications.md). Overloads and methods have
 compiler-generated symbols. Cross-file calls, recursion and forward references
 work. Use an explicit return or a single result expression.
 
@@ -230,7 +240,7 @@ metadata, resilience, reference counting or witness tables.
 
 - Extend native/reference parser coverage with each language feature.
 - Explore smaller invalidation units and parallel file checking for large
-  Isomer builds. Keep Explicit predictable. Explore Compatible with a bounded constraint solver and search diagnostics.
+  Isomer builds. Keep Explicit predictable. Expand Compatible beyond concrete overloads.
 - Expand the scalar interface toward Swift calling conventions and data
   layout, testing against official Swift before mixed-toolchain targets.
 - Extend coverage to more of ThreeCore. Add modules, ownership, ARC, generics and protocols for

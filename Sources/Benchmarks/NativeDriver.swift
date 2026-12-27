@@ -1,0 +1,268 @@
+import Foundation
+import FTLS
+
+/// Exercise the shipped driver twice (SwiftPM and Bazel in Tools/CI.swift).
+/// The linker gets only the split objects, so an incorrect primary-file
+/// relocation cannot be hidden by the whole-module image.
+func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform) throws {
+    let dir = temp.appendingPathComponent("native module")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    func write(_ name: String, _ contents: String) throws {
+        try contents.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    let a = path("Public.swift"), b = path("Private.swift")
+    try write("Public.swift", "public func scale(_ x: Int, plus y: Int) -> Int { twice(x) + y }")
+    try write("Private.swift", "func twice(_ x: Int) -> Int { x * 2 }")
+    try write("sources", a + "\n" + b + "\n")
+    let map = [a: ["object": path("A.o"), "dependencies": path("A.d")], b: ["object": path("B.o")]]
+    try JSONEncoder().encode(map).write(to: dir.appendingPathComponent("outputs.json"))
+    try write("files", "-filelist \"\(path("sources"))\" -output-file-map \"\(path("outputs.json"))\"")
+    try write("options", """
+        -parse-as-library -module-name Numbers -c -swift-version 6 -Onone
+        -emit-module-path "\(path("Numbers.ftlsmodule"))"
+        -emit-module-interface-path "\(path("Numbers.swiftinterface"))"
+        --ftls-manifest "\(path("coverage.json"))"
+        @"\(path("files"))"
+        """)
+    try run([driver, "@" + path("options")])
+    let deps = try String(contentsOfFile: path("A.d"), encoding: .utf8)
+    struct Manifest: Decodable {
+        struct Source: Decodable { let path: String, object: String, lines: Int, symbols: [String] }
+        let compiler: String, module: String, sources: [Source]
+    }
+    let report = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: dir.appendingPathComponent("coverage.json")))
+    guard deps.contains("native\\ module/Private.swift"), report.compiler == "FTLS", report.module == "Numbers",
+          report.sources.map(\.path) == [a, b], report.sources.map(\.object) == [path("A.o"), path("B.o")],
+          report.sources.allSatisfy({ $0.lines == 1 && $0.symbols.count == 1 }) else {
+        throw Failure("wrong primary outputs or provenance")
+    }
+    let api = ModuleInterface(name: "Host", platform: platform, exports: [
+        .init(name: "maybe", labels: ["_"], parameters: ["UInt16"], result: "UInt16?", symbol: "official_maybe"),
+        .init(name: "adjust", labels: ["_"], parameters: ["Int"], result: "Int", symbol: "official_adjust"),
+    ])
+    try JSONEncoder().encode(api).write(to: dir.appendingPathComponent("Host.ftlsmodule"))
+    try write("Client.swift", """
+        import Numbers
+        import Host
+        public func recover(_ x: UInt16) -> UInt16 { maybe(x) ?? 7 }
+        public func answer(_ n: Int) -> Int { adjust(scale(n, plus: 1)) }
+        """)
+    try run([driver, "-module-name", "Client", "-I", dir.path, "-O", "-c", path("Client.swift"),
+             "--ftls-declarations", path("Declarations.swift"), "-o", path("Client.o")])
+    try write("Symbols.swift", #"""
+        public func decode(_ x: Unicode.Scalar) -> UInt32? {
+            switch x {
+            case "0" ... "9": return x.value - 48
+            case "A" ... "F": return x.value - 55
+            default: return nil
+            }
+        }
+        public func small(_ x: UInt8) -> UInt8? {
+            switch x {
+            case 1...255: x
+            default: nil
+            }
+        }
+        public func same(_ x: UInt16) -> UInt16? {
+            if x == 0 { return nil }
+            return x
+        }
+        public func high(_ x: UInt32) -> UInt32? {
+            if x == 0 { return nil }
+            return x
+        }
+        public func indirect(_ x: UInt32) -> UInt32 { high(x) ?? 9 }
+        public func special(_ c: Unicode.Scalar) -> Bool {
+            c == "\0" || ("é"..."λ").contains(c) || ("😁"..<"\u{1F610}").contains(c)
+        }
+        public func difference() -> Bool {
+            let a: Unicode.Scalar = "Å"
+            let b: Unicode.Scalar = "Å"
+            return a.value != b.value
+        }
+        """#)
+    try run([driver, "-module-name", "Symbols", "-c", path("Symbols.swift"), "-o", path("Symbols.o"),
+             "--ftls-declarations", path("SymbolsAPI.swift")])
+    try write("main.swift", """
+        import Numbers
+        @_silgen_name("official_adjust")
+        public func adjust(_ n: Int) -> Int { n + 1 }
+        @_silgen_name("official_maybe")
+        public func maybe(_ n: UInt16) -> UInt16? { n == 0 ? nil : n }
+        precondition(recover(0) == 7 && recover(.max) == .max)
+        precondition(small(0) == nil && small(.max) == .max)
+        precondition(same(0) == nil && same(.max) == .max)
+        precondition(high(0) == nil && high(.max) == .max)
+        precondition(indirect(0) == 9 && indirect(.max) == .max)
+        precondition(decode("F") == 15 && decode("0") == 0 && decode("f") == nil)
+        precondition(difference())
+        for i in 0...0x10ffff {
+            guard let c = Unicode.Scalar(i) else { continue }
+            let expected = i == 0 || (233...955).contains(i) || (0x1f601..<0x1f610).contains(i)
+            precondition(special(c) == expected)
+        }
+        print(answer(20), scale(10, plus: 3))
+        """)
+    try run(["swiftc", "-I", dir.path, path("main.swift"), path("Declarations.swift"),
+             path("SymbolsAPI.swift"), path("Symbols.o"), path("Client.o"), path("A.o"), path("B.o"), "-o", path("integration")])
+    guard try run([path("integration")]) == "42 23" else {
+        throw Failure("Swift to FTLS to Swift native round trip failed")
+    }
+
+    try write("cycle", "@\"\(path("cycle"))\"")
+    try write("invalid", "'unclosed")
+    let base = ["-module-name", "Numbers", "-incremental", "-typecheck", a, b, "--timings"]
+    try write("Conditional.swift", """
+        #if ENABLED
+        func enabled() -> Bool { true }
+        #else
+        func disabled() -> Bool { unknown }
+        #endif
+        """)
+    let conditional = ["-incremental", "-typecheck", path("Conditional.swift")]
+    let requests = [base, base, ["@" + path("cycle")], ["@" + path("invalid")],
+                    ["-c", a, b, "-o", a], ["-c", a, b, "-unknown-option"],
+                    ["-emit-module-path", path("Numbers.swiftmodule"), a, b], base,
+                    conditional + ["-DENABLED"], conditional, conditional + ["-D", "ENABLED"]]
+    struct Request: Encodable { let requestId: Int, arguments: [String] }
+    struct Response: Decodable { let requestId: Int, exitCode: Int, output: String }
+    let input = try requests.enumerated().map { i, args in
+        String(decoding: try JSONEncoder().encode(Request(requestId: i + 1, arguments: args)), as: UTF8.self)
+    }.joined(separator: "\n") + "\n"
+    let replies = try run([driver, "--persistent_worker"], input: input).split(separator: "\n").map {
+        try JSONDecoder().decode(Response.self, from: Data($0.utf8))
+    }
+    guard replies.map(\.requestId) == Array(1...requests.count),
+          replies.map(\.exitCode) == [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0],
+          try JSONDecoder().decode(Metrics.self, from: Data(replies[0].output.utf8)).filesParsed == 2,
+          try JSONDecoder().decode(Metrics.self, from: Data(replies[1].output.utf8)).functionsReused == 2,
+          replies[2].output.contains("recursive"), replies[4].output.contains("overwriting") else {
+        throw Failure("persistent worker failed response, reuse or recovery checks")
+    }
+    print("native driver split objects, module round trip and worker passed")
+}
+
+/// Compile standard Swift declarations to a *binary* swiftmodule with
+/// official Swift. Compile their actual definitions to objects only with
+/// FTLS. In the opposite direction, read the official textual interface.
+func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("SwiftInterop")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    func write(_ name: String, _ contents: String) throws {
+        try contents.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    try write("Stock.swift", """
+        public func offset(_ n: Int, by k: Int) -> Int { n + k }
+        public func isEven(_ n: Int) -> Bool { n % 2 == 0 }
+        public func increment(value: Int) -> Int { value + 1 }
+        public func negate(value: Float) -> Float { -value }
+        public func positive(value: Int) -> Bool { value > 0 }
+        public func subtract(first: Int, second: Int) -> Int { first - second }
+        public func sum(_ a: Int, _ b: Int) -> Int { a + b }
+        public func constant() -> Int { 42 }
+        public func discard(value: Int) {}
+        """)
+    try run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-name", "Stock",
+             "-enable-library-evolution", "-emit-module-path", path("Stock.swiftmodule"),
+             "-emit-module-interface-path", path("Stock.swiftinterface"),
+             "-c", path("Stock.swift"), "-o", path("Stock.o")])
+    try write("Demo.swift", """
+        import Stock
+        public func answer() -> Int { offset(40, by: 2) }
+        public func add(_ x: Int, _ y: Int) -> Int { x + y }
+        public func runDemo(_ x: Float) -> Double { Double(x) }
+        public func pair(_ n: Int, plus other: Int) -> Bool { isEven(n + other) }
+        public func flag(_ x: Bool) -> Bool { !x }
+        public func plain(_ x: Int) -> Int { sum(x, constant()) }
+        public func labeled(value: Int) -> Int { increment(value: value) }
+        public func flip(value: Float) -> Float { negate(value: value) }
+        public func check(value: Int) -> Bool { positive(value: value) }
+        public func difference(first: Int, second: Int) -> Int { subtract(first: first, second: second) }
+        public func ignore(value: Int) { discard(value: value) }
+        """)
+    try run(["swiftc", "-parse-as-library", "-I", dir.path, "-module-name", "Demo", "-swift-version", "6",
+             "-emit-module", "-emit-module-path", path("Demo.swiftmodule"),
+             "-c", path("Demo.swift"), "-o", path("Oracle.o")])
+    try run([driver, "-module-name", "Demo", "--ftls-import", path("Stock.swiftinterface"),
+             "-c", path("Demo.swift"), "-o", path("Demo.o")])
+    // Compare the global function symbols directly. The stock reference
+    // object is deliberately excluded from the final link.
+    func symbols(_ object: String, _ prefix: String) throws -> Set<String> {
+        let output = try run(["nm", "-g", path(object)])
+        return Set(output.split(separator: "\n").compactMap { line in
+            guard let field = line.split(whereSeparator: \.isWhitespace).last else { return nil }
+            let symbol = field.drop(while: { $0 == "_" })
+            return symbol.hasPrefix(prefix) && symbol.hasSuffix("F") ? String(symbol) : nil
+        })
+    }
+    let expected = try symbols("Oracle.o", "$s4Demo")
+    let imports = try symbols("Stock.o", "$s5Stock")
+    guard expected.count == 11, imports.count == 9,
+          try symbols("Demo.o", "$s4Demo") == expected,
+          try symbols("Demo.o", "$s5Stock") == imports else {
+        throw Failure("stock and FTLS Swift symbol sets differ")
+    }
+    try write("main.swift", """
+        import Demo
+        ignore(value: 1)
+        precondition(plain(0) == 42 && labeled(value: 41) == 42)
+        precondition(flip(value: 1.5) == -1.5 && check(value: 3))
+        precondition(difference(first: 45, second: 3) == 42)
+        print(answer(), add(19, 23), pair(15, plus: 17), flag(true), runDemo(1.5))
+        """)
+    try run(["swiftc", "-I", dir.path, path("main.swift"), path("Demo.o"), path("Stock.o"), "-o", path("app")])
+    guard try run([path("app")]) == "42 42 true false 1.5" else {
+        throw Failure("stock module and FTLS symbol results differ")
+    }
+    print("bidirectional Swift interface and Swift symbol round trip passed")
+}
+
+func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("StringABI")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    let library = #"""
+        enum Link: String { case local, remote = "remote-link" }
+        public func raw(_ remote: Bool) -> String {
+            let value: Link = remote ? .remote : .local
+            return value.rawValue
+        }
+        public func sameText(_ x: String, _ y: String) -> Bool { x == y }
+        public func echo(_ x: String) -> String { x }
+        public func pick(_ a: String, _ b: String) -> String { a < b ? a : b }
+        public func starts(_ text: String) -> Bool {
+            !text.isEmpty && text.hasPrefix("A") && text.contains("-") && text.hasSuffix("ß")
+        }
+        public func width(_ text: String) -> Int { text.count }
+        public func fifteen() -> String { "0123456789abcde" }
+        public func unicode() -> String { "abcdefghi😊" }
+        """#
+    let host = #"""
+        @inline(never) func output(_ i: Int) -> String {
+            echo(String(repeating: "λ", count: i) + String(i))
+        }
+        let results = (16...1024).map(output)
+        for (i, value) in results.enumerated() {
+            precondition(value == String(repeating: "λ", count: i + 16) + String(i + 16))
+        }
+        precondition(raw(true) == "remote-link" && raw(false) == "local")
+        precondition(pick("z", "a") == "a" && fifteen() == "0123456789abcde")
+        precondition(unicode() == "abcdefghi😊" && echo("").isEmpty)
+        precondition(sameText("Å", "A\u{30a}") && !sameText("aa", "ab"))
+        precondition(starts("A-ß") && !starts("A-ss") && !starts(""))
+        precondition(width("A👨‍👧β") == 3)
+        print("strings")
+        """#
+    try library.write(toFile: path("Text.swift"), atomically: true, encoding: .utf8)
+    try host.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+    for mode in ["-Onone", "-O"] {
+        try run([driver, "-module-name", "TextTools", "--ftls-runtime", mode,
+                 "--ftls-declarations", path("API.swift"), "-c", path("Text.swift"), "-o", path("Text.o")])
+        try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
+                 path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
+        guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
+    }
+    print("String ABI, Unicode and owned return checks passed")
+}

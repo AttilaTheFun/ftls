@@ -1,0 +1,23 @@
+load("@build_bazel_rules_swift//swift:swift.bzl", "swift_test")
+load("//Toolchain:defs.bzl", "ftls_swift_library")
+
+ftls_swift_library(
+    name = "Measurements",
+    srcs = ["Measurements.swift", "Units.swift"],
+    module_name = "Measurements",
+)
+
+ftls_swift_library(
+    name = "Report",
+    srcs = ["Report.swift"],
+    module_name = "Report",
+    deps = [":Measurements"],
+    imports = [":Measurements_metadata"],
+)
+
+swift_test(
+    name = "ToolchainTests",
+    srcs = ["ToolchainTests.swift"],
+    features = ["swift.enable_v6"],
+    deps = [":Report", ":Measurements"],
+)

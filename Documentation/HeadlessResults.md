@@ -1,0 +1,312 @@
+# Headless application results
+
+The initial FTLS path runs as an explicit part of a Swift build. Stock
+Swift builds the entry point, framework imports, untouched app sources,
+metadata, witnesses and runtime adapters. Bazel's execution log identifies
+the compiler for each selected implementation. The app is linked by the
+normal host toolchain. The coverage figures below exclude declarations,
+generated wrappers, adapters and tests compiled by stock Swift.
+
+## Method
+
+Nimbus Linux ARM64, local/ci:24. Storybook and the original Visor
+baseline used 8 vCPUs and 16 GiB. Visor overlay settings are below. Swift 6.4.2.
+[Application instructions](Applications.md) give the pinned overlay,
+inventory, driver, worker and measurement commands. Build at Bazel's
+default fastbuild setting. All application invocations used six jobs,
+local SwiftCompile actions, disabled remote caching and disabled remote
+uploads. Run the unmodified checkout, apply the overlay and test each
+configuration with test result caching disabled. Compare the same edit
+on each side. A clean pair starts with `bazel clean` for each build.
+Downloaded tools and repository caches can remain warm. Each end-to-end
+time is a single observation on a shared machine. Small differences are
+not evidence of a speedup or regression.
+
+```sh
+args="--jobs=6 --strategy=SwiftCompile=local --remote_cache= --remote_upload_local_results=false"
+mixed="--@ftls//Toolchain:enabled --strategy=FTLSCompile=worker"
+# Run in isomer/examples. Set prefix to an unused path outside the checkout.
+prefix=/tmp/ftls-story-
+bazel clean --symlink_prefix="$prefix"
+bazel build --@isomer//headless --symlink_prefix="$prefix" $args $mixed \
+    --execution_log_json_file=/tmp/build.actions --profile=/tmp/build.json \
+    //isomer/headless/storybook_headless_application
+bazel test --@isomer//headless --symlink_prefix="$prefix" $args $mixed \
+    --nocache_test_results --test_output=errors \
+    //isomer/headless/... //ftls_extracted:ExtractionTests
+```
+
+Omit `$mixed` for the stock overlay. For the initial unmodified run also
+omit ExtractionTests. Keep the Bazel output symlinks outside the source
+tree throughout. In this run the original examples/bazel-examples symlink
+led the SwiftPM local package digest back into its own external repo
+after a build. Moving those generated links outside and using
+`--symlink_prefix=/` fixed the cycle. With links disabled use the paths
+from `bazel info bazel-bin` and `bazel info bazel-testlogs`.
+
+For the module-only numbers, build FTLS in SwiftPM release mode. Use
+`Benchmarks module` with nine runs after warmup. Each fresh CLI invocation
+compiles the same lifted input files to one ARM64 object, with whole-module
+compilation and no Swift module emission. The median includes startup and
+file I/O. Peak resident sizes are GNU time's KiB. The FTLS in-memory
+column excludes process launch and source loading. Its incremental edit
+changes a comment inside the first body, checks that one file was parsed
+and compares output bytes to a clean rebuild. This differs from the
+behavior-changing edit in the app build. No inference about full Swift
+throughput follows from tiny modules.
+
+## Storybook
+
+Isomer `66fcdc2fdf8b26561874a2d35164efa8038107ed`, Bazel 9.1.1 and
+rules_swift 4.4.0.isomer.6. The original action inventory shows the
+following counts before conditional compilation or macro expansion.
+
+| Module | Original action inputs | Lines | func declarations | FTLS contributions |
+|---|---:|---:|---:|---|
+| Storybook | 20 | 6,567 | 31 | Three local predicates and four view bodies from two files |
+| ExampleApplication | 5 | 544 | 29 | None |
+
+Storybook includes 2,637 generated StorySnippets lines. The other 3,930
+lines include 169 lines of the shared highlighter. SwiftSyntax counted
+545 closures, 131 opaque types, 111 @State attributes and 37 key paths.
+No original file compiled independently with regular FTLS Fast. The
+module failed at a conformance on PlatformStandIns.swift line 10.
+ExampleApplication also had no standalone successes. Its first failure
+was at ExampleApp.swift line 14.
+
+| FTLS module | Source | Original ranges | Compiled |
+|---|---|---|---|
+| HighlightPredicates | SwiftHighlighter.swift | 75–77 | isIdentStart, isIdent, isDigit |
+| StoryBodies | stories/Text.swift | 57–73, 77–94, 114–127, 131–139 | TextStylesStory, TextWeightsStory, TextTrackingStory and TextMarkdownStory body getters |
+
+The selected declaration ranges cover 61 lines including braces and
+signatures. The four getters are separate from the 31 explicit functions.
+The two generated FTLS inputs have 5 and 63 lines. No complete original
+file or full original module is claimed. The mixed application's own
+execution log showed both FTLSCompile actions using workers. Two
+SwiftCompileModuleInterface actions produced the stock modules and the
+linked executable defined all seven manifest symbols.
+
+### Correctness
+
+All five unmodified headless test targets passed. Both overlays passed
+those five targets plus ExtractionTests. This includes 24 Storybook tests.
+The added test checks all Unicode scalar values. For a negative control,
+change just the upper bound of isDigit from "9" to "8" in the extracted
+source. The mixed test failed at 57 as expected. Restoring the source
+passed. The edit required one FTLSCompile worker action and two link
+actions, without Swift recompilation of the client.
+
+The complete JSON replies for text.styles, text.weights, text.tracking
+and text.markdown matched the unmodified executable on three consecutive
+screen queries per story. Headless equality covers visible text and the
+control hierarchy. It cannot establish pixel or layout equivalence.
+
+### Build and execution time
+
+The initial unmodified build took 234.180 s, with a 5.128 s Storybook
+compile. It included cold dependency work and overlapped some development
+activity. Use the matched pair for comparisons. With already-built
+dependencies, first switching from the stock overlay to the mixed one
+took 24.138 s including a bootstrap build of FTLS. The two native worker
+actions overlapped, occupying 38.4 ms together, followed by 40.5 ms of
+interface materialization. The residual Storybook SwiftCompile took
+4.385 s.
+
+| Clean overlay | Bazel s | Recorded action union s | Recorded compile union s | Outside recorded actions s | Storybook SwiftCompile s |
+|---|---:|---:|---:|---:|---:|
+| Stock | 262.041 | 250.904 | 221.834 | 11.137 | 4.706 |
+| Mixed | 304.440 | 294.940 | 263.899 | 9.500 | 4.171 |
+
+The mixed clean run came first and included building the compiler.
+Both ran with remote caching disabled. The mixed run was 42.399 s slower
+overall. Even a shared dependency, SwiftSyntax, took about 124 s in one
+run and 148 s in the other. Bazel's default trace can omit short events.
+The execution logs confirm 97 ms for the stock predicate spawn, 12 ms for
+each FTLS spawn and 35 and 33 ms for the two Swift interface spawns.
+The timings are from the spawn metrics' totalTime. The FTLS actions
+compile seven definitions and the separate stock predicate action
+compiles three. Stock Swift compiled the original views inside Storybook.
+
+| Stock or mixed overlay | No-op s | Edit s | Compile action ms | Link actions ms | Outside recorded actions s | Restore s |
+|---|---:|---:|---:|---:|---:|---:|
+| Stock | 0.238 | 2.398 | 73.80 | 1,304 | 0.999 | 2.271 |
+| Mixed | 0.266 | 2.639 | 12.31 | 1,494 | 1.132 | 3.030 |
+
+FTLS saved 61 ms in the edit's compile action. Other work dominated the
+end-to-end result. Restoring the same change took 65.36 ms of stock
+compilation and 14.28 ms of FTLS compilation.
+
+| HighlightPredicates | CLI ms | Peak KiB | Object bytes | FTLS in-memory µs | FTLS comment edit µs |
+|---|---:|---:|---:|---:|---:|
+| Swift -Onone | 59.924 | 117,360 | 4,280 | | |
+| FTLS -Onone | 8.710 | 21,316 | 1,472 | 35.75 | 29.21 |
+| Swift -O | 62.249 | 123,340 | 1,656 | | |
+| FTLS -O | 8.256 | 21,324 | 1,328 | 38.25 | 35.37 |
+
+For -Onone, median FTLS parse, index, check/lower and encode times were
+8.13, 9.75, 9.58 and 6.17 µs. The comment edit reused two of three
+functions. With -O it reused one because of inlining.
+
+Run `Benchmarks headless` with `ISO_STORYBOOK_STORY=state.observableobject`,
+five launches and four additional requests each. All 25 mixed replies
+matched the original screen. Medians include the launch wrapper and
+measure time to complete the first ls reply, then the subsequent 20
+round trips. This story exercises the application shell.
+
+| App | Unstripped bytes | Startup ms | ls ms | Peak KiB |
+|---|---:|---:|---:|---:|
+| Original | 146,568,816 | 195.23 | 192.29 | 46,480 |
+| Mixed | 146,612,528 | 204.25 | 189.44 | 46,100 |
+
+## Visor
+
+Visor `158df38166e31433bd1bf235f0cb855191659a2c`, Bazel 9.3.1 and
+rules_swift 4.4.0.isomer.5. The initial unmodified headless build
+took 332.499 s with 269.528 s covered by recorded Swift compile actions.
+The VisorProtocol, VisorClient and VisorUI compiles occupied 5.044,
+7.635 and 11.431 s respectively.
+
+The inventory covers five original module actions, excluding other
+application and third-party libraries. The denominator is 315 inputs,
+22,120 physical lines and 945 explicit function declarations. None of
+the five original modules or 315 standalone files compiled as-is through
+the regular Fast profile. The first module diagnostics were unsupported
+conformances or unexpected top-level syntax.
+
+| Module | Files | Lines | Functions | Closures | Async functions | Array types | Probes | Candidates |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| VisorHeadless | 4 | 114 | 8 | 3 | 3 | 1 | 8 | 2 |
+| VisorProtocol | 123 | 5,185 | 120 | 62 | 0 | 120 | 134 | 4 |
+| VisorServices | 20 | 547 | 49 | 4 | 12 | 5 | 19 | 2 |
+| VisorClient | 67 | 8,232 | 551 | 278 | 293 | 245 | 474 | 3 |
+| VisorUI | 101 | 8,042 | 217 | 1,019 | 11 | 82 | 254 | 2 |
+
+In the first inventory at 9c1f2cc, 13 of 889 probes produced candidate
+exports. Raw String enum support was added after that inventory. The scanner attempts independent
+functions, enum declarations and direct View conformers. It can identify
+empty functions that contribute no behavior and miss functions requiring
+peer declarations. Six Visor results are empty fixture or service methods.
+In Storybook six of 158 declaration probes produced exports. The seventh
+tested implementation, isIdent, needs isIdentStart in the same module.
+
+### Visor baseline and isolated modules
+
+The original fixture launched with `env fixture=snapshot fixture.screen=chat`.
+The two feature-map test targets passed 53 and 28 tests respectively.
+The app reported the offline sync conversation in its first ls reply.
+
+The following measurements used a separate six-CPU, 12 GiB Nimbus
+container on the same image. DigitParsing is two files and SymbolLayout
+one. Each has two functions. As with Storybook, use nine warm CLI samples
+and nine in-memory samples. All builds used the selected source text
+from the same pinned revision.
+
+| Module and mode | Compiler | CLI ms | Peak KiB | Object bytes | FTLS in-memory µs | FTLS comment edit µs |
+|---|---|---:|---:|---:|---:|---:|
+| DigitParsing -Onone | Swift | 57.695 | 116,536 | 6,096 | | |
+| DigitParsing -Onone | FTLS | 8.252 | 21,452 | 2,104 | 40.29 | 26.29 |
+| DigitParsing -O | Swift | 56.986 | 123,428 | 1,512 | | |
+| DigitParsing -O | FTLS | 8.405 | 21,444 | 1,840 | 47.96 | 31.33 |
+| SymbolLayout -Onone | Swift | 61.018 | 116,580 | 2,416 | | |
+| SymbolLayout -Onone | FTLS | 8.918 | 21,324 | 1,480 | 39.29 | 26.87 |
+| SymbolLayout -O | Swift | 56.671 | 123,508 | 1,624 | | |
+| SymbolLayout -O | FTLS | 6.834 | 21,324 | 1,352 | 39.71 | 27.79 |
+
+Median FTLS parse, index, check/lower and encode times in µs were
+9.88, 5.42, 15.42 and 7.50 for DigitParsing -Onone, and 10.38, 6.63,
+14.71 and 4.67 for SymbolLayout -Onone. Each edit reused one function.
+Stock Swift produced the smaller optimized DigitParsing object.
+
+### Visor mixed implementation
+
+Use `ApplicationOverlay visor --paths` with the pinned revision. FTLS
+80bd9ec on a fresh 6 CPU, 8 GiB lease analyzed the mixed application
+and ExtractionTests with `--nobuild` before timing the clean pair.
+Use the same six job limit, remote cache settings and execution log
+options as Storybook. In the Visor root, build
+`--config=headless //applications/visor_headless` and test
+`--config=headless //tests/feature_map_tests/... //ftls_extracted:ExtractionTests`
+with the two compiler configurations. No drive config is needed.
+
+| Host module | FTLS module | File | Original declaration lines | Implementations |
+|---|---|---|---|---|
+| VisorProtocol | DigitParsing | JSONValue.swift | 263–270 | hexDigit |
+| VisorProtocol | DigitParsing | SocketFileURL.swift | 72–79 | hexValue |
+| VisorProtocol | PathBodies | ConnectionPath.swift | 7–14, 17–23 | matches, title |
+| VisorProtocol | PathBodies | ContainerState.swift | 16–24 | label |
+| VisorProtocol | PathBodies | SuperCompactStatus.swift | 12 | Phase.ended |
+| VisorClient | AppearanceBodies | VisorAppearance.swift | 9–15 | title |
+| VisorUI | SymbolLayout | QRCode.swift | 58, 60–68 | dataLength, rawDataModules |
+
+These are nine implementations in seven files, 58 original declaration
+lines including signatures and braces. Five are explicit functions and
+four are getters. Three original files were parsed whole by the FTLS enum
+front end. Phase is an extracted nested declaration. The other inputs
+were lifted functions. The seven FTLS input files occupy 98 physical
+lines. Host wrappers remain stock. This is partial coverage of three
+of the five inventoried modules. VisorServices and VisorHeadless remain
+entirely stock.
+
+All four FTLSCompile actions used workers, taking 11 ms for DigitParsing,
+52 ms for PathBodies, 13 ms for AppearanceBodies and 48 ms for SymbolLayout
+in the clean run's execution log. Stock Swift materialized their interfaces
+in 48, 51, 39 and 47 ms respectively. The app defined all nine manifest
+symbols. All 25 mixed chat screen replies in the first five launches matched
+the original snapshot. A longer check exposed a transient difference,
+described below.
+
+Both stock and mixed overlays ran the same feature-map and extraction
+tests. Both passed all 81 feature-map tests and both extraction tests. Intentionally editing the upper bound for hexValue's decimal case
+from 57 to 56 produced an incorrect answer for 9, caught by the extraction
+test. Restoring it passed. This is a check of invalidation and of actual
+native behavior through the Swift module boundary.
+
+| Clean Visor overlay | Bazel s | Recorded action union s | Recorded compile union s | Outside recorded actions s |
+|---|---:|---:|---:|---:|
+| Stock | 316.354 | 314.074 | 268.436 | 2.280 |
+| Mixed | 320.704 | 318.177 | 280.710 | 2.527 |
+
+The mixed run came first. It was 4.35 s slower overall. The stock
+DigitParsing and SymbolLayout spawns took 81 and 102 ms. The unchanged
+stock compiler was still responsible for large modules. Its VisorUI
+compile alone took 11.01 s on the stock overlay and 12.17 s on the
+mixed one. The timings show no end-to-end win on this workload.
+
+| Chat fixture | Unstripped bytes | Startup ms | ls ms | Peak KiB |
+|---|---:|---:|---:|---:|
+| Original, separate lease | 167,746,224 | 653.93 | 447.11 | 67,664 |
+| Stock overlay | 167,747,784 | 636.61 | 449.31 | 67,816 |
+| Mixed | 167,751,864 | 676.86 | 487.67 | 67,688 |
+
+For each row the fixture ran five times with four more requests per
+launch. The first stock-overlay attempt reported a different first
+response and stopped. It did not save that response. The next full run,
+reported here, saved a first reply identical to the original. A separate
+repeat compared all 25 replies successfully. After adding mismatch
+capture another stock launch differed on its first reply. Exactly one
+entry in screen.texts, “Waiting for approval”, was absent. All other text
+and the element tree matched. The original
+cause is unresolved. When comparing with `--screen`, a mismatch also
+saves the offending reply to a sibling file ending in .mismatch.
+
+A further 20 launches per overlay used `--runs 20 --requests 2` with
+`--replies` pointing to a new directory for each. The stock overlay
+matched on all 60 replies. The mixed overlay matched on 59 of 60. Its
+fourth launch omitted the same line on the first reply. Both subsequent
+replies matched. Thus both configurations exhibited the first-response
+difference. Every second and third reply matched in this check. No
+fields were removed or ignored in the comparison.
+
+| Visor overlay | No-op s | Edit s | Compile action ms | Link action union ms | Outside recorded actions s | Restore s |
+|---|---:|---:|---:|---:|---:|---:|
+| Stock | 0.282 | 2.212 | 88.92 | 1,844 | 0.252 | 1.835 |
+| Mixed | 0.414 | 2.331 | 15.31 | 2,025 | 0.289 | 2.234 |
+
+The edit was to the extracted DigitParsing_SocketFileURL.swift file.
+The mixed execution log recorded one FTLSCompile worker and two CppLink
+spawns. The stock log recorded one SwiftCompile, one SwiftAutolinkExtract
+and one CppLink. Restoring the change took 74.66 and 25.55 ms of
+compilation respectively. The fast compile did not offset linking and
+build system costs. Both apps need substantially more code running through
+FTLS before whole-app compile throughput is a useful comparison.

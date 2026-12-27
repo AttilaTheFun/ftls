@@ -1,0 +1,140 @@
+import Foundation
+import SwiftUI
+
+/// Isomer adapter for stateless view builders. Only the Swift host owns
+/// SwiftUI values. The native body borrows an integer handle synchronously.
+/// A nested render gets a fresh slot, and defer removes its references.
+@MainActor
+private final class Builder {
+    enum Element {
+        case text(Text)
+        case view(AnyView)
+
+        var erased: AnyView {
+            switch self {
+            case .text(let value): AnyView(value)
+            case .view(let value): value
+            }
+        }
+    }
+
+    struct Group {
+        var horizontal: Bool = false
+        var alignment: Int = 0
+        var spacing: CGFloat?
+        var items: [Element] = []
+    }
+
+    static var active: [Builder] = []
+    static func current(_ id: UInt) -> Builder {
+        precondition(id == active.count && !active.isEmpty)
+        return active[active.count - 1]
+    }
+    var groups = [Group()]
+    var bytes: [UInt8] = []
+
+    func append(_ item: Element) { groups[groups.count - 1].items.append(item) }
+    func pop() -> Element { groups[groups.count - 1].items.removeLast() }
+    func update(_ modify: (Text) -> Text) {
+        guard case .text(let text) = pop() else { preconditionFailure("expected Text") }
+        append(.text(modify(text)))
+    }
+
+    func finishGroup() {
+        precondition(groups.count > 1)
+        let group = groups.removeLast()
+        let items = group.items.map(\.erased)
+        if group.horizontal {
+            let alignment: VerticalAlignment = [.center, .top, .bottom][group.alignment]
+            append(.view(AnyView(HStack(alignment: alignment, spacing: group.spacing) {
+                ForEach(items.indices, id: \.self) { items[$0] }
+            })))
+        } else {
+            let alignment: HorizontalAlignment = [.center, .leading, .trailing][group.alignment]
+            append(.view(AnyView(VStack(alignment: alignment, spacing: group.spacing) {
+                ForEach(items.indices, id: \.self) { items[$0] }
+            })))
+        }
+    }
+
+    static let fonts: [Font] = [.largeTitle, .title, .title2, .title3, .headline, .body, .callout,
+                                .subheadline, .footnote, .caption, .caption2]
+    static let weights: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
+    static let designs: [Font.Design] = [.default, .monospaced, .rounded, .serif]
+}
+
+@MainActor
+public func renderFTLSBody(_ build: (UInt) -> Void) -> AnyView {
+    let builder = Builder()
+    Builder.active.append(builder)
+    defer { Builder.active.removeLast() }
+    build(UInt(Builder.active.count))
+    precondition(builder.groups.count == 1 && builder.groups[0].items.count == 1 && builder.bytes.isEmpty)
+    return builder.pop().erased
+}
+
+@MainActor @_silgen_name("ftls_view1_bytes")
+public func appendUTF8(_ id: UInt, _ low: UInt64, _ high: UInt64, _ count: Int) {
+    let builder = Builder.current(id)
+    precondition((1...16).contains(count))
+    for index in 0..<count {
+        let word = index < 8 ? low : high
+        builder.bytes.append(UInt8(truncatingIfNeeded: word >> (8 * (index % 8))))
+    }
+}
+
+@MainActor @_silgen_name("ftls_view1_text")
+public func appendText(_ id: UInt, _ verbatim: Bool) {
+    let builder = Builder.current(id)
+    let text = String(decoding: builder.bytes, as: UTF8.self)
+    builder.bytes.removeAll(keepingCapacity: true)
+    builder.append(.text(verbatim ? Text(verbatim: text) : Text(LocalizedStringKey(text))))
+}
+
+@MainActor @_silgen_name("ftls_view1_stack")
+public func beginStack(_ id: UInt, _ horizontal: Bool, _ alignment: Int, _ spaced: Bool, _ spacing: Double) {
+    Builder.current(id).groups.append(.init(horizontal: horizontal, alignment: alignment, spacing: spaced ? CGFloat(spacing) : nil))
+}
+
+@MainActor @_silgen_name("ftls_view1_end")
+public func endStack(_ id: UInt) { Builder.current(id).finishGroup() }
+
+@MainActor @_silgen_name("ftls_view1_font")
+public func fontStyle(_ id: UInt, _ style: Int) {
+    Builder.current(id).update { $0.font(Builder.fonts[style]) }
+}
+
+@MainActor @_silgen_name("ftls_view1_weight")
+public func fontWeight(_ id: UInt, _ weight: Int) {
+    Builder.current(id).update { $0.fontWeight(Builder.weights[weight]) }
+}
+
+@MainActor @_silgen_name("ftls_view1_system")
+public func systemFont(_ id: UInt, _ size: Double, _ weight: Int, _ design: Int) {
+    Builder.current(id).update {
+        $0.font(.system(size: CGFloat(size), weight: Builder.weights[weight], design: Builder.designs[design]))
+    }
+}
+
+@MainActor @_silgen_name("ftls_view1_bold")
+public func boldText(_ id: UInt) { Builder.current(id).update { $0.bold() } }
+
+@MainActor @_silgen_name("ftls_view1_italic")
+public func italicText(_ id: UInt) { Builder.current(id).update { $0.italic() } }
+
+@MainActor @_silgen_name("ftls_view1_monospaced")
+public func monospacedText(_ id: UInt) { Builder.current(id).update { $0.monospaced() } }
+
+@MainActor @_silgen_name("ftls_view1_tracking")
+public func tracking(_ id: UInt, _ value: Double) {
+    let builder = Builder.current(id)
+    switch builder.pop() {
+    case .text(let text): builder.append(.text(text.tracking(CGFloat(value))))
+    case .view(let view): builder.append(.view(AnyView(view.tracking(CGFloat(value)))))
+    }
+}
+
+@MainActor @_silgen_name("ftls_view1_kerning")
+public func kerning(_ id: UInt, _ value: Double) {
+    Builder.current(id).update { $0.kerning(CGFloat(value)) }
+}

@@ -35,6 +35,7 @@ final class ValueChecker {
     var initialized: Set<Int> = []
     var possiblyInitialized: Set<Int> = []
     var depth = 0
+    var alternatives = 0
     // Range loops advance on both ordinary and explicit back edges.
     // A while loop has no increment. The innermost loop owns the jump.
     private var loopSteps: [[Instruction]] = []
@@ -140,6 +141,10 @@ final class ValueChecker {
 
     func check() throws -> Body {
         let fn = info.function
+        if tree.viewBodies {
+            var view = ViewBody(tree: tree, index: index)
+            return try view.lower(fn.body)
+        }
         // Check defaults even when no call site uses them. Discard the
         // validation instructions before assigning the parameter slots.
         for parameter in info.parameters where parameter.defaultValue != nil {
@@ -177,7 +182,8 @@ final class ValueChecker {
             else if info.result == .void { result = .void }
             else { throw error(location, "expected return value") }
             if info.mutates { push(receiver!.value) }
-            push(result)
+            if result.type == .string && info.function.isPublic { stringCall(.copy, result) }
+            else { push(result) }
         }
         body.code.append(.exit)
     }
@@ -235,7 +241,7 @@ final class ValueChecker {
             }
             switch tree[id].kind {
             case .destructure:
-                guard configuration.typeChecking == .fast else {
+                guard configuration.typeChecking != .explicit else {
                     throw error(id, "tuple destructuring requires Fast")
                 }
                 let tuple = try expr(parts.last!)
@@ -256,7 +262,7 @@ final class ValueChecker {
                 let type = tree.text(first!)
                 let value: Value
                 if type.isEmpty {
-                    guard configuration.typeChecking == .fast else {
+                    guard configuration.typeChecking != .explicit else {
                         throw error(id, "Explicit requires a type annotation")
                     }
                     value = try expr(parts.last!)

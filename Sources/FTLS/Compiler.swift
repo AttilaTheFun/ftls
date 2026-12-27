@@ -7,8 +7,9 @@ public typealias NodeID = FTLSCore.NodeID
 public typealias Function = FTLSCore.Function
 public typealias SourceParser = FTLSCore.SourceParser
 public typealias NativeParser = FTLSCore.NativeParser
+public typealias ConditionalParser = FTLSCore.ConditionalParser
 
-public enum ARM64Platform: Sendable, Hashable {
+public enum ARM64Platform: String, Sendable, Hashable, Codable {
     case macOS, linux
 }
 
@@ -18,11 +19,14 @@ public enum Target: Sendable, Hashable {
 }
 
 public struct Configuration: Sendable {
-    public enum TypeChecking: String, Sendable { case explicit, fast }
+    public enum TypeChecking: String, Sendable { case explicit, fast, compatible }
     public var typeChecking: TypeChecking
     public var optimize: Bool
+    /// Maximum overload alternatives visited per function by Compatible.
+    public var inferenceLimit: Int
 
-    public init(typeChecking: TypeChecking = .explicit, optimize: Bool = true) {
+    public init(typeChecking: TypeChecking = .explicit, optimize: Bool = true, inferenceLimit: Int = 256) {
+        self.inferenceLimit = inferenceLimit
         self.typeChecking = typeChecking
         self.optimize = optimize
     }
@@ -63,9 +67,11 @@ public struct Compiler: Sendable {
     public let configuration: Configuration
     public let parser: any SourceParser
     public let plugins: [any CompilerPlugin]
+    public let module: NativeModule?
 
     public init(configuration: Configuration = .init(), parser: any SourceParser = NativeParser(),
-                plugins: [any CompilerPlugin] = []) {
+                plugins: [any CompilerPlugin] = [], module: NativeModule? = nil) {
+        self.module = module
         self.configuration = configuration
         self.parser = parser
         self.plugins = plugins
@@ -154,7 +160,11 @@ public struct CompilationSession: ~Copyable {
     }
     private var product = Product.module
     private var valueCache: ValueCache?
-    private var lastArtifact: Artifact?
+    private var nativeIndex: Index?
+    public var moduleInterface: ModuleInterface? { nativeIndex?.interface }
+    private var lastArtifact: Artifact? {
+        didSet { if lastArtifact == nil { nativeIndex = nil } }
+    }
     private var scalarIndex: Index?
     private var wasmHeader: [UInt8]?
     private var objectImage: ObjectFile.Image?
@@ -198,6 +208,48 @@ public struct CompilationSession: ~Copyable {
         try build(to: target, product: .module)
     }
 
+    /// Symbol ownership for a successful named native build, in source order.
+    /// An edit invalidates the snapshot before the next compile.
+    public func definitions() throws -> [[String]] {
+        guard let nativeIndex else { throw noSnapshot() }
+        var slot = 0
+        return names.map { name in
+            let end = slot + parsed[name]!.functions.count
+            defer { slot = end }
+            return nativeIndex.declarations[slot..<end].map(\.symbol)
+        }
+    }
+
+    /// Reuse the already checked and encoded native functions for a Swift
+    /// driver output file map. The callback may stream each object to disk.
+    public func emitObjects(_ write: (String, [UInt8]) throws -> Void) throws {
+        guard let index = nativeIndex, case .arm64(let platform) = index.target else { throw noSnapshot() }
+        let bodies: [MachineFunction]
+        if let cache = valueCache, case .arm64(let functions) = cache.code, index.values != nil {
+            bodies = functions
+        } else {
+            var all: [MachineFunction] = []
+            all.reserveCapacity(index.declarations.count)
+            for name in names {
+                guard let file = encoded[name], case .arm64(let functions) = file.code else { throw noSnapshot() }
+                all += functions
+            }
+            bodies = all
+        }
+        let writer = ObjectFile(index: index, bodies: bodies)
+        var slot = 0
+        for name in names {
+            try Task.checkCancellation()
+            let end = slot + parsed[name]!.functions.count
+            try write(name, writer.emit(platform, range: slot..<end).bytes)
+            slot = end
+        }
+    }
+
+    private func noSnapshot() -> CompilerDiagnostic {
+        SourceFile(name: "<module>", source: "").error(0, "compile a named ARM64 module first")
+    }
+
     /// Link an ELF executable. A stable layout preserves unchanged functions
     /// and calls across edits. The returned bytes are an immutable snapshot.
     public mutating func link(entry: String = "main") throws -> Artifact {
@@ -234,11 +286,19 @@ public struct CompilationSession: ~Copyable {
     fileprivate mutating func build(to target: Target, product: Product) throws -> Artifact {
         var metrics = Metrics()
         try Task.checkCancellation()
+        if compiler.module != nil && product != .module {
+            throw SourceFile(name: "<module>", source: "").error(0, "named modules require relocatable output")
+        }
         if self.product != product {
             lastArtifact = nil
             objectImage = nil
             self.product = product
-            if case .module = product { linker = NativeLinker() }
+            // Link inputs use a fresh session today. Also drop the previous
+            // image if a reusable session ever starts producing link inputs.
+            switch product {
+            case .module, .linkInput: linker = NativeLinker()
+            case .executable: break
+            }
         }
         if let lastArtifact, lastTarget == target {
             metrics.pluginChecks = lastArtifact.metrics.pluginChecks
@@ -264,7 +324,8 @@ public struct CompilationSession: ~Copyable {
         metrics.parsingNS = elapsed(start)
         start = .now
         let cached = refresh(trees, target: target, &metrics)
-        let index = try cached ?? Index(trees, target: target)
+        let index = try cached ?? Index(trees, target: target, module: compiler.module,
+                                        compatible: compiler.configuration.typeChecking == .compatible)
         // Calls encode function indices. Only reuse code when every exported
         // name, slot and signature is unchanged.
         if reusable, cached == nil {
@@ -282,6 +343,8 @@ public struct CompilationSession: ~Copyable {
         }
         metrics.indexingNS = elapsed(start)
         try compiler.validate(trees, index, &metrics)
+        // refresh takes the index. Only a successful assembly restores it,
+        // so a partial failure always forces a full layout on the next link.
         let patchLink: Bool
         if case .executable(let entry) = product {
             patchLink = cached != nil && entry == linker.currentEntry
@@ -290,8 +353,9 @@ public struct CompilationSession: ~Copyable {
         }
         let artifact = try assemble(trees, index, metrics, patchLink: patchLink)
         if reusable {
-            if index.values == nil { scalarIndex = index }
+            if index.values == nil && compiler.module == nil { scalarIndex = index }
             lastArtifact = artifact
+            if compiler.module != nil { nativeIndex = index }
         }
         return artifact
     }
@@ -413,7 +477,7 @@ public struct CompilationSession: ~Copyable {
         let recording = reusable && valueModule
         var start = ContinuousClock.now
         let files = recording ? trees.map(ValueCache.File.init) : []
-        let imports = recording ? values.imports.map(\.name) : []
+        let imports = recording ? values.imports.map(\.symbol) : []
         var same = valueCache?.compare(files, imports: imports) ?? []
         var entries: [ValueCache.Entry] = []
         if recording { entries.reserveCapacity(index.declarations.count) }

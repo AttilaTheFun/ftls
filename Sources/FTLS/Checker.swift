@@ -71,7 +71,7 @@ struct Checker: ~Copyable {
             case .variable, .constant:
                 let type: Scalar
                 if tree.text(children.first!).isEmpty {
-                    guard configuration.typeChecking == .fast else {
+                    guard configuration.typeChecking != .explicit else {
                         throw error(id, "Explicit requires a type annotation")
                     }
                     type = try expr(children.last!)

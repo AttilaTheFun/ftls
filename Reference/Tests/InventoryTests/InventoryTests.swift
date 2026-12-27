@@ -1,0 +1,94 @@
+import Foundation
+import FTLS
+import Inventory
+import Testing
+
+@Test func featuresComeFromSyntax() {
+    let input = #"""
+        // import Pretend; @State class Fake {}
+        import SwiftUI
+        @MainActor struct Example<V: View>: View {
+            @State var count = 0
+            var body: some View {
+                Button("Count \(count)") { count += 1 }
+            }
+            func update(_ value: any Sequence) async throws {}
+        }
+        """#
+    let counts = SourceCounts(source: input)
+    #expect(!counts.syntaxErrors)
+    #expect(counts.lines == 9)
+    #expect(counts.functions == 1)
+    #expect(counts.imports == ["SwiftUI": 1])
+    #expect(counts.features["class"] == nil)
+    for key in ["@State", "@MainActor", "closure", "generic declaration", "opaque type",
+                "existential", "string interpolation", "throwing function", "async function"] {
+        #expect(counts.features[key] == 1)
+    }
+}
+
+@Test func moduleAndIndividualResultsDiffer() throws {
+    let files = [
+        SourceFile(name: "a", source: "func f() -> Int32 { g() }\n"),
+        SourceFile(name: "b", source: "func g() -> Int32 { 42 }"),
+    ]
+    let result = try ModuleInventory(module: "CrossFile", sources: files, target: .arm64(.linux))
+    #expect(result.files[0].standalone.diagnostic?.file == "a")
+    #expect(result.files[1].standalone.emittedBytes != nil)
+    #expect(result.firstErrors.values.reduce(0, +) == 1)
+    #expect(result.combined.emittedBytes != nil)
+    #expect(result.counts.functions == 2)
+    #expect(result.counts.lines == 2)
+}
+
+@Test func unsupportedFilesStillHaveCounts() throws {
+    let files = [SourceFile(name: "ui", source: "import SwiftUI\nstruct V: View { var body: some View { Text(\"Hello\") } }")]
+    let result = try ModuleInventory(module: "App", sources: files, target: .wasm)
+    #expect(result.combined.diagnostic?.file == "ui")
+    #expect(result.counts.features["string literal"] == 1)
+    #expect(result.counts.features["opaque type"] == 1)
+    #expect(SourceCounts(source: "func broken(").syntaxErrors)
+    #expect(SourceCounts(source: "").lines == 0)
+}
+
+@Test func actionInputs() throws {
+    let source = """
+        {"actions":[
+          {"mnemonic":"SwiftCompile","arguments":["worker","@app.params","B.swift"],
+           "paramFiles":[{"execPath":"app.params","arguments":["-module-name","App","generated/A.swift"]}]},
+          {"mnemonic":"SwiftCompile","arguments":["worker","-module-name","Bad","@missing"]},
+          {"mnemonic":"SwiftCompile","arguments":["-module-name","Twice","first.swift"]},
+          {"mnemonic":"SwiftCompile","arguments":["-module-name","Twice","other.swift"]},
+          {"mnemonic":"FTLSCompile","arguments":["-module-name","App","Native.swift"]}
+        ]}
+        """
+    let graph = try JSONDecoder().decode(ActionGraph.self, from: Data(source.utf8))
+    #expect(try graph.inputs(module: "App") == ["generated/A.swift", "B.swift"])
+    #expect(try graph.inputs(module: "App", mnemonic: "FTLSCompile") == ["Native.swift"])
+    for name in ["Missing", "Bad", "Twice"] {
+        #expect(throws: ActionGraph.Problem.self) { try graph.inputs(module: name) }
+    }
+}
+
+@Test func declarationProbeBoundaries() throws {
+    let input = SourceFile(name: "Mixed.swift", source: """
+        // ☕
+        struct Box {
+            static func increment(_ i: Int) -> Int { i + 1 }
+            func dependent() -> Int { missing() }
+        }
+        struct Sample: View { var body: some View { Text("Hello") } }
+        public enum Link: String {
+            case fast
+            public var enabled: Bool { true }
+        }
+        """)
+    let report = try ModuleInventory(module: "App", sources: [input], target: .arm64(.linux), declarations: true)
+    let items = try #require(report.files.first?.declarations)
+    #expect(items.map(\.name) == ["increment", "dependent", "Sample", "Link"])
+    #expect(items.map { $0.exports.count } == [1, 0, 1, 1])
+    #expect(items[1].diagnostic?.line == 4)
+    #expect(items[2].firstLine == 6)
+    #expect(items[3].lastLine == 10)
+    #expect(report.combined.diagnostic != nil)
+}
