@@ -1,0 +1,68 @@
+import FTLS
+import Testing
+
+@Test func arrayInterfaces() async throws {
+    let input = SourceFile(name: "Sources.swift", source: """
+        public func fill(_ value: UInt8, count: Int) -> [UInt8] {
+            [UInt8](repeating: value, count: count)
+        }
+        public func identity(_ words: [Int]) -> [Int] { words }
+        """)
+    let config = Configuration(typeChecking: .fast)
+    for platform in [ARM64Platform.linux, .macOS] {
+        let module = NativeModule("Buffers", runtime: true)
+        var session = Compiler(configuration: config, module: module).makeSession()
+        session.update(input)
+        _ = try session.compile(to: .arm64(platform))
+        let published = session.moduleInterface
+        let api = try #require(published)
+        let declarations = try api.swiftDeclarations()
+        #expect(declarations.contains("[Swift.Int]"))
+        #expect(declarations.contains("[Swift.UInt8]"))
+        let triple = platform == .linux ? "aarch64-unknown-linux-gnu" : "arm64-apple-macosx15.0"
+        let header = """
+            // swift-interface-format-version: 1.0
+            // swift-module-flags: -target \(triple) -module-name Buffers
+
+            """
+        let file = SourceFile(name: "Buffers.swiftinterface", source: header + declarations)
+        let decoded = try ModuleInterface(swiftInterface: file, platform: platform)
+        #expect(decoded.exports == api.exports)
+        let use = SourceFile(name: "Client.swift", source: """
+            import Buffers
+            public func make(_ n: Int) -> [UInt8] {
+                var a = fill(3, count: n)
+                for i in 0..<n { a[i] ^= UInt8(i & 255) }
+                return a
+            }
+            """)
+        let client = NativeModule("Client", dependencies: [decoded], runtime: true)
+        let compiler = Compiler(configuration: config, module: client)
+        let serial = try compiler.compile(sources: [use], to: .arm64(platform))
+        let concurrent = try await compiler.compileConcurrently(sources: [use], to: .arm64(platform))
+        #expect(serial.bytes == concurrent.bytes)
+        let disabled = NativeModule("Client", dependencies: [decoded])
+        #expect(throws: CompilerDiagnostic.self) {
+            try Compiler(configuration: config, module: disabled).compile(sources: [use], to: .arm64(platform))
+        }
+    }
+}
+
+@Test(arguments: [
+    "func f(_ input: [UInt8]) { input[0] = 1 }",
+    "func f(_ input: [Int]) { input.append(1) }",
+    "func f(_ input: [Int]) -> UInt8 { input[0] }",
+    "func f(_ input: [Int], _ i: UInt8) -> Int { input[i] }",
+    "func f(_ input: [Int]) { var a = input; a[0] = true }",
+    "func f(_ input: [Int]) { var a = input; a = input }",
+    "func f(_ input: [Int]) -> [Int]? { input }",
+    "func f(_ input: [String]) -> Int { input.count }",
+    "func f(_ input: [Int]) -> Int { [Int](repeating: 0, count: 4).count }",
+    "func f(_ a: [Int]) -> [Int] { a }\nfunc g(_ a: [Int]) -> Bool { f(a) == a }",
+    "struct X { let a: [Int] }\nfunc f(_ x: X) -> Int { x.a.count }",
+    "func f(_ x: [Int], _ y: Int) -> Int { x[y] }\nfunc g(_ a: [Int]) -> Int { var b = a; return f(b, b.removeFirst()) }",
+])
+func rejectUnsupportedArrays(_ text: String) {
+    let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("A", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: .arm64(.linux)) }
+}

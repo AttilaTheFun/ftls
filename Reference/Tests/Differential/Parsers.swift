@@ -280,3 +280,28 @@ func rejection(_ source: String) {
         """
     try compare([.init(name: "Bits.swift", source: text)], configuration: .init(typeChecking: .fast))
 }
+
+@Test func nativeArraySyntax() throws {
+    let file = SourceFile(name: "Arrays.swift", source: """
+        public func bytes(_ data: [UInt8], count: Int) -> [UInt8] {
+            var a = [UInt8](repeating: 0, count: count)
+            for byte in data {
+                for _ in 0..<count {
+                    let b = a.removeFirst()
+                    a.append(byte ^ b)
+                }
+            }
+            return a
+        }
+        """)
+    let lhs = snapshot(try NativeParser().parse(file))
+    let rhs = snapshot(try SwiftSyntaxParser().parse(file))
+    #expect(lhs == rhs)
+    let options = Configuration(typeChecking: .fast)
+    let module = NativeModule("Bytes", runtime: true)
+    let native = Compiler(configuration: options, module: module)
+    let reference = Compiler(configuration: options, parser: SwiftSyntaxParser(), module: module)
+    let actual = try native.compile(sources: [file], to: .arm64(.linux))
+    let expected = try reference.compile(sources: [file], to: .arm64(.linux))
+    #expect(actual.bytes == expected.bytes)
+}

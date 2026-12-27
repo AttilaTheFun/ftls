@@ -5,12 +5,14 @@ ftls_swift_library(
     name = "Measurements",
     srcs = ["Measurements.swift", "Units.swift"],
     module_name = "Measurements",
+    runtime = True,
 )
 
 ftls_swift_library(
     name = "Report",
     srcs = ["Report.swift"],
     module_name = "Report",
+    runtime = True,
     deps = [":Measurements"],
     imports = [":Measurements_metadata"],
 )

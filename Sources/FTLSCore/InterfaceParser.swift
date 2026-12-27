@@ -45,6 +45,7 @@ private struct InterfaceReader: ~Copyable {
     }
 
     mutating func type() throws -> String {
+        let array = try take("[")
         // Swift 6.4 prints module-qualified names as Swift::Int.
         // Accept older interfaces and our own spelling as well.
         if try take("Swift"), try !take(".") {
@@ -56,6 +57,10 @@ private struct InterfaceReader: ~Copyable {
             try require(".")
             try require("Scalar")
             text += ".Scalar"
+        }
+        if array {
+            try require("]")
+            return "[" + text + "]"
         }
         if try take("?") { text += "?" }
         return text

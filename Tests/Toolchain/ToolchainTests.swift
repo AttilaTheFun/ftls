@@ -7,3 +7,11 @@ import Testing
     #expect(reached(600, after: 2))
     #expect(!reached(601, after: 2))
 }
+
+@Test func mixedArrays() {
+    let input = Array(-64...64)
+    #expect(samples(input, offset: 3) == Array(-61...67))
+    #expect(shifted(input) == Array(-60...67) + [-61])
+    #expect(shifted([]).isEmpty)
+    #expect(input == Array(-64...64))
+}

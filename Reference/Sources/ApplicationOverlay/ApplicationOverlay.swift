@@ -20,6 +20,7 @@ enum Application: String, ExpressibleByArgument {
         let module: String
         let target: String
         let library: String
+        var runtime = false
         let selections: [(path: String, names: [String])]
     }
 
@@ -32,8 +33,9 @@ enum Application: String, ExpressibleByArgument {
             [.init(module: "VisorProtocol", target: "libraries/visor_protocol", library: "DigitParsing",
                    selections: [("libraries/visor_protocol/Sources/JSONValue.swift", ["hexDigit"]),
                                 ("libraries/visor_protocol/Sources/SocketFileURL.swift", ["hexValue"])]),
-             .init(module: "VisorUI", target: "libraries/visor_ui", library: "SymbolLayout",
-                   selections: [("libraries/visor_ui/Sources/QRCode.swift", ["dataLength", "rawDataModules"])])]
+             .init(module: "VisorUI", target: "libraries/visor_ui", library: "SymbolLayout", runtime: true,
+                   selections: [("libraries/visor_ui/Sources/QRCode.swift", ["dataLength", "rawDataModules",
+                                                                            "multiply", "divisor", "remainder", "finderPenalty"])])]
         }
     }
 
@@ -85,6 +87,7 @@ private struct Overlay {
     let app: Application
     var changes: [String: String] = [:]
     var records: [Extraction] = []
+    var stockQR: [String] = []
 
     func read(_ path: String) throws -> String {
         try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
@@ -118,6 +121,7 @@ private struct Overlay {
             let last = body.endPositionBeforeTrailingTrivia
             let text = String(decoding: bytes[first.utf8Offset..<last.utf8Offset], as: UTF8.self)
             lifted.append("public " + text)
+            if group.library == "SymbolLayout" { stockQR.append("static " + text) }
             let args = fn.signature.parameterClause.parameters.map { p in
                 let local = (p.secondName ?? p.firstName).text
                 return p.firstName.text == "_" ? local : "\(p.firstName.text): \(local)"
@@ -388,6 +392,7 @@ private struct Overlay {
                     name = "\(group.library)",
                     module_name = "\(group.library)",
                     srcs = \(files),
+                    runtime = \(group.runtime ? "True" : "False"),
                 )
 
                 """
@@ -421,6 +426,44 @@ private struct Overlay {
         changes[temporary + "BUILD.bazel"] = build
         changes[temporary + "Tests.swift"] = libraries.map { "import " + $0 + "\n" }.joined() +
             "import Testing\n@Test func extractedFunctions() {\n" + app.probes + "\n}\n"
+        if app == .visor {
+            // Compile the original bodies a second time only in the test
+            // binary. Keep its Swift symbols outside the application.
+            changes[temporary + "Tests.swift"]! += """
+
+                private enum StockQR {
+                \(stockQR.reversed().joined(separator: "\n"))
+                }
+
+                @Test func qrArithmetic() {
+                    for a in UInt8.min...UInt8.max {
+                        for b in UInt8.min...UInt8.max {
+                            if multiply(a, b) != StockQR.multiply(a, b) {
+                                Issue.record("multiply mismatch at \\(a), \\(b)")
+                                return
+                            }
+                        }
+                    }
+                    for degree in 1...30 {
+                        #expect(divisor(degree: degree) == StockQR.divisor(degree: degree))
+                        for length in [0, 1, 17, 127, 255] {
+                            let bytes = (0..<length).map { UInt8(truncatingIfNeeded: $0 * 57 + degree) }
+                            let output = remainder(bytes, degree: degree)
+                            #expect(output == StockQR.remainder(bytes, degree: degree))
+                        }
+                    }
+                    for left in 0...10 {
+                        for right in 0...10 {
+                            for n in 0...9 {
+                                let h = [left, 2, 2, n, 2, 2, right]
+                                #expect(finderPenalty(h) == StockQR.finderPenalty(h))
+                            }
+                        }
+                    }
+                }
+
+                """
+        }
         if includePaths {
             changes[temporary + "Tests.swift"]! += """
 

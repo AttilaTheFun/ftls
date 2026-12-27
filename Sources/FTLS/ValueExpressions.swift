@@ -32,6 +32,7 @@ extension ValueChecker {
             return nil
         case .subscriptCall:
             guard let type = hint(parts.first!) else { return nil }
+            if case .array(let element) = type { return .scalar(element.scalar) }
             if case .vector(_, let s) = type { return .scalar(s) }
             let slots = index.overloads["subscript"]?.filter { index.functions[$0].owner == type }
             if let slots, slots.count == 1 { return index.functions[slots[0]].result }
@@ -40,6 +41,7 @@ extension ValueChecker {
             if let type = resolve(name) { return type }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
             if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
+                if let element = item.arrayResult { return .array(element) }
                 if item.signature.swiftOptional { return .optional(.scalar(item.signature.moreResults[0])) }
                 return .scalar(item.signature.result)
             }
@@ -152,6 +154,12 @@ extension ValueChecker {
         if let field = index.field(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
+        }
+        if case .array(let element) = value.type, name == "count" || name == "isEmpty" {
+            arrayCall(element, .count, value)
+            if name == "count" { return scalar(.nativeInt) }
+            body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
+            return scalar(.bool)
         }
         if value.type == .string, name == "count" || name == "isEmpty" {
             let count = name == "count"
@@ -365,6 +373,7 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .array(let element): arrayCall(element, .equal, a, b)
         case .string: stringCall(.equal, a, b)
         case .tuple: throw error(id, "tuple equality is unsupported")
         case .record:

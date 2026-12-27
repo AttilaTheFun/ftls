@@ -48,7 +48,8 @@ struct Signature: Hashable, Sendable {
     var moreResults: [Scalar] = []
     var swiftOptional = false
     var swiftString = false
-    var indirectResult: Bool { resultCount > 1 && !swiftOptional && !swiftString }
+    var swiftPair = false
+    var indirectResult: Bool { resultCount > 1 && !swiftOptional && !swiftString && !swiftPair }
 
     var resultCount: Int { result == .void ? 0 : 1 + moreResults.count }
 

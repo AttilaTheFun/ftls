@@ -38,7 +38,11 @@ final class ValueChecker {
     var alternatives = 0
     // Range loops advance on both ordinary and explicit back edges.
     // A while loop has no increment. The innermost loop owns the jump.
-    private var loopSteps: [[Instruction]] = []
+    private var loopSteps: [(step: [Instruction], mark: Int)] = []
+    var ownedArrays: [Value] = []
+    var borrowedArrays: Set<Int> = []
+    var arrayRoot: NodeID?
+    var ownedResult = false
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
@@ -135,6 +139,7 @@ final class ValueChecker {
 
     func read(_ place: Place, at id: NodeID) throws -> Value {
         try checkRead(place.value, at: id)
+        if place.value.type.isArray && place.mutable { borrowedArrays.insert(place.value.first) }
         // A later argument may mutate this storage.
         return place.mutable || place.replaceable ? snapshot(place.value) : place.value
     }
@@ -178,17 +183,48 @@ final class ValueChecker {
             push(value)
         } else {
             let result: Value
+            arrayRoot = id
+            ownedResult = false
             if let id { result = try require(id, info.result) }
             else if info.result == .void { result = .void }
             else { throw error(location, "expected return value") }
             if info.mutates { push(receiver!.value) }
             if result.type == .string && info.function.isPublic { stringCall(.copy, result) }
+            else if case .array(let element) = result.type, !ownedResult { arrayCall(element, .copy, result) }
             else { push(result) }
         }
+        releaseArrays()
         body.code.append(.exit)
     }
 
+    private func arrayLoop(_ id: NodeID, _ sequence: NodeID, _ block: NodeID, _ element: ArrayElement) throws {
+        // Swift iteration uses a snapshot even if the body mutates the input.
+        let mark = ownedArrays.count
+        let array = try arrayBinding(expr(sequence), at: id)
+        defer { ownedArrays.removeLast(ownedArrays.count - mark) }
+        let i = zero(.scalar(.nativeInt))
+        arrayCall(element, .count, array)
+        let end = scalar(.nativeInt)
+        body.code += [.loop, .get(i.first), .get(end.first), .binary(.lt, .nativeInt), .test]
+        let step: [Instruction] = [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(i.first)]
+        loopSteps.append((step, ownedArrays.count))
+        scopes.append([:])
+        defer {
+            scopes.removeLast()
+            loopSteps.removeLast()
+        }
+        arrayCall(element, .get, array, i)
+        try bind(id, scalar(element.scalar), mutable: false)
+        _ = try statements(block)
+        body.code += step
+        body.code.append(.repeatLoop)
+        releaseArrays(from: mark)
+    }
+
     private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
+        if tree[range].kind == .reference, case .array(let element) = hint(range) {
+            return try arrayLoop(id, range, block, element)
+        }
         let low: NodeID, high: NodeID, inclusive: Bool, descending: Bool
         let bounds = tree.children(range)
         let isStride = tree[range].kind == .call && tree.text(range) == "stride" && index.overloads["stride"] == nil &&
@@ -234,7 +270,7 @@ final class ValueChecker {
             step = [.get(lower.first), .get(upper.first), .binary(.eq, s), .branch, .breakLoop, .end]
         }
         step += [.get(lower.first), .literal(s, 1), .binary(descending ? .wrapSub : .wrapAdd, s), .set(lower.first)]
-        loopSteps.append(step)
+        loopSteps.append((step, ownedArrays.count))
         defer {
             scopes.removeLast()
             loopSteps.removeLast()
@@ -249,6 +285,8 @@ final class ValueChecker {
         depth += 2
         defer { depth -= 2 }
         guard depth <= 64 else { throw error(block, "value block is too deeply nested") }
+        let ownerMark = ownedArrays.count
+        defer { ownedArrays.removeLast(ownedArrays.count - ownerMark) }
         let visible = localFunctions
         scopes.append([:])
         defer {
@@ -258,6 +296,9 @@ final class ValueChecker {
         let statements = tree.children(block)
         var returned = false
         for id in statements {
+            borrowedArrays.removeAll(keepingCapacity: true)
+            arrayRoot = nil
+            ownedResult = false
             let parts = tree.children(id)
             let first = parts.first
             if let localResult, tree[id].kind == .exit {
@@ -284,12 +325,13 @@ final class ValueChecker {
                     try bind(name, snapshot(value), mutable: false)
                 }
             case .uninitialized:
-                guard let type = resolve(tree.text(first!)), type != .void else { throw error(id, "invalid local type") }
+                guard let type = resolve(tree.text(first!)), type != .void, !type.isArray else { throw error(id, "invalid local type") }
                 let value = allocate(type)
                 delayed.formUnion(value.slots)
                 try bind(id, value, mutable: false)
             case .localFunction: try declareLocal(id)
             case .variable, .constant:
+                arrayRoot = parts.last
                 let type = tree.text(first!)
                 let value: Value
                 if type.isEmpty {
@@ -302,7 +344,7 @@ final class ValueChecker {
                     value = try require(parts.last!, t)
                 }
                 guard value.type != .void else { throw error(id, "expected a non-Void initializer") }
-                try bind(id, snapshot(value), mutable: tree[id].kind == .variable)
+                try bind(id, arrayBinding(value, at: id), mutable: tree[id].kind == .variable)
             case .assign:
                 try assign(first!, tree.text(id), parts.last!)
             case .exit:
@@ -346,9 +388,10 @@ final class ValueChecker {
                 initialized = before
                 possiblyInitialized = possibleBefore
             case .breakStmt, .continueStmt:
-                guard let step = loopSteps.last else { throw error(id, "expected an enclosing loop") }
+                guard let loop = loopSteps.last else { throw error(id, "expected an enclosing loop") }
+                releaseArrays(from: loop.mark)
                 if tree[id].kind == .continueStmt {
-                    body.code += step
+                    body.code += loop.step
                     body.code.append(.continueLoop)
                 } else {
                     body.code.append(.breakLoop)
@@ -359,7 +402,7 @@ final class ValueChecker {
                 body.code.append(.loop)
                 push(try require(first!, .bool))
                 body.code.append(.test)
-                loopSteps.append([])
+                loopSteps.append(([], ownedArrays.count))
                 _ = try self.statements(parts.last!)
                 loopSteps.removeLast()
                 body.code.append(.repeatLoop)
@@ -376,16 +419,23 @@ final class ValueChecker {
                 throw error(id, "function exceeds lowering limits")
             }
         }
+        if !returned { releaseArrays(from: ownerMark) }
         return returned
     }
 
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
         if tree[lhs].kind == .subscriptCall {
+            let parts = tree.children(lhs)
+            if parts.count == 2, let target = place(parts.first!), target.value.type.isArray {
+                try arrayWrite(target, parts.last!, op, rhs, at: lhs)
+                return
+            }
             try vectorWrite(lhs, op, rhs)
             return
         }
         guard let target = place(lhs) else { throw error(lhs, "expected stored property or local") }
         let value = target.value
+        if value.type.isArray { throw error(lhs, "whole-array reassignment is unsupported") }
         if delayed.contains(value.first) {
             guard localName == nil, tree[lhs].kind == .reference, op == "=", loopDepth == 0,
                   possiblyInitialized.isDisjoint(with: value.slots) else {

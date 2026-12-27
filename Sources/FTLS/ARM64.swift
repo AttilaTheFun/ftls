@@ -248,11 +248,14 @@ struct ARM64: ~Copyable {
         for i in 0..<live {
             code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
         }
-        if callee.swiftString {
-            code.move(register(first, .u64), 0, .u64)
-            push(.u64)
-            code.move(register(first + 1, .u64), 1, .u64)
-            push(.u64)
+        if callee.swiftString || callee.swiftPair {
+            for i in 0..<2 {
+                let type = callee.resultType(i)
+                let dest = register(first + i, type)
+                code.move(dest, Reg(i), type)
+                code.normalize(dest, type, checked: false)
+                push(type)
+            }
         } else if callee.swiftOptional {
             // Swift's single-payload Optional<UInt8/16/32> returns the
             // payload in the low bytes followed by a discriminator byte.

@@ -285,6 +285,12 @@ struct Parser: ~Copyable {
     }
 
     mutating func typeName() throws -> String {
+        if try take("[") {
+            tree.needsValues = true
+            let element = try name().text
+            try require("]")
+            return "[" + element + "]"
+        }
         if try take("(") {
             tree.needsValues = true
             var parts = [try name().text]
