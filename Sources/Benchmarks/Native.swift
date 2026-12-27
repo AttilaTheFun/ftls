@@ -108,6 +108,9 @@ func verifyARM64(_ root: URL, _ temp: URL, _ platform: ARM64Platform, files: [So
                  expected: String, driver: String?, paths: [URL]) throws {
     let abi = root.appendingPathComponent("Tests/ABI")
     let fixture = try String(contentsOf: abi.appendingPathComponent("Functions.swift"), encoding: .utf8)
+    let swiftCaller = temp.appendingPathComponent("Oracle.swift")
+    let checks = try String(contentsOf: abi.appendingPathComponent("SwiftCaller.swift"), encoding: .utf8)
+    try (checks + "\n" + fixture).write(to: swiftCaller, atomically: true, encoding: .utf8)
     var probes = IntegerProbes()
     probes.add(Int8.self)
     probes.add(Int16.self)
@@ -139,7 +142,7 @@ func verifyARM64(_ root: URL, _ temp: URL, _ platform: ARM64Platform, files: [So
             try run([driver, "--target", platform.flag, "-o", cli.path] + paths.map(\.path))
             guard try Data(contentsOf: cli) == Data(artifact.bytes) else { throw Failure("ARM64 CLI output differs") }
         }
-        try run(["swiftc", optimize ? "-O" : "-Onone", abi.appendingPathComponent("SwiftCaller.swift").path,
+        try run(["swiftc", optimize ? "-O" : "-Onone", swiftCaller.path,
                  examples.path, tests.path, "-o", binary.path])
         guard try run([binary.path]) == "Swift scalar calls passed" else {
             throw Failure("Swift scalar call probe failed")

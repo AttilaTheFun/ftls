@@ -444,3 +444,66 @@ Bazel overhead. Use the execution log to check which actions ran locally
 and which hit a cache. Measure compiler-only latency and peak RSS with
 `Benchmarks module` separately. The Bazel client's peak RSS cannot
 measure its persistent servers, compilers or workers.
+
+## Paired application measurements
+
+Use a fresh disposable Linux ARM64 checkout with the pinned overlay
+applied, including `--views` for Storybook or `--paths` for Visor.
+Build the release Benchmarks product first. The runner uses Bazel, GNU
+timeout, jq, nm and /usr/bin/time for peak RSS when available. Run one
+of the following commands in the FTLS checkout per fresh lease.
+
+```sh
+.build/release/Benchmarks applications storybook --workspace /root/isomer/examples \
+  --rounds 3 --seconds 525 --output /tmp/story --mixed-first
+.build/release/Benchmarks applications visor --workspace /root/visor \
+  --rounds 3 --seconds 525 --output /tmp/visor --mixed-first
+```
+
+On a second fresh lease omit `--mixed-first`. The runner starts the
+Bazel server with `bazel info server_pid`, capturing its output in
+server.log before the build samples. Only the very first
+prepare action on a fresh build tree is a clean sample. The later
+prepare actions include configuration switches or reuse of a warmed
+configuration. Report them separately. A round runs both compilers,
+reversing their order in the next round. Each side runs the following
+steps in order.
+
+1. Prepare the unedited application. For the mixed configuration verify
+   linked symbols against all the overlay manifests and Sources.json.
+2. Capture three launches with two additional ls queries each. Compare
+   all paired replies for text.styles or the Visor chat snapshot.
+3. Measure an unchanged build. Edit the upper bound of the decimal digit
+   predicate from 9 to 8 in the generated source. Require a single
+   matching range in isDigit or hexValue and save the file, declaration
+   and edited source in each .edit.source file. The round comment
+   makes the content distinct across rounds and identical within a pair.
+4. Measure the changed build. Require exactly one uncached action for the
+   edited library using the expected compiler and execution strategy.
+   Restore the generated file and rebuild. Treat restoration separately
+   since Bazel can reuse the prepared artifacts.
+
+The output directory must be new and outside the checkout. It contains
+the original generated source, invocation arguments, logs, exit codes,
+profiles, execution logs for edits, JSON replies and linked coverage.
+The runner refreshes builds.txt after each successful profile, status
+before each command and completed after each verified pair. The .load
+files record guest CPU counters, memory and load averages with UTC epoch
+timestamps. Where available, they include Linux cgroup anonymous and
+file cache byte counts. These are snapshots across the guest, including
+Bazel and its dependencies. Use the module benchmarks for compiler RSS.
+Record Nimbus host usage separately during the run and save
+progress outside the lease. Guest load alone cannot identify contention
+from other machines.
+
+The per-command limits are 60 seconds for server startup, 405 seconds
+for the initial build, 75 seconds for subsequent builds and 45 seconds
+for the other steps. The remaining invocation budget can shorten each
+limit. A timeout during a pair skips its remaining steps, records the
+failed step in timeouts and allows later rounds to run within budget.
+The command exits with an error if any pair failed.
+
+Reserve time outside the command budget for setup, copying results and
+releasing the lease. A failed edited build restores the source before
+returning an error. An external kill may bypass cleanup. Discard the
+checkout after each run. Only aggregate complete, verified pairs.

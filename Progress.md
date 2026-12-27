@@ -703,3 +703,42 @@ stock Swift, including both zero and maximum operands. Separate signed
 and unsigned multiply-assignment probes check representable results and
 overflow traps across all four widths. Nimbus ARM64 passed 9,050 native
 integer cases and Node passed 8,528 at each optimization setting.
+
+## Paired application runner and ARM64 checks
+
+The Linux [measurement command](Documentation/Applications.md#paired-application-measurements)
+alternates stock and mixed builds on the same checkout. Each pair edits
+the same source text, checks the compiler and cache state in the Bazel
+execution log, verifies linked FTLS symbols and compares all nine
+headless replies. The first Storybook rehearsal exposed a second digit
+range in isIdent. The edit now targets isDigit specifically. Regression
+checks exercise both pinned edit forms, ambiguous input and run order.
+
+The native oracle now compares FTLS with stock Swift compiling the same
+functions for all six Float and Double comparisons, including NaN on
+either side. It also checks eight and nine integer arguments, overlapping
+temporaries and a saved value across zero, one and thirteen iterations.
+
+On Nimbus Linux ARM64 the Storybook rehearsal completed three pairs on a
+warm Bazel server. All six edits used the expected uncached compiler
+actions and all 27 JSON pairs matched. Each mixed binary contained all
+14 mapped declarations. The source matched its backup afterward. This
+was a correctness check under load. An earlier cold prepare succeeded
+but its server inherited Foundation's process completion descriptor.
+The Linux runner marks extra descriptors close-on-exec in the Bazel
+client so the daemon cannot hold the parent open.
+
+At FTLS 28017b2 the release runner then completed three Visor pairs
+unattended from a fresh Nimbus lease under load. It started Bazel before
+the first build, verified all six uncached edits to hexValue, recorded
+60 guest load snapshots and restored the source byte for byte. Each
+mixed run linked 30 original declarations plus four generated adapters.
+All 27 chat reply pairs matched. Both rehearsals exclude timing claims
+and cover one headless fixture per app.
+
+The same revision passed swift Tools/CI.swift on Nimbus Linux ARM64,
+including the new stock Swift oracles in both optimization modes.
+Disassembly confirmed immediate conditional branches after Float and
+Double comparisons, reuse of x8 with eight arguments, a stack load for
+the ninth argument and stack storage for the overlapping products.
+Node provided independent Wasm execution. WABT was absent.

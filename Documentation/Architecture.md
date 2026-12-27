@@ -230,8 +230,10 @@ Only the verification and benchmark hosts link and execute objects.
 [SwiftCaller.swift](../Tests/ABI/SwiftCaller.swift) links Swift-compiled
 calls directly to FTLS-generated code. The declarations use explicit
 linkage names through the underscored `@_silgen_name` attribute and pass
-integers, Float and Double in registers. The harness covers six functions,
-including mixed arguments, recursion and a call across functions.
+integers, Float and Double in registers, plus a ninth integer on the
+stack. The harness covers mixed arguments, recursion and a call across
+functions. It also compiles the scalar fixture with stock Swift to check
+ordered and unordered comparisons and leaf register allocation limits.
 This establishes a small overlap with the native Swift calling convention.
 It does not cover Swift mangling, aggregate passing, error results, type
 metadata, resilience, reference counting or witness tables.
