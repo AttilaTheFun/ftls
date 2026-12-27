@@ -27,7 +27,8 @@ public enum SwiftSymbol {
             types.append(first)
             guard let head = substitutions(types) else { return nil }
             text += head
-            if parameters.count > 1 {
+            // Swift encodes a single labeled argument as a one-element tuple.
+            if parameters.count > 1 || labels[0] != "_" {
                 guard let tail = substitutions(parameters.dropFirst()) else { return nil }
                 text += "_" + tail + "t"
             }

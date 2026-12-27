@@ -438,6 +438,14 @@ Swift::Int, bidirectional calls, Unicode and owned String returns. Node
 executed Wasm and the ThreeCore native check matched all 5,796 cases.
 These checks establish compiler behavior separately from the app builds.
 
+A follow-up ARM64 comparison found a missing tuple suffix for one labeled
+argument. Fixed that spelling and compared eleven exported and nine
+imported function symbols with stock Swift object files on Nimbus. The
+test covers no arguments, single arguments with and without labels,
+mixed and fully labeled pairs, different scalar types and a Void return.
+The host imports Swift's binary module and links only the FTLS definitions
+of the consumer module. Both call directions passed.
+
 ## Storybook headless
 
 On Linux ARM64 all five original headless targets passed, including 24

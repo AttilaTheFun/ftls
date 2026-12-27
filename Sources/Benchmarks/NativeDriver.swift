@@ -156,6 +156,13 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
     try write("Stock.swift", """
         public func offset(_ n: Int, by k: Int) -> Int { n + k }
         public func isEven(_ n: Int) -> Bool { n % 2 == 0 }
+        public func increment(value: Int) -> Int { value + 1 }
+        public func negate(value: Float) -> Float { -value }
+        public func positive(value: Int) -> Bool { value > 0 }
+        public func subtract(first: Int, second: Int) -> Int { first - second }
+        public func sum(_ a: Int, _ b: Int) -> Int { a + b }
+        public func constant() -> Int { 42 }
+        public func discard(value: Int) {}
         """)
     try run(["swiftc", "-parse-as-library", "-swift-version", "6", "-module-name", "Stock",
              "-enable-library-evolution", "-emit-module-path", path("Stock.swiftmodule"),
@@ -168,13 +175,41 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
         public func runDemo(_ x: Float) -> Double { Double(x) }
         public func pair(_ n: Int, plus other: Int) -> Bool { isEven(n + other) }
         public func flag(_ x: Bool) -> Bool { !x }
+        public func plain(_ x: Int) -> Int { sum(x, constant()) }
+        public func labeled(value: Int) -> Int { increment(value: value) }
+        public func flip(value: Float) -> Float { negate(value: value) }
+        public func check(value: Int) -> Bool { positive(value: value) }
+        public func difference(first: Int, second: Int) -> Int { subtract(first: first, second: second) }
+        public func ignore(value: Int) { discard(value: value) }
         """)
     try run(["swiftc", "-parse-as-library", "-I", dir.path, "-module-name", "Demo", "-swift-version", "6",
-             "-emit-module", "-emit-module-path", path("Demo.swiftmodule"), path("Demo.swift")])
+             "-emit-module", "-emit-module-path", path("Demo.swiftmodule"),
+             "-c", path("Demo.swift"), "-o", path("Oracle.o")])
     try run([driver, "-module-name", "Demo", "--ftls-import", path("Stock.swiftinterface"),
              "-c", path("Demo.swift"), "-o", path("Demo.o")])
+    // Compare the global function symbols directly. The stock reference
+    // object is deliberately excluded from the final link.
+    func symbols(_ object: String, _ prefix: String) throws -> Set<String> {
+        let output = try run(["nm", "-g", path(object)])
+        return Set(output.split(separator: "\n").compactMap { line in
+            guard let field = line.split(whereSeparator: \.isWhitespace).last else { return nil }
+            let symbol = field.drop(while: { $0 == "_" })
+            return symbol.hasPrefix(prefix) && symbol.hasSuffix("F") ? String(symbol) : nil
+        })
+    }
+    let expected = try symbols("Oracle.o", "$s4Demo")
+    let imports = try symbols("Stock.o", "$s5Stock")
+    guard expected.count == 11, imports.count == 9,
+          try symbols("Demo.o", "$s4Demo") == expected,
+          try symbols("Demo.o", "$s5Stock") == imports else {
+        throw Failure("stock and FTLS Swift symbol sets differ")
+    }
     try write("main.swift", """
         import Demo
+        ignore(value: 1)
+        precondition(plain(0) == 42 && labeled(value: 41) == 42)
+        precondition(flip(value: 1.5) == -1.5 && check(value: 3))
+        precondition(difference(first: 45, second: 3) == 42)
         print(answer(), add(19, 23), pair(15, plus: 17), flag(true), runDemo(1.5))
         """)
     try run(["swiftc", "-I", dir.path, path("main.swift"), path("Demo.o"), path("Stock.o"), "-o", path("app")])

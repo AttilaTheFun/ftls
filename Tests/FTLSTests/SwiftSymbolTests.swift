@@ -7,6 +7,8 @@ import Testing
                              parameters: params, result: result)
     }
     #expect(symbol("answer", [], "Int") == "$s4Demo6answerSiyF")
+    #expect(symbol("one", ["Int"], "Int") == "$s4Demo3oneyS2iF")
+    #expect(symbol("one", ["Int"], "Int", labels: ["n"]) == "$s4Demo3one1nS2i_tF")
     #expect(symbol("ignore", ["Int"], "Void") == "$s4Demo6ignoreyySiF")
     #expect(symbol("add", ["Int", "Int"], "Int") == "$s4Demo3addyS2i_SitF")
     #expect(symbol("add", ["Int", "Int"], "Int", labels: ["_", "plus"]) == "$s4Demo3add_4plusS2i_SitF")
