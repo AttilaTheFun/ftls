@@ -321,7 +321,13 @@ extension ValueChecker {
         let first = parts.first
         push(try require(first!, .bool))
         body.code.append(.branch)
-        let yes = try expr(parts[parts.startIndex + 1], expected: expected)
+        let thenNode = parts[parts.startIndex + 1]
+        let yes: Value
+        if let expected, case .optional = expected {
+            // Promote the first arm before choosing the join type so
+            // both "flag ? n : nil" and "flag ? nil : n" can typecheck.
+            yes = try require(thenNode, expected)
+        } else { yes = try expr(thenNode, expected: expected) }
         let result = allocate(yes.type)
         initializeResult(result, from: yes)
         body.code.append(.alternate)
