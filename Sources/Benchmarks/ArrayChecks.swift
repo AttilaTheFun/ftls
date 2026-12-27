@@ -7,11 +7,8 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let dependency = """
-        import Foundation
-        public func markedMask() -> UInt8 {
-            FileHandle.standardOutput.write(Data("rhs".utf8))
-            return 255
-        }
+        @_silgen_name("ftls_test_rhs") func mark()
+        public func markedMask() -> UInt8 { mark(); return 255 }
         public func stockText(_ value: String?) -> String? { value?.uppercased() }
         public func stockBytes(_ value: [UInt8]?) -> [UInt8]? { value.map { Array($0.reversed()) } }
         public func bounced(_ value: [UInt8]) -> [UInt8] { value }
@@ -148,6 +145,8 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
     let host = """
         import Buffers
         import Foundation
+        @_silgen_name("ftls_test_rhs")
+        public func mark() { FileHandle.standardOutput.write(Data("rhs".utf8)) }
         if CommandLine.arguments.count == 2 {
             print(invalidUpdate([1], Int(CommandLine.arguments[1])!))
             exit(1)
