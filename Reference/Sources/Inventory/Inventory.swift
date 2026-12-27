@@ -57,6 +57,22 @@ public struct SourceCounts: Codable, Equatable {
             case .genericParameterClause: key = "generic declaration"
             case .genericWhereClause: key = "generic where clause"
             case .genericArgumentClause: key = "generic arguments"
+            case .functionCallExpr:
+                // Measure immediate argument syntax independently of the
+                // receiver type. Only compilation can resolve the overload.
+                let call = node.cast(FunctionCallExprSyntax.self)
+                guard let member = call.calledExpression.as(MemberAccessExprSyntax.self) else { continue }
+                let method = member.declName.baseName.text
+                guard ["map", "compactMap", "flatMap", "filter", "contains", "allSatisfy"].contains(method),
+                      call.additionalTrailingClosures.isEmpty else { continue }
+                if call.trailingClosure != nil, call.arguments.isEmpty {
+                    key = method + " trailing closure"
+                } else if call.trailingClosure == nil, call.arguments.count == 1,
+                          let argument = call.arguments.first {
+                    if argument.expression.is(KeyPathExprSyntax.self) { key = method + " key path" }
+                    else if argument.expression.is(ClosureExprSyntax.self) { key = method + " closure argument" }
+                    else { continue }
+                } else { continue }
             case .closureExpr: key = "closure"
             case .functionType: key = "function type"
             case .initializerDecl: key = "initializer"
@@ -120,8 +136,22 @@ public struct ModuleInventory: Codable {
     public let combined: Probe
     public let firstErrors: [String: Int]
 
-    public init(module: String, sources: [SourceFile], target: Target, declarations: Bool = false) throws {
-        let compiler = Compiler(configuration: .init(typeChecking: .fast))
+    /// Each isolated probe contributes at most one diagnostic. A nested
+    /// declaration can overlap its enclosing type, so these are counts of
+    /// failed probes, never counts of distinct unsupported source lines.
+    public var declarationErrors: [String: Int] {
+        var counts: [String: Int] = [:]
+        for file in files {
+            for probe in file.declarations ?? [] {
+                if let error = probe.diagnostic { counts[error.message, default: 0] += 1 }
+            }
+        }
+        return counts
+    }
+
+    public init(module: String, sources: [SourceFile], target: Target, declarations: Bool = false,
+                configuration: FTLS.Configuration = .init(typeChecking: .fast)) throws {
+        let compiler = Compiler(configuration: configuration)
         self.module = module
         var totals = SourceCounts()
         var problems: [String: Int] = [:]
@@ -130,7 +160,7 @@ public struct ModuleInventory: Codable {
             let counts = SourceCounts(source: input.source, file: tree)
             let members: [DeclarationProbe]?
             if declarations, case .arm64(let platform) = target {
-                members = try DeclarationProbe.scan(input, tree: tree, platform: platform)
+                members = try DeclarationProbe.scan(input, tree: tree, platform: platform, options: configuration)
             } else { members = nil }
             let probe = try Probe([input], compiler: compiler, target: target)
             totals.merge(counts)

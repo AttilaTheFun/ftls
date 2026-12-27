@@ -12,10 +12,10 @@ public struct DeclarationProbe: Codable {
     public let exports: [String]
     public let diagnostic: CompilerDiagnostic?
 
-    static func scan(_ input: SourceFile, tree: SourceFileSyntax, platform: ARM64Platform) throws -> [Self] {
+    static func scan(_ input: SourceFile, tree: SourceFileSyntax, platform: ARM64Platform,
+                     options: FTLS.Configuration) throws -> [Self] {
         let positions = SourceLocationConverter(fileName: input.name, tree: tree)
         let bytes = Array(input.source.utf8)
-        let options = FTLS.Configuration(typeChecking: .fast)
         let functions = Compiler(configuration: options, module: NativeModule("Probe", runtime: true))
         let enums = Compiler(configuration: options, module: NativeModule("Probe", runtime: true, enumBodies: true))
         let views = Compiler.staticViews(module: "Probe", platform: platform, configuration: options)

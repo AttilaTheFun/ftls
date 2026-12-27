@@ -14,8 +14,12 @@ swift run --package-path Reference Compatibility --module Examples Examples/*.sw
 swift run --package-path Reference Compatibility --module Examples --json --target wasm Examples/*.swift
 ```
 
-The tool independently counts SwiftSyntax nodes and tries FTLS Fast
-compilation. It records the first actual diagnostic for each file and
+The tool independently counts SwiftSyntax nodes and tries FTLS compilation.
+The default is Fast. Use `--type-checking explicit` or
+`--type-checking compatible --inference-limit 256` to compare the same
+inputs with a different profile. The optional limit applies only to
+Compatible and ranges from 1 through 100000. The same settings apply to
+isolated files, the combined module and isolated declarations. It records the first actual diagnostic for each file and
 the first for the combined module. A standalone failure may just mean
 a dependency lives in another file. Conversely, two files that compile
 alone may conflict when compiled together. Use `--require-build` for a
@@ -41,6 +45,15 @@ and peer declarations. A method can fail for a missing member, or appear
 to succeed when shadowing in the original context would change its
 meaning. The enum and view modes still require host declarations.
 Results can overlap, for example a method inside a probed enum.
+With `--declarations --json`, `firstDeclarationErrors` counts failed
+declaration probes grouped by diagnostic message. Compare this with
+`inventory.firstErrors`, which counts only the first error per file.
+
+For map, flatMap, compactMap, filter, contains and allSatisfy, the syntax
+counts distinguish a trailing closure, a parenthesized closure argument
+and a key path passed directly to the method. These counters include
+custom methods with the same spelling. They overlap the general closure
+and key path counts. Only a compiler probe checks the receiver type.
 
 A successful compile probe alone does not establish application coverage.
 Count only implementations that were emitted by FTLS and linked into the
