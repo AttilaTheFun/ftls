@@ -258,14 +258,16 @@ Add `--views` to ApplicationOverlay's Storybook command on a fresh
 checkout. The additional selection includes TextStylesStory,
 TextWeightsStory, TextTrackingStory, TextMarkdownStory, TextCustomFontStory,
 TextFitStory, LabelStory, TextDecorationStory and TextLinesStory from
-stories/Text.swift, plus FramesStory and LayoutPriorityStory from
-stories/Layout.swift. The original files generate the listings and
-supply all eleven implementations in stock mode. In mixed mode the
+stories/Text.swift. Layout.swift contributes FramesStory, LayoutPriorityStory,
+StacksStory and GridStory. Shapes.swift contributes BasicShapesStory.
+The original files generate the listings and supply all fourteen
+implementations in stock mode. In mixed mode the
 library sees copies with just those structs replaced by host witnesses.
 The extracted structs go to the native FTLS view parser.
 Use `ISO_STORYBOOK_STORY` values `text.styles`, `text.weights`,
 `text.tracking`, `text.markdown`, `text.custom`, `text.fit`, `text.label`, `text.decoration`,
-`text.lines`, `layout.frames` and `layout.priority` to compare the screens. Check
+`text.lines`, `layout.frames`, `layout.priority`, `layout.stacks`, `layout.grid`
+and `shapes.basic` to compare the screens. Check
 `StoryBodies_native/StoryBodies.json` alongside the predicate manifest.
 
 This is an opt-in lowering of a restricted family of ViewBuilder bodies.
@@ -273,7 +275,11 @@ FTLS parses the original declarations, verifies the stack, text and
 modifier arguments, embeds UTF-8 chunks as native constants and calls
 Swift functions for each operation. The host supplies SwiftUI objects,
 actor isolation, reference counting, View witnesses and type metadata.
-Its stateless stacks use ForEach over type-erased children. Identity and
+Its stateless stacks, grids and rows use ForEach over type-erased children.
+Grid accepts direct GridRow children only. ZStack supports the nine standard
+alignments. Rectangle, RoundedRectangle with a literal corner radius,
+Circle, Capsule and Ellipse can use a named Color fill with optional
+literal opacity. Uniform padding takes a numeric literal. Identity and
 layout may differ from a ViewBuilder tuple. Do not use this for stateful
 children. A private let initialized to a plain string literal can supply
 Text. Its value is embedded in the getter as verbatim text. Edits invalidate
