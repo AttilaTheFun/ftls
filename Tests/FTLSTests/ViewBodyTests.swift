@@ -12,6 +12,14 @@ private let views = #"""
                 Text("Fitted").monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).frame(width: 220, alignment: .leading)
                 Text("Font").font(.custom("Karla", fixedSize: 17).bold()).fixedSize(horizontal: false, vertical: true)
                 Label("Folders", systemImage: "folder").labelStyle(.iconOnly).font(.title2)
+                ZStack(alignment: .bottomTrailing) {
+                    RoundedRectangle(cornerRadius: 8).fill(Color.red.opacity(0.25)).frame(width: 50, height: 50)
+                    Circle().fill(Color.green).padding(6)
+                }
+                Grid(alignment: .leading, horizontalSpacing: 4, verticalSpacing: 7) {
+                    GridRow { Text("A"); Text("B") }
+                    GridRow { Rectangle().fill(Color.blue); Ellipse().fill(Color.pink) }
+                }
                 Divider()
                 HStack {
                     Spacer()
@@ -69,6 +77,11 @@ private let views = #"""
     #"Text("x").frame(maxWidth: .greatestFiniteMagnitude)"#, #"Text("x").truncationMode(.end)"#,
     #"Text("bad \(Text("title").frame(width: 4))")"#, #"Text("bad").foregroundColor(.unknown)"#,
     #"Text(input)"#, #"Text("hi").font(.notAStyle)"#, #"Text("hi").bold(true)"#,
+    #"ZStack(spacing: 5) { Text("bad") }"#, #"GridRow { Text("bad") }"#,
+    #"Grid { VStack { Text("bad") } }"#, #"Grid { Text("bad") }"#,
+    #"Grid(verticalSpacing: 4, horizontalSpacing: 6) { GridRow { Text("bad") } }"#,
+    #"Rectangle(cornerRadius: 3).fill(Color.red)"#, #"RoundedRectangle().fill(Color.green)"#,
+    #"Circle().fill(Color.unknown)"#, #"Circle().fill(Color.purple.opacity(bad: 0.5))"#,
     #"VStack { Button("Tap") {} }"#, #"VStack { }"#, #"VStack(alignment: .top) { Text("bad") }"#,
     #"HStack(spacing: 3, spacing: 1) { Text("bad") }"#, #"Text("hi \(world)")"#,
     #"Text("hi").font(.system(weight: .bold))"#, #"Text("A"); Text("B")"#,

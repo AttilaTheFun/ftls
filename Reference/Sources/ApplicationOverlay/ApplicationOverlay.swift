@@ -241,7 +241,7 @@ private struct Overlay {
     // Only the mixed library substitutes a file containing the host witnesses.
     mutating func extractViews(_ filename: String, names: Set<String>) throws {
         let file = "examples/isomer/storybook/stories/" + filename
-        let input = "ftls_extracted/" + (filename == "Text.swift" ? "Bodies.swift" : "LayoutBodies.swift")
+        let input = "ftls_extracted/" + (filename == "Text.swift" ? "Bodies.swift" : String(filename.dropLast(6)) + "Bodies.swift")
         let original = try read(file)
         let tree = Parser.parse(source: original)
         let locations = SourceLocationConverter(fileName: file, tree: tree)
@@ -281,7 +281,8 @@ private struct Overlay {
             "TextStylesStory", "TextWeightsStory", "TextTrackingStory", "TextMarkdownStory",
             "TextDecorationStory", "TextLinesStory", "TextCustomFontStory", "TextFitStory", "LabelStory",
         ])
-        try extractViews("Layout.swift", names: ["FramesStory", "LayoutPriorityStory"])
+        try extractViews("Layout.swift", names: ["FramesStory", "LayoutPriorityStory", "StacksStory", "GridStory"])
+        try extractViews("Shapes.swift", names: ["BasicShapesStory"])
         let originalBuild = changes[package + "BUILD.bazel"]!
         let sources = "    name = \"storybook\",\n    srcs = _CATALOG,"
         let deps = "        \"//ftls_extracted:HighlightPredicates\","
@@ -290,9 +291,9 @@ private struct Overlay {
         }
         let mixed = """
                 name = "storybook",
-                srcs = [src for src in _CATALOG if src not in ["stories/Text.swift", "stories/Layout.swift"]] + select({
-                    "@ftls//Toolchain:use_ftls": ["//ftls_extracted:Text.swift", "//ftls_extracted:Layout.swift"],
-                    "//conditions:default": ["stories/Text.swift", "stories/Layout.swift"],
+                srcs = [src for src in _CATALOG if src not in ["stories/Text.swift", "stories/Layout.swift", "stories/Shapes.swift"]] + select({
+                    "@ftls//Toolchain:use_ftls": ["//ftls_extracted:Text.swift", "//ftls_extracted:Layout.swift", "//ftls_extracted:Shapes.swift"],
+                    "//conditions:default": ["stories/Text.swift", "stories/Layout.swift", "stories/Shapes.swift"],
                 }),
             """
         let end = "        \"@isomer//:swift_ui\",\n    ],\n)"
@@ -311,12 +312,12 @@ private struct Overlay {
             .replacingOccurrences(of: "\"swift_test\")", with: "\"swift_library\", \"swift_test\")")
         build += """
 
-            exports_files(["Text.swift", "Layout.swift"])
+            exports_files(["Text.swift", "Layout.swift", "Shapes.swift"])
 
             ftls_view_bodies(
                 name = "StoryBodies",
                 module_name = "StoryBodies",
-                srcs = ["Bodies.swift", "LayoutBodies.swift"],
+                srcs = ["Bodies.swift", "LayoutBodies.swift", "ShapesBodies.swift"],
                 tags = ["manual"],
             )
 
