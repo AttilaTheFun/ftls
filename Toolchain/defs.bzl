@@ -1,7 +1,7 @@
 """Selectable implementation compiler for rules_swift libraries."""
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_swift//swift:swift.bzl", "swift_import", "swift_library")
+load("@build_bazel_rules_swift//swift:swift.bzl", "swift_import", "swift_library")
 
 _TYPE = Label("//Toolchain:type")
 _ENABLED = Label("//Toolchain:use_ftls")
