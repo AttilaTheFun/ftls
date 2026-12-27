@@ -238,6 +238,16 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func width(_ text: String) -> Int { text.count }
         public func fifteen() -> String { "0123456789abcde" }
         public func unicode() -> String { "abcdefghi😊" }
+        public func label(_ name: String?, _ suffix: String?) -> String {
+            guard let name, !name.isEmpty, let suffix = possible(suffix ?? "") else { return "none" }
+            if let lower = possible(name), lower.split(separator: ".").count < 3 {
+                return "\(name) (\(suffix))"
+            }
+            return name
+        }
+        public func describe(_ value: String, _ n: Int8, _ wide: UInt64, _ flag: Bool) -> String {
+            "📱\(value):\(n) \(wide) \(flag) \\(\(echo("(\(value))")))"
+        }
         public func escaped() -> String { "12345678901234😊\0x\n\t\u{1F30D}more text" }
         public func joinFive(_ a: String, _ b: String, _ c: String, _ d: String, _ e: String) -> String {
             a + b + c + d + e
@@ -297,6 +307,12 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(sameText("Å", "A\u{30a}") && !sameText("aa", "ab"))
         precondition(starts("A-ß") && !starts("A-ss") && !starts(""))
         precondition(width("A👨‍👧β") == 3)
+        precondition(label(nil, "abc") == "none")
+        precondition(label("a", nil) == "none")
+        precondition(label("", "xyz") == "none")
+        precondition(label("a.b", "XY") == "a.b (xy)")
+        precondition(label("a.b.c", "XY") == "a.b.c")
+        precondition(describe("λ", -128, .max, false) == "📱λ:-128 18446744073709551615 false \\((λ))")
         precondition(escaped() == "12345678901234😊\0x\n\t\u{1F30D}more text")
         precondition(stripped("/") == "/" && stripped("abc///") == "abc")
         precondition(fallback("") == escaped())

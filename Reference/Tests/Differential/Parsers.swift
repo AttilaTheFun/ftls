@@ -308,11 +308,16 @@ func rejection(_ source: String) {
 
 @Test func nativeOwnershipSyntax() throws {
     let file = SourceFile(name: "Text.swift", source: #"""
+        public func maybe(_ a: String?, _ b: String?) -> String {
+            guard let a, let other = b, !a.isEmpty else { return "none" }
+            if let bound = b { return "\(a + other):\(bound)" }
+            return ""
+        }
         public func message(_ value: String) -> String {
             var result = value
             while result.count > 1, result.hasSuffix("/") { result.removeLast() }
             let bytes = Array(result.utf8)
-            return String(decoding: bytes, as: UTF8.self) + "\n\n"
+            return "📱\(String(decoding: bytes, as: UTF8.self))\n\(result.count) \("nested \(value)")"
         }
         """#)
     let lhs = snapshot(try NativeParser().parse(file))

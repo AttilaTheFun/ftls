@@ -54,3 +54,27 @@ public func utf8Bytes(_ value: String) -> [UInt8] { Array(value.utf8) }
 
 @_silgen_name("ftls1_string_decode")
 public func decodeUTF8(_ bytes: [UInt8]) -> String { String(decoding: bytes, as: UTF8.self) }
+
+@_silgen_name("ftls1_string_signed")
+public func signedString(_ n: Int64) -> String { String(n) }
+
+@_silgen_name("ftls1_string_unsigned")
+public func unsignedString(_ n: UInt64) -> String { String(n) }
+
+@_silgen_name("ftls1_string_boolean")
+public func booleanString(_ b: Bool) -> String { String(b) }
+
+@_silgen_name("ftls1_string_splitCount")
+public func componentCount(_ input: String, _ separator: String) -> Int {
+    input.split(separator: Character(separator)).count
+}
+
+@_silgen_name("ftls1_string_splitContains")
+public func containsComponent(_ input: String, _ separator: String, _ part: String) -> Bool {
+    input.split(separator: Character(separator)).contains(Substring(part))
+}
+
+@_silgen_name("ftls1_string_dropFirst")
+public func droppingPrefix(_ text: String, _ count: Int) -> String {
+    String(text.dropFirst(count))
+}

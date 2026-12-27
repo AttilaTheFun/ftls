@@ -278,6 +278,35 @@ final class ValueChecker {
         body.code.append(.repeatLoop)
     }
 
+    /// Bindings become visible only to subsequent conditions and the
+    /// success path. A skipped managed binding still needs a safe cleanup
+    /// path. Give its hidden Optional storage a nil tag before testing.
+    func conditions(_ nodes: ArraySlice<NodeID>) throws -> [String: Place] {
+        let start = body.code.count
+        var initial: [Instruction] = []
+        scopes.append([:])
+        defer { scopes.removeLast() }
+        for (i, condition) in nodes.enumerated() {
+            if i > 0 { body.code.append(.booleanBranch) }
+            if tree[condition].kind == .optionalBinding {
+                let source = try expr(tree.children(condition).first!)
+                guard case .optional(let payload) = source.type else {
+                    throw error(condition, "conditional binding requires an Optional")
+                }
+                let value = try binding(source, at: condition)
+                if i > 0 && index.managed(value.type) {
+                    initial += [.literal(.bool, 0), .set(value.first)]
+                }
+                let unwrapped = Value(type: payload, first: value.first + 1, count: value.count - 1)
+                try bind(condition, unwrapped, mutable: false)
+                body.code.append(.get(value.first))
+            } else { push(try require(condition, .bool)) }
+        }
+        for _ in nodes.dropFirst() { body.code += [.alternate, .literal(.bool, 0), .end] }
+        if !initial.isEmpty { body.code.insert(contentsOf: initial, at: start) }
+        return scopes.last!
+    }
+
     func statements(_ block: NodeID, localResult: Value? = nil) throws -> Bool {
         depth += 2
         defer { depth -= 2 }
@@ -344,11 +373,16 @@ final class ValueChecker {
                 try finish(first, at: id)
                 returned = true
             case .branch:
-                push(try require(first!, .bool))
+                let mark = owners.count
+                let bindings: [String: Place]
+                if tree[first!].kind == .conditions { bindings = try conditions(tree.children(first!)) }
+                else { bindings = [:]; push(try require(first!, .bool)) }
                 body.code.append(.branch)
                 let before = initialized
                 let possibleBefore = possiblyInitialized
+                scopes.append(bindings)
                 let yes = try self.statements(parts[parts.startIndex + 1])
+                scopes.removeLast()
                 let afterYes = initialized
                 let possibleAfterYes = possiblyInitialized
                 initialized = before
@@ -364,19 +398,19 @@ final class ValueChecker {
                 }
                 returned = returned || (yes && no)
                 body.code.append(.end)
+                if !yes || !no { releaseOwners(from: mark) }
+                owners.removeLast(owners.count - mark)
             case .guardStmt:
                 let before = initialized
                 let possibleBefore = possiblyInitialized
-                let conditions = parts.dropLast()
-                for (i, condition) in conditions.enumerated() {
-                    if i > 0 { body.code.append(.booleanBranch) }
-                    push(try require(condition, .bool))
-                }
-                for _ in conditions.dropFirst() {
-                    body.code += [.alternate, .literal(.bool, 0), .end]
-                }
+                let bindings = try conditions(parts.dropLast())
                 body.code += [.not, .branch]
                 guard try self.statements(parts.last!) else { throw error(id, "guard must exit") }
+                for (name, bound) in bindings {
+                    let top = scopes.count - 1
+                    guard scopes[top][name] == nil else { throw error(id, "duplicate guard binding") }
+                    scopes[top][name] = bound
+                }
                 body.code.append(.end)
                 initialized = before
                 possiblyInitialized = possibleBefore

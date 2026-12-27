@@ -40,7 +40,8 @@ enum Application: String, ExpressibleByArgument {
                        "outboundText": [("outboundMarker", "String"), ("separator", "String")],
                    ],
                    selections: [("libraries/visor_protocol/Sources/AgentMessageMarkers.swift", ["inboundText", "outboundText"]),
-                                ("libraries/visor_protocol/Sources/SharedFolder.swift", ["trimmed"])]),
+                                ("libraries/visor_protocol/Sources/SharedFolder.swift", ["trimmed", "rest"]),
+                                ("libraries/visor_protocol/Sources/VersionTitle.swift", ["of"])]),
              .init(module: "VisorUI", target: "libraries/visor_ui", library: "SymbolLayout", runtime: true,
                    captures: [
                        "alignmentPositions": [("version", "Int"), ("size", "Int")],
@@ -80,6 +81,15 @@ enum Application: String, ExpressibleByArgument {
             #expect(trimmed("////") == "/")
             #expect(trimmed("/folder/😊///") == "/folder/😊")
             #expect(trimmed("") == "")
+            #expect(rest(of: "/dir", under: "/dir") == "")
+            #expect(rest(of: "/dir/sub/", under: "/dir") == "/sub")
+            #expect(rest(of: "/dir/sub/../x", under: "/dir") == nil)
+            #expect(rest(of: "/directory", under: "/dir") == nil)
+            #expect(rest(of: "/📱/é", under: "/📱") == "/é")
+            #expect(TextHelpers.of(version: "0.35", build: "21") == "0.35 (21)")
+            #expect(TextHelpers.of(version: "0.35", build: nil) == "0.35")
+            #expect(TextHelpers.of(version: "0.35", build: "") == "0.35")
+            #expect(TextHelpers.of(version: "0.38.7", build: "1") == "0.38.7")
             let name = "compiler on Mac"
             for n in [0, 1, 15, 1024] {
                 let body = String(repeating: "Hello λ! ", count: n)

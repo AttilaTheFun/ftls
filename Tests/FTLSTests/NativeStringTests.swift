@@ -61,3 +61,19 @@ func rejectUnsafeStringCases(_ text: String) {
         try Compiler(module: module).compile(duplicate, to: .arm64(.linux))
     }
 }
+
+@Test(arguments: [
+    #"public func bad(_ a: Int) -> String { guard let a else { return "" }; return "\(a)" }"#,
+    #"public func bad(_ a: String?) -> String { if let x = a { return x }; return x }"#,
+    #"public func bad(_ a: String?) -> String { guard let x = a else { return x }; return x }"#,
+    #"public func bad(_ a: String?) -> String { guard let x = a else { }; return x }"#,
+    #"public func bad() -> String { "\()" }"#,
+    #"public func bad() -> String { "\(1, 2)" }"#,
+    #"public func bad() -> String { "\(1" }"#,
+    #"public func bad(_ x: [UInt8]) -> String { "\(x)" }"#,
+    #"public func bad(_ x: String) -> String { x.removeLast() }"#,
+])
+func diagnoseInterpolationAndBindings(_ text: String) {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Bad", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: .arm64(.linux)) }
+}

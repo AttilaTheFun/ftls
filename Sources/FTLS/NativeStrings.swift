@@ -4,6 +4,7 @@ import FTLSCore
 /// consumes a +1. String results are returned in two integer registers.
 enum StringOperation: String, CaseIterable {
     case copy, release, concat, append, removeLast, uppercase, lowercase, utf8, decode
+    case signed, unsigned, boolean, splitCount, splitContains, dropFirst
     case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty
 
     var symbol: String { "ftls1_string_" + rawValue }
@@ -12,6 +13,12 @@ enum StringOperation: String, CaseIterable {
         let string: [Scalar] = [.u64, .u64]
         switch self {
         case .copy, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .signed, .unsigned, .boolean:
+            let input: Scalar = self == .boolean ? .bool : (self == .signed ? .i64 : .u64)
+            return Signature(parameters: [input], result: .u64, moreResults: [.u64], swiftString: true)
+        case .splitCount: return Signature(parameters: string + string, result: .nativeInt)
+        case .splitContains: return Signature(parameters: string + string + string, result: .bool)
+        case .dropFirst: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
         case .release: return Signature(parameters: string, result: .void)
         case .utf8: return Signature(parameters: string, result: .nativeUInt)
         case .decode: return Signature(parameters: [.nativeUInt], result: .u64, moreResults: [.u64], swiftString: true)
@@ -115,6 +122,70 @@ extension ValueChecker {
         body.code.append(.unreachable)
         for _ in names { body.code.append(.end) }
         return try acceptOwned(output, at: id)
+    }
+
+    /// Fuse immediate consumers of split. No Substring or array of
+    /// Substring crosses the compiler's runtime boundary.
+    func splitOperands(_ id: NodeID) throws -> (Value, Value)? {
+        guard index.runtime, tree[id].kind == .invoke else { return nil }
+        let parts = tree.children(id)
+        guard parts.count == 2, let member = parts.first, tree[member].kind == .member,
+              tree.text(member) == "split", let base = tree.children(member).first,
+              let label = parts.last, tree[label].kind == .argument, tree.text(label) == "separator",
+              let separator = tree.children(label).first, tree[separator].kind == .string else { return nil }
+        let literal = tree.text(separator)
+        guard Self.scalarLiteral(literal) != nil else { throw error(separator, "expected one scalar separator") }
+        let text = try require(base, .string)
+        return (text, try require(separator, .string))
+    }
+
+    func substringCopy(_ node: NodeID, at id: NodeID) throws -> Value {
+        let parts = tree.children(node)
+        guard tree[node].kind == .invoke, let method = parts.first, tree[method].kind == .member,
+              tree.text(method) == "dropFirst", let base = tree.children(method).first,
+              parts.count <= 2 else { throw error(node, "expected String(value.dropFirst(...))") }
+        let text = try require(base, .string)
+        let distance: Value
+        if parts.count == 2 { distance = try require(parts.last!, .scalar(.nativeInt)) }
+        else {
+            body.code.append(.literal(.nativeInt, 1))
+            distance = scalar(.nativeInt)
+        }
+        stringCall(.dropFirst, text, distance)
+        let result = allocate(.string)
+        pop(result)
+        return try acceptOwned(result, at: id)
+    }
+
+    func interpolate(_ id: NodeID) throws -> Value {
+        guard index.runtime else { throw error(id, "interpolation requires FTLSRuntime") }
+        let result = smallString("".utf8)
+        for part in tree.children(id) {
+            let mark = temporaries.count
+            let input = tree[part].kind == .argument ? tree.children(part).first! : part
+            let value = try expr(input)
+            let text: Value
+            if value.type == .string { text = value }
+            else {
+                guard case .scalar(let source) = value.type, source.integer || source == .bool else {
+                    throw error(input, "expected String, integer or Bool interpolation")
+                }
+                if source == .bool { stringCall(.boolean, value) }
+                else {
+                    let wide: Scalar = source.signed ? .i64 : .u64
+                    push(value)
+                    body.code.append(.convert(source, wide))
+                    stringCall(source.signed ? .signed : .unsigned, scalar(wide))
+                }
+                text = allocate(.string)
+                pop(text)
+                _ = try acceptOwned(text, at: id)
+            }
+            stringCall(.append, result, text)
+            pop(result)
+            _ = endOperands(mark, preserving: .void)
+        }
+        return try acceptOwned(result, at: id)
     }
 
     func stringCall(_ operation: StringOperation, _ values: Value...) {
