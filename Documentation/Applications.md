@@ -517,3 +517,47 @@ Reserve time outside the command budget for setup, copying results and
 releasing the lease. A failed edited build restores the source before
 returning an error. An external kill may bypass cleanup. Discard the
 checkout after each run. Only aggregate complete, verified pairs.
+
+## Compare Storybook geometry
+
+On Linux use a disposable Isomer checkout at
+`66fcdc2fdf8b26561874a2d35164efa8038107ed`. Apply the Storybook
+overlay with `--views` first. Isomer's ordinary headless driver returns
+labels and actions without coordinates. Its separate layout service
+reports text frames but normally skips unnamed shapes. In both builds
+the same test-only patch observes those nodes after layout and includes
+the shape description and resolved fill components. It leaves the
+application sources and layout algorithm unchanged.
+
+From the root of that Isomer checkout with FTLS alongside it, use a
+fresh directory outside the workspace for the two binaries and results.
+
+```sh
+probe="$(cd ../ftls/Tools/StorybookGeometry && pwd)"
+out="$(mktemp -d)"
+git apply "$probe/ObserveShapes.patch"
+cd examples
+mkdir ftls_geometry
+cp "$probe/BUILD.bazel.in" ftls_geometry/BUILD.bazel
+cp "$probe/main.swift" ftls_geometry/
+args="--@isomer//headless --symlink_prefix=/ --jobs=6 --strategy=SwiftCompile=local --remote_cache= --remote_upload_local_results=false"
+app=isomer/headless/storybook_headless_application
+bazel build $args --@ftls//Toolchain:enabled --strategy=FTLSCompile=worker \
+  --execution_log_json_file="$out/mixed.actions" "//$app" //ftls_geometry:Geometry
+bin="$(bazel info bazel-bin --symlink_prefix=/)"
+cp "$bin/$app/storybook_headless_application" "$out/mixed"
+bazel build $args --execution_log_json_file="$out/stock.actions" "//$app" //ftls_geometry:Geometry
+bin="$(bazel info bazel-bin --symlink_prefix=/)"
+cp "$bin/$app/storybook_headless_application" "$out/stock"
+cp "$bin/ftls_geometry/Geometry" "$out/"
+(cd "$out" && ./Geometry)
+```
+
+Check the execution logs for the two mixed worker actions and the
+stock Storybook SwiftCompile. The probe starts each binary separately
+for each story and window size, waits for Result and writes one JSON
+file per launch. It compares every reported item in order, including
+frame, label, kind, identifier, depth and layer. It also requires three
+aligned grid columns with four rows and five filled shape frames per
+shape-bearing story. This checks headless geometry at the two specified
+sizes. Text rasterization and final pixels require a graphical renderer.

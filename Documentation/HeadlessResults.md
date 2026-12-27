@@ -523,3 +523,30 @@ and Stacks included the alignment labels. Shapes exposed its heading,
 source listing and Result label. The headless replies do not establish
 shape geometry, color, frame positions or pixel equality. This run
 shared the host with CI and provides no performance measurements.
+
+### Storybook geometry
+
+FTLS `08d2a9b2c43ce91a6a515a3373bbc85e02ff65a2` on the same Isomer
+revision used the [layout probe](Applications.md#compare-storybook-geometry)
+on Nimbus Linux ARM64. Two uncached mixed FTLS workers ran. Both builds
+ran the local SwiftCompile for the containing Storybook library.
+All 810 stock and mixed item pairs matched in order, including every
+reported frame, label, kind, identifier, layer and depth. The count
+includes surrounding application UI, especially the wider sidebar.
+
+| Story | Items at 390 × 844 | Items at 768 × 1024 | Additional checks |
+|---|---:|---:|---|
+| layout.grid | 21 | 257 | All twelve text frames, column alignment and row order |
+| layout.stacks | 16 | 252 | Both alignment labels and five filled shapes |
+| shapes.basic | 14 | 250 | Five filled shapes, including the ellipse path |
+
+Each of the four grid rows had left edges at 35.75, 117.20 and
+179.95 points in the smaller window, and 356.75, 438.20 and 500.95
+in the larger window. The probe used exact equality before rounding
+the displayed values. The type-erased rows preserved shared column
+alignment here. The purple circle in Stacks was inset six points from
+the trailing and bottom edges of the 140 × 80 rounded rectangle at
+both widths. The two builds also agreed on the reported fill RGBA,
+including the rectangle's 0.25 alpha. This comparison observes the
+headless layout tree before rasterization. It cannot verify pixels,
+clipping in a graphical renderer or view identity across edits.
