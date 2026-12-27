@@ -15,6 +15,10 @@ extension Compiler {
 private enum ViewOperation: String, CaseIterable {
     case bytes, text, stack, end, font, weight, system, bold, italic, monospaced, tracking, kerning
 
+    case labelTitle, label, labelStyle, custom, fixedSize, digits, lines, scale, width
+
+    case expand, textAlignment, truncation
+
     var symbol: String { "ftls_view1_" + rawValue }
 
     var parameters: [Scalar] {
@@ -22,7 +26,12 @@ private enum ViewOperation: String, CaseIterable {
         case .bytes: [.u64, .u64, .nativeInt]
         case .text: [.bool]
         case .stack: [.bool, .nativeInt, .bool, .f64]
-        case .font, .weight: [.nativeInt]
+        case .font, .weight, .lines, .labelStyle, .expand, .textAlignment, .truncation: [.nativeInt]
+        case .labelTitle, .label, .digits: []
+        case .scale: [.f64]
+        case .width: [.f64, .nativeInt]
+        case .custom: [.f64, .bool, .bool]
+        case .fixedSize: [.bool, .bool]
         case .system: [.f64, .nativeInt, .nativeInt]
         case .tracking, .kerning: [.f64]
         case .end, .bold, .italic, .monospaced: []
@@ -42,6 +51,7 @@ struct ViewBody {
     let tree: FileTree
     let index: ValueIndex
     private var code = Body(locals: [.nativeUInt])
+    private var constants: [String: NodeID] = [:]
     private var slots: [String: Int] = [:]
 
     init(tree: FileTree, index: ValueIndex) {
@@ -52,7 +62,7 @@ struct ViewBody {
         }
     }
 
-    private enum Kind { case text, stack }
+    private enum Kind { case text, stack, view }
     private static let fonts = ["largeTitle", "title", "title2", "title3", "headline", "body", "callout",
                                 "subheadline", "footnote", "caption", "caption2"]
     private static let weights = ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
@@ -66,6 +76,7 @@ struct ViewBody {
         guard tree.children(root).count == 1, let view = tree.children(root).first else {
             throw error(root, "expected a single root view")
         }
+        constants = tree.viewStrings[root] ?? [:]
         _ = try emit(view, depth: 0)
         code.code.append(.exit)
         return code
@@ -155,11 +166,25 @@ struct ViewBody {
             for child in children { try emit(child, depth: depth + 1) }
             try call(.end)
             return .stack
+        case .call where tree.text(id) == "Label" && parts.count == 2:
+            let (first, title) = argument(parts.first!)
+            let (second, image) = argument(parts.last!)
+            guard first == "_", second == "systemImage" else { throw error(id, "expected Label title and systemImage") }
+            try literal(title)
+            try call(.labelTitle)
+            try literal(image)
+            try call(.label)
+            return .view
         case .call where tree.text(id) == "Text" && parts.count == 1:
             let (label, text) = argument(parts.first!)
             guard label == "_" || label == "verbatim" else { throw error(id, "unknown Text initializer") }
-            try literal(text)
-            try call(.text, label == "verbatim" ? 1 : 0)
+            if tree[text].kind == .reference, let stored = constants[tree.text(text)] {
+                try literal(stored)
+                try call(.text, 1)
+            } else {
+                try literal(text)
+                try call(.text, label == "verbatim" ? 1 : 0)
+            }
             return .text
         case .invoke:
             let member = parts.first!
@@ -169,12 +194,53 @@ struct ViewBody {
             let kind = try emit(base, depth: depth + 1)
             let name = tree.text(member)
             let args = parts.dropFirst()
+            if name == "frame", (1...2).contains(args.count), let first = args.first {
+                var alignment: UInt64 = 0
+                if args.count == 2 {
+                    let (label, value) = argument(args.last!)
+                    guard label == "alignment" else { throw error(id, "expected frame alignment") }
+                    alignment = try tag(value, ["center", "leading", "trailing"])
+                }
+                let (label, value) = argument(first)
+                if label == "width" {
+                    try call(.width, number(value), alignment)
+                } else if label == "maxWidth", tree[value].kind == .member, tree.children(value).isEmpty,
+                          tree.text(value) == "infinity" {
+                    try call(.expand, alignment)
+                } else { throw error(first, "expected width or infinite maxWidth") }
+                return .view
+            }
+            if name == "fixedSize", args.count == 2 {
+                let (h, x) = argument(args.first!)
+                let (v, y) = argument(args.last!)
+                guard h == "horizontal", v == "vertical", tree[x].kind == .boolean, tree[y].kind == .boolean else {
+                    throw error(id, "expected horizontal and vertical Boolean literals")
+                }
+                try call(.fixedSize, tree.text(x) == "true" ? 1 : 0, tree.text(y) == "true" ? 1 : 0)
+                return .view
+            }
             if args.count == 1, let arg = args.first, argument(arg).0 == "_" {
                 switch name {
                 case "tracking": try call(.tracking, number(arg))
                 case "kerning" where kind == .text: try call(.kerning, number(arg))
                 case "fontWeight" where kind == .text: try call(.weight, tag(arg, Self.weights))
                 case "font" where kind == .text: try font(arg)
+                case "font": try call(.font, tag(arg, Self.fonts))
+                case "lineLimit" where tree[arg].kind == .integer:
+                    try call(.lines, tree.literal(arg, .nativeInt, negative: false, target: index.target).1)
+                    return .view
+                case "multilineTextAlignment":
+                    try call(.textAlignment, tag(arg, ["center", "leading", "trailing"]))
+                    return .view
+                case "truncationMode":
+                    try call(.truncation, tag(arg, ["head", "middle", "tail"]))
+                    return .view
+                case "minimumScaleFactor":
+                    try call(.scale, number(arg))
+                    return .view
+                case "labelStyle":
+                    try call(.labelStyle, tag(arg, ["automatic", "titleAndIcon", "iconOnly", "titleOnly"]))
+                    return .view
                 default: throw error(member, "unsupported modifier '\(name)'")
                 }
             } else if args.isEmpty, kind == .text {
@@ -182,6 +248,7 @@ struct ViewBody {
                 case "bold": try call(.bold)
                 case "italic": try call(.italic)
                 case "monospaced": try call(.monospaced)
+                case "monospacedDigit": try call(.digits)
                 default: throw error(member, "unsupported Text modifier '\(name)'")
                 }
             } else { throw error(id, "unsupported view modifier arguments") }
@@ -193,6 +260,24 @@ struct ViewBody {
     private mutating func font(_ id: NodeID) throws {
         if tree[id].kind == .member {
             try call(.font, tag(id, Self.fonts))
+            return
+        }
+        var custom = id
+        let invocation = tree.children(id)
+        if tree[id].kind == .invoke, invocation.count == 1, let member = invocation.first,
+           tree[member].kind == .member, tree.text(member) == "bold", let base = tree.children(member).first {
+            custom = base
+        }
+        let arguments = tree.children(custom)
+        if tree[custom].kind == .invoke, arguments.count == 3, let member = arguments.first,
+           tree[member].kind == .member, tree.children(member).isEmpty, tree.text(member) == "custom" {
+            let (label, name) = argument(arguments.dropFirst().first!)
+            let (size, value) = argument(arguments.last!)
+            guard label == "_", size == "size" || size == "fixedSize" else {
+                throw error(id, "expected font name and size or fixedSize")
+            }
+            try literal(name)
+            try call(.custom, number(value), size == "fixedSize" ? 1 : 0, custom != id ? 1 : 0)
             return
         }
         let parts = tree.children(id)

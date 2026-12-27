@@ -19,7 +19,10 @@ struct ValueCache {
             name = tree.file.name
             text = tree.file.source
             bodies = tree.functions.map {
-                let start = Int(tree[$0.body].offset)
+                // A view's private string literals are embedded only in
+                // its own getter. Include their values in the edit range.
+                let first = tree.viewStrings[$0.body]?.values.map { tree[$0].offset }.min()
+                let start = Int(first ?? tree[$0.body].offset)
                 return start..<max(start, $0.endOffset)
             }
         }
