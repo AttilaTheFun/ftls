@@ -19,8 +19,8 @@ The default is Fast. Use `--type-checking explicit` or
 `--type-checking compatible --inference-limit 256` to compare the same
 inputs with a different profile. The optional limit applies only to
 Compatible and ranges from 1 through 100000. The same settings apply to
-isolated files, the combined module and isolated declarations. It records the first actual diagnostic for each file and
-the first for the combined module. A standalone failure may just mean
+isolated files, the combined module and isolated declarations. The tool
+records the first diagnostic for each file and for the combined module. A standalone failure may just mean
 a dependency lives in another file. Conversely, two files that compile
 alone may conflict when compiled together. Use `--require-build` for a
 nonzero exit if the combined module fails.
@@ -66,6 +66,60 @@ prints its compiler metrics as JSON. Use Bazel's action heading to identify
 the module. Cached action output can replay earlier timings, so check
 the execution log for actual worker runs. This option leaves timing
 data out of the object, interface and coverage manifest.
+
+## Profile comparison on application sources
+
+On Nimbus Linux ARM64, FTLS `fa0176452705d195abedddffd1b56f71ca69e848`
+scanned Isomer `66fcdc2fdf8b26561874a2d35164efa8038107ed` and Visor
+`158df38166e31433bd1bf235f0cb855191659a2c`. This scan uses **tracked
+source files** from the directories below. It excludes generated inputs
+such as StorySnippets. The last three columns count isolated probes that
+produced at least one exported symbol.
+
+| Source group | Files | Lines | Probes | Explicit | Fast | Compatible (256) |
+|---|---:|---:|---:|---:|---:|---:|
+| Storybook | 19 | 3,930 | 158 | 17 | 17 | 17 |
+| VisorProtocol | 123 | 5,185 | 134 | 5 | 8 | 8 |
+| VisorClient | 67 | 8,232 | 474 | 8 | 8 | 8 |
+| VisorUI | 101 | 8,042 | 254 | 4 | 9 | 9 |
+| Total | 310 | 25,389 | 1,020 | 34 | 42 | 42 |
+
+The same 42 probes succeeded with Fast and Compatible. No whole file
+or combined group emitted code in these standalone checks. The probe
+counts differ from [linked coverage](HeadlessResults.md) because a
+probe may lose a required peer or produce several symbols. A successful
+candidate can also be absent from the overlay.
+
+The Fast diagnostics point to specific next steps. Of 81 Storybook
+probes that reported `expected 'var'`, 53 stopped at `@State`. Of 214
+VisorClient probes reporting `expected '{'`, 203 stopped at `async`.
+These counts use the token at each diagnostic's original file and
+offset. A single unsupported construct can hide later errors.
+
+VisorProtocol contained 62 key paths, including 29 immediate arguments to
+map and 26 to compactMap. All 26 compactMap sites used
+`compactMap(\.string)`. They need the enclosing JSON representation
+and String arrays. The scalar array and optional projections described
+below do not handle these sites.
+
+To reproduce, build `Compatibility` with `swift build --package-path
+Reference --product Compatibility` in FTLS. Set `tool` to the absolute
+path of `Reference/.build/debug/Compatibility`. In the Visor checkout run
+
+```sh
+for profile in explicit fast compatible; do
+    git ls-files -z -- ':(glob)libraries/visor_protocol/Sources/**/*.swift' |
+        xargs -0 "$tool" --module VisorProtocol --type-checking "$profile" \
+            --declarations --json > "/tmp/VisorProtocol-$profile.json"
+done
+```
+
+Repeat for VisorClient and VisorUI with `visor_client` and `visor_ui`
+in the same path pattern. From the Isomer root, use module Storybook and
+the two paths `':(glob)examples/isomer/storybook/**/*.swift'` and
+`shared/swift_highlighter/SwiftHighlighter.swift` in the same invocation.
+Each file list must fit in a single process invocation. For a larger
+target use the action graph input described below.
 
 ## Native driver
 

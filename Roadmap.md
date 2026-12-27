@@ -24,8 +24,11 @@ Neither improved whole-application build times. The next steps follow from those
 3. Grow Swift ABI interoperability in both directions. Test symbols,
    conventions and layout with the official compiler. Extend ownership,
    collections beyond the initial ARM64 byte, integer and Boolean arrays.
-   Extend single-expression transforms to typed closures, captured
-   mutation and escaping contexts. Exercise generics, protocols and builders against
+   Use the [profile comparison](Documentation/Applications.md#profile-comparison-on-application-sources)
+   to prioritize state storage and property wrappers for Storybook, async
+   functions for VisorClient and typed JSON projections into String arrays
+   for VisorProtocol. Extend inline transforms to typed parameters and
+   escaping closures. Exercise generics, protocols and builders against
    application sources. Keep Explicit and Fast available as Compatible grows.
 4. Run Storybook headless and Visor feature-map tests with successively more
    FTLS code. Compare end-to-end and compiler-only results on matching inputs.

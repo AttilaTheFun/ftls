@@ -833,3 +833,23 @@ uncached. All 25 paired chat replies matched. Seven FTLS worker actions
 supplied 37 original declarations spanning 222 lines in 20 files. Each
 new helper has direct test coverage. Most app code still uses stock
 Swift. Timings from this shared host are excluded.
+
+## Inline projections and application profiles
+
+On Nimbus Linux ARM64 at `fa0176452705d195abedddffd1b56f71ca69e848`,
+`swift Tools/CI.swift` passed 95 SwiftPM tests, 20 differential and 8
+inventory tests, Bazel, native comparisons and independent Node Wasm
+execution. WABT was absent. The stock Bazel toolchain test was cached.
+The two mixed worker runs executed uncached with identical outputs.
+
+The native parser and SwiftSyntax adapter agree on immediate property
+key paths and parenthesized predicates. Native execution checked captured
+array mutation, compactMap ordering, managed optional fields and early
+exit before a division by zero. The scalar projection ran against the
+stock result on ARM64 and in Node. General stored key paths, arrays of
+records and escaping closures remain outside this subset.
+
+The [three-profile scan](Documentation/Applications.md#profile-comparison-on-application-sources)
+used 310 tracked files from four source groups. It identified 42 isolated
+candidates in both Fast and Compatible and 34 in Explicit. No additional
+linked coverage or whole-application speedup follows from these checks.
