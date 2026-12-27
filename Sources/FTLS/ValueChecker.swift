@@ -141,6 +141,10 @@ final class ValueChecker {
 
     func check() throws -> Body {
         let fn = info.function
+        if tree.viewBodies {
+            var view = ViewBody(tree: tree, index: index)
+            return try view.lower(fn.body)
+        }
         // Check defaults even when no call site uses them. Discard the
         // validation instructions before assigning the parameter slots.
         for parameter in info.parameters where parameter.defaultValue != nil {

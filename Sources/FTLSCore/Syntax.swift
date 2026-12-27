@@ -38,7 +38,7 @@ public enum Operation: UInt8, Sendable {
     case reference, integer, floating, boolean, prefix, binary
     case tuple, destructure, localFunction, uninitialized
     case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm
-    case breakStmt, continueStmt, string
+    case breakStmt, continueStmt, string, builder
 }
 
 /// Variable length payloads live in flat side tables. IDs belong to one file.
@@ -130,6 +130,7 @@ public struct FileTree: Sendable {
     public var operators: [NodeID] = []
     public var enumerations: [NodeID] = []
     public var importsFoundation = false
+    public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []
     public var publicTypeOffset: Int?
     public var needsValues = false

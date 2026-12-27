@@ -1,0 +1,216 @@
+import FTLSCore
+
+/// A separate front end for a restricted class of Isomer view bodies.
+/// Calls a versioned Swift runtime surface. No SwiftUI dependency in FTLS.
+extension Compiler {
+    public static func staticViews(module: String, platform: ARM64Platform,
+                                   configuration: Configuration = .init()) -> Compiler {
+        let runtime = ModuleInterface(name: "FTLSViewRuntime", platform: platform,
+                                      exports: ViewOperation.allCases.map(\.prototype))
+        return Compiler(configuration: configuration, parser: ViewParser(),
+                        module: NativeModule(module, dependencies: [runtime]))
+    }
+}
+
+private enum ViewOperation: String, CaseIterable {
+    case bytes, text, stack, end, font, weight, system, bold, italic, monospaced, tracking, kerning
+
+    var symbol: String { "ftls_view1_" + rawValue }
+
+    var parameters: [Scalar] {
+        switch self {
+        case .bytes: [.u64, .u64, .nativeInt]
+        case .text: [.bool]
+        case .stack: [.bool, .nativeInt, .bool, .f64]
+        case .font, .weight: [.nativeInt]
+        case .system: [.f64, .nativeInt, .nativeInt]
+        case .tracking, .kerning: [.f64]
+        case .end, .bold, .italic, .monospaced: []
+        }
+    }
+
+    var prototype: ModuleInterface.Export {
+        let types = ["UInt"] + parameters.map(\.spelling)
+        return .init(name: symbol, labels: Array(repeating: "_", count: types.count),
+                     parameters: types, result: "Void", symbol: symbol)
+    }
+}
+
+/// Check the builder tree in source order and emit native calls. No
+/// callbacks, source text or view descriptions are interpreted at runtime.
+struct ViewBody {
+    let tree: FileTree
+    let index: ValueIndex
+    private var code = Body(locals: [.nativeUInt])
+    private var slots: [String: Int] = [:]
+
+    init(tree: FileTree, index: ValueIndex) {
+        self.tree = tree
+        self.index = index
+        for (i, item) in index.imports.enumerated() where item.module == "FTLSViewRuntime" {
+            slots[item.symbol] = index.functions.count + i
+        }
+    }
+
+    private enum Kind { case text, stack }
+    private static let fonts = ["largeTitle", "title", "title2", "title3", "headline", "body", "callout",
+                                "subheadline", "footnote", "caption", "caption2"]
+    private static let weights = ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
+    private static let designs = ["default", "monospaced", "rounded", "serif"]
+
+    private func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
+        tree.file.error(Int(tree[id].offset), message)
+    }
+
+    mutating func lower(_ root: NodeID) throws -> Body {
+        guard tree.children(root).count == 1, let view = tree.children(root).first else {
+            throw error(root, "expected a single root view")
+        }
+        _ = try emit(view, depth: 0)
+        code.code.append(.exit)
+        return code
+    }
+
+    private mutating func call(_ op: ViewOperation, _ values: UInt64...) throws {
+        guard let slot = slots[op.symbol], index.imports[slot - index.functions.count].signature ==
+              Signature(parameters: [.nativeUInt] + op.parameters, result: .void),
+              values.count == op.parameters.count else {
+            throw tree.file.error(0, "missing or incompatible view runtime function '\(op.symbol)'")
+        }
+        code.code.append(.get(0))
+        for (type, bits) in zip(op.parameters, values) { code.code.append(.literal(type, bits)) }
+        code.code.append(.call(slot))
+    }
+
+    private func argument(_ node: NodeID) -> (String, NodeID) {
+        if tree[node].kind == .argument { return (tree.text(node), tree.children(node).first!) }
+        return ("_", node)
+    }
+
+    private func tag(_ id: NodeID, _ options: [String]) throws -> UInt64 {
+        guard tree[id].kind == .member, tree.children(id).isEmpty,
+              let value = options.firstIndex(of: tree.text(id)) else {
+            throw error(id, "expected a member of " + options.joined(separator: ", "))
+        }
+        return UInt64(value)
+    }
+
+    private func number(_ id: NodeID) throws -> UInt64 {
+        let negative = tree[id].kind == .prefix && tree.text(id) == "-"
+        let literal = negative ? tree.children(id).first! : id
+        guard tree[literal].kind == .integer || tree[literal].kind == .floating else {
+            throw error(id, "expected a literal size")
+        }
+        return try tree.literal(literal, .f64, negative: negative, target: index.target).1
+    }
+
+    private mutating func literal(_ id: NodeID) throws {
+        let spelling = tree.text(id)
+        guard tree[id].kind == .string, !spelling.utf8.contains(92) else {
+            throw error(id, "expected plain text without escapes or interpolation")
+        }
+        // The final chunk can split a scalar across words, so the runtime
+        // decodes UTF-8 only after all chunks have arrived.
+        var bytes = spelling.utf8.dropFirst().dropLast()[...]
+        guard bytes.count <= 32_768 else { throw error(id, "text literal exceeds 32 KiB") }
+        while !bytes.isEmpty {
+            let count = min(16, bytes.count)
+            var a: UInt64 = 0, b: UInt64 = 0
+            for (i, byte) in bytes.prefix(count).enumerated() {
+                if i < 8 { a |= UInt64(byte) << (i * 8) }
+                else { b |= UInt64(byte) << ((i - 8) * 8) }
+            }
+            try call(.bytes, a, b, UInt64(count))
+            bytes = bytes.dropFirst(count)
+        }
+    }
+
+    @discardableResult
+    private mutating func emit(_ id: NodeID, depth: Int) throws -> Kind {
+        guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
+        let parts = tree.children(id)
+        switch tree[id].kind {
+        case .builder:
+            let callee = parts.first!, name = tree.text(callee)
+            guard [.reference, .call].contains(tree[callee].kind), name == "VStack" || name == "HStack" else {
+                throw error(id, "expected VStack or HStack")
+            }
+            let horizontal = name == "HStack"
+            var alignment: UInt64 = 0
+            var spacing: UInt64?
+            var labels: [String] = []
+            for arg in tree.children(callee) {
+                let (label, value) = argument(arg)
+                switch label {
+                case "alignment" where labels.isEmpty:
+                    alignment = try tag(value, horizontal ? ["center", "top", "bottom"] : ["center", "leading", "trailing"])
+                case "spacing" where spacing == nil: spacing = try number(value)
+                default: throw error(arg, "unexpected stack argument")
+                }
+                labels.append(label)
+            }
+            try call(.stack, horizontal ? 1 : 0, alignment, spacing == nil ? 0 : 1, spacing ?? 0)
+            let children = tree.children(parts.last!)
+            guard !children.isEmpty else { throw error(id, "empty view builder") }
+            for child in children { try emit(child, depth: depth + 1) }
+            try call(.end)
+            return .stack
+        case .call where tree.text(id) == "Text" && parts.count == 1:
+            let (label, text) = argument(parts.first!)
+            guard label == "_" || label == "verbatim" else { throw error(id, "unknown Text initializer") }
+            try literal(text)
+            try call(.text, label == "verbatim" ? 1 : 0)
+            return .text
+        case .invoke:
+            let member = parts.first!
+            guard tree[member].kind == .member, let base = tree.children(member).first else {
+                throw error(id, "expected a view modifier")
+            }
+            let kind = try emit(base, depth: depth + 1)
+            let name = tree.text(member)
+            let args = parts.dropFirst()
+            if args.count == 1, let arg = args.first, argument(arg).0 == "_" {
+                switch name {
+                case "tracking": try call(.tracking, number(arg))
+                case "kerning" where kind == .text: try call(.kerning, number(arg))
+                case "fontWeight" where kind == .text: try call(.weight, tag(arg, Self.weights))
+                case "font" where kind == .text: try font(arg)
+                default: throw error(member, "unsupported modifier '\(name)'")
+                }
+            } else if args.isEmpty, kind == .text {
+                switch name {
+                case "bold": try call(.bold)
+                case "italic": try call(.italic)
+                case "monospaced": try call(.monospaced)
+                default: throw error(member, "unsupported Text modifier '\(name)'")
+                }
+            } else { throw error(id, "unsupported view modifier arguments") }
+            return kind
+        default: throw error(id, "unsupported view builder expression")
+        }
+    }
+
+    private mutating func font(_ id: NodeID) throws {
+        if tree[id].kind == .member {
+            try call(.font, tag(id, Self.fonts))
+            return
+        }
+        let parts = tree.children(id)
+        guard tree[id].kind == .invoke, let callee = parts.first, tree[callee].kind == .member,
+              tree.children(callee).isEmpty, tree.text(callee) == "system" else {
+            throw error(id, "expected a text style or system font")
+        }
+        var size: UInt64?, weight: UInt64?, design: UInt64?
+        for arg in parts.dropFirst() {
+            let (label, value) = argument(arg)
+            switch label {
+            case "size" where size == nil: size = try number(value)
+            case "weight" where size != nil && weight == nil && design == nil: weight = try tag(value, Self.weights)
+            case "design" where size != nil && design == nil: design = try tag(value, Self.designs)
+            default: throw error(arg, "unexpected system font argument")
+            }
+        }
+        guard let size else { throw error(id, "expected system font size") }
+        try call(.system, size, weight ?? 3, design ?? 0)
+    }
+}

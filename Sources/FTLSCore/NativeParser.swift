@@ -16,17 +16,18 @@ public struct NativeParser: SourceParser {
     }
 }
 
-private struct Expression {
+struct Expression {
     var id: NodeID
     var height = 1
 }
 
-private struct Parser: ~Copyable {
+struct Parser: ~Copyable {
     var lexer: Lexer
     var tree: FileTree
     var token = Token()
     var nesting = 0
     var blockEnd = 0
+    var builderClosures = false
 
     func error(_ message: String) -> CompilerDiagnostic { tree.file.error(token.offset, message) }
 
@@ -523,6 +524,9 @@ private struct Parser: ~Copyable {
                 let args = try arguments(subscripted ? "]" : ")", height: &height)
                 e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
                 e.height = max(e.height, height - 1)
+            } else if builderClosures, token.text == "{" {
+                let content = try block()
+                e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
             } else if !token.leadingSpace, try take("!") {
                 tree.needsValues = true
                 e.id = tree.append(.unwrap, at: whereAt, children: [e.id])

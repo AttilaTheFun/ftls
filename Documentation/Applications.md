@@ -174,3 +174,27 @@ Other supported signatures, including Unicode.Scalar and small optional
 unsigned results, use an explicit symbol in the declaration. A name
 that would require whole-identifier substitution also uses that path.
 The grammar is documented in [Swift's ABI manual](https://github.com/swiftlang/swift/blob/main/docs/ABI/Mangling.rst).
+
+## Stateless view bodies
+
+Add `--views` to ApplicationOverlay's Storybook command on a fresh
+checkout. The additional selection includes TextStylesStory,
+TextWeightsStory, TextTrackingStory and TextMarkdownStory from
+stories/Text.swift. The original file still generates the listings. In
+stock mode it also supplies all four implementations. In mixed mode
+the library sees a copy with just those four structs replaced by host
+witnesses. The extracted structs go to the native FTLS view parser.
+Use `ISO_STORYBOOK_STORY` values `text.styles`, `text.weights`,
+`text.tracking` and `text.markdown` to compare the screens. Check
+`StoryBodies_native/StoryBodies.json` alongside the predicate manifest.
+
+This is an opt-in lowering of a restricted family of ViewBuilder bodies.
+FTLS parses the original declarations, verifies the stack, text and
+modifier arguments, embeds UTF-8 chunks as native constants and calls
+Swift functions for each operation. The host supplies SwiftUI objects,
+actor isolation, reference counting, View witnesses and type metadata.
+Its stateless stacks use ForEach over type-erased children. Identity and
+layout may differ from a ViewBuilder tuple. Do not use this for stateful
+children. Stored properties, arbitrary closures, interpolation, dynamic
+values and general opaque results are rejected. The host adapter lives
+in Toolchain/Isomer. Only a consuming Isomer graph builds it.

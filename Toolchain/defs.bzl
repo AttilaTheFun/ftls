@@ -23,6 +23,8 @@ def _compile_impl(ctx):
     args.add("-parse-as-library")
     args.add("-incremental")
     args.add("-O" if ctx.var["COMPILATION_MODE"] == "opt" else "-Onone")
+    if ctx.attr.view_bodies:
+        args.add("--ftls-view-bodies")
     args.add("--fast")
     args.add("-c")
     args.add("-o", obj)
@@ -58,12 +60,13 @@ _compile = rule(
     attrs = {
         "srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
         "module_name": attr.string(mandatory = True),
+        "view_bodies": attr.bool(),
         "imports": attr.label_list(allow_files = [".ftlsmodule"]),
     },
     toolchains = [_TYPE],
 )
 
-def ftls_swift_library(name, srcs, module_name, deps = [], imports = [], visibility = None, tags = []):
+def _native_library(name, srcs, module_name, deps, imports, visibility, tags, view_bodies):
     """Select a stock swift_library or the FTLS implementation and swift_import.
 
     deps carries link dependencies in both modes. List corresponding FTLS
@@ -77,6 +80,7 @@ def ftls_swift_library(name, srcs, module_name, deps = [], imports = [], visibil
         module_name = module_name,
         srcs = srcs,
         imports = imports,
+        view_bodies = view_bodies,
         visibility = private,
         tags = internal_tags,
     )
@@ -99,17 +103,26 @@ def ftls_swift_library(name, srcs, module_name, deps = [], imports = [], visibil
         module_name = module_name,
         swiftinterface = ":" + name + "_interface",
         deps = deps + [":" + name + "_objects"],
-        visibility = private,
+        visibility = visibility if view_bodies else private,
         tags = internal_tags,
     )
+
+def ftls_view_bodies(name, srcs, module_name, deps = [], visibility = None, tags = []):
+    """Compile static view bodies. The consuming target selects the wrappers."""
+    _native_library(name, srcs, module_name, deps, [], visibility, tags, True)
+    native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
+
+def ftls_swift_library(name, srcs, module_name, deps = [], imports = [], visibility = None, tags = []):
+    """Select the original Swift implementation or FTLS via a Bazel flag."""
+    _native_library(name, srcs, module_name, deps, imports, visibility, tags, False)
     swift_library(
         name = name + "_stock",
         module_name = module_name,
         srcs = srcs,
         features = ["swift.enable_v6"],
         deps = deps,
-        visibility = private,
-        tags = internal_tags,
+        visibility = ["//visibility:private"],
+        tags = tags + ["manual"],
     )
     native.alias(
         name = name,

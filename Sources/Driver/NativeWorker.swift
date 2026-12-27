@@ -10,6 +10,7 @@ private struct ModuleKey: Equatable {
     let optimize: Bool
     let profile: FTLS.Configuration.TypeChecking
     let inferenceLimit: Int
+    let views: Bool
 }
 
 private final class Build {
@@ -21,7 +22,9 @@ private final class Build {
         let config = FTLS.Configuration(typeChecking: key.profile, optimize: key.optimize,
                                         inferenceLimit: key.inferenceLimit)
         let module = NativeModule(key.name, dependencies: key.imports)
-        session = Compiler(configuration: config, module: module).makeSession()
+        let compiler = key.views ? Compiler.staticViews(module: key.name, platform: key.platform, configuration: config)
+                                 : Compiler(configuration: config, module: module)
+        session = compiler.makeSession()
     }
 }
 
@@ -59,9 +62,12 @@ final class NativeWorker {
             }
             return try JSONDecoder().decode(ModuleInterface.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         }
+        guard !action.views || dependencies.isEmpty else {
+            throw ValidationError("view body builds accept only the built-in view runtime interface")
+        }
         let key = ModuleKey(name: plan.module, platform: target, sources: paths,
                             imports: dependencies, optimize: !action.unoptimized, profile: action.checking.profile,
-                            inferenceLimit: action.checking.inferenceLimit ?? 256)
+                            inferenceLimit: action.checking.inferenceLimit ?? 256, views: action.views)
         let build: Build
         if action.incremental, let previous = active, previous.key == key { build = previous }
         else { build = Build(key) }
@@ -108,7 +114,7 @@ final class NativeWorker {
                 Manifest.Input(path: paths[i], lines: counts[i], symbols: definitions[i],
                                object: plan.objects[paths[i]] ?? plan.object)
             }
-            let report = Manifest(module: key.name, platform: key.platform, profile: key.profile.rawValue,
+            let report = Manifest(module: key.name, platform: key.platform, profile: key.views ? "staticViews" : key.profile.rawValue,
                                   optimized: key.optimize, interfaces: interfaces, sources: inputs)
             try write(encoder.encode(report), path)
         }
