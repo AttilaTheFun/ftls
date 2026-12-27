@@ -26,10 +26,13 @@ struct NativeAction: ParsableCommand {
     @Flag(name: .customLong("emit-module", withSingleDash: true)) var emitModule = false
     @Flag(name: .customLong("emit-dependencies", withSingleDash: true)) var emitDependencies = false
     @Flag(name: .customLong("typecheck", withSingleDash: true)) var typecheck = false
+    // Compatibility flags. Native actions already parse library sources
+    // and compile one whole module. The output map selects object splitting.
     @Flag(name: .customLong("parse-as-library", withSingleDash: true)) var library = false
     @Flag(name: [.customLong("whole-module-optimization", withSingleDash: true),
                  .customLong("wmo", withSingleDash: true)]) var wholeModule = false
     @Flag(name: .customLong("incremental", withSingleDash: true)) var incremental = false
+    // No effect while every FTLS diagnostic is an error.
     @Flag(name: .customLong("warnings-as-errors", withSingleDash: true)) var strict = false
     @Flag(name: .customLong("Onone", withSingleDash: true)) var unoptimized = false
     @Flag(name: .customShort("O")) var optimized = false

@@ -67,6 +67,12 @@ under either the empty module key or each input path. Per-source
 objects keep cross-file calls as undefined relocations. Dependencies
 conservatively include all sources and provided interfaces.
 
+Native actions already treat the inputs as library sources and check the
+whole module together. The flags `-parse-as-library`, `-wmo` and
+`-whole-module-optimization` have no additional effect. Use `-O` to enable
+optimization and the output map to choose how objects are split. FTLS
+currently emits only errors, so `-warnings-as-errors` has no effect.
+
 The driver emits versioned FTLS metadata for `--ftls-import` and `-I`.
 The latter loads every .ftlsmodule in search order with the first
 filename winning. Prefer named inputs in hermetic builds. Swift imports
