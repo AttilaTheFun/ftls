@@ -8,7 +8,9 @@ Neither improved whole-application build times. The next steps follow from those
    on a quiet machine with the [alternating runner](Documentation/Applications.md#paired-application-measurements).
    Compare QR remainder before and after the ARM64 leaf changes. Separate
    worker compiler phases, Swift module import, link and Bazel overhead.
-   The verified selection now includes 14 Storybook and 30 Visor declarations.
+   The quiet comparison pins 14 Storybook and 30 Visor declarations.
+   Later [Storybook checks](Documentation/HeadlessResults.md#storybook-geometry)
+   cover 17 linked declarations and compare three new layouts at two sizes.
    Increase the number of original function bodies per worker request.
    Use declaration probes and the actual app actions to select candidates.
    Recheck the unmodified Swift baseline whenever pins change. Use
