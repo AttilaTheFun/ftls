@@ -18,6 +18,7 @@ private enum ViewOperation: String, CaseIterable {
     case labelTitle, label, labelStyle, custom, fixedSize, digits, lines, scale, width
 
     case expand, textAlignment, truncation
+    case beginKey, keyLiteral, keyText, keyImage, endKey, underline, strike, color, style
 
     var symbol: String { "ftls_view1_" + rawValue }
 
@@ -27,7 +28,8 @@ private enum ViewOperation: String, CaseIterable {
         case .text: [.bool]
         case .stack: [.bool, .nativeInt, .bool, .f64]
         case .font, .weight, .lines, .labelStyle, .expand, .textAlignment, .truncation: [.nativeInt]
-        case .labelTitle, .label, .digits: []
+        case .labelTitle, .label, .digits, .beginKey, .keyLiteral, .keyText, .keyImage, .endKey: []
+        case .underline, .strike, .color, .style: [.nativeInt]
         case .scale: [.f64]
         case .width: [.f64, .nativeInt]
         case .custom: [.f64, .bool, .bool]
@@ -66,6 +68,7 @@ struct ViewBody {
     private static let fonts = ["largeTitle", "title", "title2", "title3", "headline", "body", "callout",
                                 "subheadline", "footnote", "caption", "caption2"]
     private static let weights = ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
+    private static let colors = ["primary", "secondary", "red", "orange", "blue", "green", "purple", "pink"]
     private static let designs = ["default", "monospaced", "rounded", "serif"]
 
     private func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
@@ -178,7 +181,29 @@ struct ViewBody {
         case .call where tree.text(id) == "Text" && parts.count == 1:
             let (label, text) = argument(parts.first!)
             guard label == "_" || label == "verbatim" else { throw error(id, "unknown Text initializer") }
-            if tree[text].kind == .reference, let stored = constants[tree.text(text)] {
+            if tree[text].kind == .interpolation, label == "_" {
+                try call(.beginKey)
+                for segment in tree.children(text) {
+                    if tree[segment].kind == .string {
+                        try literal(segment)
+                        try call(.keyLiteral)
+                    } else {
+                        let value = tree.children(segment).first!
+                        let args = tree.children(value)
+                        if tree[value].kind == .call, tree.text(value) == "Image",
+                           args.count == 1, let arg = args.first, argument(arg).0 == "systemName" {
+                            try literal(argument(arg).1)
+                            try call(.keyImage)
+                        } else {
+                            guard try emit(value, depth: depth + 1) == .text else {
+                                throw error(value, "expected interpolated Text or Image")
+                            }
+                            try call(.keyText)
+                        }
+                    }
+                }
+                try call(.endKey)
+            } else if tree[text].kind == .reference, let stored = constants[tree.text(text)] {
                 try literal(stored)
                 try call(.text, 1)
             } else {
@@ -194,6 +219,17 @@ struct ViewBody {
             let kind = try emit(base, depth: depth + 1)
             let name = tree.text(member)
             let args = parts.dropFirst()
+            if kind == .text, name == "underline" || name == "strikethrough" {
+                var color: UInt64 = 0
+                if !args.isEmpty {
+                    guard args.count == 1, let first = args.first, argument(first).0 == "color" else {
+                        throw error(id, "expected color argument")
+                    }
+                    color = try tag(argument(first).1, Self.colors) + 1
+                }
+                try call(name == "underline" ? .underline : .strike, color)
+                return .text
+            }
             if name == "frame", (1...2).contains(args.count), let first = args.first {
                 var alignment: UInt64 = 0
                 if args.count == 2 {
@@ -222,6 +258,8 @@ struct ViewBody {
             if args.count == 1, let arg = args.first, argument(arg).0 == "_" {
                 switch name {
                 case "tracking": try call(.tracking, number(arg))
+                case "foregroundColor" where kind == .text: try call(.color, tag(arg, Self.colors))
+                case "foregroundStyle" where kind == .text: try call(.style, tag(arg, Self.colors))
                 case "kerning" where kind == .text: try call(.kerning, number(arg))
                 case "fontWeight" where kind == .text: try call(.weight, tag(arg, Self.weights))
                 case "font" where kind == .text: try font(arg)

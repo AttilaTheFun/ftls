@@ -7,6 +7,8 @@ private let views = #"""
     struct Title: View {
         var body: some View {
             VStack(alignment: .leading, spacing: 6) {
+                Text("Try \(Text("nested \(Image(systemName: "star"))").bold()) here")
+                    .underline(color: .red).strikethrough().foregroundStyle(.orange)
                 Text("Fitted").monospacedDigit().lineLimit(1).minimumScaleFactor(0.5).frame(width: 220, alignment: .leading)
                 Text("Font").font(.custom("Karla", fixedSize: 17).bold()).fixedSize(horizontal: false, vertical: true)
                 Label("Folders", systemImage: "folder").labelStyle(.iconOnly).font(.title2)
@@ -57,6 +59,7 @@ private let views = #"""
     #"Text("x").lineLimit(1.5)"#, #"Text("x").lineLimit(1).kerning(1)"#,
     #"Text("x").font(.custom("Karla", scale: 4))"#, #"Text("x").frame(width: 1, alignment: .top)"#,
     #"Text("x").frame(maxWidth: .greatestFiniteMagnitude)"#, #"Text("x").truncationMode(.end)"#,
+    #"Text("bad \(Text("title").frame(width: 4))")"#, #"Text("bad").foregroundColor(.unknown)"#,
     #"Text(input)"#, #"Text("hi").font(.notAStyle)"#, #"Text("hi").bold(true)"#,
     #"VStack { Button("Tap") {} }"#, #"VStack { }"#, #"VStack(alignment: .top) { Text("bad") }"#,
     #"HStack(spacing: 3, spacing: 1) { Text("bad") }"#, #"Text("hi \(world)")"#,

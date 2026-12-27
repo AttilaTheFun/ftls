@@ -33,6 +33,7 @@ private final class Builder {
     var groups = [Group()]
     var bytes: [UInt8] = []
     var labelTitle: String?
+    var keys: [LocalizedStringKey.StringInterpolation] = []
 
     func string() -> String {
         defer { bytes.removeAll(keepingCapacity: true) }
@@ -68,6 +69,7 @@ private final class Builder {
         }
     }
 
+    static let colors: [Color] = [.primary, .secondary, .red, .orange, .blue, .green, .purple, .pink]
     static let fonts: [Font] = [.largeTitle, .title, .title2, .title3, .headline, .body, .callout,
                                 .subheadline, .footnote, .caption, .caption2]
     static let weights: [Font.Weight] = [.ultraLight, .thin, .light, .regular, .medium, .semibold, .bold, .heavy, .black]
@@ -80,7 +82,7 @@ public func renderFTLSBody(_ build: (UInt) -> Void) -> AnyView {
     Builder.active.append(builder)
     defer { Builder.active.removeLast() }
     build(UInt(Builder.active.count))
-    precondition(builder.groups.count == 1 && builder.groups[0].items.count == 1 && builder.bytes.isEmpty && builder.labelTitle == nil)
+    precondition(builder.groups.count == 1 && builder.groups[0].items.count == 1 && builder.bytes.isEmpty && builder.labelTitle == nil && builder.keys.isEmpty)
     return builder.pop().erased
 }
 
@@ -226,4 +228,57 @@ public func textAlignment(_ id: UInt, _ alignment: Int) {
 public func truncate(_ id: UInt, _ mode: Int) {
     let position: Text.TruncationMode = [.head, .middle, .tail][mode]
     Builder.current(id).wrap { $0.truncationMode(position) }
+}
+
+@MainActor @_silgen_name("ftls_view1_beginKey")
+public func beginKey(_ id: UInt) {
+    Builder.current(id).keys.append(.init(literalCapacity: 0, interpolationCount: 0))
+}
+
+@MainActor @_silgen_name("ftls_view1_keyLiteral")
+public func keyLiteral(_ id: UInt) {
+    let builder = Builder.current(id)
+    let literal = builder.string()
+    builder.keys[builder.keys.count - 1].appendLiteral(literal)
+}
+
+@MainActor @_silgen_name("ftls_view1_keyText")
+public func keyText(_ id: UInt) {
+    let builder = Builder.current(id)
+    guard case .text(let text) = builder.pop() else { preconditionFailure("expected Text interpolation") }
+    builder.keys[builder.keys.count - 1].appendInterpolation(text)
+}
+
+@MainActor @_silgen_name("ftls_view1_keyImage")
+public func keyImage(_ id: UInt) {
+    let builder = Builder.current(id)
+    let image = Image(systemName: builder.string())
+    builder.keys[builder.keys.count - 1].appendInterpolation(image)
+}
+
+@MainActor @_silgen_name("ftls_view1_endKey")
+public func endKey(_ id: UInt) {
+    let builder = Builder.current(id)
+    let key = LocalizedStringKey(stringInterpolation: builder.keys.removeLast())
+    builder.append(.text(Text(key)))
+}
+
+@MainActor @_silgen_name("ftls_view1_underline")
+public func underlineText(_ id: UInt, _ color: Int) {
+    Builder.current(id).update { $0.underline(color: color == 0 ? nil : Builder.colors[color - 1]) }
+}
+
+@MainActor @_silgen_name("ftls_view1_strike")
+public func strikeText(_ id: UInt, _ color: Int) {
+    Builder.current(id).update { $0.strikethrough(color: color == 0 ? nil : Builder.colors[color - 1]) }
+}
+
+@MainActor @_silgen_name("ftls_view1_color")
+public func textColor(_ id: UInt, _ color: Int) {
+    Builder.current(id).update { $0.foregroundColor(Builder.colors[color]) }
+}
+
+@MainActor @_silgen_name("ftls_view1_style")
+public func textStyle(_ id: UInt, _ color: Int) {
+    Builder.current(id).update { $0.foregroundStyle(Builder.colors[color]) }
 }
