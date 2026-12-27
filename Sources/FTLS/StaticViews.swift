@@ -21,12 +21,19 @@ private enum ViewOperation: String, CaseIterable {
     case expand, textAlignment, truncation
     case beginKey, keyLiteral, keyText, keyImage, endKey, underline, strike, color, style
 
+    case depthStack, grid, row, fill, padding
+
     var symbol: String { "ftls_view1_" + rawValue }
 
     var parameters: [Scalar] {
         switch self {
         case .bytes: [.u64, .u64, .nativeInt]
         case .text: [.bool]
+        case .depthStack: [.nativeInt]
+        case .grid: [.nativeInt, .bool, .f64, .bool, .f64]
+        case .row: []
+        case .fill: [.nativeInt, .f64, .nativeInt, .f64]
+        case .padding: [.f64]
         case .stack: [.bool, .nativeInt, .bool, .f64]
         case .font, .weight, .lines, .labelStyle, .expand, .textAlignment, .truncation: [.nativeInt]
         case .labelTitle, .label, .digits, .beginKey, .keyLiteral, .keyText, .keyImage, .endKey: []
@@ -72,6 +79,9 @@ struct ViewBody {
                                 "subheadline", "footnote", "caption", "caption2"]
     private static let weights = ["ultraLight", "thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"]
     private static let colors = ["primary", "secondary", "red", "orange", "blue", "green", "purple", "pink"]
+    private static let alignments = ["center", "leading", "trailing", "top", "bottom",
+                                     "topLeading", "topTrailing", "bottomLeading", "bottomTrailing"]
+    private static let shapes = ["Rectangle", "RoundedRectangle", "Circle", "Capsule", "Ellipse"]
     private static let designs = ["default", "monospaced", "rounded", "serif"]
 
     private func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
@@ -142,34 +152,81 @@ struct ViewBody {
         }
     }
 
+    private func color(_ arg: NodeID) throws -> (UInt64, UInt64) {
+        var base = arg
+        var opacity = 1.0.bitPattern
+        if tree[arg].kind == .invoke {
+            let inputs = tree.children(arg)
+            guard inputs.count == 2, let method = inputs.first, tree[method].kind == .member,
+                  tree.text(method) == "opacity", let receiver = tree.children(method).first,
+                  let amount = inputs.last, argument(amount).0 == "_" else {
+                throw error(arg, "expected a Color with literal opacity")
+            }
+            base = receiver
+            opacity = try number(amount)
+        }
+        guard tree[base].kind == .member, let type = tree.children(base).first,
+              tree[type].kind == .reference, tree.text(type) == "Color",
+              let tag = Self.colors.firstIndex(of: tree.text(base)) else {
+            throw error(arg, "expected a named Color")
+        }
+        return (UInt64(tag), opacity)
+    }
+
+    private mutating func beginLayout(_ callee: NodeID, row: Bool) throws {
+        let name = tree.text(callee)
+        guard [.reference, .call].contains(tree[callee].kind), (name == "GridRow") == row else {
+            throw error(callee, row ? "expected GridRow" : "expected a stack or grid")
+        }
+        let labels: [String]
+        switch name {
+        case "VStack", "HStack": labels = ["alignment", "spacing"]
+        case "ZStack": labels = ["alignment"]
+        case "Grid": labels = ["alignment", "horizontalSpacing", "verticalSpacing"]
+        case "GridRow": labels = []
+        default: throw error(callee, "unsupported view builder")
+        }
+        var next = 0
+        var alignment: UInt64 = 0
+        var spacing: UInt64?, vertical: UInt64?
+        for arg in tree.children(callee) {
+            let (label, value) = argument(arg)
+            guard let position = labels[next...].firstIndex(of: label) else {
+                throw error(arg, "unexpected layout argument")
+            }
+            next = position + 1
+            switch label {
+            case "alignment":
+                let choices = name == "HStack" ? ["center", "top", "bottom"] :
+                    name == "VStack" ? ["center", "leading", "trailing"] : Self.alignments
+                alignment = try tag(value, choices)
+            case "verticalSpacing": vertical = try number(value)
+            default: spacing = try number(value)
+            }
+        }
+        switch name {
+        case "GridRow": try call(.row)
+        case "Grid": try call(.grid, alignment, spacing == nil ? 0 : 1, spacing ?? 0,
+                              vertical == nil ? 0 : 1, vertical ?? 0)
+        case "ZStack": try call(.depthStack, alignment)
+        default: try call(.stack, name == "HStack" ? 1 : 0, alignment, spacing == nil ? 0 : 1, spacing ?? 0)
+        }
+    }
+
     @discardableResult
-    private mutating func emit(_ id: NodeID, depth: Int) throws -> Kind {
+    private mutating func emit(_ id: NodeID, depth: Int, row: Bool = false) throws -> Kind {
         guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
         let parts = tree.children(id)
         switch tree[id].kind {
         case .builder:
             let callee = parts.first!, name = tree.text(callee)
-            guard [.reference, .call].contains(tree[callee].kind), name == "VStack" || name == "HStack" else {
-                throw error(id, "expected VStack or HStack")
-            }
-            let horizontal = name == "HStack"
-            var alignment: UInt64 = 0
-            var spacing: UInt64?
-            var labels: [String] = []
-            for arg in tree.children(callee) {
-                let (label, value) = argument(arg)
-                switch label {
-                case "alignment" where labels.isEmpty:
-                    alignment = try tag(value, horizontal ? ["center", "top", "bottom"] : ["center", "leading", "trailing"])
-                case "spacing" where spacing == nil: spacing = try number(value)
-                default: throw error(arg, "unexpected stack argument")
-                }
-                labels.append(label)
-            }
-            try call(.stack, horizontal ? 1 : 0, alignment, spacing == nil ? 0 : 1, spacing ?? 0)
+            try beginLayout(callee, row: row)
             let children = tree.children(parts.last!)
             guard !children.isEmpty else { throw error(id, "empty view builder") }
-            for child in children { try emit(child, depth: depth + 1) }
+            for child in children {
+                if name == "Grid" && tree[child].kind != .builder { throw error(child, "expected a GridRow") }
+                try emit(child, depth: depth + 1, row: name == "Grid")
+            }
             try call(.end)
             return .stack
         case .call where parts.isEmpty && ["Divider", "Spacer"].contains(tree.text(id)):
@@ -222,9 +279,23 @@ struct ViewBody {
             guard tree[member].kind == .member, let base = tree.children(member).first else {
                 throw error(id, "expected a view modifier")
             }
-            let kind = try emit(base, depth: depth + 1)
             let name = tree.text(member)
             let args = parts.dropFirst()
+            if name == "fill", tree[base].kind == .call, let shape = Self.shapes.firstIndex(of: tree.text(base)),
+               args.count == 1, let arg = args.first, argument(arg).0 == "_" {
+                let inputs = tree.children(base)
+                var radius: UInt64 = 0
+                if tree.text(base) == "RoundedRectangle" {
+                    guard inputs.count == 1, let input = inputs.first, argument(input).0 == "cornerRadius" else {
+                        throw error(base, "expected a corner radius")
+                    }
+                    radius = try number(argument(input).1)
+                } else if !inputs.isEmpty { throw error(base, "unexpected shape arguments") }
+                let (color, opacity) = try color(arg)
+                try call(.fill, UInt64(shape), radius, color, opacity)
+                return .view
+            }
+            let kind = try emit(base, depth: depth + 1)
             if kind == .text, name == "underline" || name == "strikethrough" {
                 var color: UInt64 = 0
                 if !args.isEmpty {
@@ -270,16 +341,12 @@ struct ViewBody {
                 case "layoutPriority":
                     try call(.priority, number(arg))
                     return .view
+                case "padding":
+                    try call(.padding, number(arg))
+                    return .view
                 case "background":
-                    let inputs = tree.children(arg)
-                    guard tree[arg].kind == .invoke, inputs.count == 2,
-                          let opacity = inputs.first, tree[opacity].kind == .member, tree.text(opacity) == "opacity",
-                          let color = tree.children(opacity).first, tree[color].kind == .member,
-                          let type = tree.children(color).first, tree[type].kind == .reference, tree.text(type) == "Color",
-                          let tag = Self.colors.firstIndex(of: tree.text(color)) else {
-                        throw error(arg, "expected Color member with literal opacity")
-                    }
-                    try call(.background, UInt64(tag), number(inputs.last!))
+                    let (color, opacity) = try color(arg)
+                    try call(.background, color, opacity)
                     return .view
                 case "tracking": try call(.tracking, number(arg))
                 case "foregroundColor" where kind == .text: try call(.color, tag(arg, Self.colors))
