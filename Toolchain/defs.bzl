@@ -2,6 +2,7 @@
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_import", "swift_library")
+load(":Toolchain.bzl", "FTLSFlagInfo")
 
 _TYPE = Label("//Toolchain:type")
 _ENABLED = Label("//Toolchain:use_ftls")
@@ -30,6 +31,8 @@ def _compile_impl(ctx):
     if ctx.attr.runtime:
         args.add("--ftls-runtime")
     args.add_all(ctx.attr.defines, before_each = "-D")
+    if ctx.attr._timings[FTLSFlagInfo].value:
+        args.add("--timings")
     args.add("--fast")
     args.add("-c")
     args.add("-o", obj)
@@ -63,6 +66,7 @@ def _compile_impl(ctx):
 _compile = rule(
     implementation = _compile_impl,
     attrs = {
+        "_timings": attr.label(default = Label("//Toolchain:timings"), providers = [FTLSFlagInfo]),
         "srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
         "module_name": attr.string(mandatory = True),
         "view_bodies": attr.bool(),

@@ -47,6 +47,13 @@ Count only implementations that were emitted by FTLS and linked into the
 tested application. Track library declarations, generated source and
 official Swift modules separately.
 
+For FTLS phase measurements add `--@ftls//Toolchain:timings` to both
+the initial build and subsequent edits. Each executed FTLSCompile action
+prints its compiler metrics as JSON. Use Bazel's action heading to identify
+the module. Cached action output can replay earlier timings, so check
+the execution log for actual worker runs. This option leaves timing
+data out of the object, interface and coverage manifest.
+
 ## Native driver
 
 The native driver accepts an ARM64 module action. For example, in a

@@ -9,6 +9,11 @@ ftls_enabled(
     build_setting_default = False,
 )
 
+ftls_enabled(
+    name = "timings",
+    build_setting_default = False,
+)
+
 config_setting(
     name = "use_ftls",
     flag_values = {":enabled": "true"},

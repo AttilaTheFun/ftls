@@ -1,7 +1,9 @@
 """FTLS execution tool and target ABI selection."""
 
+FTLSFlagInfo = provider(fields = {"value": "Configured Boolean value."})
+
 def _flag_impl(ctx):
-    return []
+    return [FTLSFlagInfo(value = ctx.build_setting_value)]
 
 ftls_enabled = rule(
     implementation = _flag_impl,
