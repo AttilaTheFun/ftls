@@ -217,7 +217,11 @@ struct WebAssembly: ~Copyable {
                 loops.removeLast()
                 instructions.bytes += [0x0c, 0, 0x0b, 0x0b]
             case .convert(let from, let to):
-                if from.floating {
+                if from.integer && to.integer {
+                    if from.bits == 64 && to.bits < 64 { instructions.byte(0xa7) }
+                    if from.bits < 64 && to.bits == 64 { instructions.byte(from.signed ? 0xac : 0xad) }
+                    instructions.narrow(to)
+                } else if from.floating {
                     instructions.byte(to == .f32 ? 0xb6 : 0xbb)
                 } else {
                     var opcode: UInt8 = to == .f32 ? 0xb2 : 0xb7

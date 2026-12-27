@@ -392,7 +392,8 @@ struct Parser: ~Copyable {
         case "for":
             tree.needsValues = true
             try advance()
-            let variable = try name()
+            let variable = token
+            if try !take("_") { _ = try name() }
             try require("in")
             let range = try expression().id
             let body = try block()
@@ -592,7 +593,7 @@ struct Parser: ~Copyable {
                 if !token.newline, try take("(") {
                     var height = 1
                     let args = try arguments(")", height: &height)
-                    if text == "SIMD2" || text == "SIMD3" || text == "SIMD4" { tree.needsValues = true }
+                    if text == "SIMD2" || text == "SIMD3" || text == "SIMD4" || text.hasPrefix("Int") || text.hasPrefix("UInt") { tree.needsValues = true }
                     return Expression(id: tree.append(.call, at: first.offset, text: text, children: args), height: height)
                 }
                 return Expression(id: tree.append(.reference, at: first.offset, text: text))

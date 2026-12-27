@@ -50,7 +50,14 @@ extension MachineFunction {
     }
 
     mutating func convert(_ dest: Reg, _ src: Reg, _ from: Scalar, _ to: Scalar) {
-        if from.floating {
+        if from.integer && to.integer {
+            if from.bits < 64 && to.bits == 64 && from.signed {
+                rr(0x93407c00, dest, src) // sxtw
+            } else if from.bits != to.bits && (from.bits == 64 || to.bits == 64) {
+                rrr(0x2a000000, dest, 31, src) // mov Wd, Ws also clears the top half
+            } else { move(dest, src, to) }
+            normalize(dest, to, checked: false)
+        } else if from.floating {
             rr(from == .f32 ? 0x1e22c000 : 0x1e624000, dest, src) // fcvt
         } else {
             var op: UInt32 = from.signed ? 0x1e220000 : 0x1e230000 // scvtf / ucvtf

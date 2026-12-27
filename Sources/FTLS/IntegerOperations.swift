@@ -1,6 +1,24 @@
 import FTLSCore
 
 extension ValueChecker {
+    /// The backend conversion truncates or extends. Emit the necessary
+    /// representability tests in the source type before losing any bits.
+    func checkedConversion(_ value: Value, from: Scalar, to: Scalar) -> Value {
+        let sourceBits = from.bits - (from.signed ? 1 : 0)
+        let targetBits = to.bits - (to.signed ? 1 : 0)
+        func reject(_ condition: Binary, _ bound: UInt64) {
+            body.code += [.get(value.first), .literal(from, bound), .binary(condition, from),
+                          .branch, .unreachable, .end]
+        }
+        if from.signed {
+            if !to.signed { reject(.lt, 0) }
+            else if sourceBits > targetBits { reject(.lt, UInt64.max << targetBits) }
+        }
+        if sourceBits > targetBits { reject(.gt, (UInt64(1) << targetBits) - 1) }
+        body.code += [.get(value.first), .convert(from, to)]
+        return scalar(to)
+    }
+
     /// Swift accepts a separately typed shift count. A negative count
     /// reverses direction. Hardware masks counts, so handle shifts at or
     /// beyond the width *before* narrowing or negating the count.

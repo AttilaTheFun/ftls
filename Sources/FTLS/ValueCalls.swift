@@ -104,13 +104,18 @@ extension ValueChecker {
             }
             if let type = resolve(name) {
                 switch type {
-                case .scalar(let s) where s.floating && args.count == 1 && args[0].label == "_":
+                case .scalar(let s) where (s.integer || s.floating) && args.count == 1 && args[0].label == "_":
                     let child = args[0].value
-                    let value = try expr(child, expected: hint(child) ?? type)
+                    let literalContext = tree[child].kind == .integer || s.floating
+                    let value = try expr(child, expected: hint(child) ?? (literalContext ? type : nil))
                     guard case .scalar(let from) = value.type, from.integer || from.floating else {
                         throw error(id, "expected numeric argument")
                     }
                     if s == from { return value }
+                    if s.integer {
+                        guard from.integer else { throw error(id, "expected integer argument") }
+                        return checkedConversion(value, from: from, to: s)
+                    }
                     push(value)
                     body.code.append(.convert(from, s))
                     return scalar(s)
