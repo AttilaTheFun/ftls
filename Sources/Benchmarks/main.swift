@@ -93,6 +93,7 @@ do {
     default:
         try checkProfileIntervals()
         try checkReplyComparison()
+        try checkApplicationRounds()
         let command = try await Benchmarks.asyncParse()
         try await command.run()
     }

@@ -33,14 +33,19 @@ struct ApplicationRounds: ParsableCommand {
     }
 
     func edit(_ original: String, round: Int) throws -> String {
-        let old = story ? #""0"..."9""# : "48...57"
-        let new = story ? #""0"..."8""# : "48...56"
+        let old = story ? #"isDigit(_ c: Unicode.Scalar) -> Bool { ("0"..."9""# : "48...57"
+        let new = story ? #"isDigit(_ c: Unicode.Scalar) -> Bool { ("0"..."8""# : "48...56"
         guard original.components(separatedBy: old).count == 2 else {
             throw Failure("expected one original digit bound in \(editFile)")
         }
         // Identical inputs for the pair. A distinct comment prevents reuse
         // of an earlier round's edited file by a content-addressed cache.
         return original.replacingOccurrences(of: old, with: new) + "\n// round \(round)\n"
+    }
+
+    func order(round: Int) -> [Bool] {
+        let first = round.isMultiple(of: 2) ? !mixedFirst : mixedFirst
+        return [first, !first]
     }
 
     func run() throws {
@@ -158,8 +163,7 @@ struct ApplicationRounds: ParsableCommand {
 
         do {
             for round in 1...rounds {
-                let first = round.isMultiple(of: 2) ? !mixedFirst : mixedFirst
-                for mixed in [first, !first] {
+                for mixed in order(round: round) {
                     let name = "\(round)." + (mixed ? "mixed" : "stock")
                     try build(name + ".prepare", mixed: mixed)
                     try sample(name, mixed: mixed)
@@ -184,5 +188,22 @@ struct ApplicationRounds: ParsableCommand {
             try save("status", "failed \(error)\n")
             throw error
         }
+    }
+}
+
+func checkApplicationRounds() throws {
+    let args = ["--workspace", ".", "--output", "out"]
+    let story = try ApplicationRounds.parse(["storybook", "--mixed-first"] + args)
+    let visor = try ApplicationRounds.parse(["visor"] + args)
+    let ident = #"public func isIdent(_ c: Unicode.Scalar) -> Bool { isIdentStart(c) || ("0"..."9").contains(c) }"#
+    let digit = #"public func isDigit(_ c: Unicode.Scalar) -> Bool { ("0"..."9").contains(c) }"#
+    let source = ident + "\n" + digit
+    let hex = "case 48...57: byte - 48"
+    guard story.order(round: 1) == [true, false], story.order(round: 2) == [false, true],
+          story.order(round: 3) == story.order(round: 1), visor.order(round: 1) == [false, true],
+          try story.edit(source, round: 1) == ident + "\n" + digit.replacingOccurrences(of: "9", with: "8") + "\n// round 1\n",
+          try visor.edit(hex, round: 2) == "case 48...56: byte - 48\n// round 2\n",
+          (try? story.edit(ident, round: 1)) == nil, (try? visor.edit(hex + hex, round: 1)) == nil else {
+        throw Failure("incorrect application benchmark ordering or source edit")
     }
 }
