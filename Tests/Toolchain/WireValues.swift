@@ -19,6 +19,15 @@ public enum ReadingSource: String, CaseIterable, Codable, Hashable, Sendable {
         }
     }
 
+    public func pick(_ a: String, _ b: String, _ c: String, enabled: Bool) -> String {
+        if !enabled { return "" }
+        switch self {
+        case .local: return a
+        case .remote: return b
+        case .archive: return c
+        }
+    }
+
     public func matches(_ value: String) -> Bool { value == self.title }
 }
 
