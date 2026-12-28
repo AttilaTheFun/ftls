@@ -580,7 +580,8 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     var session = compiler.makeSession()
     session.update(SourceFile(name: "Handle.swift", source: source))
     _ = try session.compile(to: .arm64(.linux))
-    let api = try #require(session.moduleInterface)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
     let declarations = try api.swiftDeclarations()
     #expect(api.version == 21)
     #expect(declarations.contains("Swift.Hashable"))
