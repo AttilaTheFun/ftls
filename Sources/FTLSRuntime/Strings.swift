@@ -123,3 +123,21 @@ public func throughIndex(_ text: String, _ offset: Int) -> String {
 public func fromIndex(_ text: String, _ offset: Int) -> String {
     String(text[position(text, offset)...])
 }
+
+// An immutable offsets table followed by concatenated UTF-8. Both the
+// count and the address come from the emitting module's enum declaration.
+@_silgen_name("ftls1_enum_raw")
+public func enumRawText(_ tag: UInt8, _ offsets: UnsafePointer<UInt32>) -> String {
+    let i = Int(tag)
+    let first = Int(offsets[i]), end = Int(offsets[i + 1])
+    let bytes = UnsafeRawBufferPointer(start: UnsafeRawPointer(offsets) + first, count: end - first)
+    return String(decoding: bytes, as: UTF8.self)
+}
+
+@_silgen_name("ftls1_enum_lookup")
+public func enumLookup(_ value: String, _ offsets: UnsafePointer<UInt32>, _ count: Int) -> UInt16 {
+    for i in 0..<count where enumRawText(UInt8(i), offsets) == value { return UInt16(i) }
+    // Optional.none uses the first spare tag. With 256 cases the extra
+    // discriminator is the byte immediately following the payload.
+    return UInt16(count)
+}

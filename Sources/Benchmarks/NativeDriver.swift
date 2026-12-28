@@ -487,7 +487,7 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
     }
     func tags(_ count: Int) -> String { (0..<count).map { "t\($0)" }.joined(separator: ", ") }
     try write("First.swift", """
-        enum Status: String { case idle, ready, running, stopped, noRoute = "no-route" }
+        enum Status: String, CaseIterable { case idle, ready, running, stopped = "arrêt de service 📱", noRoute = "no-route" }
         enum Other { case up, down }
         public enum EnumTools {
             public static func name() -> String { Status.noRoute.rawValue }
@@ -518,6 +518,19 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(String(describing: copy) == label)
             precondition(Mirror(reflecting: copy).displayStyle == .enum)
         }
+        let expected = ["idle", "ready", "running", "arrêt de service 📱", "no-route"]
+        var cases = Status.allCases
+        precondition(cases.map { $0.rawValue } == expected)
+        let saved = cases
+        cases.removeFirst()
+        precondition(saved.count == 5 && cases.count == 4)
+        precondition((saved as Any) is [Status])
+        for name in expected {
+            guard let item = Status(rawValue: name) else { fatalError("missing case") }
+            precondition(item.rawValue == name)
+        }
+        guard case .stopped? = Status(rawValue: "arre\\u{302}t de service 📱"),
+              case nil = Status(rawValue: "unknown") else { fatalError("invalid lookup") }
         check(Status.idle, "Status", "idle", 251)
         check(Status.noRoute, "Status", "noRoute", 251)
         check(Other.down, "Other", "down", 254)

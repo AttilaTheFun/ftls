@@ -186,10 +186,13 @@ extension Index {
                 for id in tree.enumerations {
                     let name = tree.text(id)
                     let cases = tree.children(id)
-                    guard !name.contains("."), !tree.publicNominals.contains(name),
+                    guard isIdentifier(name), SwiftSymbol.enumContext(module: module.name, name: name) != nil,
+                          !tree.publicNominals.contains(name),
                           (2...256).contains(cases.count),
                           cases.allSatisfy({ tree.children($0).isEmpty }) else { continue }
-                    internalEnums.append(EnumDescriptor(name: name, cases: cases.map(tree.text)))
+                    internalEnums.append(EnumDescriptor(name: name, cases: cases.map(tree.text),
+                                                        rawValues: tree.stringRawValues[id],
+                                                        iterable: tree.caseIterableEnums.contains(id)))
                 }
             }
             for fn in tree.functions {

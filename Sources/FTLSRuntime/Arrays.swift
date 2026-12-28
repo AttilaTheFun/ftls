@@ -215,3 +215,18 @@ public func stringsInsert(_ input: consuming [String], _ value: String, _ index:
     input.insert(value, at: index)
     return input
 }
+
+// Called with the concrete byte enum's metatype and generic metadata.
+// Allocate real Array<Element> storage so generic casts and COW retain
+// the right runtime element type.
+/// Requires a payload-free enum with exactly `count` consecutive tags.
+@_silgen_name("ftls1_enum_cases")
+public func unsafeEnumCases<Element>(_ count: Int, _ type: Element.Type) -> [Element] {
+    precondition(MemoryLayout<Element>.size == 1 && (2...256).contains(count))
+    return Array(unsafeUninitializedCapacity: count) { buffer, initialized in
+        for index in 0..<count {
+            (buffer.baseAddress! + index).initialize(to: unsafeBitCast(UInt8(index), to: Element.self))
+        }
+        initialized = count
+    }
+}

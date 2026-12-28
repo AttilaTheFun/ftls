@@ -4,6 +4,8 @@ import FTLSCore
 struct EnumDescriptor: Sendable {
     let name: String
     let cases: [String]
+    var rawValues: [String]?
+    var iterable = false
 }
 
 /// Swift ABI records for non-generic, payload-free enums on AArch64 ELF.
@@ -107,6 +109,60 @@ struct ELFMetadata {
         return start
     }
 
+    // Each stub supplies declaration-specific operands then tail calls
+    // FTLSRuntime. These entry points are concrete, not protocol witnesses.
+    private mutating func address(_ section: Section, _ offset: Int, register: Int, text: inout Bytes) {
+        let target = section.symbol << 32
+        textRelocations.quads(text.count, target | 275, offset)
+        textRelocations.quads(text.count + 4, target | 277, offset)
+        text.words(0x90000000 | register, 0x91000000 | (register << 5) | register)
+    }
+
+    private mutating func forward(_ symbol: String, start: Int, helper: Int,
+                                  text: inout Bytes, strings: inout Bytes) {
+        textRelocations.quads(text.count, (helper << 32) | 282, 0)
+        text.words(0x14000000)
+        globals.words(strings.string(symbol), 0x00010212)
+        globals.quads(start, text.count - start)
+    }
+
+    private mutating func enumEntries(_ type: EnumDescriptor, module: String, value: Int,
+                                      raw: Int, cases: Int, text: inout Bytes, strings: inout Bytes) throws {
+        let count = type.cases.count
+        if let names = type.rawValues,
+           let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "rawValue") {
+            let ro = Section.descriptors.rawValue
+            parts[ro].data.align(4)
+            let table = parts[ro].data.count
+            var offset = (names.count + 1) * 4
+            parts[ro].data.words(offset)
+            for name in names {
+                offset += name.utf8.count
+                guard offset <= Int(UInt32.max) else {
+                    throw SourceFile(name: module, source: "").error(0, "enum raw values exceed 4 GiB")
+                }
+                parts[ro].data.words(offset)
+            }
+            for name in names { parts[ro].data.data.append(contentsOf: name.utf8) }
+
+            let getter = text.count
+            address(.descriptors, table, register: 1, text: &text)
+            forward(property + "SSvg", start: getter, helper: raw, text: &text, strings: &strings)
+            let initializer = text.count
+            address(.descriptors, table, register: 2, text: &text)
+            text.words(0xd2800003 | (count << 5)) // mov x3, #count
+            forward(property + "ACSgSS_tcfC", start: initializer, helper: raw + 1, text: &text, strings: &strings)
+        }
+        if type.iterable,
+           let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "allCases") {
+            let getter = text.count
+            text.words(0xd2800000 | (count << 5)) // mov x0, #count
+            address(.metadata, value, register: 1, text: &text)
+            text.words(0xaa0103e2) // mov x2, x1
+            forward(property + "SayACGvgZ", start: getter, helper: cases, text: &text, strings: &strings)
+        }
+    }
+
     mutating func emit(module: String, owners: [EnumDescriptor], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int) throws {
         guard !owners.isEmpty else { return }
@@ -133,6 +189,18 @@ struct ELFMetadata {
                 globals.words(strings.string(symbol), 0x12)
                 globals.quads(0, 0)
             }
+        }
+        let raw = first + globals.count / 24
+        if owners.contains(where: { $0.rawValues != nil }) {
+            for symbol in ["ftls1_enum_raw", "ftls1_enum_lookup"] {
+                globals.words(strings.string(symbol), 0x12)
+                globals.quads(0, 0)
+            }
+        }
+        let cases = first + globals.count / 24
+        if owners.contains(where: { $0.iterable }) {
+            globals.words(strings.string("ftls1_enum_cases"), 0x12)
+            globals.quads(0, 0)
         }
         var tables: [Int: Int] = [:]
 
@@ -172,10 +240,8 @@ struct ELFMetadata {
 
             // MetadataResponse { x0 = &metadata, x1 = complete }. ADRP and
             // ADD use the page and low 12 bits of the same address.
-            let target = Section.metadata.symbol << 32
-            textRelocations.quads(text.count, target | 275, value)
-            textRelocations.quads(text.count + 4, target | 277, value)
-            text.words(0x90000000, 0x91000000, 0xaa1f03e1, 0xd65f03c0)
+            address(.metadata, value, register: 0, text: &text)
+            text.words(0xaa1f03e1, 0xd65f03c0)
 
             // Unique enum. Parent and name are local relative pointers.
             parts[ro].data.words(0x52)
@@ -209,6 +275,7 @@ struct ELFMetadata {
                 parts[fields].pointer(to: Section.descriptors.symbol, offset: fieldName)
             }
             parts[registrations].pointer(to: Section.descriptors.symbol, offset: descriptor)
+            try enumEntries(type, module: module, value: value, raw: raw, cases: cases, text: &text, strings: &strings)
         }
     }
 
