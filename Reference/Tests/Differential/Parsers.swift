@@ -811,3 +811,28 @@ func rejection(_ source: String) {
     #expect(tree.functions.last?.result == "(name:String,code:Int?)?")
     #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(source)))
 }
+
+/// Optional application corpus. A diagnostic in either parser fails this
+/// check even if both happen to reject the same file.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["FTLS_DIFFERENTIAL_SOURCES"] != nil))
+func applicationSources() throws {
+    let folder = try #require(ProcessInfo.processInfo.environment["FTLS_DIFFERENTIAL_SOURCES"])
+    let names = try FileManager.default.contentsOfDirectory(atPath: folder).filter { $0.hasSuffix(".swift") }.sorted()
+    try #require(!names.isEmpty)
+    let native = ConditionalParser(os: "Linux", architecture: "arm64", modules: ["Foundation"])
+    let reference = ConditionalParser(SwiftSyntaxParser(), os: "Linux", architecture: "arm64", modules: ["Foundation"])
+    var matched = 0
+    for name in names {
+        let file = SourceFile(name: name, source: try String(contentsOfFile: folder + "/" + name, encoding: .utf8))
+        do {
+            let a = snapshot(try native.parse(file))
+            let b = snapshot(try reference.parse(file))
+            if a == b { matched += 1 }
+            else {
+                let first = zip(a, b).first { $0 != $1 }
+                Issue.record("\(name) mismatch \(String(describing: first)), counts \(a.count) and \(b.count)")
+            }
+        } catch { Issue.record("\(name) \(error)") }
+    }
+    print("Matched \(matched) of \(names.count) original source files")
+}
