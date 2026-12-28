@@ -13,11 +13,15 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
         for child in children { visit(child) }
     }
+    nodes += tree.publicNominals.sorted().map { "public type " + $0 }
     nodes += tree.publicNamespaces.sorted().map { "namespace " + $0 }
     for id in tree.moduleImports + tree.inheritances { visit(id) }
     for record in tree.records {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
-        for field in record.fields { visit(field) }
+        for field in record.fields {
+            if tree.publicFields.contains(field) { nodes.append("public") }
+            visit(field)
+        }
     }
     for id in tree.aliases + tree.operators + tree.enumerations {
         if tree.caseIterableEnums.contains(id) { nodes.append("CaseIterable") }
@@ -584,4 +588,7 @@ func rejection(_ source: String) {
     #expect(snapshot(fast) == snapshot(reference))
     #expect(fast.functions.first?.result == "Self?")
     #expect(fast.inheritances.count == 2)
+    #expect(fast.publicNominals == ["Model", "Model.Mode"])
+    #expect(fast.publicFields.map(fast.text) == ["values"])
+    #expect(fast.functions.map(\.isPublic) == [true, false])
 }

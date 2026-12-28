@@ -81,7 +81,7 @@ struct Parser: ~Copyable {
                 try enumeration(owner: "", isPublic: isPublic)
             case "struct", "extension":
                 tree.needsValues = true
-                try record()
+                try record(isPublic: isPublic)
             case "typealias":
                 tree.needsValues = true
                 try advance()
@@ -193,7 +193,8 @@ struct Parser: ~Copyable {
         }
         let id = tree.append(.reference, at: type.offset, text: full, children: cases)
         tree.enumerations.append(id)
-        if isPublic {
+        if isPublic { tree.publicNominals.insert(full) }
+        if isPublic && owner.isEmpty {
             if !inherits, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
                 tree.publicNamespaces.insert(full)
             } else { tree.publicTypeOffset = declaration }
@@ -203,11 +204,12 @@ struct Parser: ~Copyable {
         if equatable { tree.equatableEnums.insert(id) }
     }
 
-    mutating func record() throws {
+    mutating func record(isPublic: Bool) throws {
         let ext = token.text == "extension"
         try advance()
         let type = try name()
         var owner = type.text
+        if !ext && isPublic { tree.publicNominals.insert(owner) }
         var equatable = false
         if ext, try take("where") {
             guard ["SIMD2", "SIMD3", "SIMD4"].contains(owner) else {
@@ -233,9 +235,9 @@ struct Parser: ~Copyable {
         var fields: [NodeID] = []
         var hasInitializer = false
         while try !take("}") {
-            _ = try take("public")
+            let visible = try take("public")
             if token.text == "enum" {
-                try enumeration(owner: owner)
+                try enumeration(owner: owner, isPublic: visible)
                 try separator()
                 continue
             }
@@ -255,12 +257,14 @@ struct Parser: ~Copyable {
                     let body = try block()
                     tree.functions.append(Function(name: names[0].text, offset: names[0].offset, parameters: [],
                         result: tree.text(fieldType), body: body, owner: owner, kind: isStatic ? .typeGetter : .getter,
-                        endOffset: blockEnd))
+                        endOffset: blockEnd, isPublic: visible))
                 } else {
                     guard !ext, !isStatic else { throw error("expected a computed property") }
                     for field in names {
-                        fields.append(tree.append(mutable ? .variable : .constant, at: field.offset,
-                                                  text: field.text, children: [fieldType]))
+                        let id = tree.append(mutable ? .variable : .constant, at: field.offset,
+                                             text: field.text, children: [fieldType])
+                        fields.append(id)
+                        if visible { tree.publicFields.insert(id) }
                     }
                 }
             } else {
@@ -273,7 +277,7 @@ struct Parser: ~Copyable {
                 } else {
                     kind = isStatic ? .typeMethod : mutates ? .mutatingMethod : .method
                 }
-                try function(owner: owner, kind: kind)
+                try function(owner: owner, kind: kind, isPublic: visible)
             }
             try separator()
         }
