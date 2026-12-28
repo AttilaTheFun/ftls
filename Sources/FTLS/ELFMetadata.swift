@@ -193,7 +193,7 @@ struct ELFMetadata {
     }
 
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord],
-                       initializers: [String: Int], text: inout Bytes,
+                       initializers: [String: Int], identityGetters: [String: Int], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int) throws {
         guard !owners.isEmpty || !records.isEmpty else { return }
         for section in Section.allCases {
@@ -246,7 +246,8 @@ struct ELFMetadata {
         _ = parts[ro].data.string(module)
         for record in records {
             exported = true
-            try emit(record, module: module, getTag: getTag, storeTag: getTag + 1, text: &text, strings: &strings)
+            try emit(record, module: module, getTag: getTag, storeTag: getTag + 1,
+                     identityGetter: identityGetters[record.name], text: &text, strings: &strings)
             if record.needsWrapper {
                 guard let slot = initializers[record.name],
                       let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
@@ -268,6 +269,9 @@ struct ELFMetadata {
             }
 
             let nested = nestedFields[owner]
+            guard !owner.contains(".") || nested != nil else {
+                throw SourceFile(name: module, source: "").error(0, "missing parent descriptor for '\(owner)'")
+            }
             let name = parts[ro].data.string(String(owner.split(separator: ".").last!))
             parts[ro].data.align(4)
             let descriptor = parts[ro].data.count
@@ -757,7 +761,7 @@ extension ELFMetadata {
     }
 
     private mutating func emit(_ record: WordRecord, module: String, getTag: Int, storeTag: Int,
-                               text: inout Bytes, strings: inout Bytes) throws {
+                               identityGetter: Int?, text: inout Bytes, strings: inout Bytes) throws {
         guard let prefix = SwiftSymbol.recordContext(module: module, name: record.name) else {
             throw SourceFile(name: module, source: "").error(0, "cannot encode struct name")
         }
@@ -813,6 +817,7 @@ extension ELFMetadata {
         let doubleRef = parts[refs].data.string("SdSg")
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
         parts[fields].data.words(0, 12 << 16, count)
+        var idGetter = identityGetter
         for (i, field) in record.fields.enumerated() {
             guard let base = SwiftSymbol.recordContext(module: module, name: record.name, member: field) else {
                 throw SourceFile(name: module, source: "").error(0, "unsupported stored property symbol")
@@ -870,6 +875,7 @@ extension ELFMetadata {
                 if optional { text.words(0x53001c01 | ((slot + 1) << 5)) } // uxtb w1, wTag
                 text.words(0xd65f03c0)
             }
+            if record.identity == .stored && field == "id" { idGetter = get }
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
                 let set = text.count
@@ -925,6 +931,42 @@ extension ELFMetadata {
         }
         recordProtocols(record, prefix: prefix, descriptor: descriptor, value: metadata,
                         keys: keys, text: &text, strings: &strings)
+        if record.identity != nil {
+            guard let idGetter else {
+                throw SourceFile(name: module, source: "").error(0, "missing public String id getter")
+            }
+            if record.identity == .computed,
+               let symbol = SwiftSymbol.recordContext(module: module, name: record.name, member: "id") {
+                computedProperty(symbol + "SSvg", strings: &strings)
+            }
+            association("ID", protocolName: "$ss12IdentifiableP", typeRef: typeRef, target: stringRef)
+            let hashable = accessorRef(text.count)
+            // The associated-type witness accessor receives String metadata in x0.
+            text.words(0xaa0003e1)
+            let slot = cell("$sSSSHsMc", strings: &strings)
+            address(.metadata, slot, register: 0, text: &text)
+            text.words(0xf9400000, 0xaa1f03e2)
+            tailCall("swift_getWitnessTable", text: &text, strings: &strings)
+
+            // Generic self arrives by address in x20. Direct concrete
+            // getters receive a register per word, without tail padding.
+            let witness = text.count
+            if !record.indirect {
+                for slot in 0..<record.words {
+                    if slot + 1 == record.words && record.size % 8 == 1 {
+                        text.words(0x39400280 | (slot << 13) | slot)
+                    } else {
+                        text.words(0xf9400280 | (slot << 10) | slot)
+                    }
+                }
+            }
+            indirectResult(idGetter, store: 0xa9000500, text: &text)
+            conformance("s12Identifiable", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("s12IdentifiableP2IDAB_SHTn", reference: hashable),
+                Witness("2IDs12IdentifiablePTl", reference: stringRef),
+                Witness("s12IdentifiableP2id2IDQzvgTq", function: witness),
+            ], strings: &strings)
+        }
     }
 
     private func loadDirectResult(_ record: WordRecord, text: inout Bytes) {

@@ -157,6 +157,7 @@ struct ValueIndex: Sendable {
                     }
                 }
                 for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(tree.text(base)) {
+                    if tree.text(base) == "Identifiable", wordRecords[tree.text(inheritance)]?.identity != nil { continue }
                     if rawEnums.contains(tree.text(inheritance)) || wordRecords[tree.text(inheritance)] != nil,
                        ["Hashable", "Codable"].contains(tree.text(base)) { continue }
                     throw tree.file.error(Int(tree[base].offset), "unsupported conformance '\(tree.text(base))' on '\(tree.text(inheritance))'")

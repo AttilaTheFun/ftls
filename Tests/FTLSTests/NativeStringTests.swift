@@ -424,3 +424,29 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
     }
 }
+
+@Test func identityConformanceInterface() throws {
+    let source = """
+        public struct Tag: Codable, Identifiable {
+            public var name: String
+            public var id: String { name }
+            public init(name: String) { self.name = name }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Labels", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Tag.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 9)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
+    let text = try decoded.swiftDeclarations()
+    #expect(text.contains("Swift.Identifiable"))
+    #expect(text.contains("public typealias ID = Swift.String"))
+    #expect(text.contains("public var id: Swift.String { get }"))
+    for invalid in ["var id: String { name }", "public var id: Int { 1 }", ""] {
+        let bad = source.replacingOccurrences(of: "public var id: String { name }", with: invalid)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
+    }
+}
