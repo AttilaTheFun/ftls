@@ -6,7 +6,7 @@ public struct ViewParser: SourceParser {
 
     public func parse(_ file: SourceFile) throws -> FileTree {
         var source = file.source
-        guard source.utf8.count < Int(UInt32.max) else { throw file.error(0, "source exceeds 32-bit offset limit") }
+        guard source.utf8.count < UInt32.max else { throw file.error(0, "source exceeds 32-bit offset limit") }
         return try source.withUTF8 { bytes in
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
             parser.builderClosures = true

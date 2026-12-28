@@ -15,6 +15,7 @@ struct EnumDescriptor: Sendable {
     var constructors: [String] = []
 }
 
+#if !arch(wasm32)
 /// Swift ABI records for payload-free enums and frozen records on AArch64 ELF.
 /// The object writer keeps its six original sections and appends each of these
 /// sections and its relocation table. No target addresses are known here.
@@ -2641,3 +2642,4 @@ extension ELFMetadata {
         ], strings: &strings)
     }
 }
+#endif
