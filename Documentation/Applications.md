@@ -363,9 +363,55 @@ The audit checks the FTLS inputs and manifest, the exact primary list,
 the inputs of both official actions and the module dependency to
 VisorClient. The link and headless tests are separate evidence. Official
 Swift still reads and checks declarations from the FTLS sources, which
-limits potential build savings. Use this rule for modules with no other
-package dependencies and no special compiler flags. The FTLS partition
-must compile on its own. A refusal fails the build.
+limits potential build savings. The FTLS partition must compile on
+its own. A refusal fails the build.
+
+### VisorClient with package dependencies
+
+For this extension alone, use a disposable checkout at
+`77c7f89ea209a24296f7d2c0de771d211fdb4ba3`. VisorProtocol and
+VisorServices have the same source trees as the prior pin. The new
+option also splits the original VisorClient files. Its stock partition
+imports SwiftUI, MessageCache, VisorProtocol and VisorServices. The
+`deps` argument propagates transitive Swift modules, required plugins,
+Clang module maps and headers to both official actions and preserves
+the link dependencies. The official frontend uses Swift 5 language
+mode here, as in the pinned Linux build. The five FTLS files import
+no dependencies. They rely on the FTLS runtime for managed values.
+
+```sh
+swift build --package-path Reference --product Compatibility
+audit="$PWD/Reference/.build/debug/Compatibility"
+swift run --package-path Reference ApplicationOverlay visor --whole-protocol \
+  --mixed-services --mixed-client --checkout "$VISOR" --ftls "$PWD" --apply
+cd "$VISOR"
+git diff --exit-code -- libraries/visor_protocol/Sources libraries/visor_services/Sources libraries/visor_client/Sources
+bazel build --config=headless --strategy=FTLSCompile=worker \
+  //applications/visor_headless //libraries/visor_protocol:visor_protocol_manifest \
+  //libraries/visor_services:visor_services_manifest //libraries/visor_client:visor_client_manifest
+bazel test --config=headless --strategy=FTLSCompile=worker \
+  //tests/visor_client_proto_tests //tests/feature_map_tests
+bazel aquery --config=headless --include_param_files --include_artifacts --output=jsonproto \
+  'mnemonic("FTLSCompile|SwiftCompile.*|SwiftMixed.*", deps(//applications/visor_headless))' >/tmp/actions.json
+bin="$(bazel info --config=headless bazel-bin)"
+set --
+for path in libraries/visor_client/Sources/*.swift
+do
+    case "$path" in
+        */DictatedText.swift|*/SearchHit.swift|*/ServerIdentity.swift|*/StartChoice.swift|*/VisorAppearance.swift)
+            set -- "$@" "$path" ;;
+        *) set -- "$@" --stock-primary "$path" ;;
+    esac
+done
+"$audit" --module VisorClient --actions /tmp/actions.json --audit-ftls VisorUI \
+  --manifest "$bin/libraries/visor_client/visor_client_native/VisorClient.json" "$@"
+```
+
+The protocol and service audits above also work on this graph. With a
+mixed consumer, the dependency must reach both its primary compile and
+the separate Swift module action. Check the linked application and
+tests separately. These audits establish source ownership and module
+inputs only.
 
 ### Replaying VisorProtocol edits
 
