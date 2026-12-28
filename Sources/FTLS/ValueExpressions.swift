@@ -2,7 +2,10 @@ import FTLSCore
 
 extension ValueChecker {
     func require(_ id: NodeID, _ type: ValueType) throws -> Value {
-        let value = try expr(id, expected: type)
+        try coerce(expr(id, expected: type), to: type, at: id)
+    }
+
+    private func coerce(_ value: Value, to type: ValueType, at id: NodeID) throws -> Value {
         if value.type == type { return value }
         if case .optional(let payload) = type, payload == value.type {
             let result = allocate(type)
@@ -368,6 +371,14 @@ extension ValueChecker {
         let context = comparison ? nil : expected
         let left = try expr(lhs, expected: hint(rhs) ?? context)
         let right = try expr(rhs, expected: left.type)
+        if (name == "==" || name == "!="), left.type != right.type, index.overloads[name] == nil {
+            if case .optional(let wrapped) = left.type, wrapped == right.type {
+                return try binary(name, left, coerce(right, to: left.type, at: rhs), at: id)
+            }
+            if case .optional(let wrapped) = right.type, wrapped == left.type {
+                return try binary(name, coerce(left, to: right.type, at: lhs), right, at: id)
+            }
+        }
         return try binary(name, left, right, at: id)
     }
 
