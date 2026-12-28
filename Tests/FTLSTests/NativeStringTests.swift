@@ -391,3 +391,36 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
     }
 }
+
+@Test func publicNumericRecord() throws {
+    let source = """
+        public struct Rates: Codable, Hashable {
+            public var attempts: Int64
+            public var amount: Double?
+            public init(attempts: Int64 = 0, amount: Double? = nil) {
+                self.attempts = attempts
+                self.amount = amount
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Rates.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 8)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
+    let text = try decoded.swiftDeclarations()
+    #expect(text.contains("`attempts`: Swift.Int64 = 0"))
+    #expect(text.contains("`amount`: Swift.Double? = nil"))
+    for (from, to) in [
+        (" = nil", " = 7.5"),
+        (" = 0", " = 1"),
+        ("Int64", "Int64?"),
+        ("Int64 = 0", "Int = 0"),
+    ] {
+        let bad = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
+    }
+}

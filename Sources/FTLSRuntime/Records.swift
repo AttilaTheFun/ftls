@@ -11,7 +11,9 @@ private struct CodingEntry {
     var useDefault: Bool { flags & 4 != 0 }
     var string: Bool { flags & 16 != 0 }
     var boolean: Bool { flags & 32 != 0 }
-    var enumeration: Bool { flags & 64 != 0 }
+    var enumeration: Bool { flags & 192 == 64 }
+    var double: Bool { flags & 192 == 128 }
+    var int64: Bool { flags & 192 == 192 }
     var labels: UnsafePointer<UInt32> { table + Int(table[index + 3]) / 4 }
     var caseCount: Int { Int(table[index + 4]) }
     func rawValue(_ source: UnsafeRawPointer) -> String {
@@ -41,6 +43,11 @@ private struct FieldKey: CodingKey {
 private func optionalInt(_ source: UnsafeRawPointer, _ offset: Int) -> Int? {
     guard source.load(fromByteOffset: offset + 8, as: UInt8.self) == 0 else { return nil }
     return source.load(fromByteOffset: offset, as: Int.self)
+}
+
+private func optionalDouble(_ source: UnsafeRawPointer, _ offset: Int) -> Double? {
+    guard source.load(fromByteOffset: offset + 8, as: UInt8.self) == 0 else { return nil }
+    return source.load(fromByteOffset: offset, as: Double.self)
 }
 
 // On failure destroy only the already initialized Strings, in reverse
@@ -85,6 +92,19 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             completed += 1
             continue
         }
+        if entry.double {
+            let value = try container.decodeIfPresent(Double.self, forKey: entry.key)
+            destination.storeBytes(of: value ?? 0, toByteOffset: entry.offset, as: Double.self)
+            destination.storeBytes(of: value == nil ? UInt8(1) : 0, toByteOffset: entry.offset + 8, as: UInt8.self)
+            completed += 1
+            continue
+        }
+        if entry.int64 {
+            let value = try container.decode(Int64.self, forKey: entry.key)
+            destination.storeBytes(of: value, toByteOffset: entry.offset, as: Int64.self)
+            completed += 1
+            continue
+        }
         let value: Int?
         if entry.useDefault { value = entry.initial }
         else if entry.optional { value = try container.decodeIfPresent(Int.self, forKey: entry.key) }
@@ -110,6 +130,10 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
             try container.encode(entry.rawValue(source), forKey: entry.key)
         } else if entry.boolean {
             try container.encode(source.load(fromByteOffset: entry.offset, as: Bool.self), forKey: entry.key)
+        } else if entry.double {
+            try container.encodeIfPresent(optionalDouble(source, entry.offset), forKey: entry.key)
+        } else if entry.int64 {
+            try container.encode(source.load(fromByteOffset: entry.offset, as: Int64.self), forKey: entry.key)
         } else if entry.optional {
             try container.encodeIfPresent(optionalInt(source, entry.offset), forKey: entry.key)
         } else {
@@ -156,6 +180,19 @@ public func equalWords(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape
     return true
 }
 
+// These records end in Double?. Floating-point equality distinguishes
+// NaNs even for identical payloads and equates the two signs of zero.
+@_silgen_name("ftls1_record_numericEqual")
+public func equalNumeric(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape: Int) -> Bool {
+    let end = (RecordShape(bits: shape).count - 1) * 8
+    for offset in stride(from: 0, to: end, by: 8) {
+        if lhs.load(fromByteOffset: offset, as: Int64.self) != rhs.load(fromByteOffset: offset, as: Int64.self) {
+            return false
+        }
+    }
+    return optionalDouble(lhs, end) == optionalDouble(rhs, end)
+}
+
 @_silgen_name("ftls1_record_hash")
 public func hashWords(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ shape: Int) {
     let layout = RecordShape(bits: shape)
@@ -190,6 +227,10 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
             hasher.combine(entry.rawValue(source))
         } else if entry.string {
             hasher.combine((source + entry.offset).assumingMemoryBound(to: String.self).pointee)
+        } else if entry.double {
+            hasher.combine(optionalDouble(source, entry.offset))
+        } else if entry.int64 {
+            hasher.combine(source.load(fromByteOffset: entry.offset, as: Int64.self))
         } else if entry.boolean {
             hasher.combine(source.load(fromByteOffset: entry.offset, as: Bool.self))
         } else {

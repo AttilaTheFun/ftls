@@ -640,13 +640,25 @@ extension ELFMetadata {
         for i in record.parameters {
             if record.isOptional(i) {
                 text.words(0x7200001f | ((register + 1) << 5)) // tst wTag, #1
-                text.words(0xaa0003e0 | (register << 16) | (register + 1))
+                if record.isOptionalDouble(i) {
+                    // Swift transports the payload bits in a GP register.
+                    // The internal convention uses d0 for the trailing Double.
+                    text.words(0x9e670000 | (register << 5)) // fmov d0,xN
+                } else {
+                    text.words(0xaa0003e0 | (register << 16) | (register + 1))
+                }
                 text.words(0x1a9f17e0 | register) // cset wPresence, eq
                 register += 1
             }
             register += 1
         }
-        text.words(0xd100c3ff, 0xf90013fe, 0x910003e8) // reserve 48, save LR, mov x8, sp
+        if record.indirect {
+            // A five-word payload needs a full-width scratch slot for the
+            // final lane, even if its public representation ends in a byte.
+            text.words(0xd10103ff, 0xf9001bfe, 0xf9001fe8, 0x910003e8)
+        } else {
+            text.words(0xd100c3ff, 0xf90013fe, 0x910003e8)
+        }
         textRelocations.quads(text.count, (symbol << 32) | 283, 0)
         text.words(0x94000000)
         for i in record.fields.indices {
@@ -659,7 +671,16 @@ extension ELFMetadata {
                 text.words(0xf94003e0 | (slot << 10) | slot)
             }
         }
-        text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
+        if record.indirect {
+            text.words(0xf9401fe8)
+            for slot in 0..<record.words {
+                let store = slot + 1 == record.words ? 0x39000100 | (slot << 13) : 0xf9000100 | (slot << 10)
+                text.words(store | slot)
+            }
+            text.words(0xf9401bfe, 0x910103ff, 0xd65f03c0)
+        } else {
+            text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
+        }
         recordMethod(name, start, text.count, strings: &strings)
     }
 
@@ -786,6 +807,10 @@ extension ELFMetadata {
         let stringRef = parts[refs].data.string("SS")
         parts[refs].data.align(2)
         let boolRef = parts[refs].data.string("Sb")
+        parts[refs].data.align(2)
+        let int64Ref = parts[refs].data.string("s5Int64V")
+        parts[refs].data.align(2)
+        let doubleRef = parts[refs].data.string("SdSg")
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
         parts[fields].data.words(0, 12 << 16, count)
         for (i, field) in record.fields.enumerated() {
@@ -809,6 +834,12 @@ extension ELFMetadata {
                 parts[refs].data.data.append(1)
                 nestedFields[record.name + "." + child.name] = (descriptor, ref + 1)
                 parts[refs].data.zeroes(5)
+            } else if record.isInt64(i) {
+                member = base + "s5Int64V"
+                ref = int64Ref
+            } else if record.isOptionalDouble(i) {
+                member = base + "SdSg"
+                ref = doubleRef
             } else {
                 member = base + (string ? "SS" : byte ? "Sb" : optional ? "SiSg" : "Si")
                 ref = string ? stringRef : byte ? boolRef : optional ? optionalRef : intRef
@@ -831,7 +862,9 @@ extension ELFMetadata {
             } else if byte {
                 text.words(0x39400280 | (slot << 13), 0xd65f03c0)
             } else if record.indirect {
-                text.words(0xf9400280 | (slot << 10), 0xd65f03c0)
+                text.words(0xf9400280 | (slot << 10))
+                if optional { text.words(0x39400281 | ((slot + 1) << 13)) }
+                text.words(0xd65f03c0)
             } else {
                 text.words(0xaa0003e0 | (slot << 16))
                 if optional { text.words(0x53001c01 | ((slot + 1) << 5)) } // uxtb w1, wTag
@@ -872,6 +905,8 @@ extension ELFMetadata {
             if entry.value == nil { flags |= 8 }
             if record.isString(entry.index) { flags |= 16 }
             if record.isBool(entry.index) { flags |= 32 }
+            if record.isOptionalDouble(entry.index) { flags |= 128 }
+            if record.isInt64(entry.index) { flags |= 192 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
             if let nested = record.nested, nested.index == entry.index {
@@ -965,13 +1000,15 @@ extension ELFMetadata {
 
         guard record.equatable else { return }
         let compare = text.count
+        let numeric = (record.numeric?.doubles ?? 0) != 0
+        let equalityName = numeric ? "ftls1_record_numericEqual" : "ftls1_record_equal"
         let equal: Int
         if record.indirect {
             text.words(0xd2800002 | (shape << 5))
-            tailCall("ftls1_record_equal", text: &text, strings: &strings)
+            tailCall(equalityName, text: &text, strings: &strings)
             equal = text.count
             text.words(0xd2800002 | (shape << 5))
-            tailCall("ftls1_record_equal", text: &text, strings: &strings)
+            tailCall(equalityName, text: &text, strings: &strings)
         } else if record.optional != 0 || record.managed != nil {
             // Never compare the unspecified payload of nil or alignment
             // padding. Reconstitute both values for the field-wise helper.
@@ -980,12 +1017,12 @@ extension ELFMetadata {
                 text.words(0xf90003e0 | (i << 10) | i, 0xf90013e0 | (i << 10) | (count + i))
             }
             text.words(0x910003e0, 0x910083e1, 0xd2800002 | (shape << 5))
-            let helper = external("ftls1_record_equal", strings: &strings)
+            let helper = external(equalityName, strings: &strings)
             textRelocations.quads(text.count, (helper << 32) | 283, 0)
             text.words(0x94000000, 0xf94023fe, 0x910143ff, 0xd65f03c0)
             equal = text.count
             text.words(0xd2800002 | (shape << 5))
-            tailCall("ftls1_record_equal", text: &text, strings: &strings)
+            tailCall(equalityName, text: &text, strings: &strings)
         } else {
             for i in 0..<count {
                 let destination = i == 0 ? 9 : 11
@@ -1009,7 +1046,7 @@ extension ELFMetadata {
         ], strings: &strings)
         guard record.hashable else { return }
         let hashStart = text.count
-        let hashKeys = record.nested == nil ? nil : keys
+        let hashKeys = record.nested == nil && record.numeric == nil ? nil : keys
         let combineName = hashKeys == nil ? "ftls1_record_hash" : "ftls1_record_keyedHash"
         let hashName = hashKeys == nil ? "ftls1_record_hashValue" : "ftls1_record_keyedHashValue"
         wordCall(combineName, first: 1, record: record, keys: hashKeys, text: &text, strings: &strings)
