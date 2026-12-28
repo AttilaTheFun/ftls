@@ -96,3 +96,19 @@ public func payloadBits(_ value: Double) -> UInt { UInt(value.bitPattern) }
 
 @_silgen_name("ftls1_payload_double")
 public func payloadDouble(_ bits: UInt) -> Double { Double(bitPattern: UInt64(bits)) }
+
+@_silgen_name("ftls1_enum_at")
+public func enumElement<T>(_ list: [T], _ i: Int) -> UInt32 {
+    UInt32(unsafeBitCast(list[i], to: UInt8.self))
+}
+
+@_silgen_name("ftls1_enum_append")
+public func appendEnum<T>(_ list: consuming [T], _ tag: UInt32) -> [T] {
+    list.append(unsafeBitCast(UInt8(tag), to: T.self))
+    return list
+}
+
+@_silgen_name("ftls1_enum_input")
+public func enumInput(_ decoder: consuming any Decoder) throws -> String {
+    try decoder.singleValueContainer().decode(String.self)
+}

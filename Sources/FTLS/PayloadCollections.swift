@@ -99,6 +99,15 @@ extension ValueChecker {
     }
 
     func readCell(_ base: Value, item: String, keyed: Bool, key: Value, at id: NodeID) throws -> Value {
+        if let accessor = index.enumAccessors[item] {
+            push(base)
+            push(key)
+            body.code += [.literal(.nativeUInt, 0), .call(index.functions.count + accessor),
+                          .call(index.functions.count + index.enumRead)]
+            let result = allocate(.record(item))
+            pop(result)
+            return result
+        }
         if let accessor = index.listAccessors[item], let slot = index.listReaders[item] {
             push(base)
             push(key)
@@ -135,6 +144,14 @@ extension ValueChecker {
     func storeCell(_ target: Value, key: Value?, item: Value, unique: Bool, at id: NodeID) throws {
         if case .record(let name) = item.type, let native = index.nativeUnions[name] {
             return nativeStore(target, key: key, item: item, unique: unique, layout: native.layout)
+        }
+        if let accessor = index.enumAccessors[item.type.name] {
+            push(target)
+            push(item)
+            body.code += [.literal(.nativeUInt, 0), .call(index.functions.count + accessor),
+                          .call(index.functions.count + index.enumRead + 1)]
+            pop(target)
+            return
         }
         if let accessor = index.listAccessors[item.type.name], let slot = index.listReaders[item.type.name] {
             push(target)
