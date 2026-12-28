@@ -413,6 +413,69 @@ the separate Swift module action. Check the linked application and
 tests separately. These audits establish source ownership and module
 inputs only.
 
+### MessageCache and VisorUI
+
+Use a fresh checkout at the same Visor revision as the VisorClient
+example. The two extra flags are cumulative. Stop at `--mixed-cache`
+to keep VisorUI entirely on official Swift. Both modules keep Swift 5
+language mode for their official Swift actions on Linux.
+
+```sh
+swift build --package-path Reference --product Compatibility
+audit="$PWD/Reference/.build/debug/Compatibility"
+swift run --package-path Reference ApplicationOverlay visor --whole-protocol \
+  --mixed-services --mixed-client --mixed-cache --mixed-ui \
+  --checkout "$VISOR" --ftls "$PWD" --apply
+cd "$VISOR"
+git diff --exit-code -- 'libraries/*/Sources/*.swift'
+bazel build --config=headless --strategy=FTLSCompile=worker \
+  //applications/visor_headless //libraries/message_cache:message_cache_manifest \
+  //libraries/visor_ui:visor_ui_manifest
+bazel test --config=headless --strategy=FTLSCompile=worker \
+  //tests/visor_client_proto_tests //tests/message_cache_tests //tests/feature_map_tests
+bazel aquery --config=headless --include_param_files --include_artifacts --output=jsonproto \
+  'mnemonic("FTLSCompile|SwiftCompile.*|SwiftMixed.*", deps(//applications/visor_headless))' >/tmp/actions.json
+bin="$(bazel info --config=headless bazel-bin)"
+audit_partition() {
+    module=$1
+    folder=$2
+    consumer=$3
+    shift 3
+    for path in "libraries/$folder"/Sources/*.swift
+    do
+        case "$path" in
+            */message_cache/Sources/SourceNode.swift|*/message_cache/Sources/SourceState.swift|*/message_cache/Sources/SyncState.swift|*/visor_ui/Sources/SessionSelection.swift)
+                set -- "$@" "$path" ;;
+            *) set -- "$@" --stock-primary "$path" ;;
+        esac
+    done
+    "$audit" --module "$module" --actions /tmp/actions.json --audit-ftls "$consumer" \
+      --manifest "$bin/libraries/$folder/${folder}_native/$module.json" "$@"
+}
+audit_partition MessageCache message_cache VisorClient
+audit_partition VisorUI visor_ui VisorHeadless
+```
+
+The `imports` attribute supplies FTLS interfaces to the worker.
+MessageCache receives VisorProtocol. VisorUI receives VisorProtocol and
+the FTLS subset of VisorClient. These four files do not call any APIs
+from those imports. VisorUI also lists AgentUI, NavigationUI and SwiftUI
+in `mixed_imports`. Bazel checks the names against the Swift modules
+available to the official frontend, including SwiftPM product groups.
+The full module action checks the original Swift files. FTLS gets no
+declarations from a name alone. The same limitation applies to the Linux
+toolchain's Synchronization import. The audit compares the ordered paths
+and mixed import names in the command line and worker receipt.
+
+`SessionSelection` uses an internal synthesized initializer. Check its
+hidden symbol in the object alongside the client link, since the
+manifest lists source functions and omits synthesized methods.
+
+```sh
+readelf -Ws "$bin/libraries/visor_ui/visor_ui_native/VisorUI.o" | swift-demangle | grep 'VisorUI.SessionSelection.init('
+nm "$bin/applications/visor_headless/visor_headless" | swift-demangle | grep -E 'VisorUI.SessionSelection.init|MessageCache.(SourceState|SourceNode|SyncState).init'
+```
+
 ### Replaying VisorProtocol edits
 
 From the FTLS root on Linux ARM64, point `VISOR` at the pinned checkout

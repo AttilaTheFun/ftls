@@ -29,6 +29,7 @@ private final class Build {
                                  : Compiler(configuration: config, module: module)
         var modules = Set(key.imports.map(\.name))
         modules.insert("Foundation")
+        if key.platform == .linux { modules.insert("Synchronization") }
         if key.views { modules.insert("SwiftUI") }
         let parser = ConditionalParser(compiler.parser, os: key.platform == .linux ? "Linux" : "macOS",
                                        architecture: "arm64", modules: modules, defines: key.defines)
@@ -51,6 +52,7 @@ private struct Manifest: Encodable {
     let optimized: Bool
     let defines: [String]
     let interfaces: [String]
+    let mixedImports: [String]?
     let sources: [Input]
 }
 
@@ -77,7 +79,7 @@ final class NativeWorker {
         let plan = try OutputPlan(action, sources: paths, interfaces: interfaces)
         let target = try action.platform()
         var inputBytes = 0
-        let dependencies = try interfaces.map { path -> ModuleInterface in
+        var dependencies = try interfaces.map { path -> ModuleInterface in
             if path.hasSuffix(".swiftinterface") {
                 let input = SourceFile(name: path, source: try String(contentsOfFile: path, encoding: .utf8))
                 inputBytes += input.source.utf8.count
@@ -86,6 +88,22 @@ final class NativeWorker {
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
             inputBytes += data.count
             return try JSONDecoder().decode(ModuleInterface.self, from: data)
+        }
+        if !action.mixedImports.isEmpty {
+            // Mixed builds also type-check all originals in the official
+            // module action. No declarations are inferred from a name.
+            guard target == .linux, action.runtime, action.manifest != nil,
+                  action.object, !action.enumBodies, !action.views else {
+                throw ValidationError("mixed imports require a Linux runtime object and manifest")
+            }
+            var names = Set(dependencies.map(\.name))
+            for name in action.mixedImports {
+                guard name != plan.module, names.insert(name).inserted else {
+                    throw ValidationError("conflicting mixed import '\(name)'")
+                }
+                let dependency = ModuleInterface(name: name, platform: target, exports: [])
+                dependencies.append(dependency)
+            }
         }
         guard !action.views || (dependencies.isEmpty && !action.runtime && !action.enumBodies) else {
             throw ValidationError("view body builds accept only the built-in view runtime interface")
@@ -157,7 +175,8 @@ final class NativeWorker {
                                object: plan.objects[paths[i]] ?? plan.object)
             }
             let report = Manifest(module: key.name, platform: key.platform, profile: key.views ? "staticViews" : key.profile.rawValue,
-                                  optimized: key.optimize, defines: key.defines.sorted(), interfaces: interfaces, sources: inputs)
+                                  optimized: key.optimize, defines: key.defines.sorted(), interfaces: interfaces,
+                                  mixedImports: action.mixedImports.isEmpty ? nil : action.mixedImports, sources: inputs)
             try write(encoder.encode(report), path)
         }
         if !plan.dependencies.isEmpty {

@@ -92,6 +92,8 @@ extension ActionGraph {
         let compiler: String
         let module: String
         let profile: String
+        let interfaces: [String]?
+        let mixedImports: [String]?
         let sources: [Input]
     }
 
@@ -208,9 +210,23 @@ extension ActionGraph {
               args.contains("--ftls-manifest") else {
             throw Problem(description: "expected one Compatible FTLS compilation with runtime, interface and manifest")
         }
+        func values(_ flag: String) throws -> [String] {
+            try args.indices.filter { args[$0] == flag }.map { i in
+                guard args.indices.contains(i + 1), !args[i + 1].hasPrefix("-") else {
+                    throw Problem(description: "missing FTLS argument after \(flag)")
+                }
+                return args[i + 1]
+            }
+        }
+        let interfaces = try values("--ftls-import")
+        let mixed = try values("--ftls-mixed-import")
+        guard mixed.isEmpty || (binary != nil && Set(mixed).count == mixed.count) else {
+            throw Problem(description: "expected distinct mixed imports checked by a stock module action")
+        }
         if let manifest {
             let report = try JSONDecoder().decode(Manifest.self, from: manifest)
-            guard report.compiler == "FTLS", report.module == module, report.profile == "compatible",
+            guard report.interfaces ?? [] == interfaces, report.mixedImports ?? [] == mixed,
+                  report.compiler == "FTLS", report.module == module, report.profile == "compatible",
                   report.sources.map(\.path) == planned,
                   report.sources.allSatisfy({ $0.object == args[output + 1] }) else {
                 throw Problem(description: "worker manifest does not match the \(module) action")

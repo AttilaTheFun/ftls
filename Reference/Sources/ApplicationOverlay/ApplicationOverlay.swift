@@ -577,6 +577,64 @@ private struct Overlay {
             """
     }
 
+    mutating func mixedUI() throws {
+        let path = "libraries/visor_ui/BUILD.bazel"
+        let original = try read(path)
+        guard original.contains(#"module_name = "VisorUI""#),
+              let deps = original.range(of: "    deps = ["),
+              original.hasSuffix("    }),\n)\n") else {
+            throw ValidationError("unexpected VisorUI build rule")
+        }
+        changes[path] = """
+            load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
+
+            package(default_visibility = ["//visibility:public"])
+
+            VALUES = ["Sources/SessionSelection.swift"]
+
+            ftls_mixed_library(
+                name = "visor_ui",
+                module_name = "VisorUI",
+                swift_version = "5",
+                ftls_srcs = VALUES,
+                stock_srcs = glob(["Sources/*.swift"], exclude = VALUES),
+                imports = [
+                    "//libraries/visor_client:visor_client_metadata",
+                    "//libraries/visor_protocol:visor_protocol_metadata",
+                ],
+                mixed_imports = ["AgentUI", "NavigationUI", "SwiftUI"],
+            """ + "\n" + original[deps.lowerBound...]
+    }
+
+    mutating func mixedCache() throws {
+        let path = "libraries/message_cache/BUILD.bazel"
+        let original = try read(path)
+        guard original.contains(#"module_name = "MessageCache""#),
+              let deps = original.range(of: "    deps = ["),
+              original.hasSuffix("    ],\n)\n") else {
+            throw ValidationError("unexpected MessageCache build rule")
+        }
+        changes[path] = """
+            load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
+
+            package(default_visibility = ["//visibility:public"])
+
+            VALUES = [
+                "Sources/SourceNode.swift",
+                "Sources/SourceState.swift",
+                "Sources/SyncState.swift",
+            ]
+
+            ftls_mixed_library(
+                name = "message_cache",
+                module_name = "MessageCache",
+                swift_version = "5",
+                ftls_srcs = VALUES,
+                stock_srcs = glob(["Sources/*.swift"], exclude = VALUES),
+                imports = ["//libraries/visor_protocol:visor_protocol_metadata"],
+            """ + "\n" + original[deps.lowerBound...]
+    }
+
     mutating func mixedClient() throws {
         let path = "libraries/visor_client/BUILD.bazel"
         let original = try read(path)
@@ -803,6 +861,8 @@ struct ApplicationOverlay: ParsableCommand {
     @Argument(help: "storybook or visor.") var application: Application
     @Option(help: "Disposable clean checkout of the pinned app revision.") var checkout: String
     @Option(help: "Path to the FTLS checkout.") var ftls: String
+    @Flag(help: "Compile VisorUI session selection alongside --mixed-cache.") var mixedUI = false
+    @Flag(help: "Include three MessageCache files alongside --mixed-client.") var mixedCache = false
     @Flag(help: "Compile five VisorClient implementations with FTLS alongside --mixed-services.") var mixedClient = false
     @Flag(help: "Compile four VisorServices implementations with FTLS alongside --whole-protocol.") var mixedServices = false
     @Flag(help: "Replace the full VisorProtocol Bazel rule. No extractions or stock fallback.") var wholeProtocol = false
@@ -830,6 +890,12 @@ struct ApplicationOverlay: ParsableCommand {
         }
         guard !mixedServices || wholeProtocol else {
             throw ValidationError("--mixed-services requires --whole-protocol")
+        }
+        guard !mixedUI || mixedCache else {
+            throw ValidationError("--mixed-ui requires --mixed-cache")
+        }
+        guard !mixedCache || mixedClient else {
+            throw ValidationError("--mixed-cache requires --mixed-client")
         }
         guard !mixedClient || mixedServices else {
             throw ValidationError("--mixed-client requires --mixed-services")
@@ -864,6 +930,16 @@ struct ApplicationOverlay: ParsableCommand {
                 try verifyInputs("libraries/visor_services/Sources", count: 20)
                 try overlay.mixedServices()
                 print("VisorServices implementations split between FTLS (4) and official Swift (16).")
+            }
+            if mixedUI {
+                try verifyInputs("libraries/visor_ui/Sources", count: 103)
+                try overlay.mixedUI()
+                print("VisorUI implementations split between FTLS (1) and official Swift (102).")
+            }
+            if mixedCache {
+                try verifyInputs("libraries/message_cache/Sources", count: 10)
+                try overlay.mixedCache()
+                print("MessageCache implementations split between FTLS (3) and official Swift (7).")
             }
             if mixedClient {
                 try verifyInputs("libraries/visor_client/Sources", count: 69)

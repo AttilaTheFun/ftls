@@ -173,6 +173,17 @@ import Testing
     }
     try check(source)
     try check(source, report)
+    let imported = source.replacingOccurrences(of: #""-c""#, with: #""--ftls-import","bin/Dependency.ftlsmodule","-c""#)
+    let recorded = report.replacingOccurrences(of: #""sources""#, with: #""interfaces":["bin/Dependency.ftlsmodule"],"sources""#)
+    try check(imported, recorded)
+    #expect(throws: ActionGraph.Problem.self) {
+        try check(imported.replacingOccurrences(of: "--ftls-import", with: "--ftls-mixed-import"))
+    }
+    #expect(throws: ActionGraph.Problem.self) { try check(imported, report) }
+    #expect(throws: ActionGraph.Problem.self) { try check(source, recorded) }
+    #expect(throws: ActionGraph.Problem.self) {
+        try check(imported, recorded.replacingOccurrences(of: "Dependency", with: "Other"))
+    }
     for (before, after) in [("A.swift", "Generated.swift"), ("Main.swift", "B.swift"),
                             ("[7]", "[6]"), ("[1,2]", "[1]"), ("--compatible", "--fast"),
                             ("bin/Wire.swiftinterface", "Generated.swift")] {
@@ -199,11 +210,22 @@ import Testing
          "artifacts":[{"id":5,"pathFragmentId":4}],"pathFragments":[{"id":4,"label":"Types.swiftmodule"}],
          "depSetOfFiles":[{"id":6,"directArtifactIds":[5]}]}
         """#
-    func check(_ text: String, stock: [String] = ["Service.swift"]) throws {
+    func check(_ text: String, stock: [String] = ["Service.swift"], manifest: String? = nil) throws {
         let graph = try JSONDecoder().decode(ActionGraph.self, from: Data(text.utf8))
-        try graph.auditFTLS(module: "Types", consumer: "Client", originals: ["Value.swift"], stockPrimaries: stock)
+        try graph.auditFTLS(module: "Types", consumer: "Client", originals: ["Value.swift"],
+                            manifest: manifest.map { Data($0.utf8) }, stockPrimaries: stock)
     }
     try check(source)
+    let mixed = source.replacingOccurrences(of: #""--ftls-runtime""#, with: #""--ftls-runtime","--ftls-mixed-import","Shared""#)
+    let receipt = #"""
+        {"compiler":"FTLS","module":"Types","profile":"compatible","mixedImports":["Shared"],
+         "sources":[{"path":"Value.swift","object":"bin/Types.o"}]}
+        """#
+    try check(mixed, manifest: receipt)
+    #expect(throws: ActionGraph.Problem.self) { try check(source, manifest: receipt) }
+    #expect(throws: ActionGraph.Problem.self) {
+        try check(mixed, manifest: receipt.replacingOccurrences(of: "Shared", with: "Missing"))
+    }
     let client = #"{"mnemonic":"SwiftCompile","arguments":["-module-name","Client","Main.swift"],"inputDepSetIds":[6]}"#
     let metadata = client.replacingOccurrences(of: "SwiftCompile", with: "SwiftMixedModule")
     let primary = client.replacingOccurrences(of: "SwiftCompile", with: "SwiftMixedPrimaries")

@@ -564,6 +564,9 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
     var numeric: Numeric?
     var parsingOnly: Bool?
+    // A memberwise initializer synthesized by Swift is internal even
+    // when the type and every property are public.
+    var internalMemberwise: Bool?
     var optionalDoubleParameter: Int?
     func inputSlot(_ index: Int) -> Int {
         slot(index) + ((optionalDoubleParameter ?? Int.max) < index ? 1 : 0)
@@ -573,6 +576,8 @@ struct WordRecord: Codable, Equatable, Sendable {
     var realMask: UInt128?
     var optionalRealMask: UInt128?
     var optionalInt64Mask: UInt128?
+    var unsigned64Mask: UInt128?
+    func isUInt64(_ i: Int) -> Bool { (unsigned64Mask ?? 0) & (1 << i) != 0 }
     struct ArrayDefault: Codable, Equatable, Sendable {
         let index: Int
         let values: [String]
@@ -937,6 +942,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let nested = tagField(i) { return nested.name + (isOptionalTag(i) ? "?" : "") }
         if isDate(i) { return isOptional(i) ? "Date?" : "Date" }
         if isDouble(i) { return "Double" }
+        if isUInt64(i) { return "UInt64" }
         if isInt64(i) { return isOptional(i) ? "Int64?" : "Int64" }
         if isOptionalDouble(i) { return "Double?" }
         if isString(i) { return isNullableString(i) ? "String?" : "String" }
@@ -1211,6 +1217,16 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let dateMask {
             guard dateMask != 0, dateMask & ~((realMask ?? 0) | (optionalRealMask ?? 0)) == 0 else { return false }
         }
+        let childMask = children.reduce(UInt128(0)) { $0 | (1 << $1.index) }
+        if let mask = unsigned64Mask {
+            // The managed layout uses one word per UInt64. Equality uses
+            // all bits. Codable needs its own unsigned runtime operations.
+            guard mask != 0, mask >> fields.count == 0, !hasCoders, let managed,
+                  numeric == nil, !hashable, mask & (strings | bytes | optional | childMask | listMask) == 0,
+                  mask & (managed.defaults | (realMask ?? 0)) == 0,
+                  fields.indices.allSatisfy({ !isUInt64($0) || (parameters.contains($0) && spelling($0) == "UInt64") })
+            else { return false }
+        }
         if let mask = optionalInt64Mask {
             guard managed != nil, numeric == nil, mask != 0, mask & ~optional == 0,
                   mask & (optionalRealMask ?? 0) == 0,
@@ -1231,7 +1247,6 @@ struct WordRecord: Codable, Equatable, Sendable {
             var integerMask: UInt128 = defaultIndex.map { 1 << $0 } ?? 0
             if let index = optionalDoubleParameter { integerMask |= 1 << index }
             for i in fields.indices where spelling(i) == "Int" { integerMask |= 1 << i }
-            let childMask = children.reduce(UInt128(0)) { $0 | (1 << $1.index) }
             guard strings != 0 || directTagList, (packed || optional == 0), strings & booleans == 0,
                   managed.defaults & ~(strings | booleans | optional | integerMask | listMask | childMask | (defaultCase == nil && !tags.contains(where: { $0.nullable == true }) ? 0 : bytes)) == 0,
                   managed.trueDefaults & ~(managed.defaults & booleans) == 0,
@@ -1245,6 +1260,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                   numeric.int64 & optional == 0, numeric.doubles == 0 || numeric.doubles == 1 << (fields.count - 1),
                   parameters == Array(fields.indices), coding.map(\.index) == parameters,
                   coding.allSatisfy({ $0.key != nil && !$0.decodeDefault }) else { return false }
+        }
+        if let internalMemberwise {
+            guard internalMemberwise, stringPair, initializerLabels == nil, parsingOnly == nil,
+                  managed?.defaults == 0, storedDefaults == nil, rawString == nil,
+                  identity == nil, equatable, parentName == nil else { return false }
         }
         if let parsingOnly { return parsingOnly && singleString && parameters.isEmpty && !hasCoders }
         return SwiftSymbol.recordInitializer(module: module, type: self) != nil
@@ -1349,7 +1369,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var embedded: Embedded?
         var otherChildren: [Embedded] = []
         var wrapper: Wrapper?
-        var dates: UInt128 = 0, optionalWide: UInt128 = 0
+        var dates: UInt128 = 0, optionalWide: UInt128 = 0, unsignedWide: UInt128 = 0
         var wide: UInt128 = 0, doubles: UInt128 = 0, reals: UInt128 = 0
         var coding: [Coding] = []
         for i in order {
@@ -1387,6 +1407,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 }
                 if embedded == nil { embedded = field } else { otherChildren.append(field) }
             case "Int", "Int?": break
+            case "UInt64" where parts.count == 1 && !codable: unsignedWide |= 1 << i
             case "Int64?" where parts.count == 1: optionalWide |= 1 << i
             case "Int64" where parts.count == 1: wide |= 1 << i
             case "Date?" where tree.importsFoundation && parts.count == 1:
@@ -1491,7 +1512,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                       fn.parameters.count == 1, let arg = fn.parameters.first else { return false }
                 return tree.children(arg).map(tree.text) == ["String"]
             }
-        guard primary.count == 1 || parsingOnly else { return nil }
+        let memberwise = !name.contains(".") && fields.count == 2 && strings == 3 &&
+            nullableStrings == 0 && identity == nil && !codable && !raw && record.equatable &&
+            record.fields.allSatisfy { tree.children($0).count == 1 } &&
+            !tree.functions.contains { $0.owner == name && $0.kind == .initializer }
+        guard primary.count == 1 || parsingOnly || memberwise else { return nil }
         var arrayDefault: ArrayDefault?
         var literalDefault: IntDefault?
         var others: [IntDefault] = []
@@ -1499,8 +1524,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         var integerDefault: String?
         var defaultCase: String?
         var optionalDoubleParameter: Int?
-        var parameters: [Int] = []
-        var labels: [String] = []
+        var parameters: [Int] = memberwise ? [0, 1] : []
+        var labels: [String] = memberwise ? fields : []
         var defaults: UInt128 = 0, trueDefaults: UInt128 = 0
         for param in primary.first?.parameters ?? [] {
             let parts = tree.children(param)
@@ -1574,9 +1599,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                         presenceFlag: presenceFlag, storedDefaults: storedDefaults == 0 || managed == nil ? nil : storedDefaults,
                         optionalBooleans: optionalBooleans == 0 ? nil : optionalBooleans,
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
-                        parsingOnly: parsingOnly ? true : nil, optionalDoubleParameter: optionalDoubleParameter, dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
+                        parsingOnly: parsingOnly ? true : nil, internalMemberwise: memberwise ? true : nil,
+                        optionalDoubleParameter: optionalDoubleParameter, dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
                         optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil,
-                        optionalInt64Mask: optionalWide == 0 ? nil : optionalWide, arrayDefault: arrayDefault,
+                        optionalInt64Mask: optionalWide == 0 ? nil : optionalWide,
+                        unsigned64Mask: unsignedWide == 0 ? nil : unsignedWide, arrayDefault: arrayDefault,
                         integerDefault: integerDefault, defaultCase: defaultCase,
                         stringFields: groups.isEmpty ? nil : groups, literalDefault: literalDefault,
                         otherIntegers: others.isEmpty ? nil : others, defaultStrings: texts.isEmpty ? nil : texts,
@@ -1671,7 +1698,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             if isString(i) { return parameter + " = \"\"" }
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")
-        if parsingOnly != true { source += "  public init(\(labels))\n" }
+        if parsingOnly != true && internalMemberwise != true { source += "  public init(\(labels))\n" }
         for member in members ?? [] where !member.arrayExtension { source += member.declaration(owner: name) }
         for flag in flagGetters ?? [] { source += "  public var \(quoted(flag)): Swift.Bool { get }\n" }
         for projection in projections ?? [] {

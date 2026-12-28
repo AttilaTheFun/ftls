@@ -360,7 +360,17 @@ struct ELFMetadata {
             exported = true
             try emit(record, module: module, getTag: getTag, storeTag: getTag + 1,
                      identityGetter: identityGetters[record.name], text: &text, strings: &strings)
-            if record.needsWrapper && record.parsingOnly != true {
+            if record.internalMemberwise == true {
+                guard record.stringPair, let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
+                    throw SourceFile(name: module, source: "").error(0, "unsupported memberwise initializer")
+                }
+                // Both owned strings arrive in x0...x3, exactly where
+                // Swift expects the four words of the returned value.
+                let start = text.count
+                text.u32(0xd65f03c0)
+                globals.words(strings.string(name), 0x00010212) // STV_HIDDEN
+                globals.quads(start, text.count - start)
+            } else if record.needsWrapper && record.parsingOnly != true {
                 guard let (slot, signature) = initializers[record.name],
                       let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
                     throw SourceFile(name: module, source: "").error(0, "missing record initializer")
@@ -2163,6 +2173,10 @@ extension ELFMetadata {
                 member = base + "SSSg"
                 parts[refs].data.align(2)
                 ref = parts[refs].data.string("SSSg")
+            } else if record.isUInt64(i) {
+                member = base + "s6UInt64V"
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string("s6UInt64V")
             } else if record.isInt64(i) {
                 member = base + (optional ? "s5Int64VSg" : "s5Int64V")
                 if optional {

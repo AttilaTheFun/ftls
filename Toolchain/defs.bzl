@@ -57,6 +57,7 @@ def _compile_impl(ctx):
     args.add("--ftls-manifest", manifest)
     interfaces = ctx.files.imports + [_stock_interface(dep) for dep in ctx.attr.stock_deps]
     args.add_all(interfaces, before_each = "--ftls-import")
+    args.add_all(ctx.attr.mixed_imports, before_each = "--ftls-mixed-import")
     args.add_all(ctx.files.srcs)
     ctx.actions.run(
         executable = toolchain.compiler,
@@ -93,6 +94,7 @@ _compile = rule(
         "type_checking": attr.string(default = "fast", values = ["explicit", "fast", "compatible"]),
         "inference_limit": attr.int(),
         "stock_deps": attr.label_list(providers = [SwiftInfo]),
+        "mixed_imports": attr.string_list(),
         "imports": attr.label_list(allow_files = [".ftlsmodule"]),
     },
     toolchains = [_TYPE],
@@ -112,6 +114,7 @@ def _native_library(
         enum_bodies = False,
         stock_deps = [],
         type_checking = "fast",
+        mixed_imports = [],
         inference_limit = None):
     """Select a stock swift_library or the FTLS implementation and swift_import.
 
@@ -126,6 +129,7 @@ def _native_library(
         module_name = module_name,
         srcs = srcs,
         imports = imports,
+        mixed_imports = mixed_imports,
         stock_deps = stock_deps,
         type_checking = type_checking,
         inference_limit = inference_limit,
@@ -245,16 +249,16 @@ def _primary_impl(ctx):
     all_files = swift_files + ctx.files.ftls_srcs
     if len({f.basename: True for f in all_files}) != len(all_files):
         fail("Each source basename must occur once across the two partitions")
-    # Only official Swift imports these dependencies. The FTLS partition
-    # remains independently compilable and declares no implicit fallback.
     modules = depset(transitive = [dep[SwiftInfo].transitive_modules for dep in ctx.attr.deps])
     direct = list(all_files)
     transitive = [tools]
     search = {}
     plugins = {}
     clang = {}
+    available = {}
     for dependency in modules.to_list():
         if dependency.swift and dependency.swift.swiftmodule:
+            available[dependency.name] = True
             artifact = dependency.swift.swiftmodule
             direct.append(artifact)
             search[artifact.dirname] = True
@@ -276,6 +280,12 @@ def _primary_impl(ctx):
                 clang["-iquote" + path] = True
             for define in context.defines.to_list():
                 clang["-D" + define] = True
+    # SwiftPM product groups have no direct module. Check the same
+    # module artifacts made available to the complete Swift frontend.
+    # A mixed import only grants FTLS the name, with no declarations.
+    for name in ctx.attr.mixed_imports:
+        if name not in available:
+            fail("Mixed import %s is missing from Swift dependencies" % name)
     inputs = depset(direct, transitive = transitive)
     base = ctx.label.name + "/"
     binary = ctx.actions.declare_file(base + module + ".swiftmodule")
@@ -346,6 +356,7 @@ _primary = rule(
     attrs = {
         "deps": attr.label_list(providers = [SwiftInfo]),
         "module_name": attr.string(mandatory = True),
+        "mixed_imports": attr.string_list(),
         "swift_version": attr.string(default = "6", values = ["5", "6"]),
         "ftls_srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
         "stock_srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
@@ -353,17 +364,20 @@ _primary = rule(
     toolchains = [_TYPE, _SWIFT],
 )
 
-def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = None, tags = [], deps = [], swift_version = "6"):
+def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = None, tags = [], deps = [], swift_version = "6", imports = [], mixed_imports = []):
     """One Linux ARM64 Swift module, with explicit implementation ownership.
 
-    FTLS files must form a self-contained subset. Official Swift reads all
+    List FTLS dependency metadata in imports. For modules imported
+    without using any declarations, mixed_imports accepts names checked
+    against deps and by the stock module action. Official Swift reads all
     files for type information and emits code only for stock_srcs. The deps
     supply Swift modules to official Swift and propagate to the linker.
     """
     private = ["//visibility:private"]
     internal = tags + ["manual"]
     _native_library(
-        name, ftls_srcs, module_name, [], [], visibility, tags, False,
+        name, ftls_srcs, module_name, deps, imports, visibility, tags, False,
+        mixed_imports = mixed_imports,
         runtime = True,
         type_checking = "compatible",
     )
@@ -373,6 +387,7 @@ def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = No
         ftls_srcs = ftls_srcs,
         stock_srcs = stock_srcs,
         swift_version = swift_version,
+        mixed_imports = mixed_imports,
         deps = deps,
         visibility = private,
         tags = internal,
