@@ -37,6 +37,7 @@ public enum SwiftSymbol {
     }
 
     static func recordMember(module: String, owner: String, member: WordRecord.Member) -> String? {
+        let owner = member.arrayExtension && owner.hasPrefix("Array<") ? String(owner.dropFirst(6).dropLast()) : owner
         var words = Words()
         func valid(_ name: String) -> Bool { isIdentifier(name) && name != "_" }
         guard valid(member.name), let parent = words.encode(module), let record = words.encode(owner),
@@ -44,6 +45,11 @@ public enum SwiftSymbol {
         let context = "$s" + parent + record + "V"
         let stem = context + name
         switch member.form {
+        case .pairInit: return context + "yACSScfC"
+        case .stringLookup(let label, let array):
+            guard valid(label), let argument = words.encode(label) else { return nil }
+            let base = array ? "$sSa" + parent + "AA" + record + "VRszlE" + name : stem
+            return base + argument + "SSSgSS_tF"
         case .staticString: return stem + "SSvgZ"
         case .staticUInt16: return stem + "s6UInt16VvgZ"
         case .renderText: return stem + "SSyF"

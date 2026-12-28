@@ -186,6 +186,10 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.stringPair && $0.members?.contains(where: {
+            if case .stringLookup = $0.form { return true }
+            return $0.form == .pairInit
+        }) == true }) == true { return 64 }
         if records?.contains(where: { $0.parsingOnly == true }) == true { return 63 }
         if exports.contains(where: { SwiftSymbol.optionalStringPair($0.result) != nil }) { return 62 }
         if records?.contains(where: { record in
@@ -465,7 +469,13 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }
         for item in unions ?? [] { text += item.declarations }
-        for record in wordRecords ?? [] { text += record.declarations }
+        for record in wordRecords ?? [] {
+            text += record.declarations
+            for member in record.members ?? [] where member.arrayExtension {
+                text += "extension Swift.Array where Element == `\(record.name)` {\n"
+                text += member.declaration(owner: record.name) + "}\n"
+            }
+        }
         for item in rawEnums ?? [] {
             // Interface-only clients can import resiliently. Concrete
             // entry points require a direct byte receiver in either mode.
@@ -631,6 +641,21 @@ extension Index {
                     }
                     declarations[slot].linkName = symbol + "_ftls"
                     continue
+                }
+                if let values, let owner = values.functions[slot].owner {
+                    let item: String
+                    if case .collection(let element, false) = owner { item = element }
+                    else { item = fn.owner }
+                    if values.wordRecords[item]?.stringPair == true,
+                       let member = WordRecord.Member(pair: values.functions[slot], array: item != fn.owner),
+                       let symbol = SwiftSymbol.recordMember(module: module.name, owner: item, member: member) {
+                        recordMembers[item, default: []].append(member)
+                        declarations[slot].recordMember = member
+                        declarations[slot].linkName = symbol + "_ftls"
+                        declarations[slot].signature.swiftTuple = member.form == .pairInit
+                        declarations[slot].signature.nullableResult = member.form != .pairInit
+                        continue
+                    }
                 }
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }

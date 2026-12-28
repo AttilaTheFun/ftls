@@ -389,7 +389,7 @@ struct ValueIndex: Sendable {
                     Signature(parameters: [.nativeUInt, .u64, .u64, .u64, .u64, .bool], result: .nativeUInt)))
             }
             let elements = Set(wordRecords.values.flatMap { $0.lists.filter { $0.enumeration != true }.map(\.element) })
-                .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.embedded != nil ? $0.name : nil })
+                .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.stringPair || $0.embedded != nil ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
                 guard let elementRecord = wordRecords[element],
                       let prefix = SwiftSymbol.recordContext(module: module.name, name: element) else {
@@ -507,7 +507,7 @@ struct ValueIndex: Sendable {
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)
             }
-            if !keyed, let record = wordRecords[item], record.rawString == true || record.directPair ||
+            if !keyed, let record = wordRecords[item], record.rawString == true || record.directPair || record.stringPair ||
                 record.embedded != nil || wordRecords.values.contains(where: { $0.lists.contains { $0.element == item } }) {
                 return .collection(item, keyed: false)
             }
@@ -706,6 +706,11 @@ struct ValueIndex: Sendable {
 
     private mutating func declare(_ tree: FileTree, _ fn: Function) throws {
         var owner = resolve(fn.owner, file: tree.file.name)
+        if owner == nil, runtime, target == .arm64(.linux), fn.owner.hasPrefix("Array<"), fn.owner.hasSuffix(">"),
+           fn.kind == .method {
+            let item = String(fn.owner.dropFirst(6).dropLast())
+            if wordRecords[item]?.stringPair == true { owner = .collection(item, keyed: false) }
+        }
         if owner == nil, runtime, fn.owner == "StringProtocol", fn.kind == .getter,
            tree.restrictions[fn.offset] != nil, fn.result == "String" {
             // File-local text getters can borrow the materialized text of

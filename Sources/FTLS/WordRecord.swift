@@ -26,6 +26,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     struct Member: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
             case value, list, textGetter
+            case pairInit, stringLookup(label: String, array: Bool)
             case factory([FactoryParameter]), maybeFactory([FactoryParameter]), staticUInt16, renderText
             case recordInt, recordDouble, recordText, recordBool, predicate(String)
             case datedPredicate(first: String, type: String, second: String)
@@ -67,6 +68,22 @@ struct WordRecord: Codable, Equatable, Sendable {
         init(staticString: String) {
             name = staticString
             form = .staticString
+        }
+
+        init?(pair info: Callable, array: Bool) {
+            guard info.function.isPublic, !info.function.isThrowing, info.parameters.count == 1,
+                  let p = info.parameters.first, p.type == .string, p.defaultValue == nil else { return nil }
+            name = info.function.name
+            if info.initializer, !array, p.label == "_", info.result == info.owner {
+                form = .pairInit
+            } else if info.function.kind == .method, p.label != "_", info.result == .optional(.string) {
+                form = .stringLookup(label: p.label, array: array)
+            } else { return nil }
+        }
+
+        var arrayExtension: Bool {
+            if case .stringLookup(_, true) = form { return true }
+            return false
         }
 
         init(constant: String) {
@@ -246,6 +263,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         func valid(owner: WordRecord, records: [WordRecord], enums: [ModuleInterface.RawEnum]) -> Bool {
             switch form {
+            case .pairInit, .stringLookup: return owner.stringPair
             case .convert(let type): return type != owner.name && owner.stringLayout && records.contains { $0.name == type && $0.stringLayout }
             case .renderText: return owner.indirect && owner.usesTable
             case .maybeFactory(let args):
@@ -296,7 +314,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var enumType: String? {
             switch form {
             case .select(_, let type, _), .predicate(let type): type
-            case .convert, .indirectText, .directText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
+            case .pairInit, .stringLookup, .convert, .indirectText, .directText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
             case .datedPredicate, .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
@@ -306,6 +324,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             let base = "`\(name)`"
             switch form {
             case .convert(let type): return "  public init(_ value: `\(type)`)\n"
+            case .pairInit: return "  public init(_ value: Swift.String)\n"
+            case .stringLookup(let label, _): return "  public func \(base)(`\(label)` value: Swift.String) -> Swift.String?\n"
             case .parse("_"): return "  public init?(_ value: Swift.String)\n"
             case .parse(let label): return "  public init?(`\(label)` value: Swift.String)\n"
             case .staticString: return "  public static var \(base): Swift.String { get }\n"
@@ -582,6 +602,10 @@ struct WordRecord: Codable, Equatable, Sendable {
     var wrapper: Wrapper?
     var initializerLabels: [String]?
     var labels: [String] { initializerLabels ?? parameters.map { fields[$0] } }
+    var stringPair: Bool {
+        fields.count == 2 && strings == 3 && nullableStrings == 0 &&
+            parameters == [0, 1] && managed != nil && !hasCoders && !extended
+    }
     var directPair: Bool {
         !hasCoders && fields.count == 2 && nested?.external == true && nested?.index == 0 &&
             wrapper?.index == 1 && nullableStrings == 2 && mutable == 0 &&
@@ -1438,7 +1462,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")
         if parsingOnly != true { source += "  public init(\(labels))\n" }
-        for member in members ?? [] { source += member.declaration(owner: name) }
+        for member in members ?? [] where !member.arrayExtension { source += member.declaration(owner: name) }
         for flag in flagGetters ?? [] { source += "  public var \(quoted(flag)): Swift.Bool { get }\n" }
         for projection in projections ?? [] {
             let label = quoted(projection.name), type = quoted(projection.type)

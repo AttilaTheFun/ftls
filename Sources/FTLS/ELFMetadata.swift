@@ -1325,6 +1325,23 @@ extension ELFMetadata {
         let symbol = 1 + localCount + slot
         switch member.form {
         case .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .pairInit:
+            // Save the consumed argument's owner and preserve the four
+            // result registers across its release.
+            text.words(0xa9bd7be1)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0xa90107e0, 0xa9020fe2, 0xf94003e0)
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            textRelocations.quads(text.count, (release << 32) | 283, 0)
+            text.words(0x94000000, 0xa94107e0, 0xa9420fe2, 0xa8c37bff, 0xd65f03c0)
+        case .stringLookup(_, let array):
+            // Rotate the borrowed receiver ahead of the String argument.
+            text.words(0xaa0003e9, 0xaa0103ea)
+            let width = array ? 1 : 4
+            for i in 0..<width { text.words(0xaa0003e0 | ((i + 2) << 16) | i) }
+            text.words(0xaa0903e0 | width, 0xaa0a03e0 | (width + 1))
+            textRelocations.quads(text.count, (symbol << 32) | 282, 0)
+            text.words(0x14000000)
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.

@@ -40,6 +40,40 @@ extension ValueChecker {
         }
     }
 
+    // A pure key comparison can run as each compactMap result arrives.
+    // Keep the first maximum and release the previous winner on replacement.
+    private func maximumPair(_ input: NodeID, comparison: NodeID, at id: NodeID) throws -> Value {
+        let parts = tree.children(input)
+        let operands = tree.children(comparison)
+        func key(_ node: NodeID, _ argument: String) -> Bool {
+            guard tree[node].kind == .member, tree.text(node) == "0",
+                  let ref = tree.children(node).first else { return false }
+            return tree[ref].kind == .reference && tree.text(ref) == argument
+        }
+        guard tree[input].kind == .transform, parts.count == 2, let method = parts.first,
+              tree[method].kind == .reference, tree.text(method) == "compactMap",
+              let receiver, case .collection(let item, false) = receiver.value.type,
+              tree.text(id) == "$0", tree[comparison].kind == .binary, tree.text(comparison) == "<",
+              operands.count == 2, key(operands.first!, "$0"), key(operands.last!, "$1")
+        else { throw error(id, "expected compactMap and an ascending first-element comparison") }
+        let pair = ValueType.tuple([TupleElement(label: nil, type: .scalar(.nativeInt)),
+                                    TupleElement(label: nil, type: .string)])
+        let result = zero(.optional(pair))
+        try forEachElement(receiver.value, item: item, at: id) { element in
+            scopes.append([tree.text(input): Place(value: element, mutable: false)])
+            defer { scopes.removeLast() }
+            let candidate = try require(parts.last!, result.type)
+            body.code += [.get(candidate.first), .branch, .get(result.first), .not,
+                          .get(result.first + 1), .get(candidate.first + 1), .binary(.lt, .nativeInt),
+                          .binary(.bitOr, .bool), .branch]
+            manage(result, copy: false)
+            copy(candidate, to: result.first)
+            manage(result, copy: true)
+            body.code += [.end, .end]
+        }
+        return try acceptOwned(result, at: id)
+    }
+
     /// A nonescaping, single-expression closure is checked once in the
     /// caller's scopes. Bind the parameter to the borrowed payload or to
     /// the current element. No function object or capture box escapes.
@@ -47,6 +81,9 @@ extension ValueChecker {
         let parts = tree.children(id)
         let member = parts.first!, expression = parts.last!
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
+        if tree.text(member) == "max", tree[base].kind == .transform {
+            return try maximumPair(base, comparison: expression, at: id)
+        }
         if tree[expression].kind == .typedClosure {
             guard tree.text(member) == "compactMap" else { throw error(expression, "expected typed compactMap") }
             return try guardedCompactMap(id, base: base, closure: expression)
