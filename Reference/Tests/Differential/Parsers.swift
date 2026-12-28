@@ -468,6 +468,9 @@ func rejection(_ source: String) {
             if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
             return catalog.names.first { $0.count >= minimum }
         }
+        public func firstWord(_ input: [String]) -> Int {
+            input.firstIndex(where: { !$0.isEmpty }) ?? -1
+        }
         public func firstSmall(_ input: [Int]) -> Int {
             input.first(where: { value in 12 / value > 3 }) ?? -1
         }

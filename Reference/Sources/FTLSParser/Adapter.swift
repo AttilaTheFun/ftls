@@ -590,10 +590,10 @@ private struct Adapter: ~Copyable {
               let member = call.calledExpression.as(MemberAccessExprSyntax.self),
               member.declName.argumentNames == nil else { return nil }
         let method = member.declName.baseName.text
-        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "mapValues"].contains(method) else { return nil }
+        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "mapValues"].contains(method) else { return nil }
         if call.leftParen == nil { return call.trailingClosure }
         guard call.trailingClosure == nil, call.arguments.count == 1, let argument = call.arguments.first,
-              argument.label?.text == (method == "contains" || method == "first" ? "where" : nil) else { return nil }
+              argument.label?.text == (["contains", "first", "firstIndex"].contains(method) ? "where" : nil) else { return nil }
         return argument.expression.as(ClosureExprSyntax.self)
     }
 
@@ -618,7 +618,7 @@ private struct Adapter: ~Copyable {
                c.arguments.count == 1, let argument = c.arguments.first, argument.trailingComma == nil,
                let path = argument.expression.as(KeyPathExprSyntax.self), path.root == nil {
                 let method = member.declName.baseName.text
-                guard (["contains", "first"].contains(method) && argument.label?.text == "where") ||
+                guard (["contains", "first", "firstIndex"].contains(method) && argument.label?.text == "where") ||
                       (["map", "flatMap", "compactMap", "filter", "allSatisfy"].contains(method) && argument.label == nil),
                       (1...62).contains(path.components.count) else { throw error(path, "unsupported key path transform") }
                 let callee = try postfix(c.calledExpression)

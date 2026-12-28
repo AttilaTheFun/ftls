@@ -320,6 +320,9 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
             return catalog.names.first { $0.count >= minimum }
         }
+        public func firstWord(_ input: [String]) -> Int {
+            input.firstIndex(where: { !$0.isEmpty }) ?? -1
+        }
         public func firstSmall(_ input: [Int]) -> Int {
             input.first(where: { value in 12 / value > 3 }) ?? -1
         }
@@ -471,6 +474,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(parseName("skip") == nil && parseName("") == nil && parseName(long) == long + "!")
         precondition(walk([]) == "" && walk(["", long]) == "")
         precondition(walk([long, "skip", long, "stop", "trailing"]) == long + long)
+        precondition(firstWord(["", "", long, "more"]) == 2 && firstWord([""]) == -1)
         precondition(firstSmall([4, 2, 0]) == 2 && firstSmall([6, 4]) == -1 && firstSmall([]) == -1)
         precondition(firstTrue([false, true]) && !firstTrue([]) && !firstTrue([false]))
         let longName = String(repeating: "台", count: 130)
