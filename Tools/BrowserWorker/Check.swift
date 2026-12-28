@@ -37,7 +37,7 @@ func checkWorker() throws {
     let work = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: work, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: work) }
-    for file in ["compiler.js", "worker.js", "test.cjs", "Radius.swift", "verify-radius.cjs"] {
+    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "verify-radius.cjs"] {
         try files.copyItem(at: test.appendingPathComponent(file), to: work.appendingPathComponent(file))
     }
 
@@ -71,7 +71,7 @@ func checkWorker() throws {
     try run(["node", "test.cjs"], in: work)
     if let destination {
         try files.createDirectory(at: destination, withIntermediateDirectories: false)
-        for file in ["ftls.wasm", "worker.js", "compiler.js"] {
+        for file in ["ftls.wasm", "worker.js", "compiler.js", "live-view.js"] {
             try files.copyItem(at: work.appendingPathComponent(file), to: destination.appendingPathComponent(file))
         }
     }

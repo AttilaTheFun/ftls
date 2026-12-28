@@ -5,7 +5,7 @@ const http = require("node:http");
 
 async function check() {
     const server = http.createServer((req, res) => {
-        const types = {"/compiler.js":"text/javascript", "/worker.js":"text/javascript", "/ftls.wasm":"application/wasm"};
+        const types = {"/compiler.js":"text/javascript", "/live-view.js":"text/javascript", "/worker.js":"text/javascript", "/ftls.wasm":"application/wasm"};
         if (req.url === "/") {
             res.setHeader("Content-Type", "text/html");
             return res.end("<!doctype html><title>FTLS worker test</title>");
@@ -81,6 +81,52 @@ async function check() {
         const bits = await page.evaluate(require("./verify-radius.cjs"), original);
         const stock = require("node:child_process").execFileSync("./reference", {encoding: "utf8"});
         assert.equal(bits.join("\n") + "\n", stock);
+        const view = await page.evaluate(async () => {
+            const {FTLSCompiler} = await import("/compiler.js");
+            const {compileView} = await import("/live-view.js");
+            const compiler = new FTLSCompiler();
+            const source = String.raw`import SwiftUI
+                @main
+                struct TapApp: App {
+                    var body: some Scene { WindowGroup { NavigationStack { Taps() } } }
+                }
+                struct Taps: View {
+                    @State private var score = 2
+                    var body: some View {
+                        VStack(spacing: 16) {
+                            Text("A long caption ✨").font(.title2)
+                            Text("Score \(score)").foregroundColor(.secondary)
+                            Button("Add") { score += 1 }.buttonStyle(.borderedProminent)
+                            Button("Double") { score = score * 2 }
+                        }
+                        .padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .navigationTitle("Tap")
+                    }
+                }`;
+            try {
+                const first = await compileView(compiler, source, {fuel:1});
+                const edited = await compileView(compiler, source.replace("+= 1", "+= 3"));
+                const changed = await compileView(compiler, source.replaceAll("score", "amount"));
+                const commands = first.body();
+                let trapped = false;
+                try { first.action(0, 2147483647); }
+                catch (error) { trapped = error instanceof WebAssembly.RuntimeError; }
+                return {
+                    text: commands.find(op => op.name === "text").text,
+                    operations: commands.map(op => op.name),
+                    same: first.identity === edited.identity, distinct: first.identity !== changed.identity,
+                    trapped, score: edited.action(0, first.action(1, first.action(0, first.initial))),
+                };
+            } finally { compiler.close(); }
+        });
+        assert.deepEqual(view, {
+            text: "A long caption ✨", same:true, distinct:true, trapped:true, score:9,
+            operations: ["screen","stateInt","stack","text","font","beginKey","keyLiteral","keyInt",
+                         "endKey","color","button","buttonStyle","button","end","inset",
+                         "expandBoth","navigationTitle"],
+        });
+        console.log("Live screen, UTF-8, checked actions and state identity passed.");
         console.log("513 samples matched Swift. Edits, signature checks, traps and recovery passed.");
     } finally {
         server.close();

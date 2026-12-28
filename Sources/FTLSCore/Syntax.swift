@@ -188,6 +188,15 @@ public struct FileTree: Sendable {
     public internal(set) var viewStrings: [NodeID: [String: NodeID]] = [:]
     /// Host-projected Bool bindings, in stored property declaration order.
     public internal(set) var viewBoolStates: [NodeID: [String]] = [:]
+    public struct LiveView: Sendable {
+        public let body: NodeID
+        public let name: String
+        public let navigation: Bool
+        public let state: String
+        public let initial: NodeID
+        public var actions: [NodeID: Int] = [:]
+    }
+    public internal(set) var liveView: LiveView?
     public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []
     public var publicTypeOffset: Int?
