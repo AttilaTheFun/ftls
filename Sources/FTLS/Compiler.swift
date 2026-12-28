@@ -60,7 +60,7 @@ public struct Artifact: Sendable {
 
 func elapsed(_ start: ContinuousClock.Instant) -> Int {
     let d = start.duration(to: .now).components
-    return Int(d.seconds * 1_000_000_000 + d.attoseconds / 1_000_000_000)
+    return Int(clamping: d.seconds * 1_000_000_000 + d.attoseconds / 1_000_000_000)
 }
 
 public struct Compiler: Sendable {

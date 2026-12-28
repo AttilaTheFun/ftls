@@ -58,6 +58,11 @@ struct ObjectFile {
         }
     }
 
+    #if arch(wasm32)
+    func emit(_ platform: ARM64Platform, keepOffsets: Bool = false, range: Range<Int>? = nil, source: String? = nil) throws -> Image {
+        throw SourceFile(name: source ?? "<object>", source: "").error(0, "native object output requires a 64-bit host")
+    }
+    #else
     func emit(_ platform: ARM64Platform, keepOffsets: Bool = false, range: Range<Int>? = nil, source: String? = nil) throws -> Image {
         let definitions = range ?? bodies.indices
         var table = Table()
@@ -343,6 +348,7 @@ struct ObjectFile {
         out.append(sections)
         return out.data
     }
+    #endif
 }
 
 struct Bytes {
