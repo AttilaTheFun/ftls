@@ -1062,3 +1062,35 @@ validated and ran Wasm. Separately Node checked a failable Box initializer
 for every integer from -2048 to 2048 in each optimization mode. Bazel's
 VisorProtocol action received the exact 124 tracked inputs and reached
 the same error as the standalone driver.
+
+## VisorProtocol member access and partial ranges
+
+Both parsers preserve member restrictions. The checker handles private
+members in a type and its same-file extensions, fileprivate members within
+a file, and access to synthesized memberwise initializers. File-scoped
+types and lazy static initialization are parsed but diagnosed during
+indexing. Switch cases can contain multiple statements. A String switch
+requires a default and compares canonical equivalents through Swift's
+String equality.
+
+The ARM64 runtime path supports String.firstIndex(of:) with a single
+scalar literal, startIndex, index(after:) and immediate conversion of a
+partial slice to String. Internal indices hold UTF-8 offsets in a distinct
+type. This does not provide public Swift.String.Index ABI or general
+Substring storage. Array.firstIndex(where:) short-circuits on a match.
+
+At efc8dda the pinned Visor worker and the standalone driver both stopped
+at AgentRoute.swift line 28, a labeled tuple result. The worker parameters
+matched all 124 original paths. 111 files parse separately, up from 104.
+AgentMessageMarkers.swift parses but checking it alone stops at its
+StringProtocol extension. Only VersionTitle.swift emitted a standalone
+object. No complete VisorProtocol object or application build yet.
+
+Nimbus Linux ARM64 passed `swift Tools/CI.swift` at efc8dda and again at
+aa93af0 after tightening switch break handling. SwiftPM ran 114 tests
+plus 8 inventory and 25 differential tests. Bazel passed default and
+worker tests. The ARM64 checks include canonically equivalent String
+switch patterns and slicing beside multi-scalar emoji. An independent
+Node run checked 8,193 inputs to a private helper with switch blocks and
+41 loop lengths with break and continue in each of Fast and Compatible.
+The standalone protocol results were unchanged at aa93af0.
