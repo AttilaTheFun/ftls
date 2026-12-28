@@ -209,6 +209,37 @@ previous version under host control. The receiver and arbitrary object
 properties are unavailable inside guest expressions. Inputs work in
 Float arguments. Int arguments still require literals.
 
+### Selecting a chain at runtime
+
+[FinishChoice.swift](FinishChoice.swift) uses ordinary Swift to choose
+between oak and rusted steel. Compile once with the Shaker method list,
+`entry: "weathered"` and `floatInputs: ["weight", "weathering"]`. Give
+the entry its own interface version if replacing another contract.
+
+```swift
+public func weathered(_ node: Node, weight: Float, weathering: Float) -> Node {
+    if weathering >= 0.5 && weight > 1 {
+        node.steel().rusty(amount: weathering).physical(mass: weight * 0.65)
+    } else {
+        node.oak().physical(mass: weight)
+    }
+}
+```
+
+Both arms undergo checking. Each evaluation spends one fuel unit,
+tests the predicate in Wasm, and materializes only the selected chain
+in the existing output page. The returned count is authoritative even
+when a previous evaluation wrote more records. An arm can return the
+receiver unchanged. A ternary expression also works.
+
+For longer chains, split the expression with immutable local bindings.
+Each binding must use the preceding value. Include an explicit return
+after the bindings, or return from both arms of a final `if`. The
+compiler folds the shared prefix into each alternative. Each complete
+path can contain up to 64 operations, with up to 64 bindings. Individual
+expressions retain the parser depth limit. Nested choices, side effects,
+mutable locals and arbitrary host calls are outside this adapter.
+
 ## A SwiftUI screen
 
 `Compiler.liveView(configuration:)` compiles one ordinary Swift source

@@ -80,3 +80,43 @@ private func chain(_ value: String) -> SourceFile {
     }
     #expect(throws: CompilerDiagnostic.self) { try surface.compile(input(labels, "weight")) }
 }
+
+@Test func chooseModifierTableFromSnapshot() throws {
+    let schema = WasmModifierInterface(version: 5, module: "Scene", receiver: "Model", entry: "finish",
+        methods: surface.methods, floatInputs: ["humidity"])
+    func compile(_ expression: String) throws -> [UInt8] {
+        try schema.compile(SourceFile(name: "Surface.swift", source: """
+            import Scene
+            import Materials
+            func finish(_ item: Model, humidity: Float) -> Model {
+                \(expression)
+            }
+            """))
+    }
+    let bytes = try compile("if humidity > 0.5 { item.wet() } else { item }")
+    #expect(try compile("humidity > 0.5 ? item.wet() : item") == bytes)
+    #expect(try compile("if humidity > 0.5 { return item.wet() } else { return item }") == bytes)
+    let half = String(repeating: ".wet()", count: 24)
+    let full = "let a = item\(half); let b: Model = a\(half); return humidity > 0.5 ? b" +
+        String(repeating: ".wet()", count: 16)
+    _ = try compile(full + " : b")
+    #expect(try compile("let a = item; return humidity > 0.5 ? a.wet() : a") == bytes)
+    for invalid in [
+        "if humidity { item.wet() } else { item }",
+        "if humidity > 0.5 { item.wet() }",
+        "if humidity > 0.5 { return item.wet() } else { item }",
+        "if humidity > 0.5 { item.wet() } else { return }",
+        "if humidity > 0.5 { item.wet() } else { item.wet(); item }",
+        "humidity > 0.5 ? item.wet() : other",
+        "humidity > 0.5 ? item.unknown() : item",
+        full + ".wet() : b",
+        "let a = item.wet(); return item",
+        "let a = item; a.wet()",
+        "let a = item; if humidity > 0.5 { a } else { a.wet() }",
+        "let a: Float = item; return a",
+        "let humidity = item; return humidity",
+        "var a = item; return a",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compile(invalid) }
+    }
+}

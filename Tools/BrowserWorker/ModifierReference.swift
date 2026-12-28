@@ -42,6 +42,24 @@ struct ModifierReference {
                 .physical(mass: commands[2].arguments["mass"]!)
             precondition(edited == finish(original, weight: input.0, weathering: input.1))
         }
+        let selections = try Data(contentsOf: URL(fileURLWithPath: "choices.json"))
+        let choices = try JSONDecoder().decode([[Operation]].self, from: selections)
+        let changes: [(Float, Float)] = [(1, 0.25), (1.75, 0.7), (1.75, 0.5), (1, 0.7), (1, 0.25)]
+        precondition(changes.count == choices.count)
+        for (commands, input) in zip(choices, changes) {
+            var value = original
+            for command in commands {
+                switch (command.module, command.name) {
+                case ("ShakerScene", "steel"): value = value.steel()
+                case ("ShakerScene", "oak"): value = value.oak()
+                case ("ShakerScene", "rusty"): value = value.rusty(amount: command.arguments["amount"]!)
+                case ("Physics", "physical"): value = value.physical(mass: command.arguments["mass"]!)
+                default: fatalError("unexpected conditional modifier")
+                }
+            }
+            precondition(value.id == original.id && value == weathered(original, weight: input.0, weathering: input.1))
+        }
+        print("Five conditional modifier results matched stock Swift.")
         print("Three inspector snapshots matched stock Swift.")
         print("Replaying the browser commands matched the complete Shaker node built by Swift.")
     }
