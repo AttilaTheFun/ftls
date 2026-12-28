@@ -1029,3 +1029,27 @@ Nimbus Linux arm64 passed `swift Tools/CI.swift` at 80c7d1a with
 109 SwiftPM tests and 8 inventory and 23 differential tests in Reference.
 Bazel's default and both worker runs passed, the worker artifacts matched
 and Node validated and executed the Wasm output.
+
+### Protocol model constructors
+
+The ARM64 value checker and Wasm path now lower failable struct and enum
+initializers in FTLS's internal convention. Success returns a present
+optional. Failure releases initialized fields and local owners and returns
+nil. Conditional ownership that would need runtime initialization flags
+is diagnosed. A String-backed enum can look up a raw value or delegate to
+that initializer. The constructor tests use an unknown value, aliases,
+a long Unicode raw value and a stored String followed by a failing guard.
+
+The parsers also handle nested model structs, qualified extensions, enum
+subscripts, `else if`, `while let`, plain `throws` and `try`. The checker
+rejects throwing functions. No error result ABI or Codable synthesis is
+claimed. String switch cases compare through FTLSRuntime. While bindings
+are scoped to each iteration, including cleanup on a failed condition,
+break or continue. Native array first and last projections are optional.
+
+On the pinned original Visor sources, 104 of 124 files parse independently
+and only VersionTitle.swift emits a standalone object. The first parse
+error moved from AgentKind's initializer to the private static method in
+AgentMessageMarkers.swift at line 49. All model tests above use internal
+FTLS layouts. Exporting the models and their witnesses to Swift and
+building the Visor application against them remain open.
