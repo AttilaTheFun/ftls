@@ -1066,7 +1066,7 @@ extension ELFMetadata {
 
     // Swift passes an indirect receiver in x20. Expand borrowed fields
     // into the private lane order before assigning the two register banks.
-    mutating func managedMethod(_ member: WordRecord.Member, owner: WordRecord, records: [String: WordRecord],
+    mutating func managedMethod(_ member: WordRecord.Member, signature: Signature, owner: WordRecord, records: [String: WordRecord],
                                 name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
         if member.usesStringLayout {
             stringMethod(member, owner: owner, records: records, name: name, slot: slot, text: &text, strings: &strings)
@@ -1076,6 +1076,8 @@ extension ELFMetadata {
         let count: Int
         let boolean: Bool
         switch member.form {
+        case .recordBool, .recordText: result = nil; count = 0; boolean = false
+        case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
         case .query(let labels, let type):
             result = records[type]; count = labels.count; boolean = type == "Bool"
@@ -1097,45 +1099,35 @@ extension ELFMetadata {
         text.words(0xd10003ff | (frame << 13))
         store(30, saved)
         store(8, saved + 1)
-        for i in 0..<(count * 2) { store(i, arguments + i) }
+        for i in 0..<(member.readsRecord ? count : count * 2) { store(i, arguments + i) }
         text.words(0xaa1403e0)
         recordShape(owner, register: 1, text: &text)
         text.words(0x910003e2 | (scratch << 13))
         call(external("ftls1_record_borrow", strings: &strings))
 
-        var gp = 0, fp = 0
-        func send(_ index: Int, presence: Bool = false) {
-            let reg = gp < 8 ? gp : 9
-            load(reg, index)
-            if presence { text.words(0xf100001f | (reg << 5), 0x9a9f07e0 | reg) }
-            if gp >= 8 { store(reg, gp - 8) }
-            gp += 1
-        }
-        var lane = scratch
-        for i in owner.fields.indices {
-            if let child = owner.embedded, child.index == i {
-                for n in 0...child.lanes {
-                    if child.floating(n) {
-                        text.words(0xfd4003e0 | (lane << 10) | fp)
-                        fp += 1
-                    } else { send(lane) }
-                    lane += 1
-                }
+        var gp = 0, fp = 0, stack = 0
+        for (i, scalar) in signature.parameters.enumerated() {
+            let arg = i - selfLanes
+            let presence = arg >= 0 && !member.readsRecord && arg % 3 == 0
+            let source = arg < 0 ? scratch + i : member.readsRecord ? arguments + arg :
+                arguments + (arg / 3) * 2 + (arg % 3 == 1 ? 0 : 1)
+            if scalar.floating && fp < 8 {
+                text.words(0xfd4003e0 | (source << 10) | fp)
+                fp += 1
             } else {
-                for _ in 0..<(owner.isNullableString(i) ? 3 : owner.isString(i) || owner.isOptionalList(i) || owner.isOptionalTag(i) ? 2 : 1) {
-                    send(lane)
-                    lane += 1
-                }
+                let inRegister = !scalar.floating && gp < 8
+                let reg = inRegister ? gp : 9
+                load(reg, source)
+                if presence { text.words(0xf100001f | (reg << 5), 0x9a9f07e0 | reg) }
+                if inRegister { gp += 1 }
+                else { store(reg, stack); stack += 1 }
             }
-        }
-        for i in 0..<count {
-            send(arguments + i * 2 + 1, presence: true)
-            send(arguments + i * 2)
-            send(arguments + i * 2 + 1)
         }
         text.words(0x910003e8 | (output << 13))
         call(1 + localCount + slot)
-        if let result {
+        if member.readsRecord {
+            // Bool and Swift.String already occupy their result registers.
+        } else if let result {
             load(0, saved + 1)
             recordShape(result, register: 1, text: &text)
             text.words(0x910003e2 | (output << 13))
@@ -1162,7 +1154,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.
@@ -1960,7 +1952,7 @@ extension ELFMetadata {
                     let setter = record.isNullableString(i) ? "ftls1_record_setOptionalString" : "ftls1_record_setString"
                     tailCall(setter, text: &text, strings: &strings)
                 } else if byte {
-                    if record.isBool(i) { text.words(0x12000000) } // and w0,w0,#1
+                    if record.isBool(i) && !record.isOptionalBool(i) { text.words(0x12000000) } // and w0,w0,#1
                     text.words(0x39000280 | (offset << 10), 0xd65f03c0)
                 } else {
                     text.words(0xf9000280 | (slot << 10))
@@ -1975,6 +1967,19 @@ extension ELFMetadata {
             }
         }
 
+        if let flag = record.presenceFlag {
+            let member = SwiftSymbol.recordContext(module: module, name: record.name, member: flag.name)! + "Sb"
+            let offset = record.offset(flag.index)
+            let get = text.count
+            // Compare the stored discriminator with true.
+            text.words(0x39400280 | (offset << 10), 0x7100041f, 0x1a9f17e0, 0xd65f03c0)
+            computedProperty(member + "vg", strings: &strings)
+            recordMethod(member + "vg", get, text.count, strings: &strings)
+            let set = text.count
+            // 2 - newValue maps true to true (1) and false to nil (2).
+            text.words(0x12000000, 0x52800049, 0x4b000120, 0x39000280 | (offset << 10), 0xd65f03c0)
+            recordMethod(member + "vs", set, text.count, strings: &strings)
+        }
         parts[ro].data.align(4)
         let keys = parts[ro].data.count
         var cursor = 4 * (1 + count * 5)

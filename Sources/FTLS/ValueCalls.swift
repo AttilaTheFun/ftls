@@ -586,6 +586,10 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if value.type == .array(.string), name == "contains", args.map(\.label) == ["_"] {
+                stringCall(.arrayContains, value, try require(args[0].value, .string))
+                return scalar(.bool)
+            }
             if value.type == .array(.string), name == "joined", args.isEmpty || args.map(\.label) == ["separator"] {
                 let separator = args.isEmpty ? smallString("".utf8) : try require(args[0].value, .string)
                 stringCall(.join, value, separator)

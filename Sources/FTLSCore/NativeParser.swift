@@ -328,9 +328,13 @@ struct Parser: ~Copyable {
                 if token.text == "{" {
                     guard mutable, names.count == 1 else { throw error("expected one computed var") }
                     let body = try block(property: true)
-                    tree.functions.append(Function(name: names[0].text, offset: names[0].offset, parameters: [],
+                    let property = Function(name: names[0].text, offset: names[0].offset, parameters: [],
                         result: tree.text(fieldType), body: body, owner: owner, kind: isStatic ? .typeGetter : .getter,
-                        endOffset: blockEnd, isPublic: visible))
+                        endOffset: blockEnd, isPublic: visible)
+                    if tree[body].kind == .accessors {
+                        tree.needsValues = true
+                        tree.readWriteProperties.append(property)
+                    } else { tree.functions.append(property) }
                 } else {
                     guard !ext, !isStatic else { throw error("expected a computed property") }
                     var parts = [fieldType]

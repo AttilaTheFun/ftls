@@ -129,6 +129,7 @@ public struct FileTree: Sendable {
     public var directives: [Directive] = []
     public let file: SourceFile
     public var functions: [Function] = []
+    public var readWriteProperties: [Function] = []
     public var records: [Record] = []
     /// Static stored properties require once-only initialization. Their
     /// expression must never be evaluated on every property read.

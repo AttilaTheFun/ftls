@@ -12,7 +12,7 @@ enum StringOperation: String, CaseIterable {
     case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
-    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix
+    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix, arrayContains
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
@@ -53,6 +53,7 @@ enum StringOperation: String, CaseIterable {
         case .firstIndex, .splitCount: return Signature(parameters: string + string, result: .nativeInt)
         case .splitStrings: return Signature(parameters: string + string, result: .nativeUInt)
         case .allNumbers: return Signature(parameters: string, result: .bool)
+        case .arrayContains: return Signature(parameters: [.nativeUInt] + string, result: .bool)
         case .splitContains: return Signature(parameters: string + string + string, result: .bool)
         case .from, .through, .before, .dropFirst, .repeating, .uppercasePrefix: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
         case .release: return Signature(parameters: string, result: .void)

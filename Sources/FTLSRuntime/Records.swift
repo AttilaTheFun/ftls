@@ -334,12 +334,17 @@ private struct RecordShape {
     func list(_ i: Int) -> Bool { packed && (code(i) == 7 || code(i) == 10) }
     func optionalList(_ i: Int) -> Bool { packed && code(i) == 10 }
     func real(_ i: Int) -> Bool { packed ? code(i) == 2 : bits & (1 << (32 + i)) != 0 }
-    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 || code(i) == 9 : bits & ((extended ? 256 : 16) << i) != 0 }
+    func nilTag(_ i: Int, spare: Int) -> UInt? {
+        if code(i) == 9 { return 2 }
+        if code(i) == 14, let table { return UInt(table[2 + i] >> 24) }
+        return spare >> 16 == i + 1 ? UInt(spare & 65535) : nil
+    }
+    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 || code(i) == 9 || code(i) == 14 : bits & ((extended ? 256 : 16) << i) != 0 }
     func optional(_ i: Int) -> Bool { packed ? code(i) == 3 || code(i) == 6 : !extended && bits & (256 << i) != 0 && !byte(i) }
     func string(_ i: Int) -> Bool { packed ? code(i) == 4 || code(i) == 5 : bits & ((extended ? 65536 : 4096) << i) != 0 }
     func nullableString(_ i: Int) -> Bool { packed ? code(i) == 5 : bits & (1 << (24 + i)) != 0 }
     func offset(_ i: Int) -> Int {
-        if let table { return i == count ? Int(table[1]) : Int(table[2 + i] >> 8) }
+        if let table { return i == count ? Int(table[1]) : Int((table[2 + i] >> 8) & 65535) }
         if packed {
             var end = 0
             for j in 0..<i {
@@ -707,11 +712,8 @@ private func readLanes(_ layout: RecordShape, _ base: UnsafeRawPointer, _ spare:
             lane += 2
         } else if layout.byte(i) {
             let tag = UInt(field.load(as: UInt8.self))
-            if layout.code(i) == 9 {
-                output[lane] = tag == 2 ? 0 : 1
-                lane += 1
-            } else if spare >> 16 == i + 1 {
-                output[lane] = tag == UInt(spare & 65535) ? 0 : 1
+            if let nilTag = layout.nilTag(i, spare: spare) {
+                output[lane] = tag == nilTag ? 0 : 1
                 lane += 1
             }
             output[lane] = tag
@@ -750,11 +752,8 @@ private func writeLanes(_ layout: RecordShape, _ base: UnsafeMutableRawPointer, 
             lane += 2
         } else if layout.byte(i) {
             var tag = input[lane]
-            if layout.code(i) == 9 {
-                tag = tag == 0 ? 2 : input[lane + 1]
-                lane += 1
-            } else if spare >> 16 == i + 1 {
-                tag = tag == 0 ? UInt(spare & 65535) : input[lane + 1]
+            if let nilTag = layout.nilTag(i, spare: spare) {
+                tag = tag == 0 ? nilTag : input[lane + 1]
                 lane += 1
             }
             field.storeBytes(of: UInt8(truncatingIfNeeded: tag), as: UInt8.self)

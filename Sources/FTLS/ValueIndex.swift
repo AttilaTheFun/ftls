@@ -198,6 +198,23 @@ struct ValueIndex: Sendable {
                 externalTags[owner.name + "." + tag.name] = tag
             }
         }
+        // Resolve nested records to a fixed point before validating any
+        // custom decoders. The source order need not follow dependencies.
+        if let module, runtime, target == .arm64(.linux), !module.enumBodies {
+            var changed = true
+            while changed {
+                changed = false
+                for tree in trees {
+                    for record in tree.records where wordRecords[record.name] == nil {
+                        if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers,
+                                                           enums: externalTags, children: wordRecords) {
+                            wordRecords[record.name] = type
+                            changed = true
+                        }
+                    }
+                }
+            }
+        }
         for (fileIndex, tree) in trees.enumerated() {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
@@ -217,14 +234,6 @@ struct ValueIndex: Sendable {
             }
             if let property = tree.staticProperties.first {
                 throw tree.file.error(property.offset, "lazy static property initialization is unsupported")
-            }
-            if let module, runtime, target == .arm64(.linux), !module.enumBodies {
-                for record in tree.records where wordRecords[record.name] == nil {
-                    if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers,
-                                                       enums: externalTags, children: wordRecords) {
-                        wordRecords[record.name] = type
-                    }
-                }
             }
             for record in tree.records where tree.keyedDefaultsByOwner[record.name] != nil {
                 guard wordRecords[record.name]?.hasCoders == true else {
@@ -331,10 +340,13 @@ struct ValueIndex: Sendable {
             }
         }
         for tree in trees {
-            for fn in tree.functions {
-                guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
-                try declare(tree, fn)
+            for fn in tree.readWriteProperties {
+                guard let flag = wordRecords[fn.owner]?.presenceFlag, flag.name == fn.name,
+                      tree.records.contains(where: { $0.name == fn.owner }) else {
+                    throw tree.file.error(fn.offset, "setters are unsupported")
+                }
             }
+            for fn in tree.functions { try declare(tree, fn) }
         }
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             for tree in trees {

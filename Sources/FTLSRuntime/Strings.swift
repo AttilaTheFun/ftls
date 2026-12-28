@@ -16,6 +16,9 @@ public func prefixMatches(_ text: String, _ prefix: String) -> Bool { text.hasPr
 @_silgen_name("ftls1_string_hasSuffix")
 public func suffixMatches(_ text: String, _ suffix: String) -> Bool { text.hasSuffix(suffix) }
 
+@_silgen_name("ftls1_string_arrayContains")
+public func containsString(_ values: [String], _ value: String) -> Bool { values.contains(value) }
+
 @_silgen_name("ftls1_string_contains")
 public func containsText(_ text: String, _ part: String) -> Bool { text.contains(part) }
 

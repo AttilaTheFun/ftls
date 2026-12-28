@@ -155,7 +155,7 @@ struct ObjectFile {
                 }
             }
             for record in records {
-                for member in record.members ?? [] where member.form == .textGetter || member.form == .indirectText || member.form == .directText || member.form == .optionalSelf {
+                for member in record.members ?? [] where member.form == .recordBool || member.form == .recordText || member.form == .textGetter || member.form == .indirectText || member.form == .directText || member.form == .optionalSelf {
                     if let getter = SwiftSymbol.recordMember(module: api.name, owner: record.name, member: member) {
                         metadata.computedProperty(getter, strings: &table.strings)
                     }
@@ -188,7 +188,7 @@ struct ObjectFile {
                    let name = SwiftSymbol.recordMember(module: api.name, owner: decl.function.owner, member: member) {
                     if member.wrapsReceiver, let records = index.values?.wordRecords,
                        let owner = records[decl.function.owner] {
-                        metadata.managedMethod(member, owner: owner, records: records, name: name,
+                        metadata.managedMethod(member, signature: decl.signature, owner: owner, records: records, name: name,
                                                slot: slot - definitions.lowerBound, text: &table.text, strings: &table.strings)
                     } else {
                         metadata.recordMember(member, name: name, slot: slot - definitions.lowerBound,

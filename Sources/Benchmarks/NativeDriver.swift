@@ -1191,6 +1191,31 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.links = links
             }
         }
+        public struct FilterSettings: Codable, Hashable {
+            public var title: String
+            public var first: Kind?
+            public var enabled: Bool = true
+            public var page: Page?
+            public var count: Int = 0
+            public var muted: [String]?
+            public var attachment: Attachment?
+            public var second: Kind?
+            public var timestamp: Double
+            private var starred: Bool?
+            public var favorite: Bool {
+                get { starred == true }
+                set { starred = newValue ? true : nil }
+            }
+            public var display: String { title }
+            public var filtered: Bool { muted != nil }
+            public func allows(_ kind: Kind) -> Bool {
+                enabled && !(muted ?? []).contains(kind.rawValue) && second != kind
+            }
+            public init(title: String, timestamp: Double) {
+                self.title = title
+                self.timestamp = timestamp
+            }
+        }
         public struct Preferences: Codable, Hashable {
             public var name: String
             public var path: String
@@ -1855,11 +1880,28 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let legacyData = try JSONSerialization.data(withJSONObject: [
             "name": long, "local": true, "visible": false, "kind": "future", "attachment": 42,
         ])
+        var settings = FilterSettings(title: long, timestamp: 1.25)
+        precondition(!settings.favorite && settings.display == long && !settings.filtered && settings.allows(.local))
+        settings.favorite = true
+        settings.muted = [Kind.remote.rawValue]
+        settings.second = .special
+        precondition(settings.favorite && settings.filtered && !settings.allows(.remote))
+        precondition(settings.allows(.local) && !settings.allows(.special))
+        let filteredData = try JSONEncoder().encode(settings)
+        let restoredSettings = try JSONDecoder().decode(FilterSettings.self, from: filteredData)
+        precondition(settings == restoredSettings && restoredSettings.favorite)
+        settings.favorite = false
+        let unstarred = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as! [String: Any]
+        precondition(unstarred["starred"] == nil)
         let preferences = try JSONDecoder().decode(Preferences.self, from: legacyData)
         precondition(preferences.path == "~" && preferences.count == 0 && preferences.enabled && preferences.date == 0)
         precondition(preferences.kind == nil && preferences.visible == nil && preferences.local == nil && preferences.attachment == nil)
         var current = Preferences(name: long, path: "/", enabled: false, count: 7, date: 1.25)
         current.kind = .remote
+        current.visible = false
+        precondition(current.visible == false)
+        current.visible = nil
+        precondition(current.visible == nil)
         current.visible = true
         current.attachment = Attachment(key: long, label: "saved")
         current.page = page
