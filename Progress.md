@@ -2280,6 +2280,26 @@ matched with timing disabled and enabled. Both parsers agreed on the
 124 originals. Node passed all Unicode scalar values and invalid
 boundaries in Fast and Compatible modes.
 
+## Compiling Swift in a browser Worker
+
+The [standalone browser check](Tools/BrowserWorker/README.md) at `fa68cab`
+passed with Swift 6.4.2, the matching Isomer WASI SDK and headless
+Chromium 161 on Linux ARM64. One Worker hosted FTLS for four edits
+of `radius(Float, Float) -> Float`. In the page, calling the emitted
+Wasm with 4 and 0.5 gave 4.5, then 5. An unknown local produced a Swift
+diagnostic and the previous function still returned 5. Repairing the
+source yielded 3.5. The browser needed no compiler service.
+
+The test exercises trusted scalar input and fresh compilations. It
+does not load the Playground SDK or replace the app's compiler. The page
+owns the live function. Native code replacement, UI state, arbitrary
+input isolation and load performance remain open. The wasm32 build
+rejects native object emission.
+
+Local checks passed 146 compiler, 9 inventory and 32 differential tests,
+both drivers, both Bazel targets and both worker modes. Node passed the
+Unicode scalar sweep and invalid boundaries in Fast and Compatible modes.
+
 ## VisorProtocol edit replay
 
 At eebfcd6, the SwiftPM and Bazel builds of the replay tool both passed
