@@ -228,7 +228,8 @@ private struct Adapter: ~Copyable {
                 let visible = v.modifiers.contains { $0.name.text == "public" }
                 let type = typeNode(t)
                 for b in v.bindings {
-                    guard let n = b.pattern.as(IdentifierPatternSyntax.self), b.initializer == nil else {
+                    guard let n = b.pattern.as(IdentifierPatternSyntax.self),
+                          b.initializer == nil || v.bindings.count == 1 && b.accessorBlock == nil else {
                         throw error(b, "unsupported property")
                     }
                     if let accessor = b.accessorBlock {
@@ -238,8 +239,10 @@ private struct Adapter: ~Copyable {
                             endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset, isPublic: visible))
                     } else {
                         guard !isStatic else { throw error(b, "expected a computed property") }
+                        var parts = [type]
+                        if let value = b.initializer?.value { parts.append(try expr(value)) }
                         let id = tree.append(v.bindingSpecifier.text == "let" ? .constant : .variable,
-                                             at: n.offset, text: n.identifier.text, children: [type])
+                                             at: n.offset, text: n.identifier.text, children: parts)
                         fields.append(id)
                         if visible { tree.publicFields.insert(id) }
                     }
@@ -511,10 +514,10 @@ private struct Adapter: ~Copyable {
               let member = call.calledExpression.as(MemberAccessExprSyntax.self),
               member.declName.argumentNames == nil else { return nil }
         let method = member.declName.baseName.text
-        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(method) else { return nil }
+        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "mapValues"].contains(method) else { return nil }
         if call.leftParen == nil { return call.trailingClosure }
         guard call.trailingClosure == nil, call.arguments.count == 1, let argument = call.arguments.first,
-              argument.label?.text == (method == "contains" ? "where" : nil) else { return nil }
+              argument.label?.text == (method == "contains" || method == "first" ? "where" : nil) else { return nil }
         return argument.expression.as(ClosureExprSyntax.self)
     }
 
@@ -539,7 +542,7 @@ private struct Adapter: ~Copyable {
                c.arguments.count == 1, let argument = c.arguments.first, argument.trailingComma == nil,
                let path = argument.expression.as(KeyPathExprSyntax.self), path.root == nil {
                 let method = member.declName.baseName.text
-                guard (method == "contains" && argument.label?.text == "where") ||
+                guard (["contains", "first"].contains(method) && argument.label?.text == "where") ||
                       (["map", "flatMap", "compactMap", "filter", "allSatisfy"].contains(method) && argument.label == nil),
                       (1...62).contains(path.components.count) else { throw error(path, "unsupported key path transform") }
                 let callee = try postfix(c.calledExpression)

@@ -80,7 +80,7 @@ extension ValueChecker {
                 throw error(id, flat ? "flatMap requires an optional result" : "expected a nonoptional map result")
             }
             return try finishOptional(value, mark: mark, at: id)
-        case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains"].contains(method):
+        case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains", "first"].contains(method):
             let i = zero(.scalar(.nativeInt))
             arrayCall(element, .count, source)
             let count = scalar(.nativeInt)
@@ -130,6 +130,8 @@ extension ValueChecker {
                     output = allocate(source.type)
                     arrayCall(element, .make, arraySeed(element), i)
                     pop(output)
+                } else if method == "first" {
+                    output = zero(.optional(element.type))
                 } else {
                     // The initial answer is also the answer for an empty array.
                     body.code.append(.literal(.bool, method == "allSatisfy" ? 1 : 0))
@@ -139,24 +141,29 @@ extension ValueChecker {
                 let predicate = try require(expression, .bool)
                 // Dispose of per-element owned values on both exit paths.
                 _ = endOperands(mark, preserving: .void)
-                // Filter still needs the item for the append. Short-circuit
-                // predicates release it before either branch.
-                if method != "filter" { manage(item, copy: false) }
+                // Keep filter and first candidates alive until the decision.
+                if method != "filter" && method != "first" { manage(item, copy: false) }
                 push(predicate)
                 if method == "allSatisfy" { body.code.append(.not) }
                 body.code.append(.branch)
                 if method == "filter" {
                     arrayCall(element, .append, output, item)
                     pop(output)
+                } else if method == "first" {
+                    // Move the +1 from Array.get into the payload. The break
+                    // skips cleanup, which releases only rejected candidates.
+                    body.code += [.literal(.bool, 1), .set(output.first)]
+                    copy(item, to: output.first + 1)
+                    body.code.append(.breakLoop)
                 } else {
                     body.code += [.get(predicate.first), .set(output.first), .breakLoop]
                 }
                 body.code.append(.end)
-                if method == "filter" { manage(item, copy: false) }
+                if method == "filter" || method == "first" { manage(item, copy: false) }
             }
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]
-            return output.type.isArray ? try acceptOwned(output, at: id) : output
+            return index.managed(output.type) ? try acceptOwned(output, at: id) : output
         default: throw error(id, "unsupported '\(method)' transform on \(source.type.name)")
         }
     }

@@ -260,9 +260,14 @@ struct Parser: ~Copyable {
                         endOffset: blockEnd, isPublic: visible))
                 } else {
                     guard !ext, !isStatic else { throw error("expected a computed property") }
+                    var parts = [fieldType]
+                    if try take("=") {
+                        guard names.count == 1 else { throw error("expected a single initialized property") }
+                        parts.append(try expression().id)
+                    }
                     for field in names {
                         let id = tree.append(mutable ? .variable : .constant, at: field.offset,
-                                             text: field.text, children: [fieldType])
+                                             text: field.text, children: parts)
                         fields.append(id)
                         if visible { tree.publicFields.insert(id) }
                     }
@@ -312,8 +317,13 @@ struct Parser: ~Copyable {
                 if try take("_") {
                     parameter = try name()
                 } else {
-                    _ = try name()
-                    parameter = token.text == ":" ? label : try name()
+                    if ["for", "in", "as"].contains(label.text) {
+                        try advance()
+                        parameter = try name()
+                    } else {
+                        _ = try name()
+                        parameter = token.text == ":" ? label : try name()
+                    }
                 }
                 try require(":")
                 var parts = [try typeNode()]
@@ -725,7 +735,7 @@ struct Parser: ~Copyable {
 
     func transformArgument(_ arg: NodeID, for method: String) -> (String, NodeID)? {
         let input: NodeID
-        if method == "contains" {
+        if method == "contains" || method == "first" {
             guard tree[arg].kind == .argument, tree.text(arg) == "where",
                   let value = tree.children(arg).first else { return nil }
             input = value
@@ -766,7 +776,7 @@ struct Parser: ~Copyable {
                 }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", tree[e.id].kind == .member,
-                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(tree.text(e.id)) {
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "mapValues"].contains(tree.text(e.id)) {
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
                 e.height = max(e.height, body.height)
