@@ -1332,3 +1332,50 @@ tests. The default Bazel suite and both sets of ABI and independent
 Wasm checks passed. The lease had only seconds left and the shared
 machine had 12 GB free, so it was released during the first additional
 repository worker build. The PR job runs both worker modes.
+
+## Nested String enums and small managed records
+
+On Nimbus Linux ARM64, 9d02ae4 compiled 16 unmodified files of Visor
+9472e05 as one VisorProtocol module, adding TaskItem and RelayReceipt.
+At -Onone and -O a Swift client imported FTLS declarations and ran
+against both whole and split FTLS objects. Separately, at each setting
+swiftc compiled a single client object against the stock module.
+Linking that object once with the stock implementation and again with
+FTLS plus its runtime produced the same output. Neither link reused
+implementation objects from the other compiler.
+
+Both directions of the JSON exchange included nested enum values,
+arrays, optionals and long Strings. Unknown case, wrong type and missing
+key paths agreed. Reflection exposed the parent type and field names.
+The following layout fields matched the stock value witness tables.
+
+| Type | Size | Stride | Flags | Extra inhabitants |
+| --- | ---: | ---: | ---: | ---: |
+| TaskItem | 17 | 24 | 0x02010007 | 4096 |
+| TaskItem.State | 1 | 1 | 0x00200000 | 253 |
+| RelayReceipt | 40 | 40 | 0x02030007 | 4096 |
+| RelayReceipt.Outcome | 1 | 1 | 0x00200000 | 252 |
+
+A synthetic client tested direct String records of 17, 24 and 32 bytes,
+a second nested enum with the same short type name, a custom raw
+spelling and partial decoding failure. In each optimization mode the
+tracked native String's reference count stayed at 1 after 2,000 failed
+decode cycles and 2,000 collection and copy cycles. These included
+inline Any buffers, boxed values, assignment, initialization and moves.
+The [two-record example](Documentation/Applications.md#a-nested-enum-in-a-record)
+printed `active read`.
+
+Swift 6.4.2 lowered standalone Bool arguments to i1. Its unoptimized
+branch tested bit zero and its optimized branch used tst with mask 1.
+Its record initializer masked at both settings, while the setter stored
+the low byte. FTLS now masks Bool inputs, including setters. A caller
+supplied 2, 3, 254, 255, UInt.max and UInt.max minus 1 to a free function,
+an enum method and a record initializer. An assembly caller passed the
+same words to the setter. All returned or stored the expected low bit
+in both modes. The permanent ABI check uses both UInt.max cases.
+
+At 9d02ae4, `swift Tools/CI.swift` passed 123 compiler tests,
+9 inventory tests, 30 differential tests, the default Bazel run and
+both worker modes. Worker outputs agreed. The original 124 source
+snapshots matched. Node ran 1,153 additional Wasm loop and tuple cases
+in each of Fast and Compatible.
