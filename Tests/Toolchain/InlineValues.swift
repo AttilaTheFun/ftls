@@ -129,3 +129,19 @@ public struct Ticket: Codable, Identifiable {
     public let id: String
     public init(id: String) { self.id = id }
 }
+
+public struct DispatchNote: Codable, Hashable, Sendable {
+    public enum Stage: String, Codable, Sendable { case queued, active, done }
+    public var owner: String
+    public var name: String
+    public var stage: Stage
+    public var path: String?
+    public var message: String?
+    public init(owner: String, name: String, stage: Stage, path: String? = nil, message: String? = nil) {
+        self.owner = owner
+        self.name = name
+        self.stage = stage
+        self.path = path
+        self.message = message
+    }
+}

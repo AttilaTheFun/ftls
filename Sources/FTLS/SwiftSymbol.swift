@@ -33,6 +33,7 @@ public enum SwiftSymbol {
                 guard let child = encoder.words.encode(nested.name) else { return false }
                 encoder.tokens.append(.reference(2))
                 encoder.tokens.append(.literal(child + "O"))
+                encoder.next += 2 // child identifier and nominal type
                 return true
             }
             return encoder.append(type.spelling(i))

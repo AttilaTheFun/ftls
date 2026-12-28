@@ -156,6 +156,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?) -> Int {
+        if records?.contains(where: { $0.extended }) == true { return 10 }
         if records?.contains(where: { $0.identity != nil }) == true { return 9 }
         if records?.contains(where: { $0.numeric != nil }) == true { return 8 }
         if records?.contains(where: { $0.nested != nil }) == true { return 7 }
@@ -367,7 +368,7 @@ extension Index {
                     }
                     guard fn.isPublic, fn.kind == .initializer, fn.result == "Self",
                           labels == record.parameters.map({ record.fields[$0] }),
-                          signature.resultCount == record.words,
+                          signature.resultCount == record.internalWords,
                           let symbol = SwiftSymbol.recordInitializer(module: module.name, type: record),
                           initializers.insert(record.name).inserted else {
                         throw tree.file.error(fn.offset, "expected one supported public record initializer")
