@@ -141,3 +141,45 @@ public func enumLookup(_ value: String, _ offsets: UnsafePointer<UInt32>, _ coun
     // discriminator is the byte immediately following the payload.
     return UInt16(count)
 }
+
+@_silgen_name("ftls1_string_unicodeScalars")
+public func unicodeElements(_ text: String) -> [Unicode.Scalar] { Array(text.unicodeScalars) }
+
+@_silgen_name("ftls1_string_appendScalar")
+public func appendScalar(_ text: consuming String, _ scalar: Unicode.Scalar) -> String {
+    text.unicodeScalars.append(scalar)
+    return text
+}
+
+@_silgen_name("ftls1_string_repeating")
+public func repeatedText(_ text: String, _ count: Int) -> String {
+    String(repeating: text, count: count)
+}
+
+@_silgen_name("ftls1_string_signedRadix")
+public func signedText(_ number: Int64, _ radix: Int, _ uppercase: Bool) -> String {
+    String(number, radix: radix, uppercase: uppercase)
+}
+
+@_silgen_name("ftls1_string_unsignedRadix")
+public func unsignedText(_ number: UInt64, _ radix: Int, _ uppercase: Bool) -> String {
+    String(number, radix: radix, uppercase: uppercase)
+}
+
+@_silgen_name("ftls1_string_appendScalars")
+public func appendScalars(_ text: consuming String, _ scalars: [Unicode.Scalar],
+                          _ start: Int, _ end: Int) -> String {
+    text.unicodeScalars.append(contentsOf: scalars[start..<end])
+    return text
+}
+
+@_silgen_name("ftls1_string_doubleText")
+public func doubleText(_ value: Double) -> String { String(value) }
+
+// Preserve every floating-point value, including signed zero and NaN.
+// The native emitter transfers the second integer lane to a Double register.
+@_silgen_name("ftls1_string_parseDouble")
+public func parseDouble(_ text: String) -> (Bool, UInt64) {
+    guard let value = Double(text) else { return (false, 0) }
+    return (true, value.bitPattern)
+}

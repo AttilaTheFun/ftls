@@ -377,6 +377,55 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func describe(_ value: String, _ n: Int8, _ wide: UInt64, _ flag: Bool) -> String {
             "📱\(value):\(n) \(wide) \(flag) \\(\(echo("(\(value))")))"
         }
+        public func scalarEscape(_ input: String) -> String {
+            var output = ""
+            for c in input.unicodeScalars {
+                switch c {
+                case "\n": output += "\\n"
+                case "\t": output += "\\t"
+                case "\"": output += "\\\""
+                case "\\": output += "\\\\"
+                default:
+                    if c.value < 32 {
+                        let digits = String(c.value, radix: 16)
+                        output += "\\u" + String(repeating: "0", count: 4 - digits.count) + digits
+                    } else {
+                        output.unicodeScalars.append(c)
+                    }
+                }
+            }
+            return output
+        }
+        public func scalarSlice(_ input: String, _ lower: Int, _ upper: Int) -> String {
+            let scalars = Array(input.unicodeScalars)
+            var result = ""
+            result.unicodeScalars.append(contentsOf: scalars[lower..<upper])
+            return result
+        }
+        public func scalarMatch(_ input: String, _ literal: String, _ start: Int) -> Bool {
+            let text = Array(input.unicodeScalars)
+            let pattern = Array(literal.unicodeScalars)
+            guard start >= 0, start + pattern.count <= text.count else { return false }
+            for (offset, scalar) in pattern.enumerated() where text[start + offset] != scalar {
+                return false
+            }
+            return true
+        }
+        public func numericText(_ input: String) -> String {
+            guard let n = Double(input) else { return "invalid" }
+            return String(n)
+        }
+        public func signedDigits(_ number: Int64, _ base: Int) -> String {
+            String(number, radix: base, uppercase: true)
+        }
+        public func unsignedDigits(_ number: UInt64) -> String { String(number, radix: 16) }
+        public func scalarCode(_ code: UInt32) -> String {
+            guard let item = Unicode.Scalar(code) else { return "invalid" }
+            var text = ""
+            text.unicodeScalars.append(Unicode.Scalar(8))
+            text.unicodeScalars.append(item)
+            return text
+        }
         public func escaped() -> String { "12345678901234😊\0x\n\t\u{1F30D}more text" }
         public func joinFive(_ a: String, _ b: String, _ c: String, _ d: String, _ e: String) -> String {
             a + b + c + d + e
@@ -444,6 +493,42 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(label("a.b", "XY") == "a.b (xy)")
         precondition(label("a.b.c", "XY") == "a.b.c")
         precondition(describe("λ", -128, .max, false) == "📱λ:-128 18446744073709551615 false \\((λ))")
+        let samples = ["", "\0\u{1}\n\t\u{1f}\"\\", "🧑🏽‍💻λe\u{301}"]
+        for text in samples {
+            var expected = ""
+            for scalar in text.unicodeScalars {
+                switch scalar.value {
+                case 10: expected += "\\n"
+                case 9: expected += "\\t"
+                case 34, 92: expected += "\\" + String(scalar)
+                case 0..<32:
+                    let hex = String(scalar.value, radix: 16)
+                    expected += "\\u" + String(repeating: "0", count: 4 - hex.count) + hex
+                default: expected.unicodeScalars.append(scalar)
+                }
+            }
+            precondition(scalarEscape(text).utf8.elementsEqual(expected.utf8))
+            let units = Array(text.unicodeScalars)
+            for start in 0...units.count {
+                for end in start...units.count {
+                    let part = String(String.UnicodeScalarView(units[start..<end]))
+                    precondition(scalarSlice(text, start, end).utf8.elementsEqual(part.utf8))
+                    precondition(scalarMatch(text, part, start))
+                }
+            }
+        }
+        precondition(!scalarMatch("abcdef", "bcdX", 1) && !scalarMatch("", "a", 0))
+        for n in [0, 0xd7ff, 0xd800, 0xdfff, 0xe000, 0x10ffff, 0x110000, UInt32.max] {
+            let expected = Unicode.Scalar(n).map { "\u{8}" + String($0) } ?? "invalid"
+            precondition(scalarCode(n).utf8.elementsEqual(expected.utf8))
+        }
+        for token in ["-0", "1.2345e22", "-1e-304", "nan", "inf", "xxx", "", "0.125"] {
+            precondition(numericText(token) == (Double(token).map { String($0) } ?? "invalid"))
+        }
+        for radix in [2, 10, 16, 36] {
+            precondition(signedDigits(.min, radix) == String(Int64.min, radix: radix, uppercase: true))
+        }
+        precondition(unsignedDigits(.max) == "ffffffffffffffff")
         precondition(escaped() == "12345678901234😊\0x\n\t\u{1F30D}more text")
         precondition(stripped("/") == "/" && stripped("abc///") == "abc")
         precondition(fallback("") == escaped())

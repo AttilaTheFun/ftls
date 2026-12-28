@@ -8,6 +8,8 @@ enum StringOperation: String, CaseIterable {
     case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty, splitFirst, join
 
     case firstIndex, indexAfter, before, through, from
+    case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
+    case doubleText, parseDouble
 
     var symbol: String { "ftls1_string_" + rawValue }
 
@@ -15,6 +17,18 @@ enum StringOperation: String, CaseIterable {
         let string: [Scalar] = [.u64, .u64]
         switch self {
         case .copy, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .doubleText:
+            return Signature(parameters: [.f64], result: .u64, moreResults: [.u64], swiftString: true)
+        case .parseDouble:
+            return Signature(parameters: string, result: .bool, moreResults: [.f64], swiftTuple: true)
+        case .appendScalars:
+            return Signature(parameters: string + [.nativeUInt, .nativeInt, .nativeInt],
+                             result: .u64, moreResults: [.u64], swiftString: true)
+        case .appendScalar:
+            return Signature(parameters: string + [.unicode], result: .u64, moreResults: [.u64], swiftString: true)
+        case .signedRadix, .unsignedRadix:
+            return Signature(parameters: [self == .signedRadix ? .i64 : .u64, .nativeInt, .bool],
+                             result: .u64, moreResults: [.u64], swiftString: true)
         case .signed, .unsigned, .boolean:
             let input: Scalar = self == .boolean ? .bool : (self == .signed ? .i64 : .u64)
             return Signature(parameters: [input], result: .u64, moreResults: [.u64], swiftString: true)
@@ -24,9 +38,9 @@ enum StringOperation: String, CaseIterable {
         case .indexAfter: return Signature(parameters: string + [.nativeInt], result: .nativeInt)
         case .firstIndex, .splitCount: return Signature(parameters: string + string, result: .nativeInt)
         case .splitContains: return Signature(parameters: string + string + string, result: .bool)
-        case .from, .through, .before, .dropFirst: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
+        case .from, .through, .before, .dropFirst, .repeating: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
         case .release: return Signature(parameters: string, result: .void)
-        case .utf8: return Signature(parameters: string, result: .nativeUInt)
+        case .utf8, .unicodeScalars: return Signature(parameters: string, result: .nativeUInt)
         case .join: return Signature(parameters: [.nativeUInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .decode: return Signature(parameters: [.nativeUInt], result: .u64, moreResults: [.u64], swiftString: true)
         case .concat, .append: return Signature(parameters: string + string, result: .u64, moreResults: [.u64], swiftString: true)
@@ -202,13 +216,31 @@ extension ValueChecker {
         return try acceptOwned(result, at: id)
     }
 
+    func integerText(_ input: NodeID, radix: NodeID, uppercase: NodeID?) throws -> Value {
+        let value = try expr(input)
+        guard case .scalar(let source) = value.type, source.integer else {
+            throw error(input, "radix formatting requires an integer")
+        }
+        let wide: Scalar = source.signed ? .i64 : .u64
+        push(value)
+        body.code.append(.convert(source, wide))
+        let number = scalar(wide)
+        let base = try require(radix, .scalar(.nativeInt))
+        let caps = try uppercase.map { try require($0, .bool) } ?? zero(.bool)
+        stringCall(source.signed ? .signedRadix : .unsignedRadix, number, base, caps)
+        let text = allocate(.string)
+        pop(text)
+        return try acceptOwned(text, at: input)
+    }
+
     private func formattedString(_ input: NodeID) throws -> Value {
         let value = try expr(input)
         if value.type == .string { return value }
-        guard case .scalar(let source) = value.type, source.integer || source == .bool else {
-            throw error(input, "expected String, integer or Bool")
+        guard case .scalar(let source) = value.type, source.integer || source == .bool || source == .f64 else {
+            throw error(input, "expected String, integer, Double or Bool")
         }
-        if source == .bool { stringCall(.boolean, value) }
+        if source == .f64 { stringCall(.doubleText, value) }
+        else if source == .bool { stringCall(.boolean, value) }
         else {
             let wide: Scalar = source.signed ? .i64 : .u64
             push(value)
