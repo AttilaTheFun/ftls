@@ -9,7 +9,7 @@ enum StringOperation: String, CaseIterable {
 
     case firstIndex, indexAfter, before, through, from
     case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
-    case doubleText, parseDouble
+    case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
     var symbol: String { "ftls1_string_" + rawValue }
 
@@ -17,6 +17,8 @@ enum StringOperation: String, CaseIterable {
         let string: [Scalar] = [.u64, .u64]
         switch self {
         case .copy, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .roundDouble, .truncateDouble: return Signature(parameters: [.f64], result: .f64)
+        case .integerDouble: return Signature(parameters: [.f64], result: .i64)
         case .doubleText:
             return Signature(parameters: [.f64], result: .u64, moreResults: [.u64], swiftString: true)
         case .parseDouble:

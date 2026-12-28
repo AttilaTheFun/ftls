@@ -149,3 +149,6 @@ public func cellInsert(_ map: consuming [String: PayloadCell], _ key: String, _ 
     precondition(!unique || previous == nil, "Duplicate dictionary literal key")
     return map
 }
+
+@_silgen_name("ftls1_cell_keys")
+public func cellKeys(_ map: [String: PayloadCell]) -> [String] { Array(map.keys) }

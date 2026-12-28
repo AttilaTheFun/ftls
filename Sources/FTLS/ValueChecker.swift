@@ -39,7 +39,7 @@ final class ValueChecker {
     var alternatives = 0
     // Range loops advance on both ordinary and explicit back edges.
     // A while loop has no increment. The innermost loop owns the jump.
-    private var loopSteps: [(step: [Instruction], mark: Int)] = []
+    private var loopSteps: [(step: [Instruction], mark: Int, breaks: Bool)] = []
     var owners: [Value] = []
     var temporaries: [Value] = []
     var discardedExpression: NodeID?
@@ -296,7 +296,7 @@ final class ValueChecker {
         let end = scalar(.nativeInt)
         body.code += [.loop, .get(i.first), .get(end.first), .binary(.lt, .nativeInt), .test]
         let step: [Instruction] = [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(i.first)]
-        loopSteps.append((step, owners.count))
+        loopSteps.append((step, owners.count, false))
         scopes.append([:])
         defer {
             scopes.removeLast()
@@ -320,7 +320,9 @@ final class ValueChecker {
         releaseOwners(from: mark)
     }
 
-    private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
+    private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID,
+                           localResult: Value? = nil, earlyExit: Value? = nil) throws {
+        if localResult != nil && tree[range].kind != .binary { throw error(range, "expected a local integer range") }
         if index.runtime, tree[range].kind == .member, ["utf8", "unicodeScalars"].contains(tree.text(range)) {
             return try arrayLoop(id, range, block, tree.text(range) == "utf8" ? .byte : .unicode)
         }
@@ -372,7 +374,7 @@ final class ValueChecker {
             step = [.get(lower.first), .get(upper.first), .binary(.eq, s), .branch, .breakLoop, .end]
         }
         step += [.get(lower.first), .literal(s, 1), .binary(descending ? .wrapSub : .wrapAdd, s), .set(lower.first)]
-        loopSteps.append((step, owners.count))
+        loopSteps.append((step, owners.count, false))
         defer {
             scopes.removeLast()
             loopSteps.removeLast()
@@ -384,7 +386,7 @@ final class ValueChecker {
         }
         defer { loopMaximum[lower.first] = nil }
         try bind(id, lower, mutable: false)
-        _ = try statements(block)
+        _ = try statements(block, localResult: localResult, earlyExit: earlyExit)
         body.code += step
         body.code.append(.repeatLoop)
     }
@@ -429,7 +431,7 @@ final class ValueChecker {
         return scopes.last!
     }
 
-    func statements(_ block: NodeID, localResult: Value? = nil, implicitResult: Bool = false) throws -> Bool {
+    func statements(_ block: NodeID, localResult: Value? = nil, earlyExit: Value? = nil, implicitResult: Bool = false) throws -> Bool {
         depth += 2
         defer { depth -= 2 }
         guard depth <= 64 else { throw error(block, "value block is too deeply nested") }
@@ -443,14 +445,46 @@ final class ValueChecker {
         }
         let statements = tree.children(block)
         var returned = false
+        var skippedResult = false
         for id in statements {
             let parts = tree.children(id)
             let first = parts.first
+            if let localResult, tree[id].kind == .forRange, earlyExit == nil {
+                // Keep local exits within the inlined template. A guard
+                // returning from the range stores its result, breaks the
+                // loop and skips evaluation of the final return.
+                guard id == statements.dropLast().last, tree[statements.last!].kind == .exit else {
+                    throw error(id, "a local range must precede the final return")
+                }
+                let flag = zero(.bool)
+                try rangeLoop(id, first!, parts.last!, localResult: localResult, earlyExit: flag)
+                body.code += [.get(flag.first), .not, .branch]
+                skippedResult = true
+                continue
+            }
+            if let localResult, let earlyExit, tree[id].kind == .guardStmt {
+                let failure = tree.children(parts.last!)
+                guard failure.count == 1, let exit = failure.first, tree[exit].kind == .exit,
+                      let expression = tree.children(exit).first else {
+                    throw error(id, "expected a single guard return in a local range")
+                }
+                let bindings = try conditions(parts.dropLast())
+                body.code += [.not, .branch]
+                copy(try require(expression, localResult.type), to: localResult.first)
+                body.code += [.literal(.bool, 1), .set(earlyExit.first), .breakLoop, .end]
+                for (name, bound) in bindings {
+                    let top = scopes.count - 1
+                    guard scopes[top][name] == nil else { throw error(id, "duplicate guard binding") }
+                    scopes[top][name] = bound
+                }
+                continue
+            }
             if let localResult, tree[id].kind == .exit {
-                guard id == statements.last, let first else {
+                guard earlyExit == nil, id == statements.last, let first else {
                     throw error(id, "expected a final local function return")
                 }
                 copy(try require(first, localResult.type), to: localResult.first)
+                if skippedResult { body.code.append(.end) }
                 return true
             }
             if localResult != nil && ![Operation.variable, .constant, .assign].contains(tree[id].kind) {
@@ -562,6 +596,7 @@ final class ValueChecker {
                     body.code += loop.step
                     body.code.append(.continueLoop)
                 } else {
+                    loopSteps[loopSteps.count - 1].breaks = true
                     body.code.append(.breakLoop)
                 }
                 returned = true
@@ -595,11 +630,14 @@ final class ValueChecker {
                     }
                 } else { bindings = [:]; push(try require(first!, .bool)) }
                 body.code.append(.test)
-                loopSteps.append(([], mark))
+                loopSteps.append(([], mark, false))
                 scopes.append(bindings)
                 let exits = try self.statements(parts.last!)
                 scopes.removeLast()
-                loopSteps.removeLast()
+                let loop = loopSteps.removeLast()
+                if !loop.breaks, tree[first!].kind == .boolean, tree.text(first!) == "true" {
+                    returned = true
+                }
                 if !exits { releaseOwners(from: mark) }
                 owners.removeLast(owners.count - mark)
                 body.code.append(.repeatLoop)
@@ -697,6 +735,9 @@ final class ValueChecker {
         }
         guard let target = place(lhs) else { throw error(lhs, "expected stored property or local") }
         let value = target.value
+        if localName != nil, index.managed(value.type) || !forbiddenCaptures.isDisjoint(with: value.slots) {
+            throw error(lhs, "unsupported local capture assignment")
+        }
         if delayed.contains(value.first) {
             guard localName == nil, tree[lhs].kind == .reference, op == "=", loopDepth == 0,
                   possiblyInitialized.isDisjoint(with: value.slots) else {
