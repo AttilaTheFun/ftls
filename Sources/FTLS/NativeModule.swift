@@ -114,15 +114,21 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = []) {
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = !wordRecords.isEmpty ? 4 : (!rawEnums.isEmpty ? 3 : (exports.contains { $0.enumOwner != nil } ? 2 : 1))
+        self.version = Self.format(exports: exports, hasEnums: !rawEnums.isEmpty, hasRecords: !wordRecords.isEmpty)
         self.name = name
         self.platform = platform
         self.exports = exports
     }
 
+    private static func format(exports: [Export], hasEnums: Bool, hasRecords: Bool) -> Int {
+        if hasRecords { return 4 }
+        if hasEnums { return 3 }
+        return exports.contains { $0.enumOwner != nil } ? 2 : 1
+    }
+
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        let expected = wordRecords != nil ? 4 : (rawEnums == nil ? (exports.contains { $0.enumOwner != nil } ? 2 : 1) : 3)
+        let expected = Self.format(exports: exports, hasEnums: rawEnums != nil, hasRecords: wordRecords != nil)
         guard version == expected, isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
             throw file.error(0, "invalid native module name or interface version")
         }

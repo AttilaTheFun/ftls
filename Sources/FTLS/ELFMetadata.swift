@@ -11,7 +11,7 @@ struct EnumDescriptor: Sendable {
     var codable = false
 }
 
-/// Swift ABI records for non-generic, payload-free enums on AArch64 ELF.
+/// Swift ABI records for payload-free enums and frozen Int structs on AArch64 ELF.
 /// The object writer keeps its six original sections and appends each of these
 /// sections and its relocation table. No target addresses are known here.
 struct ELFMetadata {
@@ -707,7 +707,8 @@ extension ELFMetadata {
         guard record.equatable else { return }
         let compare = text.count
         for i in 0..<count {
-            text.words(0xca000009 | ((i + count) << 16) | (i << 5) | (i == 0 ? 0 : 2))
+            let destination = i == 0 ? 9 : 11
+            text.words(0xca000000 | ((i + count) << 16) | (i << 5) | destination) // eor
             if i > 0 { text.words(0xaa0b0129) } // orr x9, x9, x11
         }
         text.words(0xf100013f, 0x1a9f17e0, 0xd65f03c0) // cmp x9, #0 ; cset w0, eq
