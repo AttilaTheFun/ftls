@@ -169,16 +169,26 @@ private struct RecordShape {
     // Larger managed layouts use three full bytes of masks. String?
     // shares String's width and has a null object word when absent.
     var extended: Bool { bits > 0xffff }
-    func real(_ i: Int) -> Bool { bits & (1 << (32 + i)) != 0 }
-    func byte(_ i: Int) -> Bool { bits & ((extended ? 256 : 16) << i) != 0 }
-    func optional(_ i: Int) -> Bool { !extended && bits & (256 << i) != 0 && !byte(i) }
-    func string(_ i: Int) -> Bool { bits & ((extended ? 65536 : 4096) << i) != 0 }
-    func nullableString(_ i: Int) -> Bool { bits & (1 << (24 + i)) != 0 }
+    var packed: Bool { bits & (1 << 62) != 0 }
+    func code(_ i: Int) -> Int { (bits >> (4 + i * 4)) & 15 }
+    func real(_ i: Int) -> Bool { packed ? code(i) == 2 : bits & (1 << (32 + i)) != 0 }
+    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 : bits & ((extended ? 256 : 16) << i) != 0 }
+    func optional(_ i: Int) -> Bool { packed ? code(i) == 3 : !extended && bits & (256 << i) != 0 && !byte(i) }
+    func string(_ i: Int) -> Bool { packed ? code(i) == 4 || code(i) == 5 : bits & ((extended ? 65536 : 4096) << i) != 0 }
+    func nullableString(_ i: Int) -> Bool { packed ? code(i) == 5 : bits & (1 << (24 + i)) != 0 }
     func offset(_ i: Int) -> Int {
+        if packed {
+            var end = 0
+            for j in 0..<i {
+                if !byte(j) { end = (end + 7) & ~7 }
+                end += byte(j) ? 1 : string(j) ? 16 : optional(j) ? 9 : 8
+            }
+            return i == count || byte(i) ? end : (end + 7) & ~7
+        }
         let wide = extended ? bits >> 16 : ((bits >> 8) & ~(bits >> 4)) | (bits >> 12)
         return (i + (wide & ((1 << i) - 1)).nonzeroBitCount) * 8
     }
-    var size: Int { offset(count) - (byte(count - 1) || optional(count - 1) ? 7 : 0) }
+    var size: Int { packed ? offset(count) : offset(count) - (byte(count - 1) || optional(count - 1) ? 7 : 0) }
 }
 
 @_silgen_name("ftls1_record_equal")
@@ -196,6 +206,8 @@ public func equalWords(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape
             if lhs.load(fromByteOffset: offset, as: Double.self) != rhs.load(fromByteOffset: offset, as: Double.self) {
                 return false
             }
+        } else if layout.packed && layout.optional(i) {
+            if optionalDouble(lhs, offset) != optionalDouble(rhs, offset) { return false }
         } else if layout.optional(i) {
             if optionalInt(lhs, offset) != optionalInt(rhs, offset) { return false }
         } else if layout.byte(i) {
@@ -324,6 +336,8 @@ public func copyRecord(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
         } else if layout.string(i) {
             let field = (source + offset).assumingMemoryBound(to: String.self)
             (destination + offset).initializeMemory(as: String.self, to: field.pointee)
+        } else if layout.optional(i) {
+            (destination + offset).copyMemory(from: source + offset, byteCount: 9)
         } else if layout.byte(i) {
             destination.storeBytes(of: source.load(fromByteOffset: offset, as: UInt8.self),
                                    toByteOffset: offset, as: UInt8.self)
