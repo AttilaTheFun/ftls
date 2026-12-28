@@ -297,6 +297,28 @@ extension ValueChecker {
                               .set(i.first), .repeatLoop]
                 return try acceptOwned(output, at: id)
             }
+            if name == "compactMap", args.count == 1, args[0].label == "_",
+               tree[args[0].value].kind == .functionReference,
+               let initializer = tree.children(args[0].value).first, tree.text(initializer) == "init",
+               let qualifier = tree.children(initializer).first, let owner = staticBase(qualifier),
+               case .record(let target) = owner, index.listAccessors[target] != nil {
+                let source = try expr(base)
+                guard case .collection(let item, false) = source.type else {
+                    throw error(id, "expected a native array input")
+                }
+                let matches = index.functions.indices.filter { slot in
+                    let fn = index.functions[slot]
+                    return fn.initializer && fn.owner == owner && fn.result == .optional(owner) &&
+                        fn.parameters.count == 1 && fn.parameters[0].label == tree.text(args[0].value) &&
+                        fn.parameters[0].type == .record(item) && visible(fn)
+                }
+                guard matches.count == 1, let slot = matches.first else {
+                    throw error(id, "expected an unambiguous failable initializer")
+                }
+                return try mapCollection(source, item: item, target: target, compact: true, at: id) { input in
+                    try self.emitCall(slot, nil, [input], at: id)
+                }
+            }
             if name == "flatMap", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .functionReference, tree.text(args[0].value) == "rawValue",
                let initializer = tree.children(args[0].value).first, tree.text(initializer) == "init",

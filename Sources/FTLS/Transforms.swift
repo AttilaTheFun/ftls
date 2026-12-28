@@ -125,6 +125,14 @@ extension ValueChecker {
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]
             return try acceptOwned(output, at: id)
+        case .collection(let item, false) where method == "map" && index.listAccessors[item] != nil:
+            guard case .collection(let target, false) = expected?.payload else {
+                throw error(id, "expected a concrete array result for record map")
+            }
+            return try mapCollection(source, item: item, target: target, compact: false, at: id) { input in
+                self.scopes[self.scopes.count - 1][name] = Place(value: input, mutable: false)
+                return try self.require(expression, .record(target))
+            }
         case .collection(let item, let keyed) where method == "map":
             let i = zero(.scalar(.nativeInt))
             cellCall(keyed ? .countMap : .countList, source)
@@ -256,5 +264,35 @@ extension ValueChecker {
             return index.managed(output.type) ? try acceptOwned(output, at: id) : output
         default: throw error(id, "unsupported '\(method)' transform on \(source.type.name)")
         }
+    }
+}
+
+extension ValueChecker {
+    // Both arrays hold their concrete Swift element type. Each iteration
+    // owns the subscript copy and the projected value until append copies it.
+    func mapCollection(_ source: Value, item: String, target: String, compact: Bool,
+                       at id: NodeID, project: (Value) throws -> Value) throws -> Value {
+        let output = allocate(.collection(target, keyed: false))
+        collectionCall(.makeList, item: target)
+        pop(output)
+        let i = zero(.scalar(.nativeInt))
+        cellCall(.countList, source)
+        let count = scalar(.nativeInt)
+        body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+        let mark = temporaries.count
+        let input = try readCell(source, item: item, keyed: false, key: i, at: id)
+        let value = try project(input)
+        if compact {
+            body.code += [.get(value.first), .branch]
+            let payload = Value(type: value.type.payload, first: value.first + 1, count: value.count - 1)
+            try storeCell(output, key: nil, item: payload, unique: false, at: id)
+            body.code.append(.end)
+        } else {
+            try storeCell(output, key: nil, item: value, unique: false, at: id)
+        }
+        _ = endOperands(mark, preserving: .void)
+        body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
+                      .set(i.first), .repeatLoop]
+        return try acceptOwned(output, at: id)
     }
 }
