@@ -103,6 +103,7 @@ struct ValueIndex: Sendable {
     private var operators: Set<String> = []
     private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
     private(set) var nativeUnions: [String: (layout: UnionLayout, accessor: Int)] = [:]
+    private(set) var listAccessors: [String: Int] = [:]
     private(set) var nativeOperations: [CellOperation: Int] = [:]
     private(set) var payloadBits = 0
     private(set) var payloadDouble = 0
@@ -269,7 +270,16 @@ struct ValueIndex: Sendable {
                                                     Signature(parameters: [.nativeUInt], result: .nativeUInt)))
                 }
             }
-            if !nativeUnions.isEmpty {
+            for element in Set(wordRecords.values.compactMap { $0.list?.element }).sorted() where element != "String" {
+                guard wordRecords[element] != nil,
+                      let prefix = SwiftSymbol.recordContext(module: module.name, name: element) else {
+                    throw SourceFile(name: module.name, source: "").error(0, "unsupported record array element")
+                }
+                listAccessors[element] = imports.count
+                imports.append(ImportedFunction(payload: prefix + "Ma",
+                                                Signature(parameters: [.nativeUInt], result: .nativeUInt)))
+            }
+            if !nativeUnions.isEmpty || !listAccessors.isEmpty {
                 for op in CellOperation.allCases {
                     guard let signature = op.nativeSignature else { continue }
                     nativeOperations[op] = imports.count
@@ -341,6 +351,9 @@ struct ValueIndex: Sendable {
         if runtime, name.first == "[", name.last == "]" {
             let keyed = name.hasPrefix("[String:")
             let item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
+            if !keyed, wordRecords[item] != nil, wordRecords.values.contains(where: { $0.list?.element == item }) {
+                return .collection(item, keyed: false)
+            }
             if let (tree, id) = payloadDefinitions[item] {
                 // A collection is one reference even when its element is
                 // the enclosing enum. Never recurse into the element layout.

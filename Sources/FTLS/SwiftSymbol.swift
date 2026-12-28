@@ -51,6 +51,12 @@ public enum SwiftSymbol {
         guard let first = type.parameters.first else { return symbol + "ACycfC" }
         var encoder = Types(words: words, next: words.seen.count + 1)
         func parameter(_ i: Int, to encoder: inout Types) -> Bool {
+            if let list = type.list, list.index == i, list.element != "String" {
+                guard let name = encoder.words.encode(list.element) else { return false }
+                encoder.tokens.append(.literal("SayAA" + name + "VG"))
+                encoder.next += 3 // element identifier, nominal type and specialized array
+                return true
+            }
             if let nested = type.nested, nested.index == i {
                 guard let child = encoder.words.encode(nested.name) else { return false }
                 encoder.tokens.append(.reference(2))
@@ -93,6 +99,13 @@ public enum SwiftSymbol {
         guard let context = enumContext(module: module, name: name, words: &words),
               let property = words.encode(property) else { return nil }
         return context + property
+    }
+
+    static func listField(module: String, record: String, field: String, element: String) -> String? {
+        var words = Words()
+        guard let module = words.encode(module), let parent = words.encode(record),
+              let member = words.encode(field), let type = words.encode(element) else { return nil }
+        return "$s" + module + parent + "V" + member + "SayAA" + type + "VG"
     }
 
     static func nestedField(module: String, record: String, field: String, child: String) -> String? {

@@ -309,7 +309,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
-@Test func packedBooleanRecordRejected() throws {
+@Test func packedBooleanRecordLayout() throws {
     let source = """
         public struct Packed: Codable {
             public let name: String
@@ -325,7 +325,15 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         }
         """
     let compiler = Compiler(module: NativeModule("Values", runtime: true))
-    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Packed.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 15)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public let `first`: Swift.Bool"))
+    #expect(declarations.contains("public let `second`: Swift.Bool"))
 }
 
 @Test func publicRawEnumMembers() throws {

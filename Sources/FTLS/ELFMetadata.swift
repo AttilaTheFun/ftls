@@ -994,8 +994,8 @@ extension ELFMetadata {
         text.words(0x910003e8 | (outputs << 13))
         textRelocations.quads(text.count, (symbol << 32) | 283, 0)
         text.words(0x94000000)
-        for i in record.parameters.reversed() where record.isString(i) {
-            load(0, inputs + record.slot(i) + 1)
+        for i in record.parameters.reversed() where record.isString(i) || record.isList(i) {
+            load(0, inputs + record.slot(i) + (record.isList(i) ? 0 : 1))
             if record.isNullableString(i) { text.words(0xb4000040) } // cbz x0, skip
             textRelocations.quads(text.count, (release << 32) | 283, 0)
             text.words(0x94000000)
@@ -1165,7 +1165,9 @@ extension ELFMetadata {
         // Linux ARM64 uses low invalid addresses of the first String's
         // object word for 4096 extra inhabitants. Other tags use the
         // generic runtime's discriminator following the payload.
-        let spare = record.fields.indices.first(where: record.isString).map { record.offset($0) / 8 + 1 }
+        let spare = record.fields.indices.first(where: {
+            record.isList($0) || record.isString($0) && !record.isNullableString($0)
+        }).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
         let get = text.count
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)
@@ -1265,7 +1267,21 @@ extension ELFMetadata {
             let byte = record.isByte(i)
             let member: String
             let ref: Int
-            if let child = record.nested, child.index == i {
+            if let list = record.list, list.index == i {
+                parts[refs].data.align(2)
+                if list.element == "String" {
+                    member = base + "SaySSG"
+                    ref = parts[refs].data.string("SaySSG")
+                } else {
+                    guard let symbol = SwiftSymbol.listField(module: module, record: record.name, field: field,
+                                                             element: list.element),
+                          let element = SwiftSymbol.recordContext(module: module, name: list.element) else {
+                        throw SourceFile(name: module, source: "").error(0, "unsupported list property symbol")
+                    }
+                    member = symbol
+                    ref = parts[refs].data.string("Say" + element.dropFirst(2) + "G")
+                }
+            } else if let child = record.nested, child.index == i {
                 guard let symbol = SwiftSymbol.nestedField(module: module, record: record.name,
                                                             field: field, child: child.name) else {
                     throw SourceFile(name: module, source: "").error(0, "unsupported nested property symbol")
@@ -1302,7 +1318,10 @@ extension ELFMetadata {
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
-            if record.isDouble(i) {
+            if record.isList(i) {
+                text.words(0xf9400280 | (slot << 10))
+                tailCall("swift_bridgeObjectRetain", text: &text, strings: &strings)
+            } else if record.isDouble(i) {
                 text.words(0xfd400280 | (slot << 10), 0xd65f03c0)
             } else if record.isNullableString(i) {
                 text.words(0x91000280 | (slot << 13))
@@ -1331,7 +1350,11 @@ extension ELFMetadata {
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
                 let set = text.count
-                if record.isDouble(i) {
+                if record.isList(i) {
+                    // Exchange the owned array buffer, then consume the old reference.
+                    text.words(0xf9400289 | (slot << 10), 0xf9000280 | (slot << 10), 0xaa0903e0)
+                    tailCall("swift_bridgeObjectRelease", text: &text, strings: &strings)
+                } else if record.isDouble(i) {
                     text.words(0xfd000280 | (slot << 10), 0xd65f03c0)
                 } else if string {
                     text.words(0x91000282 | (slot << 13)) // add x2,x20,#offset
@@ -1370,7 +1393,15 @@ extension ELFMetadata {
             if record.isInt64(entry.index) { flags |= 192 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
-            if let nested = record.nested, nested.index == entry.index {
+            if let list = record.list, list.index == entry.index {
+                parts[ro].data.words(flags | 48, start, cursor)
+                if list.element == "String" { parts[ro].data.words(0) }
+                else if let name = SwiftSymbol.recordContext(module: module, name: list.element) {
+                    let symbol = external(name + "N", strings: &strings)
+                    parts[ro].pointer(to: symbol)
+                } else { throw SourceFile(name: module, source: "").error(0, "invalid list element") }
+                parts[ro].data.words(0)
+            } else if let nested = record.nested, nested.index == entry.index {
                 parts[ro].data.words(flags | 64, start, cursor, tableOffset, nested.values.count)
             } else {
                 parts[ro].data.words(flags, start, cursor)
@@ -1498,13 +1529,15 @@ extension ELFMetadata {
         guard record.equatable else { return }
         let compare = text.count
         let numeric = (record.numeric?.doubles ?? 0) != 0
-        let equalityName = numeric ? "ftls1_record_numericEqual" : "ftls1_record_equal"
+        let equalityName = record.list != nil ? "ftls1_record_equalLists" : numeric ? "ftls1_record_numericEqual" : "ftls1_record_equal"
         let equal: Int
         if record.indirect {
             recordShape(shape, register: 2, text: &text)
+            if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
             equal = text.count
             recordShape(shape, register: 2, text: &text)
+            if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
         } else if record.optional != 0 || record.managed != nil {
             // Never compare the unspecified payload of nil or alignment
@@ -1513,7 +1546,8 @@ extension ELFMetadata {
             for i in 0..<count {
                 text.words(0xf90003e0 | (i << 10) | i, 0xf90013e0 | (i << 10) | (count + i))
             }
-            text.words(0x910003e0, 0x910083e1, 0xd2800002 | (shape << 5))
+            text.words(0x910003e0, 0x910083e1)
+            recordShape(shape, register: 2, text: &text)
             let helper = external(equalityName, strings: &strings)
             textRelocations.quads(text.count, (helper << 32) | 283, 0)
             text.words(0x94000000, 0xf94023fe, 0x910143ff, 0xd65f03c0)
@@ -1543,7 +1577,7 @@ extension ELFMetadata {
         ], strings: &strings)
         guard record.hashable else { return }
         let hashStart = text.count
-        let hashKeys = record.nested == nil && record.numeric == nil && record.realMask == nil && record.optionalRealMask == nil ? nil : keys
+        let hashKeys = record.list == nil && record.nested == nil && record.numeric == nil && record.realMask == nil && record.optionalRealMask == nil ? nil : keys
         let combineName = hashKeys == nil ? "ftls1_record_hash" : "ftls1_record_keyedHash"
         let hashName = hashKeys == nil ? "ftls1_record_hashValue" : "ftls1_record_keyedHashValue"
         wordCall(combineName, first: 1, record: record, keys: hashKeys, text: &text, strings: &strings)
