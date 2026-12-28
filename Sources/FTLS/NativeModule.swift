@@ -163,6 +163,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.nested?.nullable == true }) == true { return 16 }
         if records?.contains(where: { $0.packed || $0.flagGetters != nil }) == true { return 15 }
         if records?.contains(where: { $0.realMask != nil || $0.projections != nil }) == true { return 14 }
         if unions?.contains(where: { $0.entries != nil }) == true { return 13 }
