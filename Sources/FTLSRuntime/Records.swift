@@ -9,7 +9,16 @@ private struct CodingEntry {
     var optional: Bool { flags & 1 != 0 }
     var omitted: Bool { flags & 2 != 0 }
     var useDefault: Bool { flags & 4 != 0 }
-    var string: Bool { flags & 16 != 0 }
+    var list: Bool { flags & 48 == 48 }
+    var string: Bool { flags & 48 == 16 }
+    // The relative reference points at the element's Swift metadata.
+    // String has a reserved zero offset and needs no relocation.
+    var element: Any.Type {
+        let ref = table + index + 3
+        let delta = Int(Int32(bitPattern: ref.pointee))
+        if delta == 0 { return String.self }
+        return unsafeBitCast(UnsafeRawPointer(ref) + delta, to: Any.Type.self)
+    }
     var boolean: Bool { flags & 32 != 0 }
     var enumeration: Bool { flags & 192 == 64 }
     var double: Bool { flags & 192 == 128 }
@@ -50,7 +59,7 @@ private func optionalDouble(_ source: UnsafeRawPointer, _ offset: Int) -> Double
     return source.load(fromByteOffset: offset, as: Double.self)
 }
 
-// On failure destroy only the already initialized Strings, in reverse
+// On failure destroy only initialized managed fields, in reverse
 // coding order. CodingKeys may name fields in a different order from storage.
 @_silgen_name("ftls1_record_decode")
 public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeMutableRawPointer,
@@ -61,7 +70,9 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
         if completed != Int(keys[0]) {
             for i in (0..<completed).reversed() {
                 let entry = CodingEntry(table: keys, index: 1 + i * 5)
-                if entry.string && entry.optional {
+                if entry.list {
+                    (destination + entry.offset).assumingMemoryBound(to: AnyObject.self).deinitialize(count: 1)
+                } else if entry.string && entry.optional {
                     (destination + entry.offset).assumingMemoryBound(to: String?.self).deinitialize(count: 1)
                 } else if entry.string {
                     (destination + entry.offset).assumingMemoryBound(to: String.self).deinitialize(count: 1)
@@ -71,6 +82,15 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
     }
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
+        if entry.list {
+            func decode<T: Decodable>(_ element: T.Type) throws {
+                let array = try container.decode([T].self, forKey: entry.key)
+                (destination + entry.offset).initializeMemory(as: [T].self, to: array)
+            }
+            try _openExistential(entry.element as! any Decodable.Type, do: decode)
+            completed += 1
+            continue
+        }
         if entry.string && entry.optional {
             let string = try container.decodeIfPresent(String.self, forKey: entry.key)
             (destination + entry.offset).initializeMemory(as: String?.self, to: string)
@@ -144,7 +164,13 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
         if entry.omitted { continue }
-        if entry.string && entry.optional {
+        if entry.list {
+            func encode<T: Encodable>(_ element: T.Type) throws {
+                let array = (source + entry.offset).assumingMemoryBound(to: [T].self).pointee
+                try container.encode(array, forKey: entry.key)
+            }
+            try _openExistential(entry.element as! any Encodable.Type, do: encode)
+        } else if entry.string && entry.optional {
             let string = (source + entry.offset).assumingMemoryBound(to: String?.self).pointee
             try container.encodeIfPresent(string, forKey: entry.key)
         } else if entry.string {
@@ -179,6 +205,7 @@ private struct RecordShape {
     var extended: Bool { bits > 0xffff }
     var packed: Bool { bits & (1 << 62) != 0 }
     func code(_ i: Int) -> Int { (bits >> (4 + i * 4)) & 15 }
+    func list(_ i: Int) -> Bool { packed && code(i) == 7 }
     func real(_ i: Int) -> Bool { packed ? code(i) == 2 : bits & (1 << (32 + i)) != 0 }
     func byte(_ i: Int) -> Bool { packed ? code(i) == 1 : bits & ((extended ? 256 : 16) << i) != 0 }
     func optional(_ i: Int) -> Bool { packed ? code(i) == 3 || code(i) == 6 : !extended && bits & (256 << i) != 0 && !byte(i) }
@@ -201,10 +228,28 @@ private struct RecordShape {
 
 @_silgen_name("ftls1_record_equal")
 public func equalWords(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape: Int) -> Bool {
+    equalFields(lhs, rhs, shape, nil)
+}
+
+@_silgen_name("ftls1_record_equalLists")
+public func equalLists(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape: Int,
+                       _ keys: UnsafePointer<UInt32>) -> Bool {
+    equalFields(lhs, rhs, shape, keys)
+}
+
+private func equalFields(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape: Int,
+                         _ keys: UnsafePointer<UInt32>?) -> Bool {
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.nullableString(i) {
+        if layout.list(i) {
+            let entry = CodingEntry(table: keys!, index: 1 + i * 5)
+            func equal<T: Equatable>(_ element: T.Type) -> Bool {
+                (lhs + offset).assumingMemoryBound(to: [T].self).pointee ==
+                    (rhs + offset).assumingMemoryBound(to: [T].self).pointee
+            }
+            if !_openExistential(entry.element as! any Equatable.Type, do: equal) { return false }
+        } else if layout.nullableString(i) {
             if (lhs + offset).assumingMemoryBound(to: String?.self).pointee !=
                 (rhs + offset).assumingMemoryBound(to: String?.self).pointee { return false }
         } else if layout.string(i) {
@@ -276,7 +321,12 @@ public func hashValueWords(_ source: UnsafeRawPointer, _ shape: Int) -> Int {
 public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys: UnsafePointer<UInt32>) {
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
-        if entry.enumeration {
+        if entry.list {
+            func combine<T: Hashable>(_ element: T.Type) {
+                hasher.combine((source + entry.offset).assumingMemoryBound(to: [T].self).pointee)
+            }
+            _openExistential(entry.element as! any Hashable.Type, do: combine)
+        } else if entry.enumeration {
             if entry.optional {
                 let tag = Int(source.load(fromByteOffset: entry.offset, as: UInt8.self))
                 hasher.combine(tag < entry.caseCount ? entry.rawValue(source) : nil)
@@ -327,7 +377,9 @@ public func destroyRecord(_ value: UnsafeMutableRawPointer, _ shape: Int) {
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.nullableString(i) {
+        if layout.list(i) {
+            (value + offset).assumingMemoryBound(to: AnyObject.self).deinitialize(count: 1)
+        } else if layout.nullableString(i) {
             (value + offset).assumingMemoryBound(to: String?.self).deinitialize(count: 1)
         } else if layout.string(i) {
             (value + offset).assumingMemoryBound(to: String.self).deinitialize(count: 1)
@@ -341,7 +393,10 @@ public func copyRecord(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.nullableString(i) {
+        if layout.list(i) {
+            let field = (source + offset).assumingMemoryBound(to: AnyObject.self)
+            (destination + offset).initializeMemory(as: AnyObject.self, to: field.pointee)
+        } else if layout.nullableString(i) {
             let field = (source + offset).assumingMemoryBound(to: String?.self)
             (destination + offset).initializeMemory(as: String?.self, to: field.pointee)
         } else if layout.string(i) {
