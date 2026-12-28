@@ -1009,6 +1009,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Inbox.swift", """
+        public struct Contact: Equatable, Identifiable {
+            public var label: String
+            public var note: String?
+            public var groups: [String]
+            public var id: String { label }
+            public init(label: String, note: String? = nil, groups: [String] = ["friends", "work"]) {
+                self.label = label
+                self.note = note
+                self.groups = groups
+            }
+        }
+        public func groupCount(_ label: String) -> Int { Contact(label: label).groups.count }
         public struct Revision: Codable, Hashable {
             public static let version = 7
             public var version: Int
@@ -1282,6 +1294,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(match.channel == .normal && match.endpoint == .local)
         let missing = Endpoint.resolve(from: long)
         precondition(missing.channel == .retired && missing.endpoint == nil)
+        func identity<T: Identifiable>(_ item: T) -> String where T.ID == String { item.id }
+        var contact = Contact(label: long, note: long)
+        precondition(contact.id == long && identity(contact) == long)
+        precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
+        contact.label = "new"
+        precondition(identity(contact) == "new")
         let revision = Revision(name: long, channel: .priority, tags: [long], kind: .special)
         precondition(currentRevision(long) == 7 && revision.version == Revision.version)
         let previous = Revision(name: long, channel: .normal, kind: .local, version: 2)

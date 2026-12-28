@@ -775,7 +775,11 @@ extension ValueChecker {
            let slot = getter(key, owner: owner, static: true), index.functions[slot].result == p.type {
             return try emitCall(slot, nil, [], at: id)
         }
-        guard !inDefault, let node = p.defaultValue, isLiteral(node) else {
+        let stringArray = p.defaultValue.map { node in
+            p.type.name == "[String]" && callee.tree[node].kind == .array &&
+                callee.tree.children(node).allSatisfy { callee.tree[$0].kind == .string }
+        } ?? false
+        guard !inDefault, let node = p.defaultValue, isLiteral(node) || stringArray else {
             throw error(id, "expected a literal default argument")
         }
         // Defaults are resolved in the declaring file without caller locals.
@@ -785,9 +789,9 @@ extension ValueChecker {
         tree = callee.tree
         scopes = [[:]]
         receiver = nil
-        // An empty array has no subexpressions that could capture caller
+        // Literal strings and empty arrays cannot capture caller
         // state. Register its owned buffer on the normal cleanup stack.
-        if tree[node].kind == .array && tree.children(node).isEmpty { inDefault = false }
+        if stringArray || (tree[node].kind == .array && tree.children(node).isEmpty) { inDefault = false }
         return try require(node, p.type)
     }
 

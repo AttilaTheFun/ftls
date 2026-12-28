@@ -163,6 +163,16 @@ struct WordRecord: Codable, Equatable, Sendable {
     var numeric: Numeric?
     var realMask: UInt16?
     var optionalRealMask: UInt16?
+    struct ArrayDefault: Codable, Equatable, Sendable {
+        let index: Int
+        let values: [String]
+        var valid: Bool {
+            !values.isEmpty && values.allSatisfy { value in
+                value.utf8.allSatisfy { (32...126).contains($0) && $0 != 34 && $0 != 92 }
+            }
+        }
+    }
+    var arrayDefault: ArrayDefault?
     var integerDefault: String?
     var defaultCase: String?
     var flagGetters: [String]?
@@ -339,6 +349,11 @@ struct WordRecord: Codable, Equatable, Sendable {
               parameters.allSatisfy(fields.indices.contains), Set(parameters).count == parameters.count,
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
+        if let arrayDefault {
+            let i = arrayDefault.index
+            guard fields.indices.contains(i), arrayField(i)?.element == "String",
+                  arrayDefault.valid, let managed, managed.defaults & (1 << i) != 0 else { return false }
+        }
         if let integerDefault {
             guard let i = fields.firstIndex(of: integerDefault), spelling(i) == "Int",
                   managed != nil, (managed!.defaults & (1 << i)) != 0 else { return false }
@@ -385,7 +400,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .stored:
                 guard let i = fields.firstIndex(of: "id"), isString(i), !isNullableString(i) else { return false }
             case .computed:
-                guard !indirect, nested == nil, !fields.contains("id") else { return false }
+                guard embedded == nil, nested == nil, !fields.contains("id") else { return false }
             }
         }
         if let additionalLists {
@@ -588,6 +603,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer && $0.result == "Self" }
         guard initializers.count == 1, let initializer = initializers.first else { return nil }
+        var arrayDefault: ArrayDefault?
         var integerDefault: String?
         var defaultCase: String?
         var parameters: [Int] = []
@@ -604,6 +620,13 @@ struct WordRecord: Codable, Equatable, Sendable {
             if parts.count == 3, let node = parts.last {
                 switch tree[node].kind {
                 case .array where arrays.contains(where: { $0.index == i }) && tree.children(node).isEmpty: break
+                case .array where tree.text(declared) == "[String]":
+                    guard arrayDefault == nil, tree.children(node).allSatisfy({
+                        tree[$0].kind == .string && tree.text($0).first == "\"" && tree.text($0).last == "\""
+                    }) else { return nil }
+                    arrayDefault = ArrayDefault(index: i, values: tree.children(node).map {
+                        String(tree.text($0).dropFirst().dropLast())
+                    })
                 case .member where tree.text(declared) == "Int" && tree.text(node) == fields[i]:
                     guard integerDefault == nil, let base = tree.children(node).first,
                           tree[base].kind == .reference, tree.text(base) == "Self",
@@ -639,7 +662,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                         codable: codable ? nil : false, rawString: raw ? true : nil, nested: child,
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
                         realMask: reals == 0 ? nil : reals,
-                        optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil, integerDefault: integerDefault, defaultCase: defaultCase,
+                        optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil, arrayDefault: arrayDefault,
+                        integerDefault: integerDefault, defaultCase: defaultCase,
                         embedded: embedded, list: arrays.first,
                         additionalLists: arrays.count > 1 ? Array(arrays.dropFirst()) : nil,
                         wrapper: wrapper, initializerLabels: labels == parameters.map({ fields[$0] }) ? nil : labels,
@@ -691,6 +715,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             if integerDefault == fields[i] { return parameter + " = " + quoted(name) + "." + quoted(fields[i]) }
             if nested?.index == i, let defaultCase { return parameter + " = ." + quoted(defaultCase) }
             if isEmbedded(i) || isNullableString(i) || isOptionalDouble(i) || isOptionalTag(i) { return parameter + " = nil" }
+            if let arrayDefault, arrayDefault.index == i {
+                let list = arrayDefault.values.map { "\"" + $0 + "\"" }.joined(separator: ", ")
+                return parameter + " = [" + list + "]"
+            }
             if isList(i) { return parameter + " = []" }
             if isString(i) { return parameter + " = \"\"" }
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")

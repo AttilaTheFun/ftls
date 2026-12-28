@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.arrayDefault != nil || ($0.indirect && $0.identity == .computed) }) == true { return 29 }
         if records?.contains(where: { $0.integerDefault != nil }) == true { return 28 }
         if records?.contains(where: { $0.additionalTags != nil || ($0.extended && $0.parameters != $0.parameters.sorted()) }) == true { return 27 }
         if records?.contains(where: { $0.embedded != nil && $0.members != nil }) == true { return 26 }
@@ -556,11 +557,11 @@ extension Index {
                         continue
                     }
                     if record.identity == .computed, fn.kind == .getter, fn.isPublic,
-                       fn.name == "id", fn.result == "String", signature.parameters.count == record.words,
+                       fn.name == "id", fn.result == "String", signature.parameters.count == record.internalWords,
                        signature.result == .u64, signature.moreResults == [.u64],
                        let member = SwiftSymbol.recordContext(module: module.name, name: record.name, member: "id") {
                         declarations[slot].signature.swiftTuple = true
-                        declarations[slot].linkName = member + "SSvg"
+                        declarations[slot].linkName = member + (record.indirect ? "SSvg_ftls" : "SSvg")
                         continue
                     }
                     guard fn.isPublic, fn.kind == .initializer, fn.result == "Self",

@@ -1770,8 +1770,18 @@ extension ELFMetadata {
             guard let idGetter else {
                 throw SourceFile(name: module, source: "").error(0, "missing public String id getter")
             }
+            var concreteGetter = idGetter
             if record.identity == .computed,
                let symbol = SwiftSymbol.recordContext(module: module, name: record.name, member: "id") {
+                if record.indirect {
+                    concreteGetter = text.count
+                    text.words(0xd10343ff, 0xf90067fe)
+                    recordArguments(record, text: &text)
+                    let delta = UInt32(truncatingIfNeeded: (idGetter - text.count) / 4)
+                    text.u32(0x94000000 | (delta & 0x03ffffff))
+                    text.words(0xf94067fe, 0x910343ff, 0xd65f03c0)
+                    recordMethod(symbol + "SSvg", concreteGetter, text.count, strings: &strings)
+                }
                 computedProperty(symbol + "SSvg", strings: &strings)
             }
             association("ID", protocolName: "$ss12IdentifiableP", typeRef: typeRef, target: stringRef)
@@ -1795,7 +1805,7 @@ extension ELFMetadata {
                     }
                 }
             }
-            indirectResult(idGetter, store: 0xa9000500, text: &text)
+            indirectResult(concreteGetter, store: 0xa9000500, text: &text)
             conformance("s12Identifiable", prefix: prefix, descriptor: descriptor, requirements: [
                 Witness("s12IdentifiableP2IDAB_SHTn", reference: hashable),
                 Witness("2IDs12IdentifiablePTl", reference: stringRef),
