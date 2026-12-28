@@ -75,10 +75,11 @@ new language frontends.
    to bring more of VisorServices across the ABI boundary. Prioritize
    labeled payloads, Error conformances, service protocols and actor
    isolation. Measure the cost of the shared module step. The
-   [dependency-aware overlay](Documentation/Applications.md#visorclient-with-package-dependencies)
-   now includes five VisorClient implementations. Expand beyond those
-   self-contained files to imported value types and MessageCache, then
-   VisorUI. Keep the headless app and tests as the acceptance check.
+   [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
+   now includes five VisorClient implementations, three MessageCache
+   values and the first VisorUI value. Next handle calls using imported
+   types, payload enums for navigation and actual view bodies. Check
+   each step against the linked headless app and tests.
 
 ## C and Objective-C
 

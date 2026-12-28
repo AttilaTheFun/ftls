@@ -2556,13 +2556,53 @@ matched stock execution using the FTLS subset interface and using
 the binary Swift module, including long strings, copying, hashing,
 identity and enum behavior. The mixed application uses the full
 binary Swift module. Official Swift still reads the FTLS originals.
-MessageCache and VisorUI remain stock. No timings were taken.
+That run kept MessageCache and VisorUI on official Swift. No timings were taken.
 
 The original application check ran before rebasing on #92. Rebuilding
 at 3edc555 yielded byte-identical objects for all three modules and a
 byte-identical executable. SwiftPM passed 157 compiler, 10 inventory
 and 32 reference tests. Both parsers matched 123 originals. Both
 drivers, Bazel targets, worker modes and Node Unicode sweeps passed.
+
+### MessageCache and the first VisorUI implementation
+
+On Linux ARM64, the [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
+linked a 167,326,792-byte VisorHeadless binary from Visor 77c7f89.
+All 136 FTLS inputs were original Swift files. The audit checked
+per-module source ownership, ordered interface paths, mixed import
+names, worker receipts and downstream module inputs. The five source
+directories had no diffs.
+
+| Module | FTLS originals | Official primaries | Verified consumer |
+| --- | ---: | ---: | --- |
+| VisorProtocol | 123 | 0 | VisorClient |
+| VisorServices | 4 | 16 | VisorClient |
+| MessageCache | 3 | 7 | VisorClient |
+| VisorClient | 5 | 64 | VisorUI |
+| VisorUI | 1 | 102 | VisorHeadless |
+
+The three MessageCache inputs are SourceNode, SourceState and SyncState.
+A Swift client linked against the FTLS object via both a textual and a
+stock binary interface and matched an all-stock build. Coverage includes
+optional keys, long strings, array storage, copying and mutation,
+equality and reflection of `UInt64` with bit 63 set. Interface format
+71 records nonoptional unsigned storage in managed values. Codable and
+Hashable synthesis for that field are still unsupported.
+
+VisorUI contributes SessionSelection, a Hashable pair of strings.
+Format 72 preserves its implicit initializer's internal access. The
+object contains a hidden four-byte initializer and the final executable
+has the local symbol. The public interface omits it. A single official
+Swift caller linked separately against the FTLS and stock objects and
+agreed on mutation, reflection, equality, hashing and generic Set
+membership with canonically equivalent Unicode strings.
+
+With test result caching disabled, all 54 headless feature tests,
+six MessageCache tests and five client protocol tests passed. The
+linked app still uses stock Swift for every SwiftUI body and for
+the complete binary modules of the four mixed targets. Importing a
+module by name alone provides no callable API. No comparative timings
+were collected.
 
 ### New VisorProtocol changes
 
