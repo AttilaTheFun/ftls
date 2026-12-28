@@ -21,13 +21,13 @@ public enum SwiftSymbol {
         return "$ss17FixedWidthIntegerP" + context + "E" + argument + "xSd_tcfC"
     }
 
-    static func recordContext(module: String, name: String, member: String? = nil) -> String? {
+    static func recordContext(module: String, name: String, member: String? = nil, enumParent: Bool = false) -> String? {
         var words = Words()
         guard let parent = words.encode(module) else { return nil }
         var symbol = "$s" + parent
-        for part in name.split(separator: ".") {
+        for (i, part) in name.split(separator: ".").enumerated() {
             guard let type = words.encode(String(part)) else { return nil }
-            symbol += type + "V"
+            symbol += type + (enumParent && i == 0 ? "O" : "V")
         }
         if let member {
             guard let suffix = words.encode(member) else { return nil }
@@ -120,13 +120,21 @@ public enum SwiftSymbol {
         return stem + (entry.initializer ? "ACSgAA" + type + "O_tcfC" : "AA" + type + "Ovg")
     }
 
+    static func namespaceFactory(module: String, record: WordRecord, method: String) -> String? {
+        var words = Words()
+        guard let parent = record.parentName, let module = words.encode(module),
+              let owner = words.encode(parent), let name = words.encode(method),
+              let result = words.encode(record.leafName) else { return nil }
+        return "$s" + module + owner + "O" + name + "yAC" + result + "VSgSSFZ"
+    }
+
     static func recordInitializer(module: String, type: WordRecord) -> String? {
         var words = Words()
         guard let context = words.encode(module) else { return nil }
         var symbol = "$s" + context
         if let parent = type.parentName {
             guard let name = words.encode(parent) else { return nil }
-            symbol += name + "V"
+            symbol += name + (type.enumParent == true ? "O" : "V")
         }
         guard let leaf = words.encode(type.leafName) else { return nil }
         symbol += leaf + "V"

@@ -180,6 +180,10 @@ struct ObjectFile {
             }
             for slot in definitions {
                 let decl = index.declarations[slot]
+                if let entry = decl.namespaceFactory, let type = index.values?.wordRecords[entry.type] {
+                    metadata.namespaceFactory(type, name: entry.symbol, slot: slot - definitions.lowerBound,
+                                              text: &table.text, strings: &table.strings)
+                }
                 if let member = decl.recordMember,
                    let name = SwiftSymbol.recordMember(module: api.name, owner: decl.function.owner, member: member) {
                     if member.wrapsReceiver, let records = index.values?.wordRecords,

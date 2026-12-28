@@ -12,14 +12,17 @@ enum StringOperation: String, CaseIterable {
     case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
-    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail
+    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
         let string: [Scalar] = [.u64, .u64]
         switch self {
-        case .sliceTail: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
-        case .range: return Signature(parameters: string + string, result: .bool, moreResults: [.nativeInt, .nativeInt], swiftTuple: true)
+        case .sliceTail, .removeFirstSlice: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .splitOmitting: return Signature(parameters: string + string + [.bool], result: .nativeUInt)
+        case .dropping: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .joinSuffix: return Signature(parameters: [.nativeUInt, .nativeInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .range, .lastRange: return Signature(parameters: string + string, result: .bool, moreResults: [.nativeInt, .nativeInt], swiftTuple: true)
         case .firstCharacter, .lastCharacter:
             return Signature(parameters: string, result: .bool, moreResults: string, nullableResult: true)
         case .whitespace, .newline: return Signature(parameters: string, result: .bool)

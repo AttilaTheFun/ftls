@@ -4,6 +4,8 @@ import FTLSCore
 /// managed records with an indirect result.
 struct WordRecord: Codable, Equatable, Sendable {
     let name: String
+    var enumParent: Bool?
+    var factories: [String]?
     var parentName: String? { name.firstIndex(of: ".").map { String(name[..<$0]) } }
     var leafName: String { name.lastIndex(of: ".").map { String(name[name.index(after: $0)...]) } ?? name }
     let fields: [String]
@@ -593,6 +595,10 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         guard children.count <= fields.count, children.allSatisfy({ (1...224).contains($0.size) && (1...28).contains($0.lanes) }) else { return false }
         if usesTable && (managed == nil || !indirect) { return false }
+        if enumParent == true {
+            guard parentName != nil, indirect, fields.indices.allSatisfy(isString),
+                  nullableStrings == 0, !hasCoders else { return false }
+        } else if factories != nil { return false }
         if let parentName {
             guard name == parentName + "." + leafName, isIdentifier(parentName), parentName != "_", nested == nil, list == nil, wrapper == nil,
                   rawString == nil, identity == nil, embedded == nil, projections == nil, members == nil else { return false }
@@ -1002,7 +1008,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                                                     nullableStrings: nullableStrings == 0 ? nil : nullableStrings)
         let numeric = wide != 0 || (doubles != 0 || defaults != 0) && managed == nil
             ? Numeric(int64: wide, doubles: doubles, defaults: defaults) : nil
-        let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
+        let namespace = name.split(separator: ".").first.map { tree.publicNamespaces.contains(String($0)) } == true
+        let type = Self(name: name, enumParent: namespace ? true : nil, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters, managed: managed,
                         coding: coding, sendable: bases.contains("Sendable"),
                         hashable: bases.contains("Hashable"), equatable: record.equatable,
@@ -1115,6 +1122,9 @@ struct WordRecord: Codable, Equatable, Sendable {
         source += "}\n"
         for nested in tags where nested.external != true && nested.plain != true {
             source += "extension " + quoted(name) + "." + quoted(nested.name) + " : Swift.RawRepresentable {}\n"
+        }
+        for method in factories ?? [] {
+            source += "  public static func " + quoted(method) + "(_ text: Swift.String) -> " + quoted(leafName) + "?\n"
         }
         if parentName != nil { source += "}\n" }
         return source

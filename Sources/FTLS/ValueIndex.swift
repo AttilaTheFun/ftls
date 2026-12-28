@@ -678,6 +678,12 @@ struct ValueIndex: Sendable {
 
     private mutating func declare(_ tree: FileTree, _ fn: Function) throws {
         var owner = resolve(fn.owner, file: tree.file.name)
+        if owner == nil, runtime, fn.owner == "StringProtocol", fn.kind == .getter,
+           tree.restrictions[fn.offset] != nil, fn.result == "String" {
+            // File-local text getters can borrow the materialized text of
+            // both String and Substring without exposing an index to callers.
+            owner = .string
+        }
         if owner == nil, runtime, target == .arm64(.linux), fn.owner == "FixedWidthInteger",
            fn.kind == .initializer, fn.isPublic, fn.result == "Self" {
             owner = .fixedInteger

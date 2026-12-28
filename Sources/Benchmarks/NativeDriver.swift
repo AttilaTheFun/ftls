@@ -943,10 +943,44 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("Kind.swift", """
         public enum Kind: String, Codable, CaseIterable, Sendable {
             case local, remote = "on-another-computer", special = "⚠️"
+            public static func accepts(_ label: String) -> Bool { Labels.parse(label) != nil }
             public static let legacy = "previous-generation-channel"
             public static var everyKind: [String] { allCases.map(\\.rawValue) + [legacy] }
         }
         """)
+    try write("Labels.swift", #"""
+        private extension StringProtocol {
+            var unpadded: String {
+                var value = Substring(self)
+                while let first = value.first, first.isWhitespace { value.removeFirst() }
+                while let last = value.last, last.isWhitespace { value.removeLast() }
+                return String(value)
+            }
+        }
+        public enum Labels {
+            public struct Item: Equatable, Sendable {
+                public var title: String
+                public var value: String
+                public var note: String
+                public init(title: String, value: String, note: String) {
+                    self.title = title
+                    self.value = value
+                    self.note = note
+                }
+            }
+            public static func decorate(_ text: String) -> String { "#" + text }
+            public static func parse(_ text: String) -> Item? {
+                let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+                guard let index = lines.firstIndex(where: { !$0.unpadded.isEmpty }) else { return nil }
+                let head = lines[index].unpadded.dropFirst(1)
+                guard let range = head.ranges(of: "::").last else { return nil }
+                let title = head[..<range.lowerBound].unpadded
+                let value = head[range.upperBound...].unpadded
+                let note = lines[(index + 1)...].joined(separator: "\n").unpadded
+                return Item(title: title, value: value, note: note)
+            }
+        }
+        """#)
     try write("Swapped.swift", """
         public struct Swapped: Codable, Hashable {
             public let x: Int
@@ -1683,7 +1717,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["Spills", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    let names = ["Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2211,6 +2245,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         // Full? needs a second byte. Every one-byte pattern is a case.
         guard case .t255? = Full(key: b), case nil = Full(key: bad),
               case nil = Full(key: long) else { fatalError("full failable initializer") }
+        let decorated = Labels.decorate("🇳🇿::🥝 :: " + long + "\n\n 🌱\n\n" + long + "  ")
+        let labelItem = Labels.Item(title: "🇳🇿::🥝", value: long, note: "🌱\n\n" + long)
+        precondition(Labels.parse("\n  \n\u{2003}" + decorated) == labelItem)
+        precondition(Kind.accepts(decorated) && !Kind.accepts("not a pair"))
+        precondition(Labels.parse("   ") == nil)
+        precondition(String(reflecting: Labels.Item.self) == "WireABI.Labels.Item")
         try check(Kind.self)
         precondition(Kind.legacy == "previous-generation-channel")
         var names = Kind.everyKind

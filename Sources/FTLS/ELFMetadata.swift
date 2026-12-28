@@ -788,6 +788,22 @@ extension ELFMetadata {
         }
     }
 
+    mutating func namespaceFactory(_ record: WordRecord, name: String, slot: Int, text: inout Bytes,
+                                   strings: inout Bytes) {
+        // Borrow the text in x0/x1. The private result starts with a
+        // presence lane. Swift expects the spare String word at byte 8.
+        let start = text.count
+        let frame = (record.internalWords + 4) & ~1
+        text.words(0xd10003ff | (frame << 13), 0xa9007be8, 0x910043e8)
+        textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
+        text.words(0x94000000, 0xf94003e0, 0x910043e2)
+        recordShape(record, register: 1, text: &text)
+        let helper = external("ftls1_record_finishOptional", strings: &strings)
+        textRelocations.quads(text.count, (helper << 32) | 283, 0)
+        text.words(0x94000000, 0xf94007fe, 0x910003ff | (frame << 13), 0xd65f03c0)
+        recordMethod(name, start, text.count, strings: &strings)
+    }
+
     mutating func recordFlag(_ record: WordRecord, name: String, slot: Int, text: inout Bytes,
                              strings: inout Bytes) {
         let start = text.count
@@ -1673,7 +1689,7 @@ extension ELFMetadata {
 
     private mutating func emit(_ record: WordRecord, module: String, getTag: Int, storeTag: Int,
                                identityGetter: Int?, text: inout Bytes, strings: inout Bytes) throws {
-        guard let prefix = SwiftSymbol.recordContext(module: module, name: record.name) else {
+        guard let prefix = SwiftSymbol.recordContext(module: module, name: record.name, enumParent: record.enumParent == true) else {
             throw SourceFile(name: module, source: "").error(0, "cannot encode struct name")
         }
         let ro = Section.descriptors.rawValue
@@ -1704,7 +1720,7 @@ extension ELFMetadata {
         globals.quads(metadata, 16 + 4 * count)
 
         parts[ro].data.words(0x51) // unique struct
-        if let parent = record.parentName, let stem = SwiftSymbol.recordContext(module: module, name: parent) {
+        if let parent = record.parentName, let stem = record.enumParent == true ? SwiftSymbol.enumContext(module: module, name: parent) : SwiftSymbol.recordContext(module: module, name: parent) {
             let symbol = external(stem + "Mn", strings: &strings)
             parts[ro].pointer(to: symbol)
         } else { parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4)) }
@@ -1742,7 +1758,7 @@ extension ELFMetadata {
         var rawGetter: Int?
         var idGetter = identityGetter
         for (i, field) in record.fields.enumerated() {
-            guard let base = SwiftSymbol.recordContext(module: module, name: record.name, member: field) else {
+            guard let base = SwiftSymbol.recordContext(module: module, name: record.name, member: field, enumParent: record.enumParent == true) else {
                 throw SourceFile(name: module, source: "").error(0, "unsupported stored property symbol")
             }
             let writable = record.isMutable(i)
