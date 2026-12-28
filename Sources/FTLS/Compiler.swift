@@ -354,7 +354,7 @@ public struct CompilationSession: ~Copyable {
         for name in names {
             try Task.checkCancellation()
             let end = slot + parsed[name]!.functions.count
-            try write(name, writer.emit(platform, range: slot..<end).bytes)
+            try write(name, writer.emit(platform, range: slot..<end, source: name).bytes)
             slot = end
         }
     }

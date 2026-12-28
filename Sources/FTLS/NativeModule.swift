@@ -89,13 +89,30 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
     }
 
+    /// A declaration read by official Swift. Raw strings are emitted as
+    /// escaped literals only after validating the decoded interface.
+    struct RawEnum: Sendable, Equatable, Codable {
+        let name: String
+        let cases: [String]
+        let values: [String]
+        let iterable: Bool
+        let codable: Bool
+        let sendable: Bool
+    }
+    let rawEnums: [RawEnum]?
+
     public let version: Int
     public let name: String
     public let platform: ARM64Platform
     public let exports: [Export]
 
     public init(name: String, platform: ARM64Platform, exports: [Export]) {
-        self.version = exports.contains { $0.enumOwner != nil } ? 2 : 1
+        self.init(name: name, platform: platform, exports: exports, rawEnums: [])
+    }
+
+    init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum]) {
+        self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
+        self.version = !rawEnums.isEmpty ? 3 : (exports.contains { $0.enumOwner != nil } ? 2 : 1)
         self.name = name
         self.platform = platform
         self.exports = exports
@@ -103,10 +120,25 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        guard version == (exports.contains { $0.enumOwner != nil } ? 2 : 1), isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
+        let expected = rawEnums == nil ? (exports.contains { $0.enumOwner != nil } ? 2 : 1) : 3
+        guard version == expected, isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
             throw file.error(0, "invalid native module name or interface version")
         }
         var names = Set<String>(), symbols = Set<String>()
+        var owners = Set(exports.compactMap(\.enumOwner))
+        if let rawEnums {
+            guard platform == .linux, !rawEnums.isEmpty else {
+                throw file.error(0, "invalid enum interface")
+            }
+            for item in rawEnums {
+                guard isIdentifier(item.name), item.name != "_", owners.insert(item.name).inserted,
+                      (2...256).contains(item.cases.count), item.values.count == item.cases.count,
+                      item.cases.allSatisfy({ isIdentifier($0) && $0 != "_" }),
+                      Set(item.cases).count == item.cases.count, Set(item.values).count == item.values.count else {
+                    throw file.error(0, "invalid or duplicate raw enum in \(name)")
+                }
+            }
+        }
         for fn in exports {
             guard fn.signature(on: platform) != nil, names.insert(fn.qualifiedName).inserted,
                   fn.enumOwner.map({ isIdentifier($0) && $0 != "_" }) ?? true,
@@ -126,6 +158,18 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             return "Swift." + type
         }
         var text = "// FTLS scalar declarations for \(name)\n"
+        for item in rawEnums ?? [] {
+            text += "public enum `\(item.name)` : Swift.String, Swift.Hashable"
+            if item.sendable { text += ", Swift.Sendable" }
+            if item.codable { text += ", Swift.Codable" }
+            if item.iterable { text += ", Swift.CaseIterable" }
+            text += " {\n"
+            for (name, raw) in zip(item.cases, item.values) {
+                let escaped = raw.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
+                text += "  case `\(name)` = \"\(escaped)\"\n"
+            }
+            text += "}\n"
+        }
         var emitted: Set<String> = []
         func declaration(_ fn: Export, member: Bool) -> String {
             let args = fn.parameters.enumerated().map { i, type in
@@ -167,6 +211,7 @@ extension Index {
         }
         let prefix = "ftls1_\(module.name.utf8.count)_\(module.name)_"
         var exports: [ModuleInterface.Export] = []
+        var rawEnums: [ModuleInterface.RawEnum] = []
         var slot = 0
         let namespaces = Set(trees.flatMap(\.publicNamespaces))
         for tree in trees {
@@ -180,19 +225,30 @@ extension Index {
             } else if let offset = tree.publicTypeOffset {
                 throw tree.file.error(offset, "exporting nominal types and aliases is unsupported")
             }
-            // Internal enum metadata does not widen the imported API.
-            // Public cases still need their conformance records and witnesses.
-            if platform == .linux && module.runtime && !module.enumBodies {
+            if !module.enumBodies {
                 for id in tree.enumerations {
                     let name = tree.text(id)
+                    guard !namespaces.contains(name) else { continue }
                     let cases = tree.children(id)
-                    guard isIdentifier(name), SwiftSymbol.enumContext(module: module.name, name: name) != nil,
-                          !tree.publicNominals.contains(name),
-                          (2...256).contains(cases.count),
-                          cases.allSatisfy({ tree.children($0).isEmpty }) else { continue }
-                    internalEnums.append(EnumDescriptor(name: name, cases: cases.map(tree.text),
-                                                        rawValues: tree.stringRawValues[id],
-                                                        iterable: tree.caseIterableEnums.contains(id)))
+                    let visible = tree.publicNominals.contains(name) && !name.contains(".")
+                    let raw = tree.stringRawValues[id]
+                    guard platform == .linux, module.runtime,
+                          isIdentifier(name), SwiftSymbol.enumContext(module: module.name, name: name) != nil,
+                          (2...256).contains(cases.count), cases.allSatisfy({ tree.children($0).isEmpty }),
+                          !visible || raw != nil else {
+                        if visible { throw tree.file.error(Int(tree[id].offset), "unsupported public enum '\(name)'") }
+                        continue
+                    }
+                    let bases = tree.inheritances.first { tree.text($0) == name }.map { tree.children($0).map(tree.text) } ?? []
+                    let iterable = tree.caseIterableEnums.contains(id)
+                    let codable = bases.contains("Codable")
+                    let labels = cases.map(tree.text)
+                    byteEnums.append(EnumDescriptor(name: name, cases: labels, rawValues: raw, iterable: iterable,
+                                                    source: tree.file.name, exported: visible, codable: codable))
+                    if visible, let raw {
+                        rawEnums.append(.init(name: name, cases: labels, values: raw, iterable: iterable,
+                                              codable: codable, sendable: bases.contains("Sendable")))
+                    }
                 }
             }
             for fn in tree.functions {
@@ -247,7 +303,7 @@ extension Index {
                 exports.append(item)
             }
         }
-        let result = ModuleInterface(name: module.name, platform: platform, exports: exports)
+        let result = ModuleInterface(name: module.name, platform: platform, exports: exports, rawEnums: rawEnums)
         try result.validate()
         if let values {
             let localSymbols = Set(declarations.map(\.symbol))

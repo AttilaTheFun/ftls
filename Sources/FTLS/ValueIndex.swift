@@ -137,8 +137,13 @@ struct ValueIndex: Sendable {
             if let property = tree.staticProperties.first {
                 throw tree.file.error(property.offset, "lazy static property initialization is unsupported")
             }
+            let rawEnums = Set(tree.stringRawValues.keys.filter { id in
+                runtime && target == .arm64(.linux) && module?.enumBodies == false
+                    && isIdentifier(tree.text(id)) && (2...256).contains(tree.children(id).count)
+            }.map(tree.text))
             for inheritance in tree.inheritances {
                 for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(tree.text(base)) {
+                    if rawEnums.contains(tree.text(inheritance)), ["Hashable", "Codable"].contains(tree.text(base)) { continue }
                     throw tree.file.error(Int(tree[base].offset), "unsupported conformance '\(tree.text(base))' on '\(tree.text(inheritance))'")
                 }
             }

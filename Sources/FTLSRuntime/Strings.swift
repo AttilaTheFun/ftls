@@ -135,9 +135,47 @@ public func enumRawText(_ tag: UInt8, _ offsets: UnsafePointer<UInt32>) -> Strin
 }
 
 @_silgen_name("ftls1_enum_lookup")
-public func enumLookup(_ value: String, _ offsets: UnsafePointer<UInt32>, _ count: Int) -> UInt16 {
+public func enumLookup(_ value: consuming String, _ offsets: UnsafePointer<UInt32>, _ count: Int) -> UInt16 {
     for i in 0..<count where enumRawText(UInt8(i), offsets) == value { return UInt16(i) }
     // Optional.none uses the first spare tag. With 256 cases the extra
     // discriminator is the byte immediately following the payload.
     return UInt16(count)
+}
+
+// Match the standard RawRepresentable defaults. Hashing the ordinal would
+// disagree with clients calling the default implementations directly.
+@_silgen_name("ftls1_enum_hashValue")
+public func enumHashValue(_ tag: UInt8, _ offsets: UnsafePointer<UInt32>) -> Int {
+    enumRawText(tag, offsets).hashValue
+}
+
+@_silgen_name("ftls1_enum_hashInto")
+public func enumHashInto(_ hasher: inout Hasher, _ tag: UInt8, _ offsets: UnsafePointer<UInt32>) {
+    enumRawText(tag, offsets).hash(into: &hasher)
+}
+
+@_silgen_name("ftls1_enum_rawHash")
+public func enumRawHash(_ seed: Int, _ tag: UInt8, _ offsets: UnsafePointer<UInt32>) -> Int {
+    enumRawText(tag, offsets)._rawHashValue(seed: seed)
+}
+
+// Encoder and Decoder are passed as opaque Swift existentials. Keep the
+// throwing calls in Swift so the standard error register and ownership
+// conventions also apply when a container throws before initialization.
+@_silgen_name("ftls1_enum_decode")
+public func enumDecode(_ decoder: any Decoder, _ output: UnsafeMutableRawPointer,
+                       _ offsets: UnsafePointer<UInt32>, _ count: Int) throws {
+    let input = try decoder.singleValueContainer()
+    let raw = try input.decode(String.self)
+    let tag = enumLookup(raw, offsets, count)
+    guard tag < count else {
+        throw DecodingError.dataCorruptedError(in: input, debugDescription: "Invalid enum raw value: \(raw)")
+    }
+    output.storeBytes(of: UInt8(tag), as: UInt8.self)
+}
+
+@_silgen_name("ftls1_enum_encode")
+public func enumEncode(_ encoder: any Encoder, _ tag: UInt8, _ offsets: UnsafePointer<UInt32>) throws {
+    var output = encoder.singleValueContainer()
+    try output.encode(enumRawText(tag, offsets))
 }
