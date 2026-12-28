@@ -328,7 +328,8 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     var session = compiler.makeSession()
     session.update(SourceFile(name: "Packed.swift", source: source))
     _ = try session.compile(to: .arm64(.linux))
-    let api = try #require(session.moduleInterface)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
     #expect(api.version == 15)
     let declarations = try api.swiftDeclarations()
     #expect(declarations.contains("public let `first`: Swift.Bool"))
