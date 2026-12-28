@@ -2532,6 +2532,38 @@ SwiftPM passed 157 compiler, 10 inventory and 32 reference tests.
 Both parsers matched 123 pinned sources. Both drivers, both Bazel
 targets, both worker modes and Node Unicode sweeps passed.
 
+### VisorClient with package dependencies
+
+In a disposable Visor 77c7f89 Linux ARM64 checkout, the mixed build
+linked the 167,816,128-byte headless client. All five client protocol
+tests and all 54 feature map tests passed. Only MODULE.bazel and three
+BUILD files changed. The [overlay](Documentation/Applications.md#visorclient-with-package-dependencies)
+preserves official Swift's Linux language mode for the client and
+provides both the package plugins and the toolchain's Observation
+macros. Each package import reaches both official Swift actions.
+
+| Module | FTLS originals | Official primaries | Verified consumer |
+| --- | ---: | ---: | --- |
+| VisorProtocol | 123 | 0 | VisorClient |
+| VisorServices | 4 | 16 | VisorClient |
+| VisorClient | 5 | 64 | VisorUI |
+
+The audit checked action inputs and worker manifests. The linked
+client contained the initializers of DictatedText, SearchHit,
+ServerIdentity and StartChoice and the VisorAppearance title getter.
+The client FTLS object was 40,384 bytes. A separate stock caller
+matched stock execution using the FTLS subset interface and using
+the binary Swift module, including long strings, copying, hashing,
+identity and enum behavior. The mixed application uses the full
+binary Swift module. Official Swift still reads the FTLS originals.
+MessageCache and VisorUI remain stock. No timings were taken.
+
+The original application check ran before rebasing on #92. Rebuilding
+at 3edc555 yielded byte-identical objects for all three modules and a
+byte-identical executable. SwiftPM passed 157 compiler, 10 inventory
+and 32 reference tests. Both parsers matched 123 originals. Both
+drivers, Bazel targets, worker modes and Node Unicode sweeps passed.
+
 ### New VisorProtocol changes
 
 For each subsequent first-parent commit touching the source directory,

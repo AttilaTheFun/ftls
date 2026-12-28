@@ -204,6 +204,14 @@ import Testing
         try graph.auditFTLS(module: "Types", consumer: "Client", originals: ["Value.swift"], stockPrimaries: stock)
     }
     try check(source)
+    let client = #"{"mnemonic":"SwiftCompile","arguments":["-module-name","Client","Main.swift"],"inputDepSetIds":[6]}"#
+    let metadata = client.replacingOccurrences(of: "SwiftCompile", with: "SwiftMixedModule")
+    let primary = client.replacingOccurrences(of: "SwiftCompile", with: "SwiftMixedPrimaries")
+    try check(source.replacingOccurrences(of: client, with: metadata + "," + primary))
+    for invalid in [metadata, primary, primary + "," + primary,
+                    primary + "," + metadata.replacingOccurrences(of: "[6]", with: "[7]")] {
+        #expect(throws: ActionGraph.Problem.self) { try check(source.replacingOccurrences(of: client, with: invalid)) }
+    }
     #expect(throws: ActionGraph.Problem.self) { try check(source, stock: []) }
     #expect(throws: ActionGraph.Problem.self) { try check(source, stock: ["Value.swift"]) }
     for (before, after) in [
