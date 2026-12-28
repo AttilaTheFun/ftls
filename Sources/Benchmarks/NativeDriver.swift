@@ -846,6 +846,21 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             case children([Tree])
             case fields([String: Tree])
         }
+        public func roundTripTree(_ text: String) -> Int {
+            var children: [Tree] = [.text(text), .number(-3.5)]
+            let snapshot = children
+            children.append(.name(text))
+            if children == snapshot || children[0] == children[2] { return -1 }
+            var fields: [String: Tree] = ["first": .children(children)]
+            let original = fields
+            fields["first"] = .fields(original)
+            if fields == original || fields["absent"] != nil { return -2 }
+            guard case .fields(let inner) = fields["first"] ?? .empty else { return -3 }
+            guard case .children(let items) = inner["first"] ?? .empty else { return -4 }
+            guard case .number(let d) = items[1], d == -3.5 else { return -5 }
+            guard case .text(let value) = items[0] else { return -6 }
+            return value.count
+        }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "Tree"]
     let inputs = names.map { path($0 + ".swift") }
@@ -870,6 +885,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(a != clone && a[0] != a[1] && a[1] != a[2] && a[2] != a[3])
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
+        precondition(roundTripTree(long) == long.count)
         let nodes: [Tree] = [.empty, .flag(true), .name(long), .text(long), .number(1.25),
                              .children([.text(long)]), .fields(["x": .children([.name(long)])])]
         let labels = [nil, "flag", "name", "text", "number", "children", "fields"]
@@ -962,7 +978,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         print("ok")
         """#)
-    let runtime = ["Arrays", "Strings", "Records", "IntegerValues", "EnumPayloads"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+    let runtime = ["Arrays", "Strings", "Records", "IntegerValues", "EnumPayloads", "EnumCollections"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
     for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects)] {
         try run(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
         guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
