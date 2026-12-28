@@ -153,6 +153,11 @@ struct ObjectFile {
                 }
             }
             for record in records {
+                for member in record.members ?? [] where member.form == .textGetter {
+                    if let getter = SwiftSymbol.recordMember(module: api.name, owner: record.name, member: member) {
+                        metadata.computedProperty(getter, strings: &table.strings)
+                    }
+                }
                 for flag in record.flagGetters ?? [] {
                     if let base = SwiftSymbol.recordContext(module: api.name, name: record.name, member: flag) {
                         metadata.computedProperty(base + "Sbvg", strings: &table.strings)

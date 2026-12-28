@@ -148,6 +148,18 @@ struct ValueIndex: Sendable {
             for operation in IntegerOperation.allCases { imports.append(ImportedFunction(integer: operation)) }
         }
         let wrappers = Set(trees.flatMap(\.singleStringCoders))
+        var externalTags: [String: WordRecord.Nested] = [:]
+        if runtime, target == .arm64(.linux), module?.enumBodies == false {
+            for tree in trees {
+                for (id, raw) in tree.stringRawValues {
+                    let name = tree.text(id)
+                    guard isIdentifier(name), tree.publicNominals.contains(name),
+                          let bases = tree.inheritances.first(where: { tree.text($0) == name }) else { continue }
+                    externalTags[name] = .init(index: 0, name: name, cases: tree.children(id).map(tree.text),
+                                               values: raw, sendable: tree.children(bases).map(tree.text).contains("Sendable"))
+                }
+            }
+        }
         for (fileIndex, tree) in trees.enumerated() {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
@@ -170,7 +182,7 @@ struct ValueIndex: Sendable {
             }
             if let module, runtime, target == .arm64(.linux), !module.enumBodies {
                 for record in tree.records {
-                    if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers) {
+                    if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers, enums: externalTags) {
                         wordRecords[record.name] = type
                     }
                 }
@@ -283,7 +295,7 @@ struct ValueIndex: Sendable {
                 }
             }
             let elements = Set(wordRecords.values.compactMap { $0.list?.element })
-                .union(wordRecords.values.compactMap { $0.rawString == true ? $0.name : nil })
+                .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
                 guard wordRecords[element] != nil,
                       let prefix = SwiftSymbol.recordContext(module: module.name, name: element) else {
@@ -368,7 +380,7 @@ struct ValueIndex: Sendable {
 
     func isNestedFieldType(_ name: String) -> Bool {
         guard let dot = name.firstIndex(of: "."),
-              let child = wordRecords[String(name[..<dot])]?.nested else { return false }
+              let child = wordRecords[String(name[..<dot])]?.nested, child.external != true else { return false }
         return name[name.index(after: dot)...] == child.name
     }
 
@@ -391,7 +403,7 @@ struct ValueIndex: Sendable {
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)
             }
-            if !keyed, wordRecords[item] != nil, wordRecords[item]?.rawString == true || wordRecords.values.contains(where: { $0.list?.element == item }) {
+            if !keyed, wordRecords[item] != nil, wordRecords[item]?.rawString == true || wordRecords[item]?.directPair == true || wordRecords.values.contains(where: { $0.list?.element == item }) {
                 return .collection(item, keyed: false)
             }
             if let (tree, id) = payloadDefinitions[item] {

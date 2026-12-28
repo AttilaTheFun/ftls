@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.directPair }) == true { return 22 }
         if records?.contains(where: { !$0.hasCoders }) == true { return 21 }
         if records?.contains(where: { $0.wrapper != nil }) == true { return 20 }
         if records?.contains(where: { $0.rawString == true }) == true { return 19 }
@@ -242,8 +243,13 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                           let base = SwiftSymbol.recordContext(module: name, name: record.name, member: flag),
                           symbols.insert(base + "Sbvg").inserted else { throw file.error(0, "invalid record getter") }
                 }
+                if let tag = record.nested, tag.external == true {
+                    guard rawEnums?.contains(where: {
+                        $0.name == tag.name && $0.values == tag.values && $0.cases == tag.cases && $0.sendable == tag.sendable
+                    }) == true else { throw file.error(0, "incompatible enum field") }
+                }
                 for member in record.members ?? [] {
-                    guard record.rawString == true,
+                    guard member.takesPair ? record.directPair : record.rawString == true,
                           member.enumType.map({ type in rawEnums?.contains { $0.name == type } == true }) ?? true,
                           let symbol = SwiftSymbol.recordMember(module: name, owner: record.name, member: member),
                           symbols.insert(symbol).inserted else { throw file.error(0, "invalid raw record member") }
@@ -470,12 +476,12 @@ extension Index {
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
-                    if record.rawString == true, fn.isPublic, let info = values?.functions[slot],
+                    if record.rawString == true || record.directPair, fn.isPublic, let info = values?.functions[slot],
                        let member = WordRecord.Member(info, owner: record.name),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
                         declarations[slot].signature.swiftTuple = signature.resultCount > 1
-                        if member.enumType == nil && !tree.storedGetterOffsets.contains(fn.offset) {
+                        if !member.takesPair && member.enumType == nil && !tree.storedGetterOffsets.contains(fn.offset) {
                             declarations[slot].linkName = symbol
                         } else {
                             declarations[slot].linkName = symbol + "_ftls"
@@ -518,7 +524,7 @@ extension Index {
                         continue
                     }
                     guard fn.isPublic, fn.kind == .initializer, fn.result == "Self",
-                          labels == record.parameters.map({ record.fields[$0] }),
+                          labels == record.labels,
                           signature.resultCount == record.internalWords,
                           let symbol = SwiftSymbol.recordInitializer(module: module.name, type: record),
                           initializers.insert(record.name).inserted else {
@@ -527,6 +533,7 @@ extension Index {
                     // Swift initializers consume arguments. FTLS borrows them.
                     // Swift and FTLS also use different optional layouts.
                     declarations[slot].signature.swiftRecord = record.managed != nil
+                    if record.directPair { declarations[slot].signature.swiftTuple = true }
                     if record.needsWrapper {
                         declarations[slot].linkName = symbol + "_ftls"
                     } else {

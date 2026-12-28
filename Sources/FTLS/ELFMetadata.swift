@@ -950,6 +950,17 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
+        case .textGetter, .textMethod:
+            // Swift passes an explicit array first. Move it after the
+            // receiver and expand its optional String to three lanes.
+            if member.form == .textGetter {
+                text.words(0xaa0203e3, 0xaa0103e2, 0x53001c00)
+            } else {
+                text.words(0xaa0003e4, 0x53001c20) // mov x4,x0 ; uxtb w0,w1
+            }
+            text.words(0xf100007f, 0x1a9f07e1) // cmp x3,#0 ; cset w1,ne
+            textRelocations.quads(text.count, (symbol << 32) | 282, 0)
+            text.words(0x14000000)
         case .value, .list:
             // A client compiled against static let can call the addressor
             // directly. Publish stable storage and once-initialize the owned
@@ -1153,6 +1164,21 @@ extension ELFMetadata {
     private mutating func recordInitializer(_ record: WordRecord, symbol: Int, name: String,
                                             text: inout Bytes, strings: inout Bytes) {
         let start = text.count
+        if record.directPair {
+            // Save the consumed optional's object and LR. Reconstruct the
+            // explicit tag before calling the four-lane initializer.
+            text.words(0xa9bd7be2, 0x53001c00, 0xaa0203e3, 0xaa0103e2, 0xf100007f, 0x1a9f07e1)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0x7100003f, 0x9a9f1041, 0x9a9f1062)
+            text.words(0xf94003e9, 0xb40000e9) // ldr x9,[sp] ; cbz x9,restore
+            text.words(0xa90107e0, 0xf90013e2, 0xaa0903e0)
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            textRelocations.quads(text.count, (release << 32) | 283, 0)
+            text.words(0x94000000, 0xa94107e0, 0xf94013e2)
+            text.words(0xa8c37be9, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         if record.extended {
             extendedInitializer(record, symbol: symbol, text: &text, strings: &strings)
             recordMethod(name, start, text.count, strings: &strings)
@@ -1275,10 +1301,9 @@ extension ELFMetadata {
             recordShape(record.shape, register: 2, text: &text)
             tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
         }
-        // Linux ARM64 uses low invalid addresses of the first String's
-        // object word for 4096 extra inhabitants. Other tags use the
-        // generic runtime's discriminator following the payload.
-        let spare = record.fields.indices.first(where: {
+        // Linux ARM64 reserves 4096 low object addresses. In a direct
+        // pair the optional already uses zero, leaving tags 1...4095.
+        let spare = record.directPair ? 2 : record.fields.indices.first(where: {
             record.isList($0) || record.isString($0) && !record.isNullableString($0)
         }).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
         let get = text.count
@@ -1287,7 +1312,8 @@ extension ELFMetadata {
         text.words(0x14000000)
         if let spare {
             text.words(0xf9400009 | (spare << 10), 0xf140053f) // ldr x9, [x0,#offset] ; cmp x9,#4096
-            text.words(0x11000529, 0x1a9f3120) // add w9,w9,#1 ; csel w0,w9,wzr,lo
+            if !record.directPair { text.words(0x11000529) }
+            text.words(0x1a9f3120) // csel w0,w9,wzr,lo
         } else { text.words(0x2a1f03e0) }
         text.words(0xd65f03c0)
         let store = text.count
@@ -1295,7 +1321,9 @@ extension ELFMetadata {
         textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
         text.words(0x14000000)
         if let spare {
-            text.words(0x51000421, 0xf9000001 | (spare << 10)) // str zero-extended tag - 1
+            if !record.directPair { text.words(0x51000421) }
+            else { text.words(0x2a0103e1) }
+            text.words(0xf9000001 | (spare << 10)) // str x1,[x0,#offset]
         }
         text.words(0xd65f03c0)
         let rw = Section.metadata.rawValue
@@ -1307,7 +1335,7 @@ extension ELFMetadata {
             parts[rw].pointer(to: localCount, offset: function, absolute: true)
         }
         parts[rw].data.quads(size, (size + 7) & ~7)
-        if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, 4096) }
+        if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, record.directPair ? 4095 : 4096) }
         else { parts[rw].data.words(size > 24 ? 0x20007 : 7, 0) }
         return offset
     }
@@ -1405,6 +1433,15 @@ extension ELFMetadata {
                     member = symbol
                     ref = parts[refs].data.string("Say" + element.dropFirst(2) + "G")
                 }
+            } else if let child = record.nested, child.index == i, child.external == true {
+                guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
+                                                            type: child.name, enumeration: true),
+                      let type = SwiftSymbol.enumContext(module: module, name: child.name) else {
+                    throw SourceFile(name: module, source: "").error(0, "unsupported enum field symbol")
+                }
+                member = symbol
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string(String(type.dropFirst(2)))
             } else if let child = record.nested, child.index == i {
                 guard let symbol = SwiftSymbol.nestedField(module: module, record: record.name,
                                                             field: field, child: child.name) else {
@@ -1447,6 +1484,10 @@ extension ELFMetadata {
                 tailCall("swift_bridgeObjectRetain", text: &text, strings: &strings)
             } else if record.isDouble(i) {
                 text.words(0xfd400280 | (slot << 10), 0xd65f03c0)
+            } else if record.directPair && record.isNullableString(i) {
+                text.words(0xaa0103e0, 0xaa0203e1, 0xb4000041) // mov x0,x1 ; mov x1,x2 ; cbz x1,done
+                tailCall("ftls1_string_copy", text: &text, strings: &strings)
+                text.words(0xd65f03c0)
             } else if record.isNullableString(i) {
                 text.words(0x91000280 | (slot << 13))
                 tailCall("ftls1_record_getOptionalString", text: &text, strings: &strings)

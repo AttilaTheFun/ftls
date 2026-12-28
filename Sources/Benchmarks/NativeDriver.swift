@@ -998,6 +998,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Inbox.swift", """
+        public struct Destination: Hashable {
+            public let channel: Channel
+            public let endpoint: Endpoint?
+            public init(_ channel: Channel, via endpoint: Endpoint? = nil) {
+                self.channel = channel
+                self.endpoint = endpoint
+            }
+            public var key: String { endpoint?.key(for: channel) ?? channel.rawValue }
+            public func key(among entries: [Destination]) -> String {
+                entries.contains { $0.channel == channel && $0.endpoint != nil } ? "multiple" : key
+            }
+        }
         public struct Handle: Hashable, Sendable {
             public let text: String
             public init(text: String) { self.text = text }
@@ -1179,6 +1191,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         @inline(never) func make<T: RawRepresentable>(_ type: T.Type, _ value: T.RawValue) -> T.RawValue {
             type.init(rawValue: value)!.rawValue
         }
+        let destination = Destination(.priority)
+        let custom = Destination(.priority, via: Endpoint(rawValue: long))
+        precondition(MemoryLayout<Destination?>.size == 24 && MemoryLayout<Destination??>.size == 24)
+        precondition(destination.endpoint == nil && custom.endpoint?.rawValue == long)
+        precondition(custom.key == long + ":priority")
+        precondition(destination.key(among: [destination, custom]) == "multiple")
+        precondition(destination.key(among: [Destination(.retired, via: .local)]) == "priority")
+        precondition(Set([destination, custom, Destination(.retired)]).count == 3)
+        indirect(custom, destination)
+        indirect(destination, custom)
         let handle: Any = Handle(text: long)
         precondition(handle is any Hashable)
         precondition(!(handle is any Encodable) && !(handle is any Decodable))
