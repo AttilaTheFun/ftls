@@ -156,6 +156,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?) -> Int {
+        if records?.contains(where: { $0.identity != nil }) == true { return 9 }
         if records?.contains(where: { $0.numeric != nil }) == true { return 8 }
         if records?.contains(where: { $0.nested != nil }) == true { return 7 }
         if enums?.contains(where: { $0.members != nil }) == true { return 6 }
@@ -356,6 +357,14 @@ extension Index {
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
+                    if record.identity == .computed, fn.kind == .getter, fn.isPublic,
+                       fn.name == "id", fn.result == "String", signature.parameters.count == record.words,
+                       signature.result == .u64, signature.moreResults == [.u64],
+                       let member = SwiftSymbol.recordContext(module: module.name, name: record.name, member: "id") {
+                        declarations[slot].signature.swiftTuple = true
+                        declarations[slot].linkName = member + "SSvg"
+                        continue
+                    }
                     guard fn.isPublic, fn.kind == .initializer, fn.result == "Self",
                           labels == record.parameters.map({ record.fields[$0] }),
                           signature.resultCount == record.words,

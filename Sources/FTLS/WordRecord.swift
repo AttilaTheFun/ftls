@@ -15,6 +15,9 @@ struct WordRecord: Codable, Equatable, Sendable {
     let equatable: Bool
     var nested: Nested?
     var numeric: Numeric?
+    var identity: Identity?
+
+    enum Identity: String, Codable, Sendable { case stored, computed }
 
     struct Numeric: Codable, Equatable, Sendable {
         let int64: UInt8
@@ -85,6 +88,16 @@ struct WordRecord: Codable, Equatable, Sendable {
               parameters.allSatisfy(fields.indices.contains), Set(parameters).count == parameters.count,
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
+        if let identity {
+            guard managed != nil, !fields.contains("ID"),
+                  SwiftSymbol.recordContext(module: module, name: name, member: "id") != nil else { return false }
+            switch identity {
+            case .stored:
+                guard let i = fields.firstIndex(of: "id"), isString(i) else { return false }
+            case .computed:
+                guard !indirect, nested == nil, !fields.contains("id") else { return false }
+            }
+        }
         var bytes = booleans
         if let nested {
             guard managed != nil, fields.indices.contains(nested.index), isIdentifier(nested.name),
@@ -133,10 +146,21 @@ struct WordRecord: Codable, Equatable, Sendable {
               !tree.records.contains(where: { $0.name.hasPrefix(name + ".") }) else { return nil }
         let bases = tree.children(inheritance).map(tree.text)
         guard bases.contains("Codable"),
-              bases.allSatisfy({ ["Codable", "Sendable", "Hashable", "Equatable"].contains($0) }) else {
+              bases.allSatisfy({ ["Codable", "Sendable", "Hashable", "Equatable", "Identifiable"].contains($0) }) else {
             return nil
         }
         let fields = record.fields.map(tree.text)
+        var identity: Identity?
+        if bases.contains("Identifiable") {
+            if fields.contains("id") {
+                identity = .stored
+            } else {
+                guard tree.functions.contains(where: {
+                    $0.owner == name && $0.kind == .getter && $0.name == "id" && $0.isPublic && $0.result == "String"
+                }) else { return nil }
+                identity = .computed
+            }
+        }
         var keys: [Int: String] = [:]
         var order: [Int] = []
         let nested = tree.enumerations.filter { tree.text($0).hasPrefix(name + ".") }
@@ -243,7 +267,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters, managed: managed,
                         coding: coding, sendable: bases.contains("Sendable"),
-                        hashable: bases.contains("Hashable"), equatable: record.equatable, nested: child, numeric: numeric)
+                        hashable: bases.contains("Hashable"), equatable: record.equatable, nested: child, numeric: numeric, identity: identity)
         return type.valid(module: module) ? type : nil
     }
 
@@ -252,7 +276,10 @@ struct WordRecord: Codable, Equatable, Sendable {
         if hashable { source += ", Swift.Hashable" }
         else if equatable { source += ", Swift.Equatable" }
         if sendable { source += ", Swift.Sendable" }
+        if identity != nil { source += ", Swift.Identifiable" }
         source += " {\n"
+        if identity != nil { source += "  public typealias ID = Swift.String\n" }
+        if identity == .computed { source += "  public var id: Swift.String { get }\n" }
         if let nested {
             source += "  @frozen public enum " + quoted(nested.name) + " : Swift.String, Swift.Codable, Swift.Hashable"
             if nested.sendable { source += ", Swift.Sendable" }
