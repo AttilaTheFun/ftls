@@ -1053,7 +1053,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let tracked = String(repeating: "owned", count: 100 + CommandLine.arguments.count)
         let before = references(tracked)
         for _ in 0..<32 { try checkTags(tracked) }
-        precondition(references(tracked) == before)
+        // Measure outside precondition's autoclosure, which can retain tracked.
+        let after = references(tracked)
+        precondition(after == before)
         precondition(MemoryLayout<Meter>.offset(of: \Meter.scale) == 25)
         for scale: Meter.Scale? in [nil, .low, .high] {
             var meter = Meter(label: long, level: 2.5, scale: scale)
