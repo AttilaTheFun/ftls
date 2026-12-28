@@ -184,6 +184,21 @@ extension ValueChecker {
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
         }
+        if case .array(let element) = value.type, name == "first" || name == "last" {
+            arrayCall(element, .count, value)
+            let count = scalar(.nativeInt)
+            body.code += [.get(count.first), .literal(.nativeInt, 0), .binary(.ne, .nativeInt), .branch]
+            let mark = temporaries.count
+            let position: Value
+            if name == "first" { position = zero(.scalar(.nativeInt)) }
+            else {
+                body.code += [.get(count.first), .literal(.nativeInt, 1), .binary(.sub, .nativeInt)]
+                position = scalar(.nativeInt)
+            }
+            arrayCall(element, .get, value, position)
+            let item = try arrayItem(element, at: id)
+            return try finishOptional(item, mark: mark, at: id)
+        }
         if case .array(let element) = value.type, name == "count" || name == "isEmpty" {
             arrayCall(element, .count, value)
             if name == "count" { return scalar(.nativeInt) }

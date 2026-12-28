@@ -34,7 +34,7 @@ public struct NodeID: Sendable, Hashable {
 }
 
 public enum Operation: UInt8, Sendable {
-    case dictionary, functionReference
+    case dictionary, functionReference, tryExpr
     case optionalChain, chainInput, casePattern, caseBinding
     case block, parameter, variable, constant, assign, branch, loop, forRange, exit, call
     case reference, integer, floating, boolean, prefix, binary
@@ -74,6 +74,7 @@ public struct Function: Sendable {
     }
     public let owner: String
     public let isPublic: Bool
+    public let isThrowing: Bool
     public let kind: Kind
     public let name: String
     public let offset: Int
@@ -84,7 +85,8 @@ public struct Function: Sendable {
     public let endOffset: Int
 
     public init(name: String, offset: Int, parameters: [NodeID], result: String, body: NodeID,
-                owner: String = "", kind: Kind = .free, endOffset: Int = 0, isPublic: Bool = false) {
+                owner: String = "", kind: Kind = .free, endOffset: Int = 0, isPublic: Bool = false, isThrowing: Bool = false) {
+        self.isThrowing = isThrowing
         self.isPublic = isPublic
         self.endOffset = endOffset
         self.owner = owner
@@ -238,7 +240,7 @@ extension FileTree {
         let fallback = arms.last?.patterns.isEmpty == true
         let returns = arms.first.map { self[$0.statement].kind == .exit } ?? false
         let statements = arms.contains { arm in
-            self[arm.statement].kind == .continueStmt || self[arm.statement].kind == .breakStmt ||
+            self[arm.statement].kind == .assign || self[arm.statement].kind == .continueStmt || self[arm.statement].kind == .breakStmt ||
                 (self[arm.statement].kind == .exit) != returns
         }
         var parts = [subject]

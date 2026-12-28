@@ -164,6 +164,17 @@ struct Parser: ~Copyable {
             } else {
                 let visible = try take("public")
                 let isStatic = try take("static")
+                if !isStatic && token.text == "struct" {
+                    try record(isPublic: visible, parent: full)
+                    try separator()
+                    continue
+                }
+                if !isStatic && (token.text == "init" || token.text == "subscript") {
+                    let kind: Function.Kind = token.text == "init" ? .initializer : .subscriptGetter
+                    try function(owner: full, kind: kind, isPublic: visible)
+                    try separator()
+                    continue
+                }
                 if token.text == "func" {
                     try function(owner: full, kind: isStatic ? .typeMethod : .method, isPublic: visible)
                     try separator()
@@ -211,11 +222,15 @@ struct Parser: ~Copyable {
         try advance()
     }
 
-    mutating func record(isPublic: Bool) throws {
+    mutating func record(isPublic: Bool, parent: String = "") throws {
+        guard parent.split(separator: ".").count < 16 else { throw error("excessive type nesting") }
         let ext = token.text == "extension"
         try advance()
         let type = try name()
-        var owner = type.text
+        var owner = parent.isEmpty ? type.text : parent + "." + type.text
+        if ext {
+            while try take(".") { owner += "." + (try name().text) }
+        }
         if !ext && isPublic { tree.publicNominals.insert(owner) }
         var equatable = false
         if ext, try take("where") {
@@ -243,6 +258,11 @@ struct Parser: ~Copyable {
         var hasInitializer = false
         while try !take("}") {
             let visible = try take("public")
+            if token.text == "struct" {
+                try record(isPublic: visible, parent: owner)
+                try separator()
+                continue
+            }
             if token.text == "enum" {
                 try enumeration(owner: owner, isPublic: visible)
                 try separator()
@@ -349,13 +369,15 @@ struct Parser: ~Copyable {
             } while try take(",") && token.text != ")"
             try require(")")
         }
+        let throwing = try take("throws")
+        if throwing { tree.needsValues = true }
         let result: String
         if kind == .initializer { result = failable ? "Self?" : "Self" }
         else { result = try take("->") ? typeName() : "Void" }
         let body = try block()
         tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
                                        result: result, body: body, owner: owner, kind: kind,
-                                       endOffset: blockEnd, isPublic: isPublic))
+                                       endOffset: blockEnd, isPublic: isPublic, isThrowing: throwing))
     }
 
     mutating func typeName(depth: Int = 0) throws -> String {
@@ -507,6 +529,7 @@ struct Parser: ~Copyable {
             tree.needsValues = true
             try function(owner: "", kind: .free)
             let fn = tree.functions.removeLast()
+            guard !fn.isThrowing else { throw error("throwing local functions are unsupported") }
             let result = tree.append(.reference, at: fn.offset, text: fn.result)
             return tree.append(.localFunction, at: fn.offset, text: fn.name,
                                children: fn.parameters + [result, fn.body])
@@ -587,7 +610,6 @@ struct Parser: ~Copyable {
             }
             var condition = elements[0]
             if elements.contains(where: { tree[$0].kind == .optionalBinding || tree[$0].kind == .caseBinding }) {
-                guard first.text == "if" else { throw error("while with bindings is unsupported") }
                 condition = tree.append(.conditions, at: start, children: elements)
             } else {
                 for (comma, rhs) in zip(commas, elements.dropFirst()) {
@@ -596,7 +618,16 @@ struct Parser: ~Copyable {
             }
             let body = try block()
             var parts = [condition, body]
-            if first.text == "if", try take("else") { parts.append(try block()) }
+            if first.text == "if", try take("else") {
+                if token.text == "if" {
+                    guard nesting < 40 else { throw error("excessive else-if nesting") }
+                    nesting += 1
+                    let offset = token.offset
+                    let nested = try statement()
+                    nesting -= 1
+                    parts.append(tree.append(.block, at: offset, children: [nested]))
+                } else { parts.append(try block()) }
+            }
             return tree.append(first.text == "if" ? .branch : .loop, at: first.offset, children: parts)
         default: return try expression().id
         }
@@ -622,6 +653,14 @@ struct Parser: ~Copyable {
         guard nesting < 41 else { throw error("expression nesting exceeds 40 levels") }
         nesting += 1
         defer { nesting -= 1 }
+        let start = token.offset
+        if try take("try") {
+            tree.needsValues = true
+            let inner = try expression(minimum)
+            guard inner.height < 64 else { throw error("expression exceeds 64 levels") }
+            let id = tree.append(.tryExpr, at: start, children: [inner.id])
+            return Expression(id: id, height: inner.height + 1)
+        }
         var result = try postfix()
         var compared = false, shifted = false
         while token.kind == .oper {

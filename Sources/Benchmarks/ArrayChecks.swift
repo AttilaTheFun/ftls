@@ -237,6 +237,51 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func positive(_ bytes: [UInt8]) -> [Int] {
             bytes.compactMap({ $0 > 0 ? Int($0) : nil })
         }
+        enum RouteKind: String {
+            case local
+            case hosted = "remote-💻-connection"
+            init?(wire: String) {
+                switch wire {
+                case "here": self = .local
+                case "there": self = .hosted
+                default: self.init(rawValue: wire)
+                }
+            }
+        }
+        struct Request {
+            let payload: Payload
+            struct Payload {
+                let name: String
+                let data: [String]
+                init?(text: String, accept: Bool) {
+                    self.name = text + "!"
+                    guard accept else { return nil }
+                    self.data = [text]
+                    if text.isEmpty { return nil }
+                }
+            }
+        }
+        extension Request.Payload {
+            init?(_ text: String) { self.init(text: text, accept: text != "skip") }
+        }
+        public func parseRoute(_ text: String) -> String? {
+            guard let kind = RouteKind(wire: text) else { return nil }
+            return kind.rawValue
+        }
+        public func parseName(_ text: String) -> String? {
+            Request.Payload(text)?.name
+        }
+        public func walk(_ words: [String]) -> String {
+            var pending = words
+            var result = ""
+            while let item = pending.first, !item.isEmpty {
+                pending.removeFirst()
+                if item == "stop" { break }
+                else if item == "skip" { continue }
+                result += item
+            }
+            return result
+        }
         struct Catalog {
             static let base = 11
             static let prefix: String = "marker"
@@ -392,6 +437,13 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         precondition(positive([0, 1, 0, 2, 255, 0]) == [1, 2, 255])
         precondition(positive([]).isEmpty && positive([0, 0]).isEmpty)
+        precondition(parseRoute("local") == "local" && parseRoute("here") == "local")
+        precondition(parseRoute("there") == "remote-💻-connection")
+        precondition(parseRoute("remote-💻-connection") == "remote-💻-connection")
+        precondition(parseRoute("wrong") == nil && parseRoute("") == nil)
+        precondition(parseName("skip") == nil && parseName("") == nil && parseName(long) == long + "!")
+        precondition(walk([]) == "" && walk(["", long]) == "")
+        precondition(walk([long, "skip", long, "stop", "trailing"]) == long + long)
         precondition(firstSmall([4, 2, 0]) == 2 && firstSmall([6, 4]) == -1 && firstSmall([]) == -1)
         precondition(firstTrue([false, true]) && !firstTrue([]) && !firstTrue([false]))
         let longName = String(repeating: "台", count: 130)
@@ -492,6 +544,8 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
                 sum &+= selectPayload(item, 1)!.utf8.count
                 sum &+= nestedText(item, 1)!.utf8.count
                 sum &+= firstMatch(texts)!.utf8.count
+                sum &+= parseName(item)!.utf8.count
+                sum &+= walk([item, "stop"]).utf8.count
                 sum &+= match(texts, for: 100)!.utf8.count
                 sum &+= match(texts, for: 65536)?.utf8.count ?? 0
                 sum &+= editWords(texts)[0].count

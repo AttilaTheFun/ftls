@@ -61,8 +61,8 @@ extension ValueChecker {
         let s: Scalar
         let casesOfType = index.cases[subject.type]
         if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }
-        else if casesOfType != nil { s = .i32 }
-        else { throw error(id, "expected integer, Unicode scalar or enum switch") }
+        else if casesOfType != nil || subject.type == .string { s = .i32 }
+        else { throw error(id, "expected integer, Unicode scalar, String or enum switch") }
         var allExit = true
         let exhaustive = tree.text(id) == "exhaustive"
         let cases = parts.dropFirst().dropLast(exhaustive ? 0 : 1)
@@ -84,6 +84,14 @@ extension ValueChecker {
                     }
                     capture = match.binding
                     body.code += [.get(subject.first), .literal(.i32, UInt64(match.tag)), .binary(.eq, .i32)]
+                } else if subject.type == .string {
+                    guard tree[key].kind == .string else { throw error(key, "expected a String literal case") }
+                    let mark = temporaries.count
+                    let pattern = try require(key, .string)
+                    stringCall(.equal, subject, pattern)
+                    let match = scalar(.bool)
+                    _ = endOperands(mark, preserving: .void)
+                    push(match)
                 } else if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
                     if s == .u8 { try validateByteRange(key) }
                     let matched = try rangeContains(key, context: subject.type) { type in
@@ -122,13 +130,33 @@ extension ValueChecker {
     }
 
     func statementSwitch(_ id: NodeID) throws -> Bool {
-        try lowerSwitch(id) { node in
-            if tree[node].kind == .block { return try statements(node) }
-            discardedExpression = node
-            defer { discardedExpression = nil }
-            _ = try expr(node)
-            _ = endOperands(0, preserving: .void)
-            return false
+        let before = initialized
+        let possibleBefore = possiblyInitialized
+        var common: Set<Int>?
+        var possible = possibleBefore
+        let exits = try lowerSwitch(id) { node in
+            initialized = before
+            possiblyInitialized = possibleBefore
+            let exits: Bool
+            if tree[node].kind == .block { exits = try statements(node) }
+            else {
+                discardedExpression = node
+                defer { discardedExpression = nil }
+                _ = try expr(node)
+                _ = endOperands(0, preserving: .void)
+                exits = false
+            }
+            if !exits {
+                common = common?.intersection(initialized) ?? initialized
+                possible.formUnion(possiblyInitialized)
+            }
+            // The next arm's patterns are evaluated on the unmatched path.
+            initialized = before
+            possiblyInitialized = possibleBefore
+            return exits
         }
+        initialized = common ?? before
+        possiblyInitialized = possible
+        return exits
     }
 }

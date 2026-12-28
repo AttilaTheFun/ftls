@@ -223,7 +223,14 @@ struct ValueIndex: Sendable {
 
     func resolve(_ name: String, owner: ValueType? = nil, depth: Int = 0) -> ValueType? {
         if name == "Self" { return owner }
-        if let owner, let type = types[owner.name + "." + name] { return type }
+        if let owner {
+            var context = owner.name
+            while true {
+                if let type = types[context + "." + name] { return type }
+                guard let dot = context.lastIndex(of: ".") else { break }
+                context.removeSubrange(dot...)
+            }
+        }
         if let type = types[name] { return type }
         if name.first == "(", name.last == ")" {
             let parts = name.dropFirst().dropLast().split(separator: ",")
@@ -366,11 +373,9 @@ struct ValueIndex: Sendable {
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
         if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }
         if fn.kind == .free && resolve(fn.name) != nil { throw error("reserved function name '\(fn.name)'") }
-        if fn.kind == .initializer && fn.result == "Self?" {
-            throw error("failable initializer lowering is unsupported")
-        }
-        if fn.kind == .initializer, let owner, layouts[owner] == nil || cases[owner] != nil {
-            throw error("only struct initializers are supported")
+        if fn.isThrowing { throw error("throwing function lowering is unsupported") }
+        if fn.kind == .initializer, let owner, layouts[owner] == nil || cases[owner]?.isEmpty == true {
+            throw error("expected an inhabited nominal initializer")
         }
         if fn.kind == .typeGetter, let owner, let names = cases[owner],
            names.contains(fn.name) || (fn.name == "allCases" && caseIterableEnums.contains(owner)) {
@@ -390,6 +395,10 @@ struct ValueIndex: Sendable {
             }
             let label = parts.count > 1 ? tree.text(parts[parts.startIndex + 1]) : "_"
             return Parameter(label: label, type: type, defaultValue: parts.count > 2 ? parts.last : nil)
+        }
+        if fn.kind == .initializer, let owner, stringRawValues[owner] != nil,
+           parameters.map(\.label) == ["rawValue"] {
+            throw error("custom String raw initializer is unsupported")
         }
         guard let result = resolve(fn.result, owner: owner) else {
             throw error("unknown result type '\(fn.result)'")

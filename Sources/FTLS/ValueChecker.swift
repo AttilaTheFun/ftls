@@ -166,7 +166,7 @@ final class ValueChecker {
             try bind(id, allocate(parameter.type), mutable: false)
         }
         if info.initializer {
-            let storage = allocate(info.result)
+            let storage = allocate(info.result.payload)
             try initializeDefaults(storage)
             receiver = Place(value: storage, mutable: true)
         }
@@ -213,11 +213,37 @@ final class ValueChecker {
         }
     }
 
+    /// A failed initialization transfers no fields to the caller. A path
+    /// with unresolved ownership would require dynamic initialization bits.
+    func failInitializer(at location: NodeID) throws {
+        guard info.initializer, case .optional = info.result, let storage = receiver?.value else {
+            throw error(location, "nil requires a failable initializer")
+        }
+        if initialized.isSuperset(of: storage.slots) { manage(storage, copy: false) }
+        else {
+            guard possiblyInitialized.intersection(storage.slots).isSubset(of: initialized) else {
+                throw error(location, "cannot unwind conditionally initialized storage")
+            }
+            for field in index.layouts[storage.type]!.fields.reversed() {
+                let target = project(storage, field)
+                if initialized.isSuperset(of: target.slots) { manage(target, copy: false) }
+            }
+        }
+        for value in temporaries.reversed() { manage(value, copy: false) }
+        releaseOwners()
+        push(zero(info.result))
+        body.code.append(.exit)
+    }
+
     func finish(_ id: NodeID?, at location: NodeID) throws {
         if info.initializer {
+            if let id, tree[id].kind == .reference, tree.text(id) == "nil" {
+                return try failInitializer(at: location)
+            }
             guard id == nil, let value = receiver?.value, initialized.isSuperset(of: value.slots) else {
                 throw error(location, "initializer must initialize every stored property")
             }
+            if case .optional = info.result { body.code.append(.literal(.bool, 1)) }
             push(value)
         } else {
             let result: Value
@@ -507,12 +533,28 @@ final class ValueChecker {
                 returned = returned || exits
             case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:
+                let mark = owners.count
                 body.code.append(.loop)
-                push(try require(first!, .bool))
+                let bindings: [String: Place]
+                if tree[first!].kind == .conditions {
+                    bindings = try conditions(tree.children(first!))
+                    if owners.count > mark {
+                        // The loop test jumps past the body. Release any
+                        // successfully bound prefix before a failed test.
+                        let matched = scalar(.bool)
+                        body.code += [.get(matched.first), .not, .branch]
+                        releaseOwners(from: mark)
+                        body.code += [.end, .get(matched.first)]
+                    }
+                } else { bindings = [:]; push(try require(first!, .bool)) }
                 body.code.append(.test)
-                loopSteps.append(([], owners.count))
-                _ = try self.statements(parts.last!)
+                loopSteps.append(([], mark))
+                scopes.append(bindings)
+                let exits = try self.statements(parts.last!)
+                scopes.removeLast()
                 loopSteps.removeLast()
+                if !exits { releaseOwners(from: mark) }
+                owners.removeLast(owners.count - mark)
                 body.code.append(.repeatLoop)
             default:
                 if (block == info.function.body || implicitResult) && statements.count == 1 &&
