@@ -1422,3 +1422,29 @@ each contained the 17 original paths and the interface reached
 ImportedModels. The full worker received exactly the 124 tracked paths
 and still failed on AdminAuditEntry.swift line 8, before the app and
 downstream tests.
+
+## String identity and MCPSwitch
+
+On Nimbus Linux ARM64, e7a8811 compiled MCPSwitch with the preceding
+17 original sources from Visor 9472e05. The Swift client agreed with
+stock at -Onone and -O using whole and split objects. One client object
+compiled against the stock module at each setting ran unchanged against
+both implementations. MCPSwitch matched size 17, stride 24, flags
+0x2010007 and 4096 extra inhabitants.
+
+Synthetic stored and computed String IDs exercised generic Identifiable
+requirements, the ID type's Hashable witness, key paths, dynamic casts
+from Any and JSON coding. Each of 2,000 iterations read IDs from three
+types. The tracked String's reference count stayed at one in both modes
+for the stock implementation, the relinked client and the Swift client
+built from FTLS declarations. Version 9 records which ID to expose.
+
+Repository CI passed 125 compiler tests, 9 inventory tests, 30
+differential tests, default Bazel tests and both worker modes. Worker
+outputs agreed. All 124 parser snapshots matched, and Node passed an
+additional 1,153 Wasm cases each in Fast and Compatible.
+
+The isolated Bazel client matched stock. Its graph and manifest matched
+the 18 original inputs and the interface reached ImportedModels. The
+full worker received exactly the 124 tracked paths and still stopped
+at AdminAuditEntry.swift line 8. The app and its tests remain pending.
