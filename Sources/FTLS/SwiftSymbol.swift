@@ -50,7 +50,7 @@ public enum SwiftSymbol {
     }
 
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
-                       parameters: [String], result: String) -> String? {
+                       parameters: [String], result: String, instance: Bool = false) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
               labels.allSatisfy(isIdentifier) else { return nil }
@@ -87,7 +87,7 @@ public enum SwiftSymbol {
                 encoder.tokens.append(.literal("t"))
             }
         } else { encoder.tokens.append(.literal("y")) }
-        return text + encoder.render() + (enumOwner == nil ? "F" : "FZ")
+        return text + encoder.render() + (enumOwner == nil || instance ? "F" : "FZ")
     }
 
     private static func standard(_ type: String) -> String? {
