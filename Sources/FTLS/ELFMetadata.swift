@@ -9,6 +9,7 @@ struct EnumDescriptor: Sendable {
     var source: String?
     var exported = false
     var codable = false
+    var union: UnionLayout?
 }
 
 /// Swift ABI records for payload-free enums and frozen records on AArch64 ELF.
@@ -119,6 +120,71 @@ struct ELFMetadata {
             parts[rw].pointer(to: code, offset: address, absolute: true)
         }
         return start
+    }
+
+    private mutating func unionWitnesses(_ layout: UnionLayout, getTag: Int, storeTag: Int,
+                                         text: inout Bytes, strings: inout Bytes) -> Int {
+        let take = text.count
+        // Copy exactly 17 bytes. Another field may start in the tail padding.
+        text.words(0xa9400c22, 0xa9000c02, 0x39404022, 0x39004002)
+        let project = text.count
+        text.words(0xd65f03c0)
+        let destroy = text.count
+        recordShape(layout.shape, register: 2, text: &text)
+        tailCall("ftls1_payload_destroy", text: &text, strings: &strings)
+        var entries: [Int] = []
+        for op in ["copy", "assign", "takeAssign"] {
+            entries.append(text.count)
+            recordShape(layout.shape, register: 3, text: &text)
+            tailCall("ftls1_payload_" + op, text: &text, strings: &strings)
+        }
+        let delta = (layout.cases.count - 1) << 10
+        let get = text.count
+        text.words(0x10000043)
+        textRelocations.quads(text.count, (getTag << 32) | 282, 0)
+        text.words(0x14000000, 0x39404000, 0x71000000 | delta, 0x1a9f8000, 0xd65f03c0)
+        let store = text.count
+        text.words(0x10000044)
+        textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
+        text.words(0x14000000, 0x11000021 | delta)
+        let inject = text.count
+        text.words(0x39004001, 0xd65f03c0)
+        let tag = text.count
+        text.words(0x39404000, 0xd65f03c0)
+
+        let rw = Section.metadata.rawValue
+        let offset = parts[rw].data.count
+        for address in [entries[0], destroy, entries[0], entries[1], take, entries[2], get, store] {
+            parts[rw].pointer(to: localCount, offset: address, absolute: true)
+        }
+        parts[rw].data.quads(17, 24)
+        parts[rw].data.words(0x2210007, 256 - layout.cases.count)
+        for address in [tag, project, inject] {
+            parts[rw].pointer(to: localCount, offset: address, absolute: true)
+        }
+        return offset
+    }
+
+    private mutating func unionEquality(_ layout: UnionLayout, prefix: String, descriptor: Int,
+                                       value: Int, text: inout Bytes, strings: inout Bytes) {
+        let witness = text.count
+        // The indirect Equatable requirement already supplies Self in x2.
+        recordShape(layout.shape, register: 3, text: &text)
+        tailCall("ftls1_payload_equal", text: &text, strings: &strings)
+        conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
+            Witness("SQ2eeoiySbx_xtFZTq", function: witness)
+        ], strings: &strings)
+        let start = text.count
+        // A concrete call supplies two triples in x0...x5. Spill both to
+        // aligned scratch and borrow them for the duration of the call.
+        text.words(0xd10103ff, 0xf9001ffe, 0xa90007e0, 0xf9000be2, 0xa90193e3, 0xf90017e5)
+        text.words(0x910003e0, 0x910063e1)
+        address(.metadata, value, register: 2, text: &text)
+        let delta = UInt32(truncatingIfNeeded: (witness - text.count) / 4)
+        text.u32(0x94000000 | (delta & 0x03ffffff))
+        text.words(0xf9401ffe, 0x910103ff, 0xd65f03c0)
+        recordMethod(prefix + "21__derived_enum_equalsySbAC_ACtFZ", start, text.count, strings: &strings)
+        recordMethod(prefix + "2eeoiySbAC_ACtFZ", start, text.count, strings: &strings)
     }
 
     // Each stub supplies declaration-specific operands then tail calls
@@ -263,7 +329,10 @@ struct ELFMetadata {
             exported = type.exported
             let owner = type.name
             let count = type.cases.count
-            if count != 0 && tables[count] == nil {
+            var unionTable: Int?
+            if let layout = type.union {
+                unionTable = unionWitnesses(layout, getTag: getTag, storeTag: getTag + 1, text: &text, strings: &strings)
+            } else if count != 0 && tables[count] == nil {
                 tables[count] = byteWitnesses(count: count, text: &text, code: localCount,
                                               getTag: getTag, storeTag: getTag + 1)
             }
@@ -305,10 +374,11 @@ struct ELFMetadata {
             parts[ro].pointer(to: accessor)
             let fieldOffset = parts[fields].data.count
             parts[ro].pointer(to: Section.fields.symbol, offset: fieldOffset)
-            parts[ro].data.words(0, count)
+            let payloads = type.union == nil ? 0 : count - 1
+            parts[ro].data.words(payloads, count - payloads)
 
             parts[rw].data.quads(0)
-            if let table = tables[count] {
+            if let table = unionTable ?? tables[count] {
                 parts[rw].pointer(to: Section.metadata.symbol, offset: table, absolute: true)
             } else {
                 parts[rw].pointer(to: first, absolute: true)
@@ -324,8 +394,11 @@ struct ELFMetadata {
             parts[refs].pointer(to: Section.descriptors.symbol, offset: descriptor)
             parts[refs].data.zeroes(1)
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
-            parts[fields].data.words(0, (12 << 16) | 2, count)
-            for (tag, item) in type.cases.enumerated() {
+            parts[fields].data.words(0, (12 << 16) | (type.union == nil ? 2 : 3), count)
+            let order = type.union?.order ?? Array(type.cases.indices)
+            for (tag, index) in order.enumerated() {
+                let item = type.cases[index]
+                let kind = type.union?.kinds[index] ?? .empty
                 // Resilient Swift consumers load each case's tag from a
                 // protected UInt32. The payload-free order is declaration order.
                 if type.exported {
@@ -333,15 +406,32 @@ struct ELFMetadata {
                         throw SourceFile(name: module, source: "").error(0, "unsupported enum case symbol '\(item)'")
                     }
                     parts[ro].data.align(4)
-                    globals.words(strings.string(name + (nested == nil ? "yA2CmFWC" : "yA2EmFWC")), (Section.descriptors.index << 16) | 0x311)
+                    let suffix = kind == .empty ? (nested == nil ? "yA2CmFWC" : "yA2EmFWC")
+                        : "yAC" + kind.mangling + "cACmFWC"
+                    globals.words(strings.string(name + suffix), (Section.descriptors.index << 16) | 0x311)
                     globals.quads(parts[ro].data.count, 4)
                     parts[ro].data.words(tag)
                 }
                 let fieldName = parts[ro].data.string(item)
-                parts[fields].data.words(0, 0)
+                parts[fields].data.words(0)
+                if kind == .empty { parts[fields].data.words(0) }
+                else {
+                    parts[refs].data.align(2)
+                    let ref = parts[refs].data.count
+                    if kind == .list || kind == .map {
+                        parts[refs].data.data += Array((kind == .list ? "Say" : "SDySS").utf8) + [1]
+                        parts[refs].pointer(to: Section.descriptors.symbol, offset: descriptor)
+                        _ = parts[refs].data.string("G")
+                    } else { _ = parts[refs].data.string(kind.mangling) }
+                    parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
+                }
                 parts[fields].pointer(to: Section.descriptors.symbol, offset: fieldName)
             }
             parts[registrations].pointer(to: Section.descriptors.symbol, offset: descriptor)
+            if let layout = type.union {
+                unionEquality(layout, prefix: prefix, descriptor: descriptor, value: value, text: &text, strings: &strings)
+                continue
+            }
             try enumEntries(type, module: module, value: value, raw: raw, cases: cases,
                             prefix: prefix, descriptor: descriptor, typeRef: typeRef, text: &text, strings: &strings)
         }
@@ -621,7 +711,10 @@ extension ELFMetadata {
 
     private func recordShape(_ shape: Int, register: Int, text: inout Bytes) {
         text.words(0xd2800000 | ((shape & 0xffff) << 5) | register)
-        if shape > 0xffff { text.words(0xf2a00000 | ((shape >> 16) << 5) | register) }
+        for part in 1...3 {
+            let bits = (shape >> (16 * part)) & 0xffff
+            if bits != 0 { text.words(0xf2800000 | (part << 21) | (bits << 5) | register) }
+        }
     }
 
     // Swift passes each optional String as two words, split at x7 if
