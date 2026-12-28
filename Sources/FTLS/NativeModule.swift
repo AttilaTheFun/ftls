@@ -186,6 +186,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if unions?.contains(where: { $0.nestedType != nil }) == true { return 69 }
         if records?.contains(where: { $0.defaultStrings != nil || $0.otherIntegers != nil ||
             $0.projections?.contains(where: { $0.infallible != nil }) == true }) == true { return 68 }
         if records?.contains(where: { $0.lists.contains(where: \.arrayValues) }) == true { return 67 }
@@ -316,9 +317,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 guard item.valid, owners.insert(item.name).inserted else {
                     throw file.error(0, "invalid or duplicate payload enum")
                 }
+                if let payload = item.nestedType {
+                    guard unions.contains(where: { $0.name == payload && $0.kinds == [.empty, .flag, .real, .text, .list, .map] }),
+                          wordRecords?.contains(where: { record in
+                              record.tags.contains { record.name + "." + $0.name == item.name && $0.payload == payload && $0.cases == item.cases }
+                          }) == true else { throw file.error(0, "invalid nested payload") }
+                }
                 for entry in item.entries ?? [] {
                     guard item.optionalTexts == (entry.form == .initializer || entry.form == .storedList),
-                          entry.element.map({ element in entry.form == .storedList && wordRecords?.contains { $0.name == element } == true }) ?? (entry.form != .storedList),
+                          entry.element.map({ element in entry.form == .getter ? element == item.nestedType : entry.form == .storedList && wordRecords?.contains { $0.name == element } == true }) ?? (entry.form != .storedList),
                           let symbol = entry.symbol(module: name, owner: item.name), symbols.insert(symbol).inserted else {
                         throw file.error(0, "invalid payload enum entry")
                     }
@@ -383,6 +390,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     guard record.indirect || record.directTagList || record.singleString, record.embedded == nil, isIdentifier(flag), flag != "_", !record.fields.contains(flag),
                           let base = SwiftSymbol.recordContext(module: name, name: record.name, member: flag),
                           symbols.insert(base + "Sbvg").inserted else { throw file.error(0, "invalid record getter") }
+                }
+                for tag in record.tags where tag.payload != nil {
+                    guard unions?.contains(where: { $0.name == record.name + "." + tag.name && $0.nestedType == tag.payload }) == true else {
+                        throw file.error(0, "missing nested payload")
+                    }
                 }
                 for tag in record.tags where tag.external == true {
                     if let dot = tag.name.firstIndex(of: ".") {

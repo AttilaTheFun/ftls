@@ -17,17 +17,27 @@ extension WordRecord {
         let nullable: Bool
         let fallback: Default?
 
+        init?(field: Int, in record: WordRecord) {
+            label = record.fields[field]
+            nullable = true
+            fallback = nil
+            if record.isNullableString(field) { kind = .text }
+            else if record.isOptionalBool(field) { kind = .flag }
+            else if let tag = record.tagField(field), tag.payload != nil { kind = .tag(record.name + "." + tag.name) }
+            else { return nil }
+        }
+
         init?(_ parameter: Parameter, in tree: FileTree, records: [String: WordRecord]) {
             label = parameter.label
             nullable = parameter.type != parameter.type.payload
             switch parameter.type.payload {
             case .string: kind = .text
-            case .bool where !nullable: kind = .flag
+            case .bool: kind = .flag
             case .array(.string): kind = .strings
             case .collection("String", true): kind = .dictionary
             case .collection(let type, false) where records[type] != nil: kind = .array(type)
             case .record(let type) where records[type] != nil: kind = .record(type)
-            case .record(let type) where !nullable: kind = .tag(type)
+            case .record(let type) where !nullable || type.contains("."): kind = .tag(type)
             default: return nil
             }
             if let value = parameter.defaultValue {
@@ -48,14 +58,18 @@ extension WordRecord {
             default: break
             }
             switch kind {
-            case .tag(let name): return !nullable && enums.contains { $0.name == name }
+            case .tag(let name):
+                if !nullable { return enums.contains { $0.name == name } }
+                return records.contains { record in
+                    record.tags.contains { $0.payload != nil && name == record.name + "." + $0.name }
+                }
             case .array(let name): return records.contains { $0.name == name && $0.parentName == nil }
             case .record(let name):
                 guard let item = records.first(where: { $0.name == name }), item.parentName == nil else { return false }
                 if item.directTagList { return !nullable }
                 return item.indirect && item.managed != nil && item.tags.allSatisfy { $0.nullable != true } &&
                     (!nullable || item.isString(0) && !item.isNullableString(0))
-            case .flag: return !nullable
+            case .flag: return true
             default: return true
             }
         }

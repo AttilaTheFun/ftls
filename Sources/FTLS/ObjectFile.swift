@@ -121,13 +121,13 @@ struct ObjectFile {
                 guard let source else { return true }
                 return index.values?.records[record.name]?.0.file.name == source
             }
-            var initializers: [String: Int] = [:]
+            var initializers: [String: (Int, Signature)] = [:]
             var identityGetters: [String: Int] = [:]
             if records.contains(where: { $0.needsWrapper }) {
                 for slot in definitions {
                     let fn = index.declarations[slot].function
                     if fn.kind == .initializer, fn.result == "Self", index.declarations[slot].recordMember == nil, index.declarations[slot].projection == nil {
-                        initializers[fn.owner] = slot - definitions.lowerBound
+                        initializers[fn.owner] = (slot - definitions.lowerBound, index.declarations[slot].signature)
                     }
                     if fn.kind == .getter, fn.name == "id" {
                         identityGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
@@ -225,8 +225,9 @@ struct ObjectFile {
                 }
                 if let (owner, member) = decl.unionEntry, let index = index.values,
                    let symbol = member.symbol(module: api.name, owner: owner) {
+                    let result = member.form == .getter ? member.element ?? owner : owner
                     try metadata.unionEntry(member, symbol: symbol, slot: slot - definitions.lowerBound,
-                                            layout: index.nativeUnions[owner]!.layout, fields: index.payloads[.record(owner)]!,
+                                            layout: index.nativeUnions[result]!.layout, fields: index.payloads[.record(result)]!,
                                             text: &table.text, strings: &table.strings)
                 }
                 guard let entry = decl.enumEntry else { continue }

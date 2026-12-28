@@ -773,6 +773,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var initialCase: String?
         var plain: Bool?
         var external: Bool?
+        var payload: String?
     }
 
     struct Managed: Codable, Equatable, Sendable {
@@ -798,7 +799,9 @@ struct WordRecord: Codable, Equatable, Sendable {
     var booleans: UInt128 { managed?.booleans ?? 0 }
     var nullableStrings: UInt128 { managed?.nullableStrings ?? 0 }
     var extended: Bool { packed || fields.count > 4 || nullableStrings != 0 }
+    var hasPayload: Bool { tags.contains { $0.payload != nil } }
     func payloadWords(_ i: Int) -> Int {
+        if tagField(i)?.payload != nil { return 9 }
         if let group = group(i) { return 2 * group.count }
         return isString(i) ? 2 : 1
     }
@@ -808,7 +811,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         let expanded = (stringFields ?? []).reduce(0) { $0 + 2 * $1.count - 1 }
         let child = children.reduce(0) { $0 + ($1.direct ? 0 : $1.inputWords - 1) }
         let nullable = lists.filter { $0.nullable == true }.count + tags.filter { $0.nullable == true }.count
-        return words + expanded + child + nullable + nullableStrings.nonzeroBitCount + (optionalBooleans ?? 0).nonzeroBitCount
+        let payloads = tags.filter { $0.payload != nil }.count * 8
+        return payloads + words + expanded + child + nullable + nullableStrings.nonzeroBitCount + (optionalBooleans ?? 0).nonzeroBitCount
     }
     // The initializer only receives its explicit parameters. In particular,
     // an omitted optional field needs result space but no argument spill.
@@ -838,7 +842,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     var words: Int { slot(fields.count) }
     func isString(_ i: Int) -> Bool { strings & (1 << i) != 0 }
     func isBool(_ i: Int) -> Bool { booleans & (1 << i) != 0 }
-    func isByte(_ i: Int) -> Bool { isBool(i) || tagField(i) != nil }
+    func isByte(_ i: Int) -> Bool { isBool(i) || (tagField(i) != nil && tagField(i)?.payload == nil) }
     var storageCount: Int { fields.count + (stringFields ?? []).reduce(0) { $0 + $1.count - 1 } }
     var usesTable: Bool {
         if embedded?.table != nil || additionalEmbedded != nil || storageCount > 14 || tags.filter({ $0.nullable == true }).count > 1 { return true }
@@ -851,6 +855,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             let start = offset(i)
             if let group = group(i) {
                 for n in 0..<group.count { entries.append((4, start + 16 * n)) }
+            } else if tagField(i)?.payload != nil {
+                entries.append((17, start))
             } else if tagField(i)?.nullable == true {
                 // Table entries reserve the high byte for the nil discriminator.
                 entries.append((14 | (nilTag(i) << 24), start))
@@ -926,6 +932,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 end += group.count * 16
                 continue
             }
+            if tagField(j)?.payload != nil { end += 17; continue }
             end += isByte(j) ? 1 : isString(j) ? 16 : isOptional(j) ? 9 : embeddedField(j)?.size ?? 8
         }
         return i == fields.count || isByte(i) ? end : (end + 7) & ~7
@@ -1081,7 +1088,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if extended && !directPair && !directTagList {
             // A nonoptional String or an Array supplies 4096 spare values.
             guard indirect, strings != 0,
-                  lists.contains(where: { $0.nullable != true }) || strings & ~nullableStrings != 0,
+                  lists.contains(where: { $0.nullable != true }) || strings & ~nullableStrings != 0 || (hasPayload && isNullableString(0)),
                   nullableStrings & ~strings == 0,
                   fields.indices.allSatisfy({ i in
                       parameters.contains(i) || (isMutable(i) && (isOptional(i) || isNullableString(i) ||
@@ -1132,9 +1139,13 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         for nested in tags {
             if let earlier = tags.first(where: { $0.name == nested.name && $0.external == nested.external }) {
-                guard earlier.cases == nested.cases, earlier.values == nested.values,
+                guard earlier.payload == nested.payload, earlier.cases == nested.cases, earlier.values == nested.values,
                       earlier.flags == nested.flags, earlier.codable == nested.codable,
                       earlier.plain == nested.plain, earlier.sendable == nested.sendable else { return false }
+            }
+            if let payload = nested.payload {
+                guard isIdentifier(payload), nested.plain == true, nested.nullable == true, nested.cases.count == 3,
+                      usesTable, !hasCoders, !hashable, embedded == nil, list == nil else { return false }
             }
             if let flags = nested.flags {
                 guard nested.external != true, nested.plain != true, !flags.isEmpty, Set(flags).count == flags.count,
@@ -1251,7 +1262,12 @@ struct WordRecord: Codable, Equatable, Sendable {
             let flags = tree.functions.filter { $0.owner == full }.map(\.name)
             let bases = tree.children(inheritance).map(tree.text)
             let raw = tree.stringRawValues[id]
-            if raw == nil {
+            var payload: String?
+            let arguments = tree.children(id).map { tree.children($0).map(tree.text) }
+            if raw == nil, arguments.count == 3, arguments[0] == ["Int"], arguments[1].isEmpty,
+               arguments[2].count == 1, bases.contains("Equatable"), !bases.contains("Hashable") {
+                payload = arguments[2][0]
+            } else if raw == nil {
                 guard !codable, bases.allSatisfy({ ["Equatable", "Hashable", "Sendable"].contains($0) }),
                       tree.children(id).allSatisfy({ tree.children($0).isEmpty }) else { return nil }
             } else if bases.first != "String" { return nil }
@@ -1267,7 +1283,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let field = Nested(index: index, name: short, cases: tree.children(id).map(tree.text),
                                values: raw ?? tree.children(id).map(tree.text), sendable: bases.contains("Sendable"),
                                nullable: tree.children(record.fields[index]).first.map(tree.text) == short + "?" ? true : nil,
-                               codable: bases.contains("Codable") ? nil : false, flags: flags.isEmpty ? nil : flags, plain: raw == nil ? true : nil)
+                               codable: bases.contains("Codable") ? nil : false, flags: flags.isEmpty ? nil : flags, plain: raw == nil ? true : nil, payload: payload)
                 if child == nil { child = field } else { extraTags.append(field) }
             }
         }
@@ -1551,7 +1567,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if identity != nil { source += "  public typealias ID = Swift.String\n" }
         if identity == .computed { source += "  public var id: Swift.String { get }\n" }
         var seenTags = Set<String>()
-        for nested in tags where nested.external != true && seenTags.insert(nested.name).inserted {
+        for nested in tags where nested.external != true && nested.payload == nil && seenTags.insert(nested.name).inserted {
             source += "  @frozen public enum " + quoted(nested.name) + " : "
             if nested.plain != true { source += "Swift.String, " }
             if nested.codable != false { source += "Swift.Codable, " }
