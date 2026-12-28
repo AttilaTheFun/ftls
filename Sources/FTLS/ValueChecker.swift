@@ -266,7 +266,9 @@ final class ValueChecker {
             }
         }
         for (field, node) in layout.defaults {
-            guard literal(node) else { throw error(node, "expected a literal stored property default") }
+            let nested = tree[node].kind == .call && tree.children(node).isEmpty &&
+                field.type == .record(storage.type.name + "." + tree.text(node))
+            guard literal(node) || nested else { throw error(node, "expected a literal stored property default") }
             let value = project(storage, field)
             let mark = temporaries.count
             initializeResult(value, from: try require(node, field.type))

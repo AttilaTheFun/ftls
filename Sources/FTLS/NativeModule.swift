@@ -186,6 +186,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.defaultStrings != nil || $0.otherIntegers != nil ||
+            $0.projections?.contains(where: { $0.infallible != nil }) == true }) == true { return 68 }
+        if records?.contains(where: { $0.lists.contains(where: \.arrayValues) }) == true { return 67 }
         if records?.contains(where: { $0.hasRequiredNested || ($0.nestedParser && $0.members != nil) }) == true { return 66 }
         if unions?.contains(where: { $0.optionalTexts }) == true { return 65 }
         if records?.contains(where: { $0.stringPair && $0.members?.contains(where: {
@@ -737,12 +740,13 @@ extension Index {
                         continue
                     }
                     if fn.isPublic, let info = values?.functions[slot], record.indirect || record.directTagList, record.managed != nil, record.embedded == nil || record.usesTable,
-                       fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?" && labels.count == 1 &&
+                       fn.kind == .getter || (fn.kind == .initializer && (fn.result == "Self?" || (fn.result == "Self" && record.usesTable)) && labels.count == 1 &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),
                        case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,
                        values?.nativeUnions[type] != nil {
                         let entry = WordRecord.Projection(name: fn.kind == .getter ? fn.name : labels[0],
-                                                          type: type, initializer: fn.kind == .initializer)
+                                                          type: type, initializer: fn.kind == .initializer,
+                                                          infallible: fn.kind == .initializer && fn.result == "Self" ? true : nil)
                         guard let symbol = SwiftSymbol.projection(module: module.name, owner: fn.owner, entry: entry) else {
                             throw tree.file.error(fn.offset, "unsupported enum projection symbol")
                         }

@@ -1939,7 +1939,40 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public static func title(_ stop: Stop) -> String { stop.label }
         }
         """)
-    let names = ["Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    try write("RouteOptions.swift", """
+        public struct RouteOptions: Equatable, Sendable {
+            public struct Settings: Equatable, Sendable {
+                public var name: String
+                public var start: Int
+                public var finish: Int
+                public var backup = ""
+                public var retries = 7
+                public var enabled = false
+                public init(name: String = "local", start: Int = 3, finish: Int = 19) {
+                    self.name = name
+                    self.start = start
+                    self.finish = finish
+                }
+            }
+            public var name: String
+            public var settings = Settings()
+            public var routes: [String: [Ranked]]?
+            public var a: String?
+            public var b: String?
+            public var c: String?
+            public var d: String?
+            public var e: String?
+            public var f: String?
+            public var g: String?
+            public var h: String?
+            public var i: String?
+            public var j: String?
+            public var k: String?
+            public var l: String?
+            public init(name: String) { self.name = name }
+        }
+        """)
+    let names = ["RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2227,6 +2260,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let trip = Itinerary(end: stop, earlier: [stop], note: long)
         precondition(trip.stops == [stop, stop] && Set([trip, trip]).count == 1)
         let ranked = [Ranked("a"), Ranked(key: "abc", value: long), Ranked(key: "abc", value: "tie")]
+        var prefs = RouteOptions(name: long)
+        precondition(prefs.routes == nil && prefs.settings.name == "local")
+        precondition(prefs.settings.start == 3 && prefs.settings.finish == 19)
+        precondition(prefs.settings.retries == 7 && !prefs.settings.enabled && prefs.settings.backup == "")
+        prefs.routes = [long: ranked]
+        var otherPrefs = prefs
+        otherPrefs.routes?[long]?.removeLast()
+        precondition(prefs != otherPrefs && prefs.routes?[long] == ranked)
         precondition(ranked.match(prefix: "abcd") == long && ranked.match(prefix: "xyz") == nil)
         precondition(ranked[0].match(prefix: "a") == "a" && [Ranked]().match(prefix: "a") == nil)
         precondition(Action.suggestions.first?.value == "Show everything in the directory")

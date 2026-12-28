@@ -733,12 +733,15 @@ extension ValueChecker {
                 return try acceptOwned(result, at: id)
             }
             if case .collection(let item, false) = value.type, name == "contains",
-               args.map(\.label) == ["_"], index.cases[.record(item)] != nil {
+               args.map(\.label) == ["_"], index.cases[.record(item)] != nil || index.wordRecords[item]?.rawString == true {
                 let needle = try require(args[0].value, .record(item))
                 let found = zero(.bool)
+                let mark = temporaries.count
                 try forEachElement(value, item: item, at: id) { element in
                     let same = try self.binary("==", element, needle, at: id)
-                    self.body.code += [.get(same.first), .branch, .literal(.bool, 1), .set(found.first), .breakLoop, .end]
+                    self.body.code += [.get(same.first), .branch]
+                    for temporary in self.temporaries[mark...].reversed() { self.manage(temporary, copy: false) }
+                    self.body.code += [.literal(.bool, 1), .set(found.first), .breakLoop, .end]
                 }
                 return found
             }
@@ -1055,7 +1058,7 @@ extension ValueChecker {
         func isLiteral(_ node: NodeID) -> Bool {
             switch callee.tree[node].kind {
             case .boolean, .floating, .integer: true
-            case .string: callee.tree.text(node) == "\"\""
+            case .string: !callee.tree.text(node).utf8.contains(92)
             case .reference: callee.tree.text(node) == "nil"
             case .member:
                 callee.tree.children(node).isEmpty &&
@@ -1088,7 +1091,7 @@ extension ValueChecker {
         receiver = nil
         // Literal strings and empty collections cannot capture caller
         // state. Register its owned buffer on the normal cleanup stack.
-        if stringArray || ([.array, .dictionary].contains(tree[node].kind) && tree.children(node).isEmpty) { inDefault = false }
+        if tree[node].kind == .string || stringArray || ([.array, .dictionary].contains(tree[node].kind) && tree.children(node).isEmpty) { inDefault = false }
         return try require(node, p.type)
     }
 

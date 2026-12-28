@@ -289,6 +289,13 @@ extension ValueChecker {
                 return try self.require(expression, .record(target))
             }
         case .collection(let item, true) where method == "compactMapValues" || method == "mapValues":
+            if method == "mapValues", case .collection(let target, true) = expected?.payload,
+               let output = resolve(target), target != "String" {
+                return try mapDictionary(source, item: item, target: target, compact: false, at: id) { value in
+                    self.scopes[self.scopes.count - 1][name] = Place(value: value, mutable: false)
+                    return try self.require(expression, output)
+                }
+            }
             guard index.stringMapAccess != nil else { throw error(id, "expected a String dictionary") }
             let compact = method == "compactMapValues"
             return try mapDictionary(source, item: item, target: "String", compact: compact, at: id) { value in
