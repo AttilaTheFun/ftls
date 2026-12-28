@@ -134,9 +134,16 @@ struct ObjectFile {
                     }
                 }
             }
+            // An extension can borrow a table-backed record even when the
+            // defining file owns every nominal type in the module.
+            let needsRecordTable = definitions.contains { slot in
+                let decl = index.declarations[slot]
+                return decl.recordMember?.wrapsReceiver == true || decl.recordMember?.typeMember == true ||
+                    (decl.projection != nil && index.values?.wordRecords[decl.function.owner]?.usesTable == true)
+            }
             try metadata.emit(module: api.name, owners: owners, records: records,
                               initializers: initializers, identityGetters: identityGetters, text: &table.text,
-                              strings: &table.strings, functionCount: table.entries.count)
+                              strings: &table.strings, functionCount: table.entries.count, needsRecordTable: needsRecordTable)
             for label in api.integerLabels ?? [] {
                 if let slot = index.values?.integerInitializers[label], definitions.contains(slot),
                    let symbol = SwiftSymbol.integerInitializer(module: api.name, label: label) {
@@ -155,7 +162,7 @@ struct ObjectFile {
                 }
             }
             for record in records {
-                for member in record.members ?? [] where member.form == .textGetter || member.form == .indirectText || member.form == .directText || member.form == .optionalSelf {
+                for member in record.members ?? [] where member.form == .recordInt || member.form == .recordBool || member.form == .recordText || member.form == .textGetter || member.form == .indirectText || member.form == .directText || member.form == .optionalSelf {
                     if let getter = SwiftSymbol.recordMember(module: api.name, owner: record.name, member: member) {
                         metadata.computedProperty(getter, strings: &table.strings)
                     }
@@ -180,14 +187,24 @@ struct ObjectFile {
             }
             for slot in definitions {
                 let decl = index.declarations[slot]
+                if let entry = decl.namespaceFactory, let type = index.values?.wordRecords[entry.type] {
+                    metadata.namespaceFactory(type, name: entry.symbol, slot: slot - definitions.lowerBound,
+                                              text: &table.text, strings: &table.strings)
+                }
                 if let member = decl.recordMember,
                    let name = SwiftSymbol.recordMember(module: api.name, owner: decl.function.owner, member: member) {
-                    if member.wrapsReceiver, let records = index.values?.wordRecords,
+                    if case .factory(let args) = member.form, let records = index.values?.wordRecords,
                        let owner = records[decl.function.owner] {
-                        metadata.managedMethod(member, owner: owner, records: records, name: name,
+                        try metadata.recordFactory(args, signature: decl.signature, owner: owner, records: records,
+                                                   name: name, slot: slot - definitions.lowerBound,
+                                                   text: &table.text, strings: &table.strings)
+                    } else if member.wrapsReceiver, let records = index.values?.wordRecords,
+                       let owner = records[decl.function.owner] {
+                        metadata.managedMethod(member, signature: decl.signature, owner: owner, records: records, name: name,
                                                slot: slot - definitions.lowerBound, text: &table.text, strings: &table.strings)
                     } else {
                         metadata.recordMember(member, name: name, slot: slot - definitions.lowerBound,
+                                              tagList: index.values?.wordRecords[decl.function.owner]?.directTagList == true,
                                               text: &table.text, strings: &table.strings)
                     }
                 }
@@ -201,7 +218,7 @@ struct ObjectFile {
                    let prefix = SwiftSymbol.enumContext(module: api.name, name: entry.type) {
                     try metadata.unionEntry(nil, symbol: symbol, slot: slot - definitions.lowerBound,
                                             layout: values.nativeUnions[entry.type]!.layout,
-                                            fields: values.payloads[.record(entry.type)]!, record: record,
+                                            fields: values.payloads[.record(entry.type)]!, record: record, parameters: decl.signature.parameters,
                                             consumes: entry.initializer, accessor: prefix + "Ma",
                                             text: &table.text, strings: &table.strings)
                 }

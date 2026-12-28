@@ -129,6 +129,7 @@ public struct FileTree: Sendable {
     public var directives: [Directive] = []
     public let file: SourceFile
     public var functions: [Function] = []
+    public var readWriteProperties: [Function] = []
     public var records: [Record] = []
     /// Static stored properties require once-only initialization. Their
     /// expression must never be evaluated on every property read.
@@ -150,7 +151,11 @@ public struct FileTree: Sendable {
         }
     }
     public var storedGetterOffsets: Set<Int> = []
-    public var keyedDefaultsByOwner: [String: [String: String]] = [:]
+    public enum KeyedDefault: Sendable {
+        case empty, enumCase(String), ascii(Int), flag(Bool), zero
+        case skip, tolerate, trueOnly
+    }
+    public var keyedDefaultsByOwner: [String: [String: KeyedDefault]] = [:]
     public var singleStringCoders: Set<String> = []
     public var staticProperties: [StaticProperty] = []
     public var aliases: [NodeID] = []

@@ -59,7 +59,7 @@ extension ValueChecker {
         }
         let source = try bound?.source ?? expr(base)
         if method == "reduce", parts.count == 3 {
-            guard case .array(let element) = source.type else { throw error(id, "expected an Array for reduce") }
+
             let seed = try expr(parts[parts.startIndex + 1], expected: expected?.payload)
             guard case .scalar(let scalar) = seed.type, scalar != .void else {
                 throw error(id, "expected a scalar reduce accumulator")
@@ -67,18 +67,27 @@ extension ValueChecker {
             // The accumulator is a fresh local even when the seed is a variable.
             let result = snapshot(seed)
             let position = zero(.scalar(.nativeInt))
-            arrayCall(element, .count, source)
+            switch source.type {
+            case .array(let element): arrayCall(element, .count, source)
+            case .collection(_, false): cellCall(.countList, source)
+            default: throw error(id, "expected an Array for reduce")
+            }
             let count = self.scalar(.nativeInt)
             body.code += [.loop, .get(position.first), .get(count.first), .binary(.lt, .nativeInt), .test]
-            arrayCall(element, .get, source, position)
-            let item = popArrayItem(element)
+            let mark = temporaries.count
+            let item: Value
+            if case .array(let element) = source.type {
+                arrayCall(element, .get, source, position)
+                item = popArrayItem(element)
+            } else if case .collection(let type, false) = source.type {
+                item = try readCell(source, item: type, keyed: false, key: position, at: id)
+            } else { throw error(id, "expected an Array for reduce") }
             scopes.append(["$0": Place(value: result, mutable: false), "$1": Place(value: item, mutable: false)])
             defer { scopes.removeLast() }
-            let mark = temporaries.count
             let next = try require(expression, seed.type)
             copy(next, to: result.first)
             _ = endOperands(mark, preserving: .void)
-            manage(item, copy: false)
+            if case .array = source.type { manage(item, copy: false) }
             body.code += [.get(position.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(position.first), .repeatLoop]
             return result
@@ -267,7 +276,17 @@ extension ValueChecker {
             }
 
             let output: Value
-            if method == "map" || method == "compactMap" {
+            if method == "map", case .collection(let item, false) = expected?.payload,
+               index.nativeUnions[item] != nil || index.listAccessors[item] != nil {
+                output = allocate(.collection(item, keyed: false))
+                collectionCall(.makeList, item: item)
+                pop(output)
+                let input = beginLoop()
+                let value = try require(expression, .record(item))
+                try storeCell(output, key: nil, item: value, unique: false, at: id)
+                _ = endOperands(mark, preserving: .void)
+                manage(input, copy: false)
+            } else if method == "map" || method == "compactMap" {
                 let compact = method == "compactMap"
                 let start = body.code.count
                 let input = beginLoop()

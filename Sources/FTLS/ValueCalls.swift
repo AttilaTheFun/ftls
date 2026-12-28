@@ -391,7 +391,7 @@ extension ValueChecker {
                     try self.emitCall(slot, nil, [input], at: id)
                 }
             }
-            if name == "flatMap", args.count == 1, args[0].label == "_",
+            if name == "flatMap" || name == "map", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .functionReference,
                let initializer = tree.children(args[0].value).first, tree.text(initializer) == "init",
                let qualifier = tree.children(initializer).first, let type = staticBase(qualifier), index.runtime {
@@ -402,17 +402,17 @@ extension ValueChecker {
                 let input = Value(type: payload, first: value.first + 1, count: value.count - 1)
                 let label = tree.text(args[0].value)
                 let result: Value
-                if label == "rawValue", payload == .string, let names = index.stringRawValues[type], names.count <= 64 {
+                if name == "flatMap", label == "rawValue", payload == .string, let names = index.stringRawValues[type], names.count <= 64 {
                     result = try rawEnum(type, names, input, at: id)
                 } else {
                     let matches = index.functions.indices.filter { slot in
                         let fn = index.functions[slot]
-                        return fn.initializer && fn.owner == type && fn.result == .optional(type) &&
+                        return fn.initializer && fn.owner == type && fn.result == (name == "map" ? type : .optional(type)) &&
                             fn.parameters.count == 1 && fn.parameters[0].label == label &&
                             fn.parameters[0].type == payload && visible(fn)
                     }
                     guard matches.count == 1, let slot = matches.first else {
-                        throw error(id, "expected an unambiguous failable initializer")
+                        throw error(id, "expected an unambiguous initializer for \(name)")
                     }
                     result = try emitCall(slot, nil, [input], at: id)
                 }
@@ -503,6 +503,22 @@ extension ValueChecker {
                 pop(target.value)
                 return .void
             }
+            if let target = place(base), target.value.type == .substring,
+               name == "removeFirst" || name == "removeLast", args.isEmpty {
+                guard discardedExpression == id, target.mutable else {
+                    throw error(id, "expected mutable Substring and discarded result")
+                }
+                try checkRead(target.value, at: id)
+                let origin = target.value.first + 2
+                if name == "removeFirst" {
+                    stringCall(.removeFirstSlice, target.value)
+                    body.code += [.get(origin), .binary(.add, .nativeInt), .set(origin)]
+                } else {
+                    stringCall(.removeLast, target.value)
+                }
+                pop(Value(type: .string, first: target.value.first, count: 2))
+                return .void
+            }
             if let target = place(base), target.value.type == .string, name == "removeLast", args.isEmpty {
                 guard discardedExpression == id, target.mutable else {
                     throw error(id, "String.removeLast requires a mutable String and a discarded result")
@@ -545,7 +561,35 @@ extension ValueChecker {
                 }
                 throw error(id, "unsupported Array method")
             }
+            if name == "split", args.map(\.label) == ["separator", "omittingEmptySubsequences"],
+               let (text, separator) = try splitOperands(id, allowOmitFlag: true) {
+                stringCall(.splitOmitting, text, separator, try require(args[1].value, .bool))
+                let result = allocate(.array(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if name == "joined", args.map(\.label) == ["separator"], tree[base].kind == .subscriptCall,
+               tree.children(base).count == 2, let source = tree.children(base).first,
+               let range = tree.children(base).last, tree[range].kind == .partialRange,
+               tree.text(range) == "from", let start = tree.children(range).first {
+                let array = try require(source, .array(.string))
+                let offset = try require(start, .scalar(.nativeInt))
+                stringCall(.joinSuffix, array, offset, try require(args[0].value, .string))
+                let result = allocate(.string)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             let value = try expr(base)
+            if value.type == .string, name == "dropFirst", args.map(\.label) == ["_"] {
+                stringCall(.dropping, value, try require(args[0].value, .scalar(.nativeInt)))
+                let result = allocate(.substring)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if value.type == .array(.string), name == "contains", args.map(\.label) == ["_"] {
+                stringCall(.arrayContains, value, try require(args[0].value, .string))
+                return scalar(.bool)
+            }
             if value.type == .array(.string), name == "joined", args.isEmpty || args.map(\.label) == ["separator"] {
                 let separator = args.isEmpty ? smallString("".utf8) : try require(args[0].value, .string)
                 stringCall(.join, value, separator)

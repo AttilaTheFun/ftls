@@ -21,13 +21,13 @@ public enum SwiftSymbol {
         return "$ss17FixedWidthIntegerP" + context + "E" + argument + "xSd_tcfC"
     }
 
-    static func recordContext(module: String, name: String, member: String? = nil) -> String? {
+    static func recordContext(module: String, name: String, member: String? = nil, enumParent: Bool = false) -> String? {
         var words = Words()
         guard let parent = words.encode(module) else { return nil }
         var symbol = "$s" + parent
-        for part in name.split(separator: ".") {
+        for (i, part) in name.split(separator: ".").enumerated() {
             guard let type = words.encode(String(part)) else { return nil }
-            symbol += type + "V"
+            symbol += type + (enumParent && i == 0 ? "O" : "V")
         }
         if let member {
             guard let suffix = words.encode(member) else { return nil }
@@ -45,7 +45,48 @@ public enum SwiftSymbol {
         let stem = context + name
         switch member.form {
         case .staticString: return stem + "SSvgZ"
-        case .indirectText, .directText: return stem + "SSvg"
+        case .staticUInt16: return stem + "s6UInt16VvgZ"
+        case .factory(let args):
+            let unlabeled = !args.isEmpty && args.allSatisfy { $0.label == "_" }
+            var prefix = stem
+            if unlabeled { prefix += "y" }
+            else {
+                for arg in args {
+                    if arg.label == "_" { prefix += "_"; continue }
+                    guard valid(arg.label), let label = words.encode(arg.label) else { return nil }
+                    prefix += label
+                }
+            }
+            if args.isEmpty { return prefix + "ACyFZ" }
+            var encoder = Types(words: words, next: words.seen.count + 1)
+            encoder.tokens.append(.reference(2))
+            let single = unlabeled && args.count == 1
+            for (i, arg) in args.enumerated() {
+                switch arg.kind {
+                case .tag(let type), .record(let type), .array(let type):
+                    guard valid(type), let name = encoder.words.encode(type) else { return nil }
+                    let array = arg.kind == .array(type)
+                    if array { encoder.tokens.append(.literal("Say")) }
+                    encoder.tokens.append(.reference(0))
+                    encoder.tokens.append(.literal(name + (arg.kind == .tag(type) ? "O" : "V")))
+                    encoder.next += 2
+                    if array { encoder.tokens.append(.literal("G")); encoder.next += 1 }
+                    if arg.nullable { encoder.tokens.append(.literal("Sg")); encoder.next += 1 }
+                default: guard encoder.append(arg.spelling) else { return nil }
+                }
+                if i == 0 && !single { encoder.tokens.append(.literal("_")) }
+            }
+            return prefix + encoder.render() + (single ? "FZ" : "tFZ")
+        case .recordQuery(let first, let type, let second):
+            guard valid(first), valid(second), valid(type), let a = words.encode(first),
+                  let b = words.encode(second), let input = words.encode(type) else { return nil }
+            return stem + a + b + "SSSgAA" + input + "V_SStF"
+        case .recordInt: return stem + "Sivg"
+        case .recordBool: return stem + "Sbvg"
+        case .predicate(let type):
+            guard valid(type), let item = words.encode(type) else { return nil }
+            return stem + "ySbAA" + item + "OF"
+        case .recordText, .indirectText, .directText: return stem + "SSvg"
         case .optionalSelf: return stem + "ACSgvg"
         case .parse(let label):
             guard valid(label), let part = words.encode(label) else { return nil }
@@ -120,13 +161,21 @@ public enum SwiftSymbol {
         return stem + (entry.initializer ? "ACSgAA" + type + "O_tcfC" : "AA" + type + "Ovg")
     }
 
+    static func namespaceFactory(module: String, record: WordRecord, method: String) -> String? {
+        var words = Words()
+        guard let parent = record.parentName, let module = words.encode(module),
+              let owner = words.encode(parent), let name = words.encode(method),
+              let result = words.encode(record.leafName) else { return nil }
+        return "$s" + module + owner + "O" + name + "yAC" + result + "VSgSSFZ"
+    }
+
     static func recordInitializer(module: String, type: WordRecord) -> String? {
         var words = Words()
         guard let context = words.encode(module) else { return nil }
         var symbol = "$s" + context
         if let parent = type.parentName {
             guard let name = words.encode(parent) else { return nil }
-            symbol += name + "V"
+            symbol += name + (type.enumParent == true ? "O" : "V")
         }
         guard let leaf = words.encode(type.leafName) else { return nil }
         symbol += leaf + "V"
@@ -148,15 +197,29 @@ public enum SwiftSymbol {
                 encoder.next += 2
                 return true
             }
-            if let child = type.embedded, child.index == i {
+            if let child = type.embeddedField(i) {
+                if child.required == true {
+                    if encoder.positions[child.type] != nil { return encoder.append(child.type) }
+                    guard let name = encoder.words.encode(child.type) else { return false }
+                    encoder.tokens.append(.reference(0))
+                    encoder.positions[child.type] = encoder.next + 1
+                    encoder.tokens.append(.literal(name + "V"))
+                    encoder.next += 2
+                    return true
+                }
+                let spelling = child.type + "?"
+                if encoder.positions[spelling] != nil { return encoder.append(spelling) }
                 if encoder.positions[child.type] != nil {
                     guard encoder.append(child.type) else { return false }
+                    encoder.positions[spelling] = encoder.next
                     encoder.tokens.append(.literal("Sg"))
                     encoder.next += 1
                     return true
                 }
                 guard let name = encoder.words.encode(child.type) else { return false }
                 encoder.tokens.append(.reference(0))
+                encoder.positions[child.type] = encoder.next + 1
+                encoder.positions[spelling] = encoder.next + 2
                 encoder.tokens.append(.literal(name + "VSg"))
                 encoder.next += 3
                 return true

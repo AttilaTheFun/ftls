@@ -16,6 +16,9 @@ public func prefixMatches(_ text: String, _ prefix: String) -> Bool { text.hasPr
 @_silgen_name("ftls1_string_hasSuffix")
 public func suffixMatches(_ text: String, _ suffix: String) -> Bool { text.hasSuffix(suffix) }
 
+@_silgen_name("ftls1_string_arrayContains")
+public func containsString(_ values: [String], _ value: String) -> Bool { values.contains(value) }
+
 @_silgen_name("ftls1_string_contains")
 public func containsText(_ text: String, _ part: String) -> Bool { text.contains(part) }
 
@@ -273,6 +276,13 @@ public func characterRange(_ text: String, _ key: String) -> (Bool, Int, Int) {
             text.utf8.distance(from: text.startIndex, to: range.upperBound))
 }
 
+@_silgen_name("ftls1_string_removeFirstSlice")
+public func removeFirstSlice(_ value: consuming String) -> (String, Int) {
+    let start = value.utf8.count
+    value.removeFirst()
+    return (value, start - value.utf8.count)
+}
+
 @_silgen_name("ftls1_string_sliceTail")
 public func sliceTail(_ text: String) -> (String, Int) {
     guard !text.isEmpty else { return ("", 0) }
@@ -288,3 +298,26 @@ public func caseHashInto(_ hasher: inout Hasher, _ tag: UInt8) { hasher.combine(
 
 @_silgen_name("ftls1_tag_rawHash")
 public func caseRawHash(_ seed: Int, _ tag: UInt8) -> Int { Int(tag)._rawHashValue(seed: seed) }
+
+@_silgen_name("ftls1_string_splitOmitting")
+public func splitOmitting(_ text: String, _ separator: String, _ omit: Bool) -> [String] {
+    text.split(separator: Character(separator), omittingEmptySubsequences: omit).map(String.init)
+}
+
+@_silgen_name("ftls1_string_dropping")
+public func dropping(_ text: String, _ count: Int) -> (String, Int) {
+    let slice = text.dropFirst(count)
+    return (String(slice), text.utf8.distance(from: text.startIndex, to: slice.startIndex))
+}
+
+@_silgen_name("ftls1_string_lastRange")
+public func lastRange(_ text: String, _ key: String) -> (Bool, Int, Int) {
+    guard let range = text.ranges(of: key).last else { return (false, 0, 0) }
+    return (true, text.utf8.distance(from: text.startIndex, to: range.lowerBound),
+            text.utf8.distance(from: text.startIndex, to: range.upperBound))
+}
+
+@_silgen_name("ftls1_string_joinSuffix")
+public func joinSuffix(_ values: [String], _ index: Int, _ separator: String) -> String {
+    values[index...].joined(separator: separator)
+}

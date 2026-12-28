@@ -75,6 +75,7 @@ struct Declaration: Sendable {
     var recordMember: WordRecord.Member?
     var projection: WordRecord.Projection?
     var unionEntry: (owner: String, entry: UnionEntry)?
+    var namespaceFactory: (type: String, symbol: String)?
     var enumEntry: String?
     var symbol: String { linkName ?? function.name }
 }

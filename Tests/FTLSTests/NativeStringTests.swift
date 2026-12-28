@@ -418,6 +418,52 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
 }
 
+@Test func sparseRecordBoundaries() throws {
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    let props = (0..<84).map { "public var v\($0): String?" }.joined(separator: "\n")
+    let source = """
+        public struct Sparse: Codable {
+            public var name: String
+            \(props)
+            public var n: Int?
+            public init(name: String) { self.name = name }
+        }
+        """
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    // Passing 256 lanes is valid when only the first field is supplied.
+    let wider = source.replacingOccurrences(of: "n: Int?", with: "n: String?")
+    _ = try compiler.compile(wider, to: .arm64(.linux))
+    // 2 + 44 * 3 + 2 * (1 + 2 + 60 * 3) = 500 lanes.
+    func fields(_ count: Int) -> String {
+        (0..<count).map { "public var item\($0): String?" }.joined(separator: "\n")
+    }
+    let full = """
+        public struct Content: Codable {
+            public var title: String
+            \(fields(60))
+            public init(title: String) { self.title = title }
+        }
+        public struct Container: Codable {
+            public var title: String
+            \(fields(44))
+            public var first: Content?
+            public var second: Content?
+            public init(title: String) { self.title = title }
+        }
+        """
+    _ = try compiler.compile(full, to: .arm64(.linux))
+    let tooWide = full.replacingOccurrences(of: "public var second:", with: "public var extra: Int?\npublic var second:")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(tooWide, to: .arm64(.linux)) }
+    // The same result with all parameters explicit exceeds the ARM64
+    // wrapper's immediate stack adjustment, despite fitting 256 lanes.
+    let names = (0..<84).map { "v\($0)" }
+    let parameters = names.map { "\($0): String?" }.joined(separator: ", ")
+    let assignments = names.map { "self.\($0) = \($0)" }.joined(separator: "\n")
+    let crowded = source.replacingOccurrences(of: "name: String) { self.name = name }",
+        with: "name: String, \(parameters), n: Int?) { self.name = name\n\(assignments)\nself.n = n }")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(crowded, to: .arm64(.linux)) }
+}
+
 @Test func wideRecordInterfaceRoundTrip() throws {
     let fields = (0..<70).map { "v\($0)" }
     let source = """

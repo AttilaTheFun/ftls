@@ -62,10 +62,18 @@ extension ValueChecker {
                    tree.text(argument) == "rawValue" { return .optional(type) }
                 // Initializers can differ in failability. Only hint the
                 // result when all possible constructors agree on it.
+                let labels = parts.map { tree[$0].kind == .argument ? tree.text($0) : "_" }
                 var result: ValueType? = index.layouts[type]?.memberwise == true ? type : nil
                 for slot in index.overloads["init"] ?? [] {
                     let candidate = index.functions[slot]
-                    guard candidate.owner == type else { continue }
+                    guard candidate.owner == type, visible(candidate) else { continue }
+                    var remaining = labels[...]
+                    var matches = true
+                    for parameter in candidate.parameters {
+                        if remaining.first == parameter.label { remaining = remaining.dropFirst() }
+                        else if parameter.defaultValue == nil { matches = false; break }
+                    }
+                    guard matches && remaining.isEmpty else { continue }
                     if let result, result != candidate.result { return nil }
                     result = candidate.result
                 }
@@ -177,6 +185,11 @@ extension ValueChecker {
            let slot = getter(name, owner: owner, static: true) {
             return try emitCall(slot, nil, [], at: id)
         }
+        if let receiver, let storage = presenceStorage(name, on: receiver.value) {
+            try checkRead(receiver.value, at: id)
+            body.code += [.get(storage.first), .get(storage.first + 1), .binary(.bitAnd, .bool)]
+            return scalar(.bool)
+        }
         if name == "rawValue", let receiver, index.stringRawValues[receiver.value.type] != nil {
             return try rawValue(read(receiver, at: id), at: id)
         }
@@ -209,6 +222,19 @@ extension ValueChecker {
             throw error(id, "unknown static property '\(name)' on \(type.name)")
         }
         guard let first else { throw error(id, "member requires a type context") }
+        if name == "last", tree[first].kind == .invoke, tree.children(first).count == 2,
+           let method = tree.children(first).first, tree.text(method) == "ranges",
+           let receiver = tree.children(method).first, let label = tree.children(first).last,
+           tree[label].kind == .argument, tree.text(label) == "of", let key = tree.children(label).first {
+            let text = try require(receiver, .substring)
+            stringCall(.lastRange, text, try require(key, .string))
+            let result = allocate(.optional(.stringRange))
+            pop(result)
+            for i in 1...2 {
+                body.code += [.get(result.first + i), .get(text.first + 2), .binary(.add, .nativeInt), .set(result.first + i)]
+            }
+            return result
+        }
         if name == "count", let (text, separator) = try splitOperands(first) {
             stringCall(.splitCount, text, separator)
             return scalar(.nativeInt)
@@ -284,6 +310,10 @@ extension ValueChecker {
         }
         if let slot = getter(name, owner: value.type, static: false) {
             return try emitCall(slot, value, [], at: id)
+        }
+        if value.type == .substring, let slot = getter(name, owner: .string, static: false),
+           index.functions[slot].function.owner == "StringProtocol" {
+            return try emitCall(slot, Value(type: .string, first: value.first, count: 2), [], at: id)
         }
         throw error(id, "unknown member '\(name)' on \(value.type.name)")
     }

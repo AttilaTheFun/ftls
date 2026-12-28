@@ -198,6 +198,23 @@ struct ValueIndex: Sendable {
                 externalTags[owner.name + "." + tag.name] = tag
             }
         }
+        // Resolve nested records to a fixed point before validating any
+        // custom decoders. The source order need not follow dependencies.
+        if let module, runtime, target == .arm64(.linux), !module.enumBodies {
+            var changed = true
+            while changed {
+                changed = false
+                for tree in trees {
+                    for record in tree.records where wordRecords[record.name] == nil {
+                        if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers,
+                                                           enums: externalTags, children: wordRecords) {
+                            wordRecords[record.name] = type
+                            changed = true
+                        }
+                    }
+                }
+            }
+        }
         for (fileIndex, tree) in trees.enumerated() {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
@@ -217,14 +234,6 @@ struct ValueIndex: Sendable {
             }
             if let property = tree.staticProperties.first {
                 throw tree.file.error(property.offset, "lazy static property initialization is unsupported")
-            }
-            if let module, runtime, target == .arm64(.linux), !module.enumBodies {
-                for record in tree.records where wordRecords[record.name] == nil {
-                    if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers,
-                                                       enums: externalTags, children: wordRecords) {
-                        wordRecords[record.name] = type
-                    }
-                }
             }
             for record in tree.records where tree.keyedDefaultsByOwner[record.name] != nil {
                 guard wordRecords[record.name]?.hasCoders == true else {
@@ -331,6 +340,12 @@ struct ValueIndex: Sendable {
             }
         }
         for tree in trees {
+            for fn in tree.readWriteProperties {
+                guard let flag = wordRecords[fn.owner]?.presenceFlag, flag.name == fn.name,
+                      tree.records.contains(where: { $0.name == fn.owner }) else {
+                    throw tree.file.error(fn.offset, "setters are unsupported")
+                }
+            }
             for fn in tree.functions {
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
                 try declare(tree, fn)
@@ -668,8 +683,9 @@ struct ValueIndex: Sendable {
                 layout.defaults.append((field, value))
             }
             layout.lanes += lanes(fieldType)
-            guard layout.lanes.count <= 128 else {
-                throw tree.file.error(record.offset, "struct exceeds 128 scalar lanes")
+            let limit = wordRecords[name] == nil ? 128 : 500
+            guard layout.lanes.count <= limit else {
+                throw tree.file.error(record.offset, "struct exceeds \(limit) scalar lanes")
             }
         }
         layouts[type] = layout
@@ -677,6 +693,12 @@ struct ValueIndex: Sendable {
 
     private mutating func declare(_ tree: FileTree, _ fn: Function) throws {
         var owner = resolve(fn.owner, file: tree.file.name)
+        if owner == nil, runtime, fn.owner == "StringProtocol", fn.kind == .getter,
+           tree.restrictions[fn.offset] != nil, fn.result == "String" {
+            // File-local text getters can borrow the materialized text of
+            // both String and Substring without exposing an index to callers.
+            owner = .string
+        }
         if owner == nil, runtime, target == .arm64(.linux), fn.owner == "FixedWidthInteger",
            fn.kind == .initializer, fn.isPublic, fn.result == "Self" {
             owner = .fixedInteger
@@ -759,7 +781,7 @@ struct ValueIndex: Sendable {
         for p in info.parameters { args += lanes(p.type) }
         if info.owner == .fixedInteger { args += [.nativeUInt, .nativeUInt] }
         let results = (info.mutates ? lanes(info.receiver!) : []) + lanes(info.result)
-        guard args.count <= 512, results.count <= 256 else {
+        guard args.count <= 512, results.count <= 512 else {
             throw info.tree.file.error(info.function.offset, "function exceeds value calling convention limits")
         }
         let signature = Signature(parameters: args, result: results.first ?? .void,

@@ -908,6 +908,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     }
     let assignments = slots.map { "self.v\($0) = v\($0)" }
     try write("Wide.swift", """
+        public struct Sparse: Codable, Hashable {
+            public var name: String
+            \((0..<84).map { "public var value\($0): String?" }.joined(separator: "\n"))
+            public var count: Int?
+            public init(name: String) { self.name = name }
+        }
         public struct Wide: Codable, Hashable, Identifiable {
             public var title: String
             \(fields.joined(separator: "\n"))
@@ -937,10 +943,44 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("Kind.swift", """
         public enum Kind: String, Codable, CaseIterable, Sendable {
             case local, remote = "on-another-computer", special = "⚠️"
+            public static func accepts(_ label: String) -> Bool { Labels.parse(label) != nil }
             public static let legacy = "previous-generation-channel"
             public static var everyKind: [String] { allCases.map(\\.rawValue) + [legacy] }
         }
         """)
+    try write("Labels.swift", #"""
+        private extension StringProtocol {
+            var unpadded: String {
+                var value = Substring(self)
+                while let first = value.first, first.isWhitespace { value.removeFirst() }
+                while let last = value.last, last.isWhitespace { value.removeLast() }
+                return String(value)
+            }
+        }
+        public enum Labels {
+            public struct Item: Equatable, Sendable {
+                public var title: String
+                public var value: String
+                public var note: String
+                public init(title: String, value: String, note: String) {
+                    self.title = title
+                    self.value = value
+                    self.note = note
+                }
+            }
+            public static func decorate(_ text: String) -> String { "#" + text }
+            public static func parse(_ text: String) -> Item? {
+                let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+                guard let index = lines.firstIndex(where: { !$0.unpadded.isEmpty }) else { return nil }
+                let head = lines[index].unpadded.dropFirst(1)
+                guard let range = head.ranges(of: "::").last else { return nil }
+                let title = head[..<range.lowerBound].unpadded
+                let value = head[range.upperBound...].unpadded
+                let note = lines[(index + 1)...].joined(separator: "\n").unpadded
+                return Item(title: title, value: value, note: note)
+            }
+        }
+        """#)
     try write("Swapped.swift", """
         public struct Swapped: Codable, Hashable {
             public let x: Int
@@ -1128,6 +1168,142 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public init(source: BundlePart, name: String) {
                 self.source = source
                 self.name = name
+            }
+        }
+        public struct Page: Codable, Hashable {
+            public enum Phase: String, Codable, Hashable { case ready, blank }
+            public var phase: Phase
+            public var rows: [BundlePart]
+            public init(_ phase: Phase, rows: [BundlePart] = []) {
+                self.phase = phase
+                self.rows = phase == .ready ? rows : []
+            }
+            public static let blank = Page(.blank)
+            public var isBlank: Bool { phase == .blank }
+        }
+        public struct Attachment: Codable, Hashable {
+            public var key: String
+            public var label: String
+            public var links: [String]?
+            public init(key: String, label: String, links: [String]? = nil) {
+                self.key = key
+                self.label = label
+                self.links = links
+            }
+        }
+        public struct FilterSettings: Codable, Hashable {
+            public var title: String
+            public var first: Kind?
+            public var enabled: Bool = true
+            public var page: Page?
+            public var count: Int = 0
+            public var muted: [String]?
+            public var attachment: Attachment?
+            public var second: Kind?
+            public var timestamp: Double
+            private var starred: Bool?
+            public var favorite: Bool {
+                get { starred == true }
+                set { starred = newValue ? true : nil }
+            }
+            public var display: String { title }
+            public var filtered: Bool { muted != nil }
+            public func allows(_ kind: Kind) -> Bool {
+                enabled && !(muted ?? []).contains(kind.rawValue) && second != kind
+            }
+            public init(title: String, timestamp: Double) {
+                self.title = title
+                self.timestamp = timestamp
+            }
+        }
+        public struct SavedFilter: Codable, Equatable {
+            public var name: String
+            public var settings: FilterSettings
+            public var attachments: [Attachment]
+            public init(name: String, settings: FilterSettings, attachments: [Attachment]) {
+                self.name = name
+                self.settings = settings
+                self.attachments = attachments
+            }
+            public var total: Int { attachments.reduce(0) { $0 + $1.key.count } }
+        }
+        public struct Delivery: Codable {
+            public var subject: String
+            public var target: String?
+            public var filter: SavedFilter?
+            public var page: Page?
+            public var file: Attachment?
+            public var details: [String: String]?
+            public var enabled: Bool?
+            public var items: [FilterSettings]?
+            public init(subject: String) { self.subject = subject }
+            public static let revision: UInt16 = 32769
+            public static func package(subject: String, target: String?, page: Page, items: [FilterSettings],
+                                       enabled: Bool, file: Attachment?, details: [String: String]? = nil) -> Delivery {
+                var result = Delivery(subject: subject)
+                result.target = target
+                result.page = page
+                result.items = items
+                result.enabled = enabled
+                result.file = file
+                result.details = details
+                return result
+            }
+        }
+        public struct Preferences: Codable, Hashable {
+            public var name: String
+            public var path: String
+            public var enabled: Bool
+            public var count: Int
+            public var date: Double
+            public var visible: Bool?
+            public var local: Bool?
+            public var kind: Kind?
+            public var page: Page?
+            public var attachment: Attachment?
+            public init(name: String, path: String, enabled: Bool, count: Int, date: Double) {
+                self.name = name
+                self.path = path
+                self.enabled = enabled
+                self.count = count
+                self.date = date
+            }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                name = try c.decode(String.self, forKey: .name)
+                path = try c.decodeIfPresent(String.self, forKey: .path) ?? "~"
+                enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+                count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+                date = try c.decodeIfPresent(Double.self, forKey: .date) ?? 0
+                visible = try c.decodeIfPresent(Bool.self, forKey: .visible) == true ? true : nil
+                kind = (try? c.decodeIfPresent(Kind.self, forKey: .kind)) ?? nil
+                attachment = try? c.decodeIfPresent(Attachment.self, forKey: .attachment)
+            }
+        }
+        public struct Bulletin: Codable, Hashable {
+            public var name: String
+            public var page: Page?
+            public var source: BundlePart?
+            public var muted: Bool?
+            public var sequence: Int?
+            public var labels: [String]?
+            public var attachment: Attachment?
+            public init(name: String) { self.name = name }
+        }
+        public struct Packet: Codable, Hashable {
+            public var name: String
+            public var source: BundlePart?
+            public var counter: Int
+            public var attachment: Attachment?
+            public var destination: BundlePart?
+            public var tail: String
+            public init(name: String, source: BundlePart? = nil, counter: Int, attachment: Attachment? = nil, destination: BundlePart? = nil, tail: String) {
+                self.name = name
+                self.source = source
+                self.counter = counter
+                self.attachment = attachment
+                self.destination = destination
+                self.tail = tail
             }
         }
         public struct BundlePair: Codable, Hashable {
@@ -1630,7 +1806,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["Spills", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    let names = ["Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -1679,6 +1855,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(restored.answers == directory.answers && restored.channels == directory.channels)
             precondition(restored.names == directory.names && Set([directory, restored]).count == 1)
         }
+        var sparseRecord = Sparse(name: long)
+        precondition(sparseRecord.value0 == nil && sparseRecord.value83 == nil && sparseRecord.count == nil)
+        sparseRecord.value83 = long
+        sparseRecord.count = -9
+        let sparseData = try JSONEncoder().encode(sparseRecord)
+        let sparseCopy = try JSONDecoder().decode(Sparse.self, from: sparseData)
+        precondition(sparseCopy == sparseRecord && sparseCopy.value83 == long && sparseCopy.count == -9)
         let leftPart = BundlePart(label: long, source: "one", text: long)
         let rightPart = BundlePart(label: "two", source: long, text: "ok")
         struct StockPart: Codable, Hashable {
@@ -1717,6 +1900,108 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let tagWord = withUnsafeBytes(of: outerNil(PartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
         let stockWord = withUnsafeBytes(of: outerNil(StockPartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
         precondition(stockWord == 1 && tagWord == stockWord)
+        let page = Page(.ready, rows: [leftPart])
+        precondition(Page.blank.isBlank && Page.blank.rows.isEmpty)
+        precondition(!page.isBlank && page.rows == [leftPart])
+        precondition(Page(.blank, rows: [leftPart]) == Page.blank)
+        var changedPage = page
+        changedPage.rows.append(rightPart)
+        precondition(page.rows.count == 1 && changedPage.rows.count == 2)
+        let pages: [Page?] = [page, nil, .blank, changedPage]
+        let encodedPages = try JSONEncoder().encode(pages)
+        let decodedPages = try JSONDecoder().decode([Page?].self, from: encodedPages)
+        precondition(decodedPages == pages && Set(decodedPages).count == 4)
+        let legacyData = try JSONSerialization.data(withJSONObject: [
+            "name": long, "local": true, "visible": false, "kind": "future", "attachment": 42,
+        ])
+        // The private Swift ABI writes a single byte into each tag slot.
+        // Poison the upper bytes so an accidental word read sees nonzero.
+        var absent = [UInt](repeating: UInt.max & ~255, count: 4)
+        var childBytes = [UInt](repeating: 0, count: 4)
+        childBytes.withUnsafeMutableBytes { buffer in
+            // Two fields, Int then Int?, followed by the outer nil byte.
+            let shape = (1 << 62) | (6 << 8) | 2
+            writeChild(buffer.baseAddress!, shape, &absent)
+            precondition(buffer[17] == 1)
+        }
+        var settings = FilterSettings(title: long, timestamp: 1.25)
+        precondition(!settings.favorite && settings.display == long && !settings.filtered && settings.allows(.local))
+        settings.favorite = true
+        settings.muted = [Kind.remote.rawValue]
+        settings.second = .special
+        precondition(settings.favorite && settings.filtered && !settings.allows(.remote))
+        precondition(settings.allows(.local) && !settings.allows(.special))
+        let filteredData = try JSONEncoder().encode(settings)
+        let restoredSettings = try JSONDecoder().decode(FilterSettings.self, from: filteredData)
+        precondition(settings == restoredSettings && restoredSettings.favorite)
+        settings.favorite = false
+        let nestedAttachment = Attachment(key: "xyz", label: long)
+        let savedFilter = SavedFilter(name: long, settings: settings, attachments: [nestedAttachment, nestedAttachment])
+        precondition(savedFilter.total == 6)
+        var delivery = Delivery.package(subject: long, target: nil, page: page, items: [settings], enabled: false,
+                                        file: nestedAttachment, details: ["identifier":long])
+        precondition(Delivery.revision == 32769 && delivery.filter == nil && delivery.file == nestedAttachment)
+        delivery.filter = savedFilter
+        let archivedDelivery = try JSONEncoder().encode(delivery)
+        let decodedDelivery = try JSONDecoder().decode(Delivery.self, from: archivedDelivery)
+        delivery.filter = nil
+        precondition(decodedDelivery.filter == savedFilter && decodedDelivery.items == [settings])
+        precondition(decodedDelivery.details == ["identifier":long] && decodedDelivery.enabled == false)
+        precondition(decodedDelivery.page == page && decodedDelivery.target == nil && decodedDelivery.subject == long)
+        let unstarred = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as! [String: Any]
+        precondition(unstarred["starred"] == nil)
+        let preferences = try JSONDecoder().decode(Preferences.self, from: legacyData)
+        precondition(preferences.path == "~" && preferences.count == 0 && preferences.enabled && preferences.date == 0)
+        precondition(preferences.kind == nil && preferences.visible == nil && preferences.local == nil && preferences.attachment == nil)
+        var current = Preferences(name: long, path: "/", enabled: false, count: 7, date: 1.25)
+        current.kind = .remote
+        current.visible = false
+        precondition(current.visible == false)
+        current.visible = nil
+        precondition(current.visible == nil)
+        current.visible = true
+        current.attachment = Attachment(key: long, label: "saved")
+        current.page = page
+        current.local = true
+        let preferenceData = try JSONEncoder().encode(current)
+        let wirePreferences = try JSONSerialization.jsonObject(with: preferenceData) as! [String: Any]
+        precondition(wirePreferences["page"] != nil && wirePreferences["local"] as? Bool == true)
+        let restoredPreferences = try JSONDecoder().decode(Preferences.self, from: preferenceData)
+        current.page = nil
+        current.local = nil
+        precondition(restoredPreferences == current)
+        var bulletin = Bulletin(name: long)
+        precondition(bulletin.source == nil && bulletin.attachment == nil && bulletin.labels == nil)
+        precondition(bulletin.muted == nil && bulletin.sequence == nil)
+        precondition(bulletin.page == nil)
+        bulletin.page = page
+        let savedBulletin = bulletin
+        bulletin.page = nil
+        precondition(savedBulletin.page == page && bulletin.page == nil)
+        bulletin.page = changedPage
+        bulletin.source = leftPart
+        bulletin.attachment = Attachment(key: long, label: "bulletin", links: [long])
+        bulletin.sequence = -19
+        bulletin.labels = [long]
+        bulletin.muted = false
+        let bulletinData = try JSONEncoder().encode(bulletin)
+        let restoredBulletin = try JSONDecoder().decode(Bulletin.self, from: bulletinData)
+        precondition(bulletin == restoredBulletin && Set([bulletin, restoredBulletin]).count == 1)
+        for source: BundlePart? in [nil, leftPart] {
+            for item: Attachment? in [nil, Attachment(key: long, label: "a"), Attachment(key: "key", label: long, links: [long])] {
+                let packet = Packet(name: long, source: source, counter: -27, attachment: item, destination: rightPart, tail: long)
+                precondition(packet.source == source && packet.attachment == item)
+                precondition(packet.counter == -27 && packet.tail == long && packet.destination == rightPart)
+                var changed = packet
+                changed.source = rightPart
+                changed.attachment = nil
+                precondition(changed.source == rightPart && changed.attachment == nil && packet.attachment == item)
+                let data = try JSONEncoder().encode(packet)
+                let restored = try JSONDecoder().decode(Packet.self, from: data)
+                precondition(restored == packet && Set([packet, changed, restored]).count == 2)
+                indirect(packet, changed)
+            }
+        }
         let pair = BundlePair(name: long, first: leftPart, second: rightPart, note: long)
         var edited = pair
         edited.first = rightPart
@@ -2108,6 +2393,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         // Full? needs a second byte. Every one-byte pattern is a case.
         guard case .t255? = Full(key: b), case nil = Full(key: bad),
               case nil = Full(key: long) else { fatalError("full failable initializer") }
+        let decorated = Labels.decorate("🇳🇿::🥝 :: " + long + "\n\n 🌱\n\n" + long + "  ")
+        let labelItem = Labels.Item(title: "🇳🇿::🥝", value: long, note: "🌱\n\n" + long)
+        precondition(Labels.parse("\n  \n\u{2003}" + decorated) == labelItem)
+        precondition(Kind.accepts(decorated) && !Kind.accepts("not a pair"))
+        precondition(Labels.parse("   ") == nil)
+        precondition(String(reflecting: Labels.Item.self) == "WireABI.Labels.Item")
         try check(Kind.self)
         precondition(Kind.legacy == "previous-generation-channel")
         var names = Kind.everyKind
