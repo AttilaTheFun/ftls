@@ -33,7 +33,7 @@ import Testing
 @Test func importedNamespace() {
     #if os(Linux)
     #expect(String(reflecting: DisplayName.self) == "Measurements.DisplayName")
-    #expect(_typeByName("Measurements.DisplayName") == DisplayName.self)
+    #expect(_typeByName(_mangledTypeName(DisplayName.self)!) == DisplayName.self)
     #endif
     let long = String(repeating: "Swift 🛰", count: 10)
     for suffix: String? in [nil, "", "2", long] {

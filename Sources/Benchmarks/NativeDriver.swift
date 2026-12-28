@@ -305,7 +305,7 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
     func defined(_ object: String) throws -> Set<String> {
         let output = try run(["nm", "-g", "--defined-only", path(object)])
         return Set(output.split(separator: "\n").compactMap { line in
-            guard let field = line.split(whereSeparator: \.isWhitespace).last, field.hasPrefix("$s7DemoKit") else {
+            guard let field = line.split(whereSeparator: \.isWhitespace).last, field.hasPrefix("$s7DemoKit"), field != "$s7DemoKitMXM" else {
                 return nil
             }
             return String(field)
@@ -321,7 +321,7 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
         import DemoKit
         func check<T>(_ type: T.Type, _ name: String) {
             precondition(String(reflecting: type) == name)
-            precondition(_typeByName(name) == type)
+            precondition(_typeByName(_mangledTypeName(type)!) == type)
             precondition(MemoryLayout<T>.size == 0 && MemoryLayout<T>.stride == 1)
         }
         check(DemoTools.self, "DemoKit.DemoTools")
