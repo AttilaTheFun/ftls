@@ -2207,3 +2207,23 @@ Local verification at c6a045c passed 145 compiler, 9 inventory and 32
 differential tests, both Bazel targets, both drivers, both worker modes
 and parser agreement on all 124 originals. Node passed every Unicode
 scalar and the invalid boundaries in Fast and Compatible modes.
+
+## VisorProtocol on Linux ARM64, 122 of 124 originals
+
+At Visor 9472e05e48617c7c168b8e6fbebbc301bba9bd60, FTLS now compiles
+ContainerStatus, ServerControls and both JSON extensions. A stock Swift
+client exercised empty and populated route dictionaries, account and route
+selection, nested settings, default arguments and JSON round trips.
+
+At 04d2498 the client matched stock with whole and split objects at
+-Onone and -O. At each level a client object compiled against stock
+also ran unchanged with FTLS. The rebase onto c5ecf33 preserved the tree.
+At 152fca8 the Bazel graph and worker manifest matched all 122 inputs,
+and the imported client matched stock. The full action received all 124
+paths and diagnosed the public json member in ServerControlsChange+JSON.swift.
+ServerControlsChange and that extension remain before the Visor build.
+
+At 90055d3 local verification passed 145 compiler, 9 inventory and 32
+differential tests, both Bazel test targets, both drivers, both worker
+modes and parser agreement on all 124 originals. Node checked every Unicode
+scalar and invalid boundaries in Fast and Compatible modes.
