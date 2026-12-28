@@ -45,7 +45,7 @@ public enum SwiftSymbol {
         let stem = context + name
         switch member.form {
         case .staticString: return stem + "SSvgZ"
-        case .indirectText: return stem + "SSvg"
+        case .indirectText, .directText: return stem + "SSvg"
         case .optionalSelf: return stem + "ACSgvg"
         case .parse(let label):
             guard valid(label), let part = words.encode(label) else { return nil }

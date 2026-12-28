@@ -998,7 +998,7 @@ extension ELFMetadata {
         case .indirectText:
             load(0, output)
             load(1, output + 1)
-        case .select(_, _, true):
+        case .select(_, _, true) where owner.indirect, .parse where owner.singleString:
             load(9, output)
             load(0, output + 1)
             load(1, output + 2)
@@ -1112,7 +1112,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .applying, .query, .staticText, .transform, .indirectText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.

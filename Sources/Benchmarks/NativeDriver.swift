@@ -1058,6 +1058,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public static let scale: Int64 = 1_073_741_824
             public static let normal = Capacity(count: 3, length: 4 * scale, width: 5 * scale, height: 6 * scale)
         }
+        public struct DisplayTitle: Equatable {
+            public var text: String
+            public init(text: String) { self.text = text }
+            public var upper: String { text.uppercased() }
+            public init?(reading value: String) {
+                guard !value.isEmpty else { return nil }
+                self.init(text: value)
+            }
+        }
         public struct MailRoute: Equatable {
             public static let prefix = "wire="
             public var title: String
@@ -1427,6 +1436,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(Capacity.scale == 1073741824)
         let capacity = Capacity(count: 3, length: 4294967296, width: 5368709120, height: 6442450944)
         precondition(Capacity.normal == capacity && Set([capacity, Capacity.normal]).count == 1)
+        let display = DisplayTitle(text: long)
+        precondition(DisplayTitle(reading: long) == display && display.upper == long.uppercased())
+        precondition(DisplayTitle(reading: "") == nil)
         let mailRoute = MailRoute(title: long, subtitle: "two", items: ["normal", "priority"])
         precondition(mailRoute.label == MailRoute.prefix + long)
         precondition(mailRoute.preferred?.title == "priority" && mailRoute.selecting(.retired) == nil)

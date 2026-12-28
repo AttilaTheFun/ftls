@@ -26,7 +26,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case value, list, textGetter
             case staticText, constant, staticString
             case staticInt64, staticIntegers(words: Int)
-            case indirectText, optionalSelf
+            case indirectText, directText, optionalSelf
             case select(label: String, type: String, text: Bool)
             case parse(label: String)
             case convert(type: String)
@@ -112,19 +112,19 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
 
         init?(indirect info: Callable, owner: WordRecord, records: [String: WordRecord]) {
-            guard owner.stringLayout, info.function.isPublic, !info.function.isThrowing,
+            guard owner.stringLayout || owner.singleString, info.function.isPublic, !info.function.isThrowing,
                   info.parameters.allSatisfy({ $0.defaultValue == nil }) else { return nil }
             let fn = info.function
             name = fn.name
             let optionalSelf = ValueType.optional(.record(owner.name))
             switch fn.kind {
             case .getter where fn.name != "id" || owner.identity == nil:
-                if info.result == .string { form = .indirectText }
-                else if info.result == optionalSelf { form = .optionalSelf }
+                if info.result == .string { form = owner.singleString ? .directText : .indirectText }
+                else if info.result == optionalSelf && owner.indirect { form = .optionalSelf }
                 else { return nil }
-            case .typeGetter where info.result == .string && info.tree.storedGetterOffsets.contains(fn.offset):
+            case .typeGetter where owner.indirect && info.result == .string && info.tree.storedGetterOffsets.contains(fn.offset):
                 form = .staticString
-            case .method where info.parameters.count == 1:
+            case .method where owner.indirect && info.parameters.count == 1:
                 let arg = info.parameters[0]
                 guard case .record(let type) = arg.type,
                       info.result == optionalSelf || info.result == .optional(.string) else { return nil }
@@ -133,7 +133,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let arg = info.parameters[0]
                 if info.result == optionalSelf, arg.type == .string, arg.label != "_" {
                     form = .parse(label: arg.label)
-                } else if info.result == .record(owner.name), arg.label == "_",
+                } else if owner.indirect, info.result == .record(owner.name), arg.label == "_",
                           case .record(let type) = arg.type, records[type]?.stringLayout == true,
                           owner.labels != ["_"] {
                     form = .convert(type: type)
@@ -159,7 +159,9 @@ struct WordRecord: Codable, Equatable, Sendable {
         func valid(owner: WordRecord, records: [WordRecord], enums: [ModuleInterface.RawEnum]) -> Bool {
             switch form {
             case .convert(let type): return owner.stringLayout && records.contains { $0.name == type && $0.stringLayout }
-            case .staticString, .indirectText, .optionalSelf, .select, .parse: return owner.stringLayout
+            case .directText: return owner.singleString
+            case .parse: return owner.stringLayout || owner.singleString
+            case .staticString, .indirectText, .optionalSelf, .select: return owner.stringLayout
             case .staticInt64: return owner.integerLayout
             case .staticIntegers(let words): return owner.integerLayout && words == owner.words
             case .constant: return owner.integerDefault == name
@@ -188,7 +190,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var enumType: String? {
             switch form {
             case .select(_, let type, _): type
-            case .convert, .indirectText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
+            case .convert, .indirectText, .directText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
             case .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
@@ -200,7 +202,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .convert(let type): return "  public init(_ value: `\(type)`)\n"
             case .parse(let label): return "  public init?(`\(label)` value: Swift.String)\n"
             case .staticString: return "  public static var \(base): Swift.String { get }\n"
-            case .indirectText: return "  public var \(base): Swift.String { get }\n"
+            case .indirectText, .directText: return "  public var \(base): Swift.String { get }\n"
             case .optionalSelf: return "  public var \(base): `\(owner)`? { get }\n"
             case .select(let label, let type, let text):
                 let arg = label == "_" ? "_" : "`\(label)`"
@@ -235,6 +237,11 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     var integerLayout: Bool {
         parentName == nil && managed == nil && optional == 0 && (1...4).contains(words)
+    }
+
+    var singleString: Bool {
+        parentName == nil && rawString != true && wrapper == nil && fields.count == 1 &&
+            isString(0) && !isNullableString(0)
     }
 
     var stringLayout: Bool {
