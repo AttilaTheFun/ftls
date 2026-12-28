@@ -455,6 +455,12 @@ struct ValueIndex: Sendable {
                 imports.append(ImportedFunction(payload: "ftls1_payload_double", Signature(parameters: [.nativeUInt], result: .f64)))
             }
         }
+        if let live = trees.first(where: { $0.liveView != nil }) {
+            guard target == .wasm, trees.count == 1, module == nil else {
+                throw live.file.error(0, "expected a single Wasm live view")
+            }
+            imports += ViewOperation.liveImports
+        }
         var calls: Set<String> = []
         for tree in trees where tree.importsFoundation { calls.formUnion(tree.calledNames) }
         for name in ["sin", "cos", "asin", "acos", "atan2"] where calls.contains(name) && overloads[name] == nil {

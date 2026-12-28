@@ -32,10 +32,10 @@ export class FTLSCompiler {
         }
     }
 
-    compile(source, {entry, fuel} = {}) {
+    compile(source, {entry, fuel, liveView} = {}) {
         return new Promise((resolve, reject) => {
             if (!this.#worker) throw Error("Compiler closed");
-            const request = structuredClone({id: ++this.#next, source, entry, fuel});
+            const request = structuredClone({id: ++this.#next, source, entry, fuel, liveView});
             const pending = {request, resolve, reject};
             this.#waiting.set(request.id, pending);
             if (this.#ready) this.#post(pending);

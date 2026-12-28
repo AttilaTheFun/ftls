@@ -3,16 +3,21 @@ import FTLSCore
 /// A separate front end for a restricted class of Isomer view bodies.
 /// Calls a versioned Swift runtime surface. No SwiftUI dependency in FTLS.
 extension Compiler {
+    /// A single Wasm screen with versioned SwiftUI host operations.
+    public static func liveView(configuration: Configuration = .init()) -> Compiler {
+        Compiler(configuration: configuration, parser: LiveViewParser())
+    }
+
     public static func staticViews(module: String, platform: ARM64Platform,
                                    configuration: Configuration = .init()) -> Compiler {
         let runtime = ModuleInterface(name: "FTLSViewRuntime", platform: platform,
-                                      exports: ViewOperation.allCases.map(\.prototype))
+                                      exports: ViewOperation.allCases.filter { !$0.liveOnly }.map(\.prototype))
         return Compiler(configuration: configuration, parser: ViewParser(),
                         module: NativeModule(module, dependencies: [runtime]))
     }
 }
 
-private enum ViewOperation: String, CaseIterable {
+enum ViewOperation: String, CaseIterable {
     case bytes, text, stack, end, font, weight, system, bold, italic, monospaced, tracking, kerning
 
     case labelTitle, label, labelStyle, custom, fixedSize, digits, lines, scale, width
@@ -25,11 +30,36 @@ private enum ViewOperation: String, CaseIterable {
 
     case toggleTitle, toggleLabel, disabled, readBool, keyString
 
+    case screen, stateInt, keyInt, button, buttonStyle, inset, expandBoth, navigationTitle
+
+    var liveOnly: Bool {
+        switch self {
+        case .screen, .stateInt, .keyInt, .button, .buttonStyle, .inset, .expandBoth, .navigationTitle: true
+        default: false
+        }
+    }
+
+    static let liveImports: [ImportedFunction] = allCases.compactMap { op in
+        switch op {
+        case .bytes, .stack, .end, .text, .beginKey, .keyLiteral, .endKey, .font, .color: break
+        default: guard op.liveOnly else { return nil }
+        }
+        return ImportedFunction(module: "FTLSViewRuntime", export: op.prototype, signature: op.signature(.wasm))
+    }
+
+    func signature(_ target: Target) -> Signature {
+        let types = ([Scalar.nativeUInt] + parameters).map { Scalar.resolve($0.spelling, target)! }
+        return Signature(parameters: types, result: result)
+    }
+
     var result: Scalar { self == .readBool ? .bool : .void }
     var symbol: String { "ftls_view1_" + rawValue }
 
     var parameters: [Scalar] {
         switch self {
+        case .screen: [.bool]
+        case .stateInt, .button, .buttonStyle: [.nativeInt]
+        case .keyInt, .inset, .expandBoth, .navigationTitle: []
         case .bytes: [.u64, .u64, .nativeInt]
         case .text, .disabled: [.bool]
         case .toggleTitle, .toggleLabel, .readBool: [.nativeInt]
@@ -67,7 +97,7 @@ private enum ViewOperation: String, CaseIterable {
 struct ViewBody {
     let tree: FileTree
     let index: ValueIndex
-    private var code = Body(locals: [.nativeUInt])
+    private var code: Body
     private var constants: [String: NodeID] = [:]
     private var states: [String: UInt64] = [:]
     private var slots: [String: Int] = [:]
@@ -75,6 +105,7 @@ struct ViewBody {
     init(tree: FileTree, index: ValueIndex) {
         self.tree = tree
         self.index = index
+        code = Body(locals: [index.target == .wasm ? .uint : .nativeUInt])
         for (i, item) in index.imports.enumerated() where item.module == "FTLSViewRuntime" {
             slots[item.symbol] = index.functions.count + i
         }
@@ -98,6 +129,12 @@ struct ViewBody {
         guard tree.children(root).count == 1, let view = tree.children(root).first else {
             throw error(root, "expected a single root view")
         }
+        if let live = tree.liveView {
+            try bytes(live.name.utf8, at: root)
+            try call(.screen, live.navigation ? 1 : 0)
+            try bytes(live.state.utf8, at: root)
+            try call(.stateInt, tree.literal(live.initial, .int, negative: false, target: .wasm).1)
+        }
         constants = tree.viewStrings[root] ?? [:]
         for (slot, name) in (tree.viewBoolStates[root] ?? []).enumerated() {
             states[name] = UInt64(slot)
@@ -108,13 +145,13 @@ struct ViewBody {
     }
 
     private mutating func call(_ op: ViewOperation, _ values: UInt64...) throws {
-        guard let slot = slots[op.symbol], index.imports[slot - index.functions.count].signature ==
-              Signature(parameters: [.nativeUInt] + op.parameters, result: op.result),
+        let signature = op.signature(index.target)
+        guard let slot = slots[op.symbol], index.imports[slot - index.functions.count].signature == signature,
               values.count == op.parameters.count else {
             throw tree.file.error(0, "missing or incompatible view runtime function '\(op.symbol)'")
         }
         code.code.append(.get(0))
-        for (type, bits) in zip(op.parameters, values) { code.code.append(.literal(type, bits)) }
+        for (type, bits) in zip(signature.parameters.dropFirst(), values) { code.code.append(.literal(type, bits)) }
         code.code.append(.call(slot))
     }
 
@@ -145,9 +182,13 @@ struct ViewBody {
         guard tree[id].kind == .string, !spelling.utf8.contains(92) else {
             throw error(id, "expected plain text without escapes or interpolation")
         }
+        try bytes(spelling.utf8.dropFirst().dropLast(), at: id)
+    }
+
+    private mutating func bytes(_ input: some Collection<UInt8>, at id: NodeID) throws {
         // The final chunk can split a scalar across words, so the runtime
         // decodes UTF-8 only after all chunks have arrived.
-        var bytes = spelling.utf8.dropFirst().dropLast()[...]
+        var bytes = input[...]
         guard bytes.count <= 32_768 else { throw error(id, "text literal exceeds 32 KiB") }
         while !bytes.isEmpty {
             let count = min(16, bytes.count)
@@ -256,6 +297,13 @@ struct ViewBody {
         case .builder:
             let callee = parts.first!, name = tree.text(callee)
             let children = tree.children(parts.last!)
+            if let slot = tree.liveView?.actions[id] {
+                let args = tree.children(callee)
+                guard args.count == 1, let title = args.first else { throw error(id, "expected a Button title") }
+                try literal(title)
+                try call(.button, UInt64(slot))
+                return .view
+            }
             if name == "Toggle", !row, tree[callee].kind == .call {
                 let args = tree.children(callee)
                 guard args.count == 1, let arg = args.first, children.count == 1, let label = children.first else {
@@ -304,7 +352,9 @@ struct ViewBody {
                     } else {
                         let value = tree.children(segment).first!
                         let args = tree.children(value)
-                        if tree[value].kind == .conditional {
+                        if tree[value].kind == .reference, tree.text(value) == tree.liveView?.state {
+                            try call(.keyInt)
+                        } else if tree[value].kind == .conditional {
                             try conditionalString(value)
                         } else if tree[value].kind == .call, tree.text(value) == "Image",
                            args.count == 1, let arg = args.first, argument(arg).0 == "systemName" {
@@ -349,6 +399,28 @@ struct ViewBody {
                 return .view
             }
             let kind = try emit(base, depth: depth + 1)
+            if tree.liveView != nil {
+                if name == "padding", args.isEmpty {
+                    try call(.inset)
+                    return .view
+                }
+                if name == "navigationTitle", args.count == 1, let title = args.first {
+                    try literal(title)
+                    try call(.navigationTitle)
+                    return .view
+                }
+                if name == "buttonStyle", args.count == 1, let style = args.first {
+                    try call(.buttonStyle, tag(style, ["automatic", "bordered", "borderedProminent"]))
+                    return .view
+                }
+                if name == "frame", args.count == 2, let x = args.first, let y = args.last,
+                   argument(x).0 == "maxWidth", argument(y).0 == "maxHeight" {
+                    _ = try tag(argument(x).1, ["infinity"])
+                    _ = try tag(argument(y).1, ["infinity"])
+                    try call(.expandBoth)
+                    return .view
+                }
+            }
             if kind == .text, name == "underline" || name == "strikethrough" {
                 var color: UInt64 = 0
                 if !args.isEmpty {

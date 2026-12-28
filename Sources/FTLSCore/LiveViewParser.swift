@@ -1,0 +1,124 @@
+/// A single SwiftUI screen, optionally wrapped in a WindowGroup.
+/// Reuse the ordinary expression parser and keep button bodies as Swift
+/// statements. Only the host owns the State storage between evaluations.
+public struct LiveViewParser: SourceParser {
+    public init() {}
+
+    public func parse(_ file: SourceFile) throws -> FileTree {
+        var source = file.source
+        guard source.utf8.count < UInt32.max else { throw file.error(0, "source exceeds 32-bit offset limit") }
+        return try source.withUTF8 { bytes in
+            var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
+            parser.builderClosures = true
+            parser.tree.needsValues = true
+            try parser.liveScreen()
+            parser.tree.directives = parser.lexer.directives
+            return parser.tree
+        }
+    }
+}
+
+extension Parser {
+    private mutating func expect(_ tokens: String...) throws {
+        for text in tokens { try require(text) }
+    }
+
+    mutating func liveScreen() throws {
+        try advance()
+        var swiftUI = false
+        while try take("import") {
+            switch token.text {
+            case "SwiftUI": swiftUI = true
+            case "Isomer", "Observation": break
+            default: throw error("unsupported live view import")
+            }
+            try advance()
+            try separator(atTopLevel: true)
+        }
+        guard swiftUI else { throw error("expected import SwiftUI") }
+        var navigation = false
+        var screen: String?
+        var app: String?
+        if try take("@") {
+            try expect("main", "struct")
+            app = try name().text
+            try expect(":", "App", "{", "var", "body", ":", "some", "Scene", "{", "WindowGroup", "{")
+            navigation = try take("NavigationStack")
+            if navigation { try require("{") }
+            screen = try name().text
+            try expect("(", ")")
+            if navigation { try require("}") }
+            try expect("}", "}", "}")
+            try separator(atTopLevel: true)
+        }
+        try require("struct")
+        let view = try name()
+        guard app != view.text, screen == nil || screen == view.text else {
+            throw tree.file.error(view.offset, "expected the root View declared by the app")
+        }
+        try expect(":", "View", "{", "@", "State", "private", "var")
+        let property = try name()
+        guard property.text != "body" else { throw error("duplicate view property") }
+        if try take(":") { try require("Int") }
+        try require("=")
+        guard token.kind == .integer else { throw error("expected a nonnegative Int literal for @State") }
+        let initial = tree.append(.integer, at: token.offset, text: token.text)
+        try advance()
+        try separator(atTopLevel: true)
+        try expect("var", "body", ":", "some", "View")
+        let body = try block()
+        try require("}")
+        try separator(atTopLevel: true)
+        guard token.kind == .end else { throw error("expected one live screen") }
+        let context = tree.append(.reference, at: view.offset, text: "UInt")
+        let parameter = tree.append(.parameter, at: view.offset, text: "context", children: [context])
+        tree.functions.append(Function(name: "ftls_body1", offset: view.offset, parameters: [parameter],
+                                       result: "Void", body: body, isPublic: true))
+        var live = FileTree.LiveView(body: body, name: view.text, navigation: navigation,
+                                     state: property.text, initial: initial)
+        var stack = [body]
+        while let node = stack.popLast() {
+            let parts = tree.children(node)
+            if tree[node].kind == .builder, let call = parts.first, tree[call].kind == .call,
+               tree.text(call) == "Button", let closure = parts.last {
+                let slot = live.actions.count
+                guard slot < 64 else { throw tree.file.error(Int(tree[node].offset), "too many live actions") }
+                try liveAction(closure, state: property.text, slot: slot)
+                live.actions[node] = slot
+            } else {
+                stack.append(contentsOf: parts.reversed())
+            }
+        }
+        tree.liveView = live
+    }
+
+    /// Synthesize (Int) -> Int around a mutation. The ordinary checker
+    /// handles typing and checked arithmetic, including overflow traps.
+    private mutating func liveAction(_ closure: NodeID, state: String, slot: Int) throws {
+        let offset = Int(tree[closure].offset)
+        let statements = tree.children(closure)
+        guard statements.count == 1, let mutation = statements.first, tree[mutation].kind == .assign,
+              let lhs = tree.children(mutation).first, tree[lhs].kind == .reference, tree.text(lhs) == state else {
+            throw tree.file.error(offset, "expected one assignment to @State property '\(state)'")
+        }
+        // Keep generated names out of the user's scope.
+        var pending = [mutation]
+        while let id = pending.popLast() {
+            switch tree[id].kind {
+            case .reference where tree.text(id) == state, .integer, .binary, .prefix: break
+            case .assign where id == mutation: break
+            default: throw tree.file.error(Int(tree[id].offset), "expected an integer expression using '\(state)'")
+            }
+            pending.append(contentsOf: tree.children(id))
+        }
+        let type = tree.append(.reference, at: offset, text: "Int")
+        let input = tree.append(.parameter, at: offset, text: "$input", children: [type])
+        let value = tree.append(.reference, at: offset, text: "$input")
+        let local = tree.append(.variable, at: offset, text: state, children: [type, value])
+        let result = tree.append(.reference, at: offset, text: state)
+        let exit = tree.append(.exit, at: offset, children: [result])
+        let block = tree.append(.block, at: offset, children: [local, mutation, exit])
+        tree.functions.append(Function(name: "ftls_action1_\(slot)", offset: offset, parameters: [input],
+                                       result: "Int", body: block, isPublic: true))
+    }
+}

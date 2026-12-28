@@ -26,7 +26,9 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
             let result = fields[1] == "Void" ? nil : try type(fields[1])
             plugins.append(WasmEntryPoint(String(fields[0]), parameters: try fields.dropFirst(2).map(type), result: result))
         }
-        let compiler = Compiler(configuration: .init(wasmFuel: fuel), plugins: plugins)
+        let configuration = Configuration(wasmFuel: fuel)
+        let compiler = contractSize == -1 ? Compiler.liveView(configuration: configuration)
+            : Compiler(configuration: configuration, plugins: plugins)
         let wasm = try compiler.compile(String(decoding: bytes, as: UTF8.self), to: .wasm)
         wasm.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
         return 0
