@@ -219,16 +219,16 @@ import WireValues
 @Test func recordBooleanStorage() throws {
     #expect(attachmentFlag(true) && !attachmentFlag(false))
     struct Envelope {
-        var value: Attachment
+        var value: WireValues.Attachment
         var marker: UInt8
     }
     @inline(never) func replace<T>(_ old: inout T, _ value: T) { old = value }
     let long = String(repeating: "item", count: 10)
-    let item = Attachment(title: long, location: long, count: 37, visible: true)
-    #expect(Attachment(title: long, location: long, count: 37) == item)
+    let item = WireValues.Attachment(title: long, location: long, count: 37, visible: true)
+    #expect(WireValues.Attachment(title: long, location: long, count: 37) == item)
     #expect(!Header(key: "a", value: "b").active)
     var envelope = Envelope(value: item, marker: 0xc3)
-    #expect(MemoryLayout<Attachment>.size == 41 && MemoryLayout<Attachment>.stride == 48)
+    #expect(MemoryLayout<WireValues.Attachment>.size == 41 && MemoryLayout<WireValues.Attachment>.stride == 48)
     #expect(MemoryLayout<Envelope>.offset(of: \.marker) == 41)
     envelope.value.visible = false
     #expect(envelope.marker == 0xc3 && !envelope.value.visible)
@@ -237,7 +237,7 @@ import WireValues
     replace(&envelope.value, item)
     #expect(envelope.marker == 0xc3 && envelope.value == item)
     let data = try JSONEncoder().encode([item, hidden])
-    #expect(try JSONDecoder().decode([Attachment].self, from: data) == [item, hidden])
+    #expect(try JSONDecoder().decode([WireValues.Attachment].self, from: data) == [item, hidden])
     let header = Header(active: true, key: long, value: "value")
     #expect(MemoryLayout<Header>.size == 40)
     let encoded = try JSONEncoder().encode(header)
