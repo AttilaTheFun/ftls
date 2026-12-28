@@ -47,6 +47,31 @@ import Testing
 import Foundation
 import WireValues
 
+private protocol HasBoundary { var boundary: Int { get } }
+extension Channel: HasBoundary {}
+
+@inline(never) private func viaWitness<T: HasBoundary>(_ value: T) -> Int { value.boundary }
+
+@Test func importedEnumMembers() throws {
+    let all = Array(Channel.allCases)
+    #expect(all.count == 256)
+    for (i, channel) in all.enumerated() {
+        let expected = [0, 128, 255].contains(i) ? i : -1
+        #expect(channel.boundary == expected)
+        #expect(viaWitness(channel) == expected)
+    }
+    #expect(Channel(rawValue: "c255")?.boundary == 255)
+    #expect(Channel(rawValue: "missing") == nil)
+    let values = Array(ReadingSource.allCases)
+    #expect(values.map(\.distance) == [0, 5000000000, nil])
+    let titles = ["Here", "Somewhere else on the network", "Past"]
+    for (i, value) in values.enumerated() {
+        #expect(value.title == titles[i])
+        #expect(value.matches(titles[i]))
+        #expect(!value.matches(titles[(i + 1) % titles.count]))
+    }
+}
+
 @Test func importedEnumWitnesses() throws {
     let sources = Array(ReadingSource.allCases)
     #expect(sources == [.local, .remote, .archive])
