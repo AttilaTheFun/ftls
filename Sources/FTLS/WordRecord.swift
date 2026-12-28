@@ -144,7 +144,8 @@ struct WordRecord: Codable, Equatable, Sendable {
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
         if extended {
             // A nonoptional String or an Array supplies 4096 spare values.
-            guard indirect, fields.indices.contains(where: { isList($0) || isString($0) && !isNullableString($0) }),
+            guard indirect, let first = fields.indices.first(where: isString),
+                  list != nil || !isNullableString(first),
                   nullableStrings & ~strings == 0, parameters == Array(fields.indices.prefix(parameters.count)),
                   fields.indices.dropFirst(parameters.count).allSatisfy({ isMutable($0) && (isOptional($0) || isNullableString($0) || isOptionalTag($0)) }),
                   coding.map(\.index) == Array(fields.indices) else { return false }
