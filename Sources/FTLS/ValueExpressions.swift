@@ -348,14 +348,18 @@ extension ValueChecker {
     }
 
     private func tupleExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
-        guard let expected, case .tuple(let types) = expected, types.count == tree.children(id).count else {
-            throw error(id, "tuple requires matching scalar context")
+        guard let type = expected?.payload, case .tuple(let elements) = type,
+              elements.count == tree.children(id).count else {
+            throw error(id, "tuple requires matching context")
         }
-        let result = allocate(expected)
-        for (i, child) in tree.children(id).enumerated() {
-            copy(try require(child, .scalar(types[i])), to: result.first + i)
+        let result = allocate(type)
+        var first = result.first
+        for (element, child) in zip(elements, tree.children(id)) {
+            let value = try require(child, element.type)
+            initializeResult(Value(type: value.type, first: first, count: value.count), from: value)
+            first += value.count
         }
-        return result
+        return index.managed(type) ? try acceptOwned(result, at: id) : result
     }
 
     private func arrayExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {

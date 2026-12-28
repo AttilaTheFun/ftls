@@ -35,6 +35,13 @@ extension ValueChecker {
             body.code += [.get(value.first), .branch]
             manage(Value(type: payload, first: value.first + 1, count: value.count - 1), copy: copy)
             body.code.append(.end)
+        case .tuple(let elements):
+            var first = value.first
+            for element in elements {
+                let width = index.lanes(element.type).count
+                manage(Value(type: element.type, first: first, count: width), copy: copy)
+                first += width
+            }
         case .record:
             if let groups = index.layouts[value.type]?.payloadGroups, !groups.isEmpty {
                 for (payload, tags) in groups where index.managed(payload.type) {

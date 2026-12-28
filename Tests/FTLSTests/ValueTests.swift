@@ -337,3 +337,14 @@ func rejectInvalidInitializationOrEffect(_ source: String) {
 func invalidWhereConditions(_ source: String) {
     #expect(throws: CompilerDiagnostic.self) { try fast.compile(source) }
 }
+
+@Test(arguments: [
+    "func f() -> (x: Int, x: Int) { (1, 2) }",
+    "func f() -> (x: Bool, y: Int) { (1, 2) }",
+    "func f(_ a: (x: Bool, y: Int)) -> Int { a.2 }",
+    "struct Recursive { var contents: (n: Int, next: Recursive?) }",
+    "typealias Bad = (x: Int, y: Bad)",
+])
+func rejectInvalidTuples(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) { try fast.compile(source) }
+}

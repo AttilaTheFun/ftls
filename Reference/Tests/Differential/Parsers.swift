@@ -369,6 +369,19 @@ func rejection(_ source: String) {
         public func readings(_ values: [Int]) -> String {
             values.map { String($0) }.joined(separator: ", ")
         }
+        func labels(_ value: String) -> (name: String, extra: String?) {
+            if value.isEmpty { return (value, nil) }
+            return (value + "!", value)
+        }
+        func labelPair(_ value: String) -> (first: String, last: String)? {
+            guard !value.isEmpty else { return nil }
+            let (name, extra) = labels(value)
+            return (name, extra ?? "unused")
+        }
+        public func combineLabels(_ value: String) -> String {
+            guard let result = labelPair(value) else { return "empty" }
+            return result.first + result.1
+        }
         public func wordLengths(_ words: [String]) -> [Int] { words.map(\.count) }
         public func snapshotFilter(_ input: [Int]) -> [Int] {
             var working = input
@@ -735,6 +748,16 @@ func rejection(_ source: String) {
 
 @Test func filteredControlFlow() throws {
     try compare([SourceFile(name: "Filter.swift", source: """
+        enum Route { case local, remote }
+        func family(_ n: Int32) -> (code: Int32, route: Route?) {
+            if n < 0 { return (n, nil) }
+            return (n, .remote)
+        }
+        public func lookup(_ n: Int32) -> Int32 {
+            let result = family(n)
+            guard let route = result.route else { return result.0 }
+            return route == .remote ? result.code + 1 : 0
+        }
         enum Item { case number(Int32), empty }
         struct Filter {
             var enabled = true

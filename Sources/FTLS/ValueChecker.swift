@@ -461,9 +461,14 @@ final class ValueChecker {
                 guard case .tuple(let types) = tuple.type, parts.count == types.count + 1 else {
                     throw error(id, "expected a matching tuple")
                 }
-                for (i, name) in parts.dropLast().enumerated() where tree.text(name) != "_" {
-                    let value = Value(type: .scalar(types[i]), first: tuple.first + i, count: 1)
-                    try bind(name, snapshot(value), mutable: false)
+                var offset = tuple.first
+                for (element, name) in zip(types, parts.dropLast()) {
+                    let width = index.lanes(element.type).count
+                    if tree.text(name) != "_" {
+                        let item = Value(type: element.type, first: offset, count: width)
+                        try bind(name, binding(item, at: name), mutable: false)
+                    }
+                    offset += width
                 }
             case .uninitialized:
                 guard let type = resolve(tree.text(first!)), type != .void, !index.managed(type) else { throw error(id, "invalid local type") }
