@@ -278,6 +278,65 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
     guard try run([path("app")]) == "42 42 true false 1.5" else {
         throw Failure("stock module and FTLS symbol results differ")
     }
+    #if os(Linux)
+    // Compile the same module with the stock compiler for the ABI comparison.
+    // The client's type metadata, reflection records and code must all link
+    // using just FTLS's objects. Test two owners in one file and a third in
+    // another, including word substitution in an owner and a cross-file call.
+    try write("First.swift", """
+        public enum DemoTools {
+            public static func run(_ n: Int) -> Int { More.twice(n) }
+            public static func answer() -> Int { 42 }
+        }
+        public enum Empty { public static func one() -> Int { 1 } }
+        """)
+    try write("Second.swift", """
+        public enum More { public static func twice(_ n: Int) -> Int { n + n } }
+        """)
+    let sources = [path("First.swift"), path("Second.swift")]
+    let objects = [path("First.o"), path("Second.o")]
+    let outputs = Dictionary(uniqueKeysWithValues: zip(sources, objects).map { ($0, ["object": $1]) })
+    try JSONEncoder().encode(outputs).write(to: dir.appendingPathComponent("split.json"))
+    let flags = ["-parse-as-library", "-module-name", "DemoKit", "-swift-version", "6"]
+    try run(["swiftc"] + flags + ["-whole-module-optimization", "-emit-module-path", path("DemoKit.swiftmodule"),
+                                   "-c", "-o", path("Reference.o")] + sources)
+    try run([driver] + flags + ["-c", "-o", path("All.o")] + sources)
+    try run([driver] + flags + ["-c", "-output-file-map", path("split.json")] + sources)
+    func defined(_ object: String) throws -> Set<String> {
+        let output = try run(["nm", "-g", "--defined-only", path(object)])
+        return Set(output.split(separator: "\n").compactMap { line in
+            guard let field = line.split(whereSeparator: \.isWhitespace).last, field.hasPrefix("$s7DemoKit") else {
+                return nil
+            }
+            return String(field)
+        })
+    }
+    let oracle = try defined("Reference.o")
+    let left = try defined("First.o"), right = try defined("Second.o")
+    guard oracle.count == 13, try defined("All.o") == oracle,
+          left.isDisjoint(with: right), left.union(right) == oracle else {
+        throw Failure("namespace ABI symbols disagree with Swift or duplicate a split definition")
+    }
+    try write("main.swift", """
+        import DemoKit
+        func check<T>(_ type: T.Type, _ name: String) {
+            precondition(String(reflecting: type) == name)
+            precondition(_typeByName(name) == type)
+            precondition(MemoryLayout<T>.size == 0 && MemoryLayout<T>.stride == 1)
+        }
+        check(DemoTools.self, "DemoKit.DemoTools")
+        check(Empty.self, "DemoKit.Empty")
+        check(More.self, "DemoKit.More")
+        precondition(DemoTools.run(21) == DemoTools.answer() && Empty.one() == 1)
+        print("ok")
+        """)
+    try run(["swiftc", "-I", dir.path, "-c", path("main.swift"), "-o", path("Client.o")])
+    for files in [[path("All.o")], objects] {
+        try run(["swiftc", path("Client.o"), "-o", path("client")] + files)
+        guard try run([path("client")]) == "ok" else { throw Failure("Swift namespace metadata failed") }
+    }
+    print("ARM64 ELF namespace symbols, reflection, type lookup and split objects passed")
+    #endif
     print("bidirectional Swift interface and Swift symbol round trip passed")
 }
 

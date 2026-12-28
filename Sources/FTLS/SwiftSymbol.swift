@@ -7,6 +7,12 @@ public enum SwiftSymbol {
         encode(module: module, enumOwner: nil, name: name, labels: labels, parameters: parameters, result: result)
     }
 
+    static func enumContext(module: String, name: String) -> String? {
+        var words = Words()
+        guard let context = words.encode(module), let owner = words.encode(name) else { return nil }
+        return "$s" + context + owner + "O"
+    }
+
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
                        parameters: [String], result: String) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
