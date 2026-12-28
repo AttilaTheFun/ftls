@@ -25,6 +25,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
             case value, list, textGetter
             case staticText, constant, staticString
+            case staticInt64, staticIntegers(words: Int)
             case indirectText, optionalSelf
             case select(label: String, type: String, text: Bool)
             case parse(label: String)
@@ -38,6 +39,24 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         let name: String
         let form: Form
+
+        init?(integerGetter info: Callable, owner: WordRecord) {
+            let fn = info.function
+            guard fn.kind == .typeGetter, fn.isPublic, info.tree.storedGetterOffsets.contains(fn.offset),
+                  owner.integerLayout else { return nil }
+            name = fn.name
+            if info.result == .scalar(.i64) { form = .staticInt64 }
+            else if info.result == .record(owner.name) { form = .staticIntegers(words: owner.words) }
+            else { return nil }
+        }
+
+        var staticWords: Int? {
+            switch form {
+            case .staticInt64: 1
+            case .staticIntegers(let words): words
+            default: nil
+            }
+        }
 
         init(constant: String) {
             name = constant
@@ -141,6 +160,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             switch form {
             case .convert(let type): return owner.stringLayout && records.contains { $0.name == type && $0.stringLayout }
             case .staticString, .indirectText, .optionalSelf, .select, .parse: return owner.stringLayout
+            case .staticInt64: return owner.integerLayout
+            case .staticIntegers(let words): return owner.integerLayout && words == owner.words
             case .constant: return owner.integerDefault == name
             case .staticText: return owner.embedded != nil
             case .transform(_, let type, let tag):
@@ -167,7 +188,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var enumType: String? {
             switch form {
             case .select(_, let type, _): type
-            case .convert, .indirectText, .optionalSelf, .staticString, .parse: nil
+            case .convert, .indirectText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
             case .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
@@ -185,6 +206,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let arg = label == "_" ? "_" : "`\(label)`"
                 let result = text ? "Swift.String" : "`\(owner)`"
                 return "  public func \(base)(\(arg) value: `\(type)`) -> \(result)?\n"
+            case .staticInt64: return "  public static var \(base): Swift.Int64 { get }\n"
+            case .staticIntegers: return "  public static var \(base): `\(owner)` { get }\n"
             case .constant: return "  public static var \(base): Swift.Int { get }\n"
             case .staticText: return "  public static func \(base)(_ text: Swift.String) -> Swift.String\n"
             case .transform(let label, let item, _):
@@ -208,6 +231,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                     "(`\(first)`: `\(type)`, `\(second)`: `\(owner)`?)\n"
             }
         }
+    }
+
+    var integerLayout: Bool {
+        parentName == nil && managed == nil && optional == 0 && (1...4).contains(words)
     }
 
     var stringLayout: Bool {
@@ -860,6 +887,51 @@ struct WordRecord: Codable, Equatable, Sendable {
 }
 
 extension FileTree {
+    // Accept only literal arithmetic and references to stored integer
+    // literals. General lazy initialization requires a shared internal
+    // addressor as well as the public one.
+    mutating func lowerIntegerRecords() {
+        guard !staticProperties.isEmpty else { return }
+        var lowered: Set<Int> = []
+        for property in staticProperties where property.isPublic {
+            let call = property.value
+            guard self[call].kind == .call, text(call) == property.owner,
+                  property.type == nil || property.type == property.owner else { continue }
+            let constructors = functions.filter { $0.owner == property.owner && $0.kind == .initializer }
+            guard constructors.count == 1, let initFn = constructors.first, !initFn.isThrowing,
+                  initFn.parameters.count == children(call).count,
+                  children(initFn.body).allSatisfy({ statement in
+                      guard self[statement].kind == .assign, text(statement) == "=",
+                            let lhs = children(statement).first, let base = memberBase(lhs, text(lhs)),
+                            self[base].kind == .reference, text(base) == "self",
+                            let rhs = children(statement).last, self[rhs].kind == .reference else { return false }
+                      return initFn.parameters.contains { text($0) == text(rhs) }
+                  }) else { continue }
+            let literals = Set(functions.compactMap { fn -> String? in
+                guard fn.owner == property.owner, fn.kind == .typeGetter, storedGetterOffsets.contains(fn.offset),
+                      fn.result == "Int" || fn.result == "Int64",
+                      let value = children(fn.body).first, self[value].kind == .integer else { return nil }
+                return fn.name
+            })
+            func constant(_ id: NodeID) -> Bool {
+                switch self[id].kind {
+                case .integer: true
+                case .reference: literals.contains(text(id))
+                case .argument: children(id).allSatisfy(constant)
+                case .binary: ["+", "-", "*"].contains(text(id)) && children(id).allSatisfy(constant)
+                default: false
+                }
+            }
+            guard children(call).allSatisfy(constant) else { continue }
+            let body = append(.block, at: property.offset, children: [call])
+            functions.append(Function(name: property.name, offset: property.offset, parameters: [],
+                                      result: property.owner, body: body, owner: property.owner, kind: .typeGetter, isPublic: true))
+            storedGetterOffsets.insert(property.offset)
+            lowered.insert(property.offset)
+        }
+        staticProperties.removeAll { lowered.contains($0.offset) }
+    }
+
     // Lower a pair of single-value Codable witnesses as one unit. Only
     // remove the functions after checking every statement and argument.
     mutating func lowerStringCoders() {

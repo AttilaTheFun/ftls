@@ -57,6 +57,8 @@ public enum SwiftSymbol {
             guard label == "_" || valid(label), let part = label == "_" ? "y" : words.encode(label),
                   let item = words.encode(type) else { return nil }
             return stem + part + (text ? "SSSgAA" : "ACSgAA") + item + (label == "_" ? "OF" : "O_tF")
+        case .staticInt64: return stem + "s5Int64VvgZ"
+        case .staticIntegers: return stem + "ACvgZ"
         case .constant: return stem + "SivgZ"
         case .staticText: return stem + "yS2SFZ"
         case .transform(let label, let item, let tag):

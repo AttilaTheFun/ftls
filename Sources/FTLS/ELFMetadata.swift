@@ -1124,14 +1124,14 @@ extension ELFMetadata {
             text.words(0xf100007f, 0x1a9f07e1) // cmp x3,#0 ; cset w1,ne
             textRelocations.quads(text.count, (symbol << 32) | 282, 0)
             text.words(0x14000000)
-        case .value, .list, .constant, .staticString:
+        case .value, .list, .constant, .staticString, .staticInt64, .staticIntegers:
             // A client compiled against static let can call the addressor
             // directly. Publish stable storage and once-initialize the owned
             // value even when the first access comes from a different DSO.
             let data = Section.caches.rawValue
             parts[data].data.align(8)
             let token = parts[data].data.count
-            let bytes = member.form == .value || member.form == .staticString ? 16 : 8
+            let bytes = member.staticWords.map { $0 * 8 } ?? (member.form == .value || member.form == .staticString ? 16 : 8)
             parts[data].data.zeroes(8 + bytes)
             let property = String(name.dropLast(2)) // ...v
             globals.words(strings.string(property + "pZ"), (Section.caches.index << 16) | 0x311)
@@ -1154,13 +1154,17 @@ extension ELFMetadata {
             // across the FTLS initializer and transfer the +1 result.
             text.words(0xa9bf7be0)
             textRelocations.quads(text.count, (symbol << 32) | 283, 0)
-            text.words(0x94000000, 0xa8c17be2, bytes == 8 ? 0xf9000040 : 0xa9000440, 0xd65f03c0)
+            // x0...x3 can all contain a direct integer record result.
+            text.words(0x94000000, 0xa8c17be9) // ldp x9,lr,[sp],#16
+            for word in 0..<(bytes / 8) { text.words(0xf9000120 | (word << 10) | word) }
+            text.words(0xd65f03c0)
             let getter = text.count
             text.words(0xf81f0ffe)
             let delta = UInt32(truncatingIfNeeded: (start - text.count) / 4)
             text.u32(0x94000000 | (delta & 0x03ffffff))
-            text.words(0xf84107fe, bytes == 8 ? 0xf9400000 : 0xa9400400)
-            if member.form == .constant { text.words(0xd65f03c0) }
+            text.words(0xf84107fe)
+            for word in (0..<(bytes / 8)).reversed() { text.words(0xf9400000 | (word << 10) | word) }
+            if member.form == .constant || member.staticWords != nil { text.words(0xd65f03c0) }
             else { tailCall(bytes == 8 ? "swift_bridgeObjectRetain" : "ftls1_string_copy", text: &text, strings: &strings) }
             recordMethod(name, getter, text.count, strings: &strings)
             return

@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.members?.contains(where: { $0.staticWords != nil }) == true }) == true { return 36 }
         if records?.contains(where: { $0.members?.contains(where: { $0.usesStringLayout }) == true }) == true { return 35 }
         if records?.contains(where: { $0.tags.contains { $0.codable == false } }) == true { return 34 }
         if records?.contains(where: { $0.lists.contains { $0.nullable == true } }) == true { return 33 }
@@ -511,6 +512,14 @@ extension Index {
                         let member = WordRecord.Member(constant: fn.name)
                         recordMembers[record.name, default: []].append(member)
                         declarations[slot].linkName = base + "SivgZ_ftls"
+                        declarations[slot].recordMember = member
+                        continue
+                    }
+                    if let values, let member = WordRecord.Member(integerGetter: values.functions[slot], owner: record),
+                       let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
+                        recordMembers[record.name, default: []].append(member)
+                        declarations[slot].signature.swiftTuple = signature.resultCount > 1
+                        declarations[slot].linkName = symbol + "_ftls"
                         declarations[slot].recordMember = member
                         continue
                     }

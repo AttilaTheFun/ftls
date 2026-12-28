@@ -253,6 +253,7 @@ public struct CompilationSession: ~Copyable {
                 if compiler.module?.runtime == true {
                     tree.lowerStringCoders()
                     tree.lowerLiteralByteArrays()
+                    tree.lowerIntegerRecords()
                 }
                 parsed[name] = tree
                 trees.append(tree)

@@ -1044,6 +1044,20 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func seconds(_ input: Double) -> Double {
             Date(timeIntervalSince1970: input).timeIntervalSince1970
         }
+        public struct Capacity: Codable, Hashable {
+            public var count: Int
+            public var length: Int64
+            public var width: Int64
+            public var height: Int64
+            public init(count: Int, length: Int64, width: Int64, height: Int64) {
+                self.count = count
+                self.length = length
+                self.width = width
+                self.height = height
+            }
+            public static let scale: Int64 = 1_073_741_824
+            public static let normal = Capacity(count: 3, length: 4 * scale, width: 5 * scale, height: 6 * scale)
+        }
         public struct MailRoute: Equatable {
             public static let prefix = "wire="
             public var title: String
@@ -1410,6 +1424,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         let answer = Poll.Answer(label: long)
+        precondition(Capacity.scale == 1073741824)
+        let capacity = Capacity(count: 3, length: 4294967296, width: 5368709120, height: 6442450944)
+        precondition(Capacity.normal == capacity && Set([capacity, Capacity.normal]).count == 1)
         let mailRoute = MailRoute(title: long, subtitle: "two", items: ["normal", "priority"])
         precondition(mailRoute.label == MailRoute.prefix + long)
         precondition(mailRoute.preferred?.title == "priority" && mailRoute.selecting(.retired) == nil)
