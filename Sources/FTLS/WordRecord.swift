@@ -14,6 +14,58 @@ struct WordRecord: Codable, Equatable, Sendable {
     let hashable: Bool
     let equatable: Bool
     var rawString: Bool?
+    var members: [Member]?
+
+    struct Member: Codable, Equatable, Sendable {
+        enum Form: Codable, Equatable, Sendable {
+            case value, list
+            case string(label: String, argument: String)
+            case pair(label: String, type: String, first: String, second: String)
+        }
+        let name: String
+        let form: Form
+
+        init?(_ info: Callable, owner: String) {
+            name = info.function.name
+            switch info.function.kind {
+            case .typeGetter where info.result == .record(owner): form = .value
+            case .typeGetter where info.result == .collection(owner, keyed: false): form = .list
+            case .method, .typeMethod:
+                guard info.parameters.count == 1, let parameter = info.parameters.first,
+                      parameter.defaultValue == nil else { return nil }
+                if info.function.kind == .method, info.result == .string, case .record(let type) = parameter.type {
+                    form = .string(label: parameter.label, argument: type)
+                } else if info.function.kind == .typeMethod, parameter.type == .string,
+                          case .tuple(let parts) = info.result, parts.count == 2,
+                          case .record(let type) = parts[0].type, parts[1].type == .optional(.record(owner)),
+                          let first = parts[0].label, let second = parts[1].label {
+                    form = .pair(label: parameter.label, type: type, first: first, second: second)
+                } else { return nil }
+            default: return nil
+            }
+        }
+
+        var enumType: String? {
+            switch form {
+            case .value, .list: nil
+            case .string(_, let type), .pair(_, let type, _, _): type
+            }
+        }
+
+        func declaration(owner: String) -> String {
+            let base = "`\(name)`"
+            switch form {
+            case .value: return "  public static var \(base): `\(owner)` { get }\n"
+            case .list: return "  public static var \(base): [`\(owner)`] { get }\n"
+            case .string(let label, let type):
+                return "  public func \(base)(`\(label)` p: `\(type)`) -> Swift.String\n"
+            case .pair(let label, let type, let first, let second):
+                return "  public static func \(base)(`\(label)` p: Swift.String) -> " +
+                    "(`\(first)`: `\(type)`, `\(second)`: `\(owner)`?)\n"
+            }
+        }
+    }
+
     var nested: Nested?
     var numeric: Numeric?
     var realMask: UInt16?
@@ -423,6 +475,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")
         source += "  public init(\(labels))\n"
+        for member in members ?? [] { source += member.declaration(owner: name) }
         for flag in flagGetters ?? [] { source += "  public var \(quoted(flag)): Swift.Bool { get }\n" }
         for projection in projections ?? [] {
             let label = quoted(projection.name), type = quoted(projection.type)

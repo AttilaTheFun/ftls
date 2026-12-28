@@ -32,6 +32,27 @@ public enum SwiftSymbol {
         return symbol
     }
 
+    static func recordMember(module: String, owner: String, member: WordRecord.Member) -> String? {
+        var words = Words()
+        func valid(_ name: String) -> Bool { isIdentifier(name) && name != "_" }
+        guard valid(member.name), let parent = words.encode(module), let record = words.encode(owner),
+              let name = words.encode(member.name) else { return nil }
+        let stem = "$s" + parent + record + "V" + name
+        switch member.form {
+        case .value: return stem + "ACvgZ"
+        case .list: return stem + "SayACGvgZ"
+        case .string(let label, let argument):
+            guard valid(label), let parameter = words.encode(label), let type = words.encode(argument) else { return nil }
+            return stem + parameter + "SSAA" + type + "O_tF"
+        case .pair(let label, let type, let first, let second):
+            guard valid(label), valid(first), valid(second),
+                  let parameter = words.encode(label), let tag = words.encode(type),
+                  let left = words.encode(first), let right = words.encode(second) else { return nil }
+            let tuple = "AA" + tag + "O" + left + "_ACSg" + right + "t"
+            return stem + parameter + tuple + "SS_tFZ"
+        }
+    }
+
     static func projection(module: String, owner: String, entry: WordRecord.Projection) -> String? {
         var words = Words()
         guard let parent = words.encode(module), let record = words.encode(owner),

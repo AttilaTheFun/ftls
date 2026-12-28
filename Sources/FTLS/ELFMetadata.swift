@@ -945,6 +945,28 @@ extension ELFMetadata {
         parts[ro].data.words(0)
     }
 
+    mutating func recordMember(_ member: WordRecord.Member, name: String, slot: Int,
+                               text: inout Bytes, strings: inout Bytes) {
+        let start = text.count
+        let symbol = 1 + localCount + slot
+        switch member.form {
+        case .value, .list: return // direct entry points
+        case .string:
+            // Swift takes the enum argument before the borrowed String receiver.
+            text.words(0x53001c09, 0xaa0103e0, 0xaa0203e1, 0x2a0903e2)
+            textRelocations.quads(text.count, (symbol << 32) | 282, 0)
+            text.words(0x14000000)
+        case .pair:
+            // FTLS returns (enum, some, low, high). Swift encodes nil as
+            // a null String object word in the final lane of the tuple.
+            text.words(0xf81f0ffe)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0x7100003f, 0x9a9f1041, 0x9a9f1062) // cmp w1,#0 ; csel x1,x2,xzr,ne ; csel x2,x3,xzr,ne
+            text.words(0xf84107fe, 0xd65f03c0)
+        }
+        recordMethod(name, start, text.count, strings: &strings)
+    }
+
     mutating func enumMember(_ name: String, slot: Int, arguments: Int, optional: Bool,
                              text: inout Bytes, strings: inout Bytes) {
         // Swift passes the byte-sized receiver after the explicit arguments.

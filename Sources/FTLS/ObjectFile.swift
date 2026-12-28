@@ -173,6 +173,11 @@ struct ObjectFile {
             }
             for slot in definitions {
                 let decl = index.declarations[slot]
+                if let member = decl.recordMember,
+                   let name = SwiftSymbol.recordMember(module: api.name, owner: decl.function.owner, member: member) {
+                    metadata.recordMember(member, name: name, slot: slot - definitions.lowerBound,
+                                          text: &table.text, strings: &table.strings)
+                }
                 if let name = decl.recordFlag, let record = index.values?.wordRecords[decl.function.owner] {
                     metadata.recordFlag(record, name: name, slot: slot - definitions.lowerBound,
                                         text: &table.text, strings: &table.strings)

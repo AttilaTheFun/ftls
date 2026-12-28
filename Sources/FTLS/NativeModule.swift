@@ -232,6 +232,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                           let base = SwiftSymbol.recordContext(module: name, name: record.name, member: flag),
                           symbols.insert(base + "Sbvg").inserted else { throw file.error(0, "invalid record getter") }
                 }
+                for member in record.members ?? [] {
+                    guard record.rawString == true,
+                          member.enumType.map({ type in rawEnums?.contains { $0.name == type } == true }) ?? true,
+                          let symbol = SwiftSymbol.recordMember(module: name, owner: record.name, member: member),
+                          symbols.insert(symbol).inserted else { throw file.error(0, "invalid raw record member") }
+                }
                 for entry in record.projections ?? [] {
                     guard unions?.contains(where: { $0.name == entry.type }) == true,
                           let symbol = SwiftSymbol.projection(module: name, owner: record.name, entry: entry),
@@ -371,6 +377,7 @@ extension Index {
         var unions: [UnionLayout] = []
         var wordRecords: [WordRecord] = []
         var flagGetters: [String: [String]] = [:]
+        var recordMembers: [String: [WordRecord.Member]] = [:]
         var projections: [String: [WordRecord.Projection]] = [:]
         var unionMembers: [String: [UnionEntry]] = [:]
         var constructors: [String: [String]] = [:]
@@ -453,6 +460,19 @@ extension Index {
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
+                    if record.rawString == true, fn.isPublic, let info = values?.functions[slot],
+                       let member = WordRecord.Member(info, owner: record.name),
+                       let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
+                        recordMembers[record.name, default: []].append(member)
+                        declarations[slot].signature.swiftTuple = signature.resultCount > 1
+                        if member.enumType == nil {
+                            declarations[slot].linkName = symbol
+                        } else {
+                            declarations[slot].linkName = symbol + "_ftls"
+                            declarations[slot].recordMember = member
+                        }
+                        continue
+                    }
                     if !fn.isPublic && (fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?")) {
                         declarations[slot].linkName = prefix + "local_\(slot)"
                         continue
@@ -617,6 +637,7 @@ extension Index {
         }
         // Extensions may precede the file containing the type.
         for i in wordRecords.indices {
+            wordRecords[i].members = recordMembers[wordRecords[i].name]
             wordRecords[i].projections = projections[wordRecords[i].name]
             wordRecords[i].flagGetters = flagGetters[wordRecords[i].name]
         }
