@@ -25,7 +25,14 @@ public struct Configuration: Sendable {
     /// Maximum overload alternatives visited per function by Compatible.
     public var inferenceLimit: Int
 
-    public init(typeChecking: TypeChecking = .explicit, optimize: Bool = true, inferenceLimit: Int = 256) {
+    /// Optional budget shared by all exports of one Wasm instance. Each
+    /// function entry and loop header consumes one unit, including the
+    /// final loop condition. Zero traps on entry. Nil emits no counter.
+    public var wasmFuel: UInt32?
+
+    public init(typeChecking: TypeChecking = .explicit, optimize: Bool = true, inferenceLimit: Int = 256,
+                wasmFuel: UInt32? = nil) {
+        self.wasmFuel = wasmFuel
         self.inferenceLimit = inferenceLimit
         self.typeChecking = typeChecking
         self.optimize = optimize
@@ -507,7 +514,7 @@ public struct CompilationSession: ~Copyable {
         var start = ContinuousClock.now
         var edits: [NativeLinker.Edit] = []
         let patching = objectImage != nil || patchLink
-        var encoder = ModuleEncoder(index, chunkSize: patching ? 0 : nil, wasmHeader: wasmHeader)
+        var encoder = ModuleEncoder(index, wasmFuel: compiler.configuration.wasmFuel, chunkSize: patching ? 0 : nil, wasmHeader: wasmHeader)
         if reusable, index.target == .wasm { wasmHeader = encoder.wasmHeader }
         metrics.encodingNS = elapsed(start)
         var cursor = 0
@@ -580,7 +587,7 @@ public struct CompilationSession: ~Copyable {
             // The layout changed. Gather every cached file again,
             // including the unchanged ones skipped above.
             start = .now
-            encoder = ModuleEncoder(index)
+            encoder = ModuleEncoder(index, wasmFuel: compiler.configuration.wasmFuel)
             for name in names { encoder.reuse(encoded[name]!.code) }
             metrics.encodingNS += elapsed(start)
         }
@@ -607,7 +614,7 @@ public struct CompilationSession: ~Copyable {
         if recording { entries.reserveCapacity(index.declarations.count) }
         metrics.indexingNS += elapsed(start)
         start = .now
-        var encoder = ModuleEncoder(index)
+        var encoder = ModuleEncoder(index, wasmFuel: compiler.configuration.wasmFuel)
         let offset = encoder.codeOffset
         var optimizer = ValueOptimizer()
         metrics.encodingNS = elapsed(start)

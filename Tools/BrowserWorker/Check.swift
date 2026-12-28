@@ -22,16 +22,22 @@ struct Failure: Error, CustomStringConvertible {
 func checkWorker() throws {
     let files = FileManager.default
     let root = URL(fileURLWithPath: files.currentDirectoryPath, isDirectory: true)
-    guard CommandLine.arguments.count == 2 else {
-        throw Failure("usage: swift Tools/BrowserWorker/Check.swift /path/to/wasm32-unknown-wasip1")
+    let args = CommandLine.arguments
+    let stage = args.count == 4 && args[2] == "--stage"
+    guard args.count == 2 || stage else {
+        throw Failure("usage: swift Tools/BrowserWorker/Check.swift /path/to/wasm32-unknown-wasip1 [--stage NEW_DIRECTORY]")
     }
-    let sdk = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let destination = stage ? URL(fileURLWithPath: args[3], isDirectory: true) : nil
+    if let destination, files.fileExists(atPath: destination.path) {
+        throw Failure("choose a new staging directory")
+    }
+    let sdk = URL(fileURLWithPath: args[1], isDirectory: true)
     let lib = sdk.appendingPathComponent("swift.xctoolchain/usr/lib")
     let test = root.appendingPathComponent("Tools/BrowserWorker")
     let work = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: work, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: work) }
-    for file in ["worker.js", "test.cjs"] {
+    for file in ["compiler.js", "worker.js", "test.cjs", "Radius.swift", "verify-radius.cjs"] {
         try files.copyItem(at: test.appendingPathComponent(file), to: work.appendingPathComponent(file))
     }
 
@@ -40,7 +46,7 @@ func checkWorker() throws {
                  "-resource-dir", lib.appendingPathComponent("swift_static").path,
                  "-static-stdlib", "-Xcc", "-D_WASI_EMULATED_SIGNAL",
                  "-module-cache-path", work.appendingPathComponent("modules").path,
-                 "-I", ".", "-parse-as-library", "-Onone"]
+                 "-I", ".", "-parse-as-library", stage ? "-Osize" : "-Onone"]
     for module in ["FTLSCore", "FTLS"] {
         let directory = root.appendingPathComponent("Sources/" + module)
         let sources = try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
@@ -57,8 +63,18 @@ func checkWorker() throws {
         "-Xlinker", "-z", "-Xlinker", "stack-size=8388608",
         test.appendingPathComponent("Bridge.swift").path, "FTLSCore.o", "FTLS.o", "-o", "ftls.wasm",
     ]
-    try run(swift + reactor, in: work)
+    let extra = stage ? ["-Xlinker", "--strip-all"] : []
+    try run(swift + extra + reactor, in: work)
+    // Compile the same unmodified function with official Swift as an oracle.
+    try run(["swiftc", "-j", "1", "Radius.swift", test.appendingPathComponent("Reference.swift").path,
+             "-o", "reference"], in: work)
     try run(["node", "test.cjs"], in: work)
+    if let destination {
+        try files.createDirectory(at: destination, withIntermediateDirectories: false)
+        for file in ["ftls.wasm", "worker.js", "compiler.js"] {
+            try files.copyItem(at: work.appendingPathComponent(file), to: destination.appendingPathComponent(file))
+        }
+    }
 }
 
 do { try checkWorker() }

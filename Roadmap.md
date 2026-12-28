@@ -53,10 +53,20 @@ new language frontends.
    with real headless toggle interactions, including the disabled switch,
    text updates and state persistence across rerenders.
    Continue into Isomer libraries, graphical applications and Wasm.
-5. Try FTLS as the Playground app’s in-browser Swift compiler. Establish
-   the current LLVM download size, time to first runnable program and
-   edit latency. Verify the same examples with FTLS emitting Wasm in
-   memory before removing LLVM from the page.
+5. Build on the [browser Worker](Tools/BrowserWorker/README.md) for the
+   Playground app in the Shaker repository. Keep the official compiler
+   available and make FTLS opt-in. Compile the original Counter project,
+   including its SwiftUI body and actions, to Wasm in memory. Reuse the
+   public Isomer runtime for rendering, identity and state. Diagnose
+   unsupported views at compile time. Verify the same sources with Swift.
+   Compare compressed downloads, startup, memory and edit-to-render time.
+   Expand the versioned scalar interface to batched geometry, materials
+   and systems. Test edits between evaluations with the host retaining
+   scene identity, inspector values and undo history. Investigate
+   specialization of generic modifier chains and opt-in native replacement.
+   Track each new VisorProtocol revision before compiler changes. Target
+   VisorServices, MessageCache, VisorClient and VisorUI one module at a
+   time with the headless app and test suites.
 
 ## C and Objective-C
 

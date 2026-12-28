@@ -32,17 +32,19 @@ struct Driver: AsyncParsableCommand {
     @OptionGroup var checking: TypeCheckingOptions
     @Flag(help: "Require and check ftls:prove integer range contracts.") var prove = false
     @Option(help: "Check reviewed typed contracts from this file before inline contracts.") var proofPolicy: String?
+    @Option(help: "Limit function entries and loop headers per Wasm instance.") var wasmFuel: UInt32?
     @Flag(help: "Disable IR optimizations.") var noOptimize = false
 
     func run() async throws {
         guard (1...64).contains(jobs) else { throw ValidationError("use 1...64 jobs") }
+        if wasmFuel != nil && target != .wasm { throw ValidationError("--wasm-fuel requires Wasm output") }
         var plugins: [any CompilerPlugin] = []
         if let path = proofPolicy {
             let source = try String(contentsOf: URL(fileURLWithPath: path), encoding: .utf8)
             plugins.append(RangeProofs(policy: SourceFile(name: path, source: source)))
         } else if prove { plugins.append(RangeProofs()) }
         let compiler = Compiler(configuration: .init(typeChecking: checking.profile, optimize: !noOptimize,
-                                                     inferenceLimit: checking.inferenceLimit ?? 256),
+                                                     inferenceLimit: checking.inferenceLimit ?? 256, wasmFuel: wasmFuel),
                                 plugins: plugins)
         if (linkEntry != nil || emitLinkInput || fromLinkInput) && (target != .linux || jobs != 1 || server) {
             throw ValidationError("link options require a one-shot --target arm64-linux build with one job")
@@ -128,6 +130,9 @@ private func serve(_ compiler: Compiler, defaultTarget: OutputTarget) throws {
                 }
             }
             let target = request.target ?? defaultTarget
+            if compiler.configuration.wasmFuel != nil && target != .wasm {
+                throw ValidationError("--wasm-fuel requires Wasm output")
+            }
             let artifact: Artifact
             if let entry = request.linkEntry {
                 guard target == .linux else { throw ValidationError("linkEntry requires arm64-linux") }
