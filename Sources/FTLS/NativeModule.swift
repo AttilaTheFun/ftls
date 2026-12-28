@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.embedded != nil && $0.members != nil }) == true { return 26 }
         if records?.contains(where: { $0.embedded != nil }) == true { return 25 }
         if records?.contains(where: { $0.nested?.external == true && !$0.directPair }) == true { return 24 }
         if records?.contains(where: { $0.additionalLists != nil }) == true { return 23 }
@@ -261,7 +262,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     }) == true else { throw file.error(0, "incompatible enum field") }
                 }
                 for member in record.members ?? [] {
-                    guard member.takesPair ? record.directPair : record.rawString == true,
+                    guard member.valid(owner: record, records: wordRecords, enums: rawEnums ?? []),
                           member.enumType.map({ type in rawEnums?.contains { $0.name == type } == true }) ?? true,
                           let symbol = SwiftSymbol.recordMember(module: name, owner: record.name, member: member),
                           symbols.insert(symbol).inserted else { throw file.error(0, "invalid raw record member") }
@@ -488,6 +489,19 @@ extension Index {
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
+                    if record.embedded != nil, fn.isPublic, let values,
+                       let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
+                       let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
+                        recordMembers[record.name, default: []].append(member)
+                        if member.wrapsReceiver {
+                            declarations[slot].linkName = symbol + "_ftls"
+                            declarations[slot].recordMember = member
+                        } else {
+                            declarations[slot].signature.swiftTuple = signature.resultCount > 1
+                            declarations[slot].linkName = symbol
+                        }
+                        continue
+                    }
                     if record.rawString == true || record.directPair, fn.isPublic, let info = values?.functions[slot],
                        let member = WordRecord.Member(info, owner: record.name),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {

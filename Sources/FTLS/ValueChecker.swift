@@ -50,6 +50,7 @@ final class ValueChecker {
     var inDefault = false
     var delayed: Set<Int> = []
     var localName: String?
+    var localExpression = false
     var forbiddenCaptures: Set<Int> = []
     var localFunctions: [String: LocalFunction] = [:]
 
@@ -239,14 +240,13 @@ final class ValueChecker {
                let base = tree.children(node).first, tree.text(base) == "self" { return true }
             return tree.children(node).contains(where: delegates)
         }
-        if !delegates(info.function.body) {
-            for field in layout.fields where field.mutable && field.type != field.type.payload &&
-                !layout.defaults.contains(where: { $0.field.first == field.first }) {
-                let value = project(storage, field)
-                for i in value.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
-                initialized.formUnion(value.slots)
-                possiblyInitialized.formUnion(value.slots)
-            }
+        if delegates(info.function.body) { return }
+        for field in layout.fields where field.mutable && field.type != field.type.payload &&
+            !layout.defaults.contains(where: { $0.field.first == field.first }) {
+            let value = project(storage, field)
+            for i in value.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
+            initialized.formUnion(value.slots)
+            possiblyInitialized.formUnion(value.slots)
         }
         guard !layout.defaults.isEmpty,
               let (declaration, _) = index.records[storage.type.name] else { return }

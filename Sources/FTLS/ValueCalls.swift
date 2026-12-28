@@ -118,7 +118,8 @@ extension ValueChecker {
                 let inputs = try zip(args, fn.parameters).map { try require($0.value, $1.type) }
                 for (input, parameter) in zip(inputs, fn.parameters) { copy(input, to: parameter.first) }
                 body.code += fn.code
-                return snapshot(fn.result)
+                let result = snapshot(fn.result)
+                return index.managed(result.type) ? try acceptOwned(result, at: id) : result
             }
             if index.overloads[name] == nil, !index.imports.isEmpty,
                let result = try importedCall(name, args, at: id) {
@@ -347,15 +348,30 @@ extension ValueChecker {
                 }
             }
             if name == "flatMap", args.count == 1, args[0].label == "_",
-               tree[args[0].value].kind == .functionReference, tree.text(args[0].value) == "rawValue",
+               tree[args[0].value].kind == .functionReference,
                let initializer = tree.children(args[0].value).first, tree.text(initializer) == "init",
-               let qualifier = tree.children(initializer).first, let type = staticBase(qualifier),
-               let names = index.stringRawValues[type], index.runtime, names.count <= 64 {
-                let value = try require(base, .optional(.string))
+               let qualifier = tree.children(initializer).first, let type = staticBase(qualifier), index.runtime {
+                let value = try expr(base)
+                guard case .optional(let payload) = value.type else { throw error(id, "expected an optional input") }
                 body.code += [.get(value.first), .branch]
                 let mark = temporaries.count
-                let raw = Value(type: .string, first: value.first + 1, count: 2)
-                let result = try rawEnum(type, names, raw, at: id)
+                let input = Value(type: payload, first: value.first + 1, count: value.count - 1)
+                let label = tree.text(args[0].value)
+                let result: Value
+                if label == "rawValue", payload == .string, let names = index.stringRawValues[type], names.count <= 64 {
+                    result = try rawEnum(type, names, input, at: id)
+                } else {
+                    let matches = index.functions.indices.filter { slot in
+                        let fn = index.functions[slot]
+                        return fn.initializer && fn.owner == type && fn.result == .optional(type) &&
+                            fn.parameters.count == 1 && fn.parameters[0].label == label &&
+                            fn.parameters[0].type == payload && visible(fn)
+                    }
+                    guard matches.count == 1, let slot = matches.first else {
+                        throw error(id, "expected an unambiguous failable initializer")
+                    }
+                    result = try emitCall(slot, nil, [input], at: id)
+                }
                 return try finishOptional(result, mark: mark, at: id)
             }
             if name == "Scalar", tree[base].kind == .reference, tree.text(base) == "Unicode",

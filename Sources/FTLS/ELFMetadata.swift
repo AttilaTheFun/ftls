@@ -945,11 +945,101 @@ extension ELFMetadata {
         parts[ro].data.words(0)
     }
 
+    // Swift passes an indirect receiver in x20. Expand borrowed fields
+    // into the private lane order before assigning the two register banks.
+    mutating func managedMethod(_ member: WordRecord.Member, owner: WordRecord, records: [String: WordRecord],
+                                name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
+        let result: WordRecord?
+        let count: Int
+        let boolean: Bool
+        switch member.form {
+        case .applying: result = owner; count = 1; boolean = false
+        case .query(let labels, let type):
+            result = records[type]; count = labels.count; boolean = type == "Bool"
+        default: preconditionFailure()
+        }
+        let start = text.count
+        let selfLanes = owner.internalWords
+        let scratch = max(0, selfLanes + count * 3 - 8)
+        let arguments = scratch + selfLanes
+        let saved = arguments + count * 2
+        let output = saved + 2
+        let frame = (output + (result?.internalWords ?? 2) + 2) & ~1
+        func store(_ reg: Int, _ index: Int) { text.words(0xf90003e0 | (index << 10) | reg) }
+        func load(_ reg: Int, _ index: Int) { text.words(0xf94003e0 | (index << 10) | reg) }
+        func call(_ target: Int) {
+            textRelocations.quads(text.count, (target << 32) | 283, 0)
+            text.words(0x94000000)
+        }
+        text.words(0xd10003ff | (frame << 13))
+        store(30, saved)
+        store(8, saved + 1)
+        for i in 0..<(count * 2) { store(i, arguments + i) }
+        text.words(0xaa1403e0)
+        recordShape(owner.shape, register: 1, text: &text)
+        text.words(0x910003e2 | (scratch << 13))
+        call(external("ftls1_record_borrow", strings: &strings))
+
+        var gp = 0, fp = 0
+        func send(_ index: Int, presence: Bool = false) {
+            let reg = gp < 8 ? gp : 9
+            load(reg, index)
+            if presence { text.words(0xf100001f | (reg << 5), 0x9a9f07e0 | reg) }
+            if gp >= 8 { store(reg, gp - 8) }
+            gp += 1
+        }
+        var lane = scratch
+        for i in owner.fields.indices {
+            if let child = owner.embedded, child.index == i {
+                for n in 0...child.lanes {
+                    if child.floating(n) {
+                        text.words(0xfd4003e0 | (lane << 10) | fp)
+                        fp += 1
+                    } else { send(lane) }
+                    lane += 1
+                }
+            } else {
+                for _ in 0..<(owner.isNullableString(i) ? 3 : owner.isString(i) ? 2 : 1) {
+                    send(lane)
+                    lane += 1
+                }
+            }
+        }
+        for i in 0..<count {
+            send(arguments + i * 2 + 1, presence: true)
+            send(arguments + i * 2)
+            send(arguments + i * 2 + 1)
+        }
+        text.words(0x910003e8 | (output << 13))
+        call(1 + localCount + slot)
+        if let result {
+            load(0, saved + 1)
+            recordShape(result.shape, register: 1, text: &text)
+            text.words(0x910003e2 | (output << 13))
+            let helper = result.name == owner.name ? "ftls1_record_finish" : "ftls1_record_finishOptional"
+            call(external(helper, strings: &strings))
+        } else if boolean {
+            // Swift uses the spare byte value 2 for Optional<Bool>.none.
+            load(9, output)
+            load(0, output + 1)
+            text.words(0x7100013f, 0x5280004a, 0x1a8a1000)
+        } else {
+            load(9, output)
+            load(0, output + 1)
+            load(1, output + 2)
+            text.words(0x7100013f, 0x9a9f1000, 0x9a9f1021)
+        }
+        load(30, saved)
+        text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+        recordMethod(name, start, text.count, strings: &strings)
+    }
+
     mutating func recordMember(_ member: WordRecord.Member, name: String, slot: Int,
                                text: inout Bytes, strings: inout Bytes) {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
+        case .applying, .query, .staticText, .transform: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.

@@ -22,6 +22,10 @@ struct WordRecord: Codable, Equatable, Sendable {
     struct Member: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
             case value, list, textGetter
+            case staticText
+            case transform(label: String, item: String, enumeration: Bool)
+            case applying(type: String)
+            case query(labels: [String], result: String)
             case textMethod(label: String)
             case string(label: String, argument: String)
             case pair(label: String, type: String, first: String, second: String)
@@ -53,6 +57,54 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
         }
 
+        init?(_ info: Callable, record: WordRecord, records: [String: WordRecord]) {
+            name = info.function.name
+            guard record.embedded != nil, info.parameters.allSatisfy({ $0.defaultValue == nil }),
+                  let first = info.parameters.first else { return nil }
+            switch info.function.kind {
+            case .typeMethod where info.parameters.count == 1:
+                if first.type == .string, first.label == "_", info.result == .string {
+                    form = .staticText
+                } else if first.type == .collection(record.name, keyed: false),
+                          case .collection(let type, keyed: false) = info.result {
+                    form = .transform(label: first.label, item: type, enumeration: records[type] == nil)
+                } else { return nil }
+            case .method:
+                if info.result == .record(record.name), info.parameters.count == 1, first.label == "_",
+                   case .optional(.record(let type)) = first.type {
+                    form = .applying(type: type)
+                } else if info.parameters.count <= 2, info.parameters.allSatisfy({ $0.type == .optional(.string) }),
+                          case .optional(let type) = info.result {
+                    form = .query(labels: info.parameters.map(\.label), result: type.name)
+                } else { return nil }
+            default: return nil
+            }
+        }
+
+        var wrapsReceiver: Bool {
+            switch form {
+            case .applying, .query: true
+            default: false
+            }
+        }
+
+        func valid(owner: WordRecord, records: [WordRecord], enums: [ModuleInterface.RawEnum]) -> Bool {
+            switch form {
+            case .staticText: return owner.embedded != nil
+            case .transform(_, let type, let tag):
+                return owner.embedded != nil && (tag ? enums.contains { $0.name == type } : records.contains { $0.name == type })
+            case .applying(let type):
+                return owner.embedded != nil && records.contains { $0.name == type && $0.rawString == true }
+            case .query(let labels, let type):
+                return owner.embedded != nil && (1...2).contains(labels.count) &&
+                    (type == "Bool" || type == "String" || records.contains {
+                        $0.name == type && $0.indirect && $0.packed && $0.embedded == nil &&
+                        $0.nested == nil && $0.isString(0) && !$0.isNullableString(0)
+                    })
+            default: return takesPair ? owner.directPair : owner.rawString == true
+            }
+        }
+
         var takesPair: Bool {
             switch form {
             case .textGetter, .textMethod: true
@@ -62,7 +114,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         var enumType: String? {
             switch form {
-            case .value, .list, .textGetter, .textMethod: nil
+            case .value, .list, .textGetter, .textMethod, .staticText, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
         }
@@ -70,6 +122,16 @@ struct WordRecord: Codable, Equatable, Sendable {
         func declaration(owner: String) -> String {
             let base = "`\(name)`"
             switch form {
+            case .staticText: return "  public static func \(base)(_ text: Swift.String) -> Swift.String\n"
+            case .transform(let label, let item, _):
+                return "  public static func \(base)(\(label == "_" ? "_" : "`\(label)`") values: [`\(owner)`]) -> [`\(item)`]\n"
+            case .applying(let type): return "  public func \(base)(_ item: `\(type)`?) -> `\(owner)`\n"
+            case .query(let labels, let result):
+                let args = labels.enumerated().map { i, label in
+                    (label == "_" ? "_" : "`\(label)`") + " p\(i): Swift.String?"
+                }.joined(separator: ", ")
+                let output = result == "Bool" || result == "String" ? "Swift." + result : "`\(result)`"
+                return "  public func \(base)(\(args)) -> \(output)?\n"
             case .textGetter: return "  public var \(base): Swift.String { get }\n"
             case .textMethod(let label):
                 return "  public func \(base)(`\(label)` items: [`\(owner)`]) -> Swift.String\n"

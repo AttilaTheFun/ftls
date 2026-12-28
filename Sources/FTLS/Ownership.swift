@@ -5,7 +5,7 @@ extension ValueChecker {
     /// borrowed, mutable self transfers its reference back to the caller,
     /// and a return transfers an independent +1, including private calls.
     func acceptOwned(_ value: Value, at id: NodeID) throws -> Value {
-        guard localName == nil, !inDefault else {
+        guard localName == nil || localExpression, !inDefault else {
             throw error(id, "owned temporaries in local functions and defaults are unsupported")
         }
         temporaries.append(value)

@@ -39,6 +39,40 @@ public enum SwiftSymbol {
               let name = words.encode(member.name) else { return nil }
         let stem = "$s" + parent + record + "V" + name
         switch member.form {
+        case .staticText: return stem + "yS2SFZ"
+        case .transform(let label, let item, let tag):
+            guard valid(label), let parameter = words.encode(label), let type = words.encode(item) else { return nil }
+            return stem + parameter + "SayAA" + type + (tag ? "O" : "V") + "GSayACG_tFZ"
+        case .applying(let type):
+            guard let child = words.encode(type) else { return nil }
+            return stem + "yAcA" + child + "VSgF"
+        case .query(let labels, let result):
+            guard (1...2).contains(labels.count) else { return nil }
+            var text = stem
+            let labeled = !labels.allSatisfy { $0 == "_" }
+            if !labeled { text += "y" }
+            else {
+                for label in labels {
+                    if label == "_" { text += "_" }
+                    else if valid(label), let part = words.encode(label) { text += part }
+                    else { return nil }
+                }
+            }
+            var encoder = Types(words: words, next: words.seen.count + 1)
+            if result == "String" || result == "Bool" {
+                guard encoder.append(result + "?") else { return nil }
+            } else {
+                guard let child = encoder.words.encode(result) else { return nil }
+                encoder.tokens.append(.literal("AA" + child + "VSg"))
+                encoder.next += 3
+            }
+            guard encoder.append("String?") else { return nil }
+            if labeled || labels.count > 1 {
+                encoder.tokens.append(.literal("_"))
+                if labels.count > 1, !encoder.append("String?") { return nil }
+                encoder.tokens.append(.literal("t"))
+            }
+            return text + encoder.render() + "F"
         case .textGetter: return stem + "SSvg"
         case .textMethod(let label):
             guard valid(label), let parameter = words.encode(label) else { return nil }
@@ -246,7 +280,7 @@ public enum SwiftSymbol {
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
                 tokens.append(.literal("G"))
-            case "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
+            case "Bool?", "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
                 guard append(String(type.dropLast())) else { return false }
                 tokens.append(.literal("Sg"))
             case "Unicode.Scalar":
