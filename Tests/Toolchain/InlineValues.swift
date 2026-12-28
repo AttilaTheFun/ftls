@@ -100,3 +100,32 @@ public struct Bill: Codable, Hashable, Sendable {
         self.price = price
     }
 }
+
+public struct Selector: Codable, Hashable, Identifiable {
+    public var key: String
+    public var active: Bool
+    public var id: String {
+        if active { return key }
+        return "inactive"
+    }
+    public init(key: String, active: Bool) {
+        self.key = key
+        self.active = active
+    }
+}
+
+public struct Inventory: Codable, Identifiable {
+    public var serial: Int
+    public let id: String
+    public var title: String
+    public init(serial: Int, id: String, title: String) {
+        self.serial = serial
+        self.id = id
+        self.title = title
+    }
+}
+
+public struct Ticket: Codable, Identifiable {
+    public let id: String
+    public init(id: String) { self.id = id }
+}

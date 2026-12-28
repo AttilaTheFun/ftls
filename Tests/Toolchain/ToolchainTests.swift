@@ -47,6 +47,39 @@ import Testing
 import Foundation
 import WireValues
 
+@inline(never) private func checkID<T: Identifiable>(_ value: T, expected: String) {
+    let key = value.id
+    precondition(T.ID.self == String.self)
+    precondition(key as? String == expected)
+    let labels = [key: 42]
+    precondition(labels[value.id] == 42)
+    precondition(value[keyPath: \.id] == key)
+}
+
+@inline(never) private func erasedID(_ value: Any) -> String? {
+    (value as? any Identifiable)?.id as? String
+}
+
+@Test func importedStringIdentity() throws {
+    let key = String(repeating: "long id 🙌", count: 40)
+    let item = Selector(key: key, active: true)
+    checkID(item, expected: key)
+    checkID(Selector(key: key, active: false), expected: "inactive")
+    #expect(item.id == key && erasedID(item) == key)
+    #expect(item[keyPath: \.id] == key)
+    let stored = Inventory(serial: 3, id: key, title: "hardware")
+    checkID(stored, expected: key)
+    #expect(stored.id == key && erasedID(stored) == key)
+    let decoder = JSONDecoder()
+    let data = try JSONEncoder().encode(item)
+    let fields = try JSONSerialization.jsonObject(with: data) as? [String:Any]
+    #expect(fields?["id"] == nil)
+    let copy = try decoder.decode(Selector.self, from: data)
+    #expect(copy == item && copy.id == key)
+    checkID(Ticket(id: key), expected: key)
+    #expect(erasedID(42) == nil)
+}
+
 @Test func optionalDoubleField() throws {
     #expect(MemoryLayout<Bill>.size == 33 && MemoryLayout<Bill>.stride == 40)
     #expect(Bill() == Bill(count: 0, units: 0, balance: 0, price: nil))

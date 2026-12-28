@@ -122,14 +122,18 @@ struct ObjectFile {
                 return index.values?.records[record.name]?.0.file.name == source
             }
             var initializers: [String: Int] = [:]
+            var identityGetters: [String: Int] = [:]
             if records.contains(where: { $0.needsWrapper }) {
                 for slot in definitions {
                     let fn = index.declarations[slot].function
                     if fn.kind == .initializer { initializers[fn.owner] = slot - definitions.lowerBound }
+                    if fn.kind == .getter, fn.name == "id" {
+                        identityGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
+                    }
                 }
             }
             try metadata.emit(module: api.name, owners: owners, records: records,
-                              initializers: initializers, text: &table.text,
+                              initializers: initializers, identityGetters: identityGetters, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count)
             let declared = Set(owners.map(\.name))
             for item in api.rawEnums ?? [] where declared.contains(item.name) {
