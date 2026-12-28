@@ -1245,3 +1245,47 @@ modes passed with matching outputs. A direct Swift client exercised whole
 and split record objects at -Onone and -O respectively, including an
 initializer that swaps the input fields. Node ran 1,153 additional Wasm
 loop and tuple checks in each of the Fast and Compatible profiles.
+
+## Owning String fields in VisorProtocol
+
+At 3c8daac on Nimbus Linux ARM64, FTLS compiled 11 original files from
+Visor 9472e05 as one module. DirectorySession, MigrationFile, RelayEndpoint,
+SessionBackupItem and SlashCommand join the previous six. The official
+Swift client imported the FTLS interface. Under Bazel its output matched
+the stock client. The Compatibility audit checked both the action graph
+and worker manifest, matched all 11 original paths, and traced the
+interface to the ImportedModels consumer. See the [five-record example](Documentation/Applications.md#testing-records-with-owned-strings).
+
+The five new files were also compiled as whole and split objects, with
+official clients at -Onone and -O in both cases. Stock and FTLS decoded
+each other's sorted JSON and agreed on missing keys, type errors and
+coding paths. A long String passed through a decoder that failed on the
+second field. A separate loop exercised copies, self-assignment through a
+generic identity function, pointer moves, assignments, setters, in-place
+mutation, arrays, Dictionary, Set and Any. Each loop ran 2,000 times.
+
+The first implementation leaked the decoder and the String arguments of
+public initializers. The native String's reference count went from 1 to
+2,001 after the failed decodes and to 24,001 after the collection loop.
+The official compiler's SIL showed that initializers consume those inputs.
+The runtime now consumes the decoder. The public entry releases owned
+argument references after the FTLS body borrows them. The count stayed
+at 1 after each loop in all four comparisons. This checks the tracked
+allocation, without making a process-wide leak claim.
+
+The inline record checks covered size/stride pairs 9/16, 17/24 and 24/24,
+arrays, nested optionals and copies through Any. The mixed record checks
+included a Bool followed immediately by another field in an enclosing
+struct, verifying the last byte of a 41-byte value. The five-record
+documentation example printed `2 41`.
+
+The full Bazel action still receives exactly 124 tracked Swift sources and
+stops at AdminAuditEntry.swift line 8. In isolation, 11 files emitted
+objects and 39 had a first diagnostic about Codable. The full Visor build
+and downstream tests remain open.
+
+At 3c8daac, `swift Tools/CI.swift` passed 121 SwiftPM tests, 9 inventory
+tests, 30 differential tests, default Bazel tests and both worker modes
+with matching outputs. The application corpus matched all 124 parser
+snapshots. Node ran 1,153 additional Wasm checks in each of Fast and
+Compatible.
