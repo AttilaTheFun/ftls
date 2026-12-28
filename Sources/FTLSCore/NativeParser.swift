@@ -170,13 +170,7 @@ struct Parser: ~Copyable {
                     continue
                 }
                 if isStatic, try take("let") {
-                    let property = try name()
-                    if try take(":") { try require("String") }
-                    try require("=")
-                    guard token.kind == .string else { throw error("expected a String literal") }
-                    tree.appendStringConstant(owner: full, name: property.text, offset: property.offset,
-                                              literal: token.text, at: token.offset, isPublic: visible)
-                    try advance()
+                    try literalConstant(owner: full, isPublic: visible)
                     try separator()
                     continue
                 }
@@ -202,6 +196,19 @@ struct Parser: ~Copyable {
         if hasStrings { tree.stringRawValues[id] = raw }
         if iterable { tree.caseIterableEnums.insert(id) }
         if equatable { tree.equatableEnums.insert(id) }
+    }
+
+    mutating func literalConstant(owner: String, isPublic: Bool) throws {
+        let property = try name()
+        let type = try take(":") ? try typeName() : nil
+        try require("=")
+        guard token.kind == .integer || token.kind == .string else { throw error("expected a literal constant") }
+        let string = token.kind == .string
+        let result = type ?? (string ? "String" : "Int")
+        tree.appendLiteralConstant(owner: owner, name: property.text, offset: property.offset,
+                                   literal: token.text, at: token.offset, kind: string ? .string : .integer,
+                                   type: result, isPublic: isPublic)
+        try advance()
     }
 
     mutating func record(isPublic: Bool) throws {
@@ -242,6 +249,11 @@ struct Parser: ~Copyable {
                 continue
             }
             let isStatic = try take("static")
+            if isStatic, try take("let") {
+                try literalConstant(owner: owner, isPublic: visible)
+                try separator()
+                continue
+            }
             let mutates = !isStatic && token.text == "mutating"
             if mutates { try advance() }
             if token.text == "let" || token.text == "var" {

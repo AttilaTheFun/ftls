@@ -138,9 +138,16 @@ public struct FileTree: Sendable {
     /// its value with the same getter convention as a computed property.
     public mutating func appendStringConstant(owner: String, name: String, offset: Int,
                                               literal: String, at start: Int, isPublic: Bool) {
-        let value = append(.string, at: start, text: literal)
+        appendLiteralConstant(owner: owner, name: name, offset: offset, literal: literal, at: start,
+                              kind: .string, type: "String", isPublic: isPublic)
+    }
+
+    public mutating func appendLiteralConstant(owner: String, name: String, offset: Int,
+                                               literal: String, at start: Int, kind: Operation,
+                                               type: String, isPublic: Bool) {
+        let value = append(kind, at: start, text: literal)
         let body = append(.block, at: start, children: [value])
-        functions.append(Function(name: name, offset: offset, parameters: [], result: "String",
+        functions.append(Function(name: name, offset: offset, parameters: [], result: type,
                                   body: body, owner: owner, kind: .typeGetter,
                                   endOffset: start + literal.utf8.count, isPublic: isPublic))
     }

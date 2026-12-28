@@ -378,6 +378,8 @@ func rejection(_ source: String) {
             bytes.compactMap({ $0 > 0 ? Int($0) : nil })
         }
         struct Catalog {
+            static let base = 11
+            static let prefix: String = "marker"
             var names: [String] = []
             var revision: Int = 3
             let seed: Int = 8
@@ -388,7 +390,7 @@ func rejection(_ source: String) {
         }
         public func match(_ names: [String], for minimum: Int) -> String? {
             let catalog = Catalog(names)
-            if catalog.revision != 11 { return nil }
+            if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
             return catalog.names.first { $0.count >= minimum }
         }
         public func firstSmall(_ input: [Int]) -> Int {

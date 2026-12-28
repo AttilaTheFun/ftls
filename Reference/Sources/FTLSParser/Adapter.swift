@@ -125,6 +125,24 @@ private struct Adapter: ~Copyable {
         type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
     }
 
+    mutating func literalConstant(_ v: VariableDeclSyntax, owner: String) -> Bool {
+        guard v.modifiers.contains(where: { $0.name.text == "static" }),
+              v.bindingSpecifier.text == "let", v.bindings.count == 1, let binding = v.bindings.first,
+              binding.accessorBlock == nil, let n = binding.pattern.as(IdentifierPatternSyntax.self),
+              let literal = binding.initializer?.value else { return false }
+        let string = literal.is(StringLiteralExprSyntax.self)
+        if let text = literal.as(StringLiteralExprSyntax.self) {
+            guard text.openingPounds == nil, text.openingQuote.text == "\"",
+                  !text.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) else { return false }
+        } else if !literal.is(IntegerLiteralExprSyntax.self) { return false }
+        let result = binding.typeAnnotation.map { spelling($0.type) } ?? (string ? "String" : "Int")
+        tree.appendLiteralConstant(owner: owner, name: n.identifier.text, offset: n.offset,
+                                   literal: literal.trimmedDescription, at: literal.offset,
+                                   kind: string ? .string : .integer, type: result,
+                                   isPublic: v.modifiers.contains { $0.name.text == "public" })
+        return true
+    }
+
     mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
         let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
         let first = tree.functions.count
@@ -167,15 +185,7 @@ private struct Adapter: ~Copyable {
                       let b = v.bindings.first, let n = b.pattern.as(IdentifierPatternSyntax.self) {
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
                 let visible = v.modifiers.contains { $0.name.text == "public" }
-                if isStatic, v.bindingSpecifier.text == "let", b.accessorBlock == nil,
-                   b.typeAnnotation.map({ spelling($0.type) }) ?? "String" == "String",
-                   let literal = b.initializer?.value.as(StringLiteralExprSyntax.self),
-                   literal.openingPounds == nil, literal.openingQuote.text == "\"",
-                   !literal.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) {
-                    tree.appendStringConstant(owner: name, name: n.identifier.text, offset: n.offset,
-                                              literal: literal.trimmedDescription, at: literal.offset, isPublic: visible)
-                    continue
-                }
+                if literalConstant(v, owner: name) { continue }
                 guard v.bindingSpecifier.text == "var", let t = b.typeAnnotation?.type,
                       let accessor = b.accessorBlock else { throw error(v, "expected a computed property") }
                 let code = try getter(accessor)
@@ -223,6 +233,7 @@ private struct Adapter: ~Copyable {
                     endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
                     isPublic: sub.modifiers.contains { $0.name.text == "public" }))
             } else if let v = member.decl.as(VariableDeclSyntax.self) {
+                if literalConstant(v, owner: owner) { continue }
                 guard let t = v.bindings.last?.typeAnnotation?.type else { throw error(v, "expected type") }
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
                 let visible = v.modifiers.contains { $0.name.text == "public" }
