@@ -2279,3 +2279,22 @@ differential tests, both Bazel targets and both drivers. Worker outputs
 matched with timing disabled and enabled. Both parsers agreed on the
 124 originals. Node passed all Unicode scalar values and invalid
 boundaries in Fast and Compatible modes.
+
+## VisorProtocol edit replay
+
+At eebfcd6, the SwiftPM and Bazel builds of the replay tool both passed
+all seven steps against the 124 originals at Visor 9472e05e. On Linux
+ARM64, incremental and fresh FTLS requests matched byte for byte on
+objects, interfaces, module metadata and manifests. An official Swift
+client observed the body edit, both uses of the new default and the
+changed field offset. Both requests rejected an invalid reference with
+the same diagnostic and no outputs. Repair succeeded and restoring the
+inputs reproduced every baseline artifact. The standalone client linker
+again warned about an RWX segment.
+
+Local checks passed 146 compiler, 9 inventory and 32 differential tests,
+parser agreement on all 124 originals, both Bazel targets, both drivers
+and both worker modes. Node checked all Unicode scalar values and invalid
+boundaries in Fast and Compatible modes. The [untimed replay](Documentation/Applications.md#replaying-visorprotocol-edits)
+exercises the persistent worker directly. The extent of reuse, Bazel
+invalidation, application relinking and edit latency remain to be measured.
