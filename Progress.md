@@ -1901,3 +1901,12 @@ client imported the interface and matched stock results. The separate
 whole-module action supplied all 124 original paths and stopped at
 Envelope.swift line 14 on Codable. There is no complete VisorProtocol
 module yet. The Visor build and application tests remain pending.
+
+Review follow-up at 6c3201a keeps a slice's original UTF-8 offset
+alongside its owned text. Four differential functions exercise indices
+across dropFirst, slicing and repeated slicing with multibyte graphemes.
+The compiler now rejects a nested record shadowing a module type or
+Foundation Date in a stored field, names deeper than one parent, and
+unsupported self conversions. All 138 compiler tests, the importing
+client suite, Node scalar checks, and the focused ConnectionCode and
+SSHKeyLink clients passed. The clean 69-file audit above was at 26c0d34.
