@@ -987,19 +987,19 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             var note: String?
             var end: Double?
         }
-        var a = Timing(label: long, note: nil, end: 0.0)
-        var b = Timing(label: long, note: nil, end: -0.0)
+        var leftTiming = Timing(label: long, note: nil, end: 0.0)
+        var rightTiming = Timing(label: long, note: nil, end: -0.0)
         func checkTiming() {
-            let stock = StockTiming(label: long, note: nil, end: a.end)
-            precondition(a == b && a.hashValue == b.hashValue && Set([a]).contains(b))
-            precondition(a.hashValue == stock.hashValue)
+            let stock = StockTiming(label: long, note: nil, end: leftTiming.end)
+            precondition(leftTiming == rightTiming && leftTiming.hashValue == rightTiming.hashValue && Set([leftTiming]).contains(rightTiming))
+            precondition(leftTiming.hashValue == stock.hashValue)
         }
         checkTiming()
-        a.end = 3.25
-        b.end = -4
-        precondition(a.hashValue == StockTiming(label: long, note: nil, end: 3.25).hashValue)
-        a.end = nil
-        b.end = nil
+        leftTiming.end = 3.25
+        rightTiming.end = -4
+        precondition(leftTiming.hashValue == StockTiming(label: long, note: nil, end: 3.25).hashValue)
+        leftTiming.end = nil
+        rightTiming.end = nil
         checkTiming()
         var span = Span(label: long, start: -3.5)
         precondition(span.active && span.elapsed == nil && span.end == nil && span.reason == nil)
