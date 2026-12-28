@@ -723,7 +723,7 @@ extension ELFMetadata {
             text.words(0xb94003e9, 0xb9400be0, 0x7100013f, 0x5280004a, 0x1a800140)
         case .value, .optional:
             let first = entry.result == .optional ? 1 : 0
-            text.words(0xb94003eb | (first << 10))
+            text.words(0xb94003eb | (first << 11))
             mov(0, 31)
             mov(1, 31)
             mov(2, 31)
