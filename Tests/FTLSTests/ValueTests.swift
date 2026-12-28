@@ -254,3 +254,32 @@ func unsupportedEnumPayloads(_ source: String) {
         #expect(bytes.count < 32768)
     }
 }
+
+@Test(arguments: [
+    "struct S { let n: Int32; init(_ n: Int32) { return nil } }",
+    "struct S { let n: Int32; init?(_ n: Int32) { if n < 0 { return nil } } }",
+    "struct S { let n: Int32; init?(_ n: Int32) { self.n = n; return 0 } }",
+    "struct S { let n: Int32; init?(_ n: Int32) { self.n = n }; init() { self.init(1) } }",
+    "enum E { case a; init?(_ n: Int32) { switch n { case 0: self = .a; default: break } } }",
+    "enum E { case a; init(_ n: Int32) { if n != 0 { self = .a } } }",
+    "func f() throws -> Int32 { 1 }",
+    "func f() -> Int32 { try g() }\nfunc g() -> Int32 { 1 }",
+    "func f(_ x: Int32?) -> Int32 { while let value = x { break }; return value }",
+])
+func rejectInvalidInitializationOrEffect(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) { try fast.compile(source) }
+}
+
+@Test func failableInitializationOnWasm() throws {
+    let source = """
+        struct Box {
+            let n: Int32
+            init?(_ n: Int32) {
+                guard n > 0 else { return nil }
+                self.n = n
+            }
+        }
+        func positive(_ n: Int32) -> Int32 { Box(n)?.n ?? 0 }
+        """
+    _ = try fast.compile(source)
+}
