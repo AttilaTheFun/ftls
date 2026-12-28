@@ -89,8 +89,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
     }
 
-    /// A declaration read by official Swift. Raw strings are emitted as
-    /// escaped literals only after validating the decoded interface.
+    /// Keep the wire spellings in FTLS metadata. The Swift interface
+    /// declares the accessor and initializer, just as a stock module does.
     struct RawEnum: Sendable, Equatable, Codable {
         let name: String
         let cases: [String]
@@ -164,11 +164,16 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             if item.codable { text += ", Swift.Codable" }
             if item.iterable { text += ", Swift.CaseIterable" }
             text += " {\n"
-            for (name, raw) in zip(item.cases, item.values) {
-                let escaped = raw.unicodeScalars.map { $0.escaped(asASCII: true) }.joined()
-                text += "  case `\(name)` = \"\(escaped)\"\n"
+            for name in item.cases { text += "  case `\(name)`\n" }
+            text += "  public init?(rawValue: Swift.String)\n"
+            text += "  public typealias RawValue = Swift.String\n"
+            if item.iterable {
+                text += "  public typealias AllCases = [`\(item.name)`]\n"
+                text += "  public static var allCases: [`\(item.name)`] { get }\n"
             }
+            text += "  public var rawValue: Swift.String { get }\n"
             text += "}\n"
+            text += "extension `\(item.name)` : Swift.RawRepresentable {}\n"
         }
         var emitted: Set<String> = []
         func declaration(_ fn: Export, member: Bool) -> String {
