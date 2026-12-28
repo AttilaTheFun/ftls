@@ -2354,3 +2354,46 @@ Local verification passed 146 compiler, 9 inventory and 32 differential
 tests, both Bazel targets, both drivers and both worker modes. The native
 and SwiftSyntax parsers agreed on all 123 originals. Node passed all
 Unicode scalar values and invalid boundaries in Fast and Compatible modes.
+
+## VisorProtocol compatibility across revisions
+
+The 20 most recent first-parent changes to `libraries/visor_protocol/Sources`
+through Visor `e9b66cf2` cover snapshots with 119 to 124 Swift files. On
+Linux ARM64 I archived each complete source directory and compared it
+to the Git tree. I compiled each unchanged snapshot in Compatible mode
+with runtime support, then had official Swift 6.4 build a module from
+the generated interface.
+
+| FTLS revision | Compiled | Interface imported | Refused |
+| --- | ---: | ---: | ---: |
+| `3809ecf6` (#85) | 8 | 8 | 12 |
+| `3c08ff2` | 20 | 20 | 0 |
+
+All 12 refusals stopped at `ContainerStatus.runs(_:)`. An unrelated
+check for a dictionary of arrays gated export of a one-String predicate
+on a large record. Adding the routes field in Visor `3ce0272e` happened
+to satisfy that check. A regression client now calls such a method
+without a dictionary field. Unsupported public method signatures get
+a diagnostic naming the method and its ABI limitation.
+
+One shared failure affected twelve snapshots. FTLS was developed against
+the end of this history, so these numbers cannot estimate how often new
+edits will fail. The history check excludes app linking and execution.
+
+Local checks passed 147 compiler, 9 inventory and 32 differential tests,
+both drivers, both Bazel targets and both worker modes. Both parsers
+matched the 123 sources at the pin. Node passed the Unicode scalar sweep
+in Fast and Compatible modes. The Chromium Worker test also passed on
+the proposed merge with `837e475`.
+
+### New VisorProtocol changes
+
+For each subsequent first-parent commit touching the source directory,
+record the first result on the existing compiler before adapting it.
+Keep any refusal in the table after fixing it. Count an object and an
+importable interface as a pass. The baseline below is excluded from the
+next ten changes.
+
+| Visor commit | FTLS revision | First result | Reason |
+| --- | --- | --- | --- |
+| `e9b66cf2` (baseline) | `3c08ff2` | Compiled | Object emitted and Swift imported the interface |
