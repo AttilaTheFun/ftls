@@ -62,7 +62,7 @@ struct ELFMetadata {
 
     private var parts = [Part]()
     // Nested types are emitted after the record containing their field.
-    private var nestedFields: [String: (parent: Int, reference: Int)] = [:]
+    private var nestedFields: [String: (parent: Int, references: [Int])] = [:]
     private var exported = false
     private var firstGlobal = 0
     private var recordTables: [String: Int] = [:]
@@ -389,7 +389,9 @@ struct ELFMetadata {
             // Unique enum. A nested type points to its parent struct
             // descriptor instead of the module at offset zero.
             if let nested {
-                parts[refs].relocations.quads(nested.reference, (Section.descriptors.symbol << 32) | 261, descriptor)
+                for offset in nested.references {
+                    parts[refs].relocations.quads(offset, (Section.descriptors.symbol << 32) | 261, descriptor)
+                }
             }
             parts[ro].data.words(0x52)
             parts[ro].data.u32(UInt32(truncatingIfNeeded: (nested?.parent ?? 0) - descriptor - 4))
@@ -1113,7 +1115,7 @@ extension ELFMetadata {
         let boolean: Bool
         switch member.form {
         case .datedPredicate, .recordQuery: result = nil; count = 0; boolean = false
-        case .renderText, .recordInt, .recordBool, .recordText: result = nil; count = 0; boolean = false
+        case .renderText, .recordInt, .recordDouble, .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
         case .query(let labels, let type):
@@ -1320,7 +1322,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.
@@ -1482,15 +1484,15 @@ extension ELFMetadata {
         // Its contents can also shift later arguments to different banks.
         var integer = 0, floating = 0
         for i in record.parameters {
-            if record.isDouble(i) {
-                text.words(0xfd0003e0 | ((inputs + record.slot(i)) << 10) | floating)
+            if record.isDouble(i) && record.optionalDoubleParameter != i {
+                text.words(0xfd0003e0 | ((inputs + record.inputSlot(i)) << 10) | floating)
                 floating += 1
                 continue
             }
             let width = record.isEmbedded(i) && record.embedded?.direct == true
-                ? 1 + record.embedded!.lanes : (record.isString(i) || record.isOptional(i)) ? 2 : 1
+                ? 1 + record.embedded!.lanes : (record.isString(i) || (record.isOptional(i) || record.optionalDoubleParameter == i)) ? 2 : 1
             for word in 0..<width {
-                let slot = inputs + record.slot(i) + word
+                let slot = inputs + record.inputSlot(i) + word
                 if integer < 8 { store(integer, slot) }
                 else {
                     load(9, frame + integer - 8)
@@ -1508,7 +1510,7 @@ extension ELFMetadata {
         }
         var childStart = outputs
         for child in record.children where !child.direct && record.parameters.contains(child.index) {
-            load(0, inputs + record.slot(child.index))
+            load(0, inputs + record.inputSlot(child.index))
             childShape(child, storage: false, register: 1, text: &text)
             text.words(0x910003e2 | (childStart << 13))
             callHelper(child.required == true ? "ftls1_record_borrow" : "ftls1_record_readChild")
@@ -1529,8 +1531,8 @@ extension ELFMetadata {
         }
         var fp = 0
         for i in record.parameters {
-            let slot = record.slot(i)
-            if record.isDouble(i) {
+            let slot = record.inputSlot(i)
+            if record.isDouble(i) && record.optionalDoubleParameter != i {
                 text.words(0xfd4003e0 | ((inputs + slot) << 10) | fp)
                 fp += 1
                 continue
@@ -1574,8 +1576,9 @@ extension ELFMetadata {
                 if lane >= 8 { store(reg, lane - 8) }
                 lane += 1
             }
-            if record.isOptional(i) {
-                if record.isOptionalDouble(i) {
+            if record.isOptional(i) || record.optionalDoubleParameter == i {
+                let double = record.isOptionalDouble(i) || record.optionalDoubleParameter == i
+                if double {
                     text.words(0xfd4003e0 | ((inputs + slot) << 10) | fp)
                     fp += 1
                 }
@@ -1584,7 +1587,7 @@ extension ELFMetadata {
                 text.words(0x53000000 | (reg << 5) | reg, 0x52000000 | (reg << 5) | reg)
                 if lane >= 8 { store(reg, lane - 8) }
                 lane += 1
-                if !record.isOptionalDouble(i) { send(slot) }
+                if !double { send(slot) }
                 continue
             }
             if record.isOptionalList(i) { send(slot, presence: true) }
@@ -1596,17 +1599,17 @@ extension ELFMetadata {
         textRelocations.quads(text.count, (symbol << 32) | 283, 0)
         text.words(0x94000000)
         for child in record.children where !child.direct && record.parameters.contains(child.index) {
-            load(0, inputs + record.slot(child.index))
+            load(0, inputs + record.inputSlot(child.index))
             childShape(child, storage: true, register: 1, text: &text)
             callHelper("ftls1_record_destroy")
         }
         for group in record.stringFields ?? [] {
-            load(0, inputs + record.slot(group.index))
+            load(0, inputs + record.inputSlot(group.index))
             recordShape(group.shape, register: 1, text: &text)
             callHelper("ftls1_record_destroy")
         }
         for i in record.parameters.reversed() where record.isString(i) || record.isList(i) {
-            load(0, inputs + record.slot(i) + (record.isList(i) ? 0 : 1))
+            load(0, inputs + record.inputSlot(i) + (record.isList(i) ? 0 : 1))
             if record.isNullableString(i) || record.isOptionalList(i) { text.words(0xb4000040) } // cbz x0, skip
             textRelocations.quads(text.count, (release << 32) | 283, 0)
             text.words(0x94000000)
@@ -2004,7 +2007,7 @@ extension ELFMetadata {
                 parts[refs].data.align(2)
                 ref = parts[refs].data.count
                 parts[refs].data.data.append(1)
-                nestedFields[record.name + "." + child.name] = (descriptor, ref + 1)
+                nestedFields[record.name + "." + child.name, default: (descriptor, [])].references.append(ref + 1)
                 parts[refs].data.zeroes(4)
                 _ = parts[refs].data.string(record.isOptionalTag(i) ? "Sg" : "")
             } else if record.isOptionalBool(i) {

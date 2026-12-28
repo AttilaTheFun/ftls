@@ -94,6 +94,7 @@ public enum SwiftSymbol {
             guard valid(first), valid(second), valid(type), let a = words.encode(first),
                   let b = words.encode(second), let input = words.encode(type) else { return nil }
             return stem + a + b + "SSSgAA" + input + "V_SStF"
+        case .recordDouble: return stem + "Sdvg"
         case .recordInt: return stem + "Sivg"
         case .recordBool: return stem + "Sbvg"
         case .predicate(let type):
@@ -266,7 +267,14 @@ public enum SwiftSymbol {
                 }
                 return true
             }
+            if type.optionalDoubleParameter == i { return encoder.append("Double?") }
             if let nested = type.tagField(i) {
+                let key = "enum:" + nested.name
+                if encoder.positions[key] != nil {
+                    guard encoder.append(key) else { return false }
+                    if nested.nullable == true { encoder.tokens.append(.literal("Sg")); encoder.next += 1 }
+                    return true
+                }
                 encoder.tokens.append(.reference(nested.external == true ? 0 : 2))
                 let parts = nested.name.split(separator: ".")
                 if parts.count == 2 {
@@ -284,6 +292,7 @@ public enum SwiftSymbol {
                     encoder.positions[identifier] = encoder.next
                     encoder.next += 1
                 }
+                encoder.positions[key] = encoder.next
                 encoder.tokens.append(.literal(nested.nullable == true ? "OSg" : "O"))
                 encoder.next += nested.nullable == true ? 2 : 1
                 return true
