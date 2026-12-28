@@ -279,3 +279,12 @@ public func sliceTail(_ text: String) -> (String, Int) {
     let start = text.index(after: text.startIndex)
     return (String(text[start...]), text.utf8.distance(from: text.startIndex, to: start))
 }
+
+@_silgen_name("ftls1_tag_hashValue")
+public func caseHashValue(_ tag: UInt8) -> Int { Int(tag).hashValue }
+
+@_silgen_name("ftls1_tag_hashInto")
+public func caseHashInto(_ hasher: inout Hasher, _ tag: UInt8) { hasher.combine(Int(tag)) }
+
+@_silgen_name("ftls1_tag_rawHash")
+public func caseRawHash(_ seed: Int, _ tag: UInt8) -> Int { Int(tag)._rawHashValue(seed: seed) }

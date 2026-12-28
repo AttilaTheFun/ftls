@@ -829,6 +829,41 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     func write(_ name: String, _ source: String) throws {
         try source.write(toFile: path(name), atomically: true, encoding: .utf8)
     }
+    // Exercise a high mask bit, scattered ARC fields, outgoing spills,
+    // extended substitutions, and a getter past the old fixed LR slot.
+    let slots = 0..<72
+    let kinds = slots.map { i in
+        switch i {
+        case 67: "String"
+        case 68, 71: "Bool"
+        case 69: "Int?"
+        default: i % 5 == 0 ? "String?" : "Int"
+        }
+    }
+    let fields = slots.map { "public var v\($0): " + kinds[$0] }
+    let arguments = slots.map { "v\($0): " + kinds[$0] + (kinds[$0].hasSuffix("?") ? " = nil" : "") }
+    let values = slots.map { i in
+        let value = switch i {
+        case 0, 65, 67: "long"
+        case 68, 71: "true"
+        case 69: "-17"
+        default: kinds[i] == "Int" ? String(i) : "nil"
+        }
+        return "v\(i): " + value
+    }
+    let assignments = slots.map { "self.v\($0) = v\($0)" }
+    try write("Wide.swift", """
+        public struct Wide: Codable, Hashable, Identifiable {
+            public var title: String
+            \(fields.joined(separator: "\n"))
+            public var id: String { title }
+            public var ready: Bool { v71 }
+            public init(title: String, \(arguments.joined(separator: ", "))) {
+                self.title = title
+                \(assignments.joined(separator: "\n"))
+            }
+        }
+        """)
     for (name, count) in [("Almost", 255), ("Full", 256)] {
         let cases = (0..<count).map { "t\($0)" }.joined(separator: ", ")
         let initializer = count == 256 ? """
@@ -953,6 +988,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Projection.swift", """
+        extension Wide {
+            public var tree: Tree { .text(v67) }
+            public init?(tree: Tree) {
+                guard let long = tree.text else { return nil }
+                self.init(title: long, \(values.joined(separator: ", ")))
+            }
+        }
         extension Log {
             public var tree: Tree {
                 var fields: [String: Tree] = ["state": .text(state.rawValue), "time": .number(time),
@@ -968,6 +1010,19 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Timing.swift", """
+        public struct Transition: Codable, Hashable {
+            public enum State: String, Codable { case start, end }
+            public var state: State
+            public var label: String
+            public var title: String
+            public var prior: Log.State?
+            public init(state: State, label: String, title: String, prior: Log.State? = nil) {
+                self.state = state
+                self.label = label
+                self.title = title
+                self.prior = prior
+            }
+        }
         public struct Timing: Codable, Hashable {
             public var label: String
             public var note: String?
@@ -1087,6 +1142,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
             public static let scale: Int64 = 1_073_741_824
             public static let normal = Capacity(count: 3, length: 4 * scale, width: 5 * scale, height: 6 * scale)
+        }
+        public struct DocumentName: Equatable, Sendable {
+            public enum Mode: Equatable, Sendable { case view, edit, preview }
+            public let title: String
+            public let mode: Mode
+            public init(_ title: String, mode: Mode = .view) {
+                self.title = title
+                self.mode = mode
+            }
         }
         public struct DisplayTitle: Equatable {
             public var text: String
@@ -1356,6 +1420,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """#)
     try write("Batch.swift", """
+        public func keptCount(_ value: String) -> Int {
+            let keep = Batch(note: value, label: "keep")
+            let skip = Batch(label: "skip")
+            let input: [Batch] = [skip, keep, skip, keep]
+            let result = input.compactMap { item -> Meter? in
+                guard let note = item.note, !note.isEmpty else { return nil }
+                return Meter(label: note)
+            }
+            return result.count
+        }
         public struct Batch: Codable, Hashable {
             public var note: String?
             public var entries: [Meter]
@@ -1382,7 +1456,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    let names = ["Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -1407,6 +1481,28 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(a != clone && a[0] != a[1] && a[1] != a[2] && a[2] != a[3])
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
+        var transition = Transition(state: .start, label: long, title: long)
+        for prior in [nil, Log.State.off, .on] {
+            transition.prior = prior
+            let data = try JSONEncoder().encode(transition)
+            let restored = try JSONDecoder().decode(Transition.self, from: data)
+            precondition(restored.prior == prior && Set([transition, restored]).count == 1)
+            let children = Array(Mirror(reflecting: restored).children)
+            precondition((children[3].value as? Log.State?) == .some(prior))
+        }
+        let large = Wide(title: long, \#(values.joined(separator: ", ")))
+        precondition(large.id == long && large.ready && large.v68 && large.v65 == long && large.v70 == nil)
+        precondition(large.v67 == long && large.v69 == -17 && large.v66 == 66)
+        precondition(Wide(tree: large.tree) == large && Wide(tree: .number(2)) == nil)
+        var changed = large
+        changed.v69 = nil
+        precondition(changed.v69 == nil)
+        changed.v65 = nil
+        changed.v71 = false
+        precondition(!changed.ready && changed != large && large.v65 == long)
+        let largeBytes = try JSONEncoder().encode(large)
+        let largeCopy = try JSONDecoder().decode(Wide.self, from: largeBytes)
+        precondition(largeCopy == large && Set([largeCopy, changed, large]).count == 2)
         precondition(roundTripTree(long) == long.count)
         precondition(formatWords("-hello-ßeta-１２--") == "Hello SSeta １２")
         precondition(formatWords("---") == "")
@@ -1466,6 +1562,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(Capacity.scale == 1073741824)
         let capacity = Capacity(count: 3, length: 4294967296, width: 5368709120, height: 6442450944)
         precondition(Capacity.normal == capacity && Set([capacity, Capacity.normal]).count == 1)
+        let document = DocumentName(long)
+        precondition(document.mode == .view && document != DocumentName(long, mode: .edit))
+        let modes: Set<DocumentName.Mode> = [.view, .preview, .view]
+        precondition(modes.count == 2 && modes.contains(document.mode))
+        var documentHasher = Hasher()
+        document.mode.hash(into: &documentHasher)
+        precondition(documentHasher.finalize() == document.mode.hashValue)
         let display = DisplayTitle(text: long)
         precondition(DisplayTitle(reading: long) == display && display.upper == long.uppercased())
         precondition(DisplayTitle(reading: "") == nil)
@@ -1506,6 +1609,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let decodedRevision = try JSONDecoder().decode(Revision.self, from: encodedRevision)
         precondition(revision == decodedRevision && Set([decodedRevision, revision, previous]).count == 2)
         var inbox = Inbox(channel: .normal, endpoint: .local)
+        precondition(keptCount(long) == 2 && keptCount("") == 0)
         precondition(storedBatch(long) == long)
         let saved = inbox
         let nestedBatch = Batch(note: long, entries: [Meter(label: long)], label: long)

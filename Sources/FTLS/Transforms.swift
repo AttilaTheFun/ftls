@@ -47,7 +47,10 @@ extension ValueChecker {
         let parts = tree.children(id)
         let member = parts.first!, expression = parts.last!
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
-        if tree[expression].kind == .typedClosure { throw error(expression, "typed closure bodies are unsupported") }
+        if tree[expression].kind == .typedClosure {
+            guard tree.text(member) == "compactMap" else { throw error(expression, "expected typed compactMap") }
+            return try guardedCompactMap(id, base: base, closure: expression)
+        }
         let method = tree.text(member)
         let flat = method == "flatMap"
         let name = tree.text(id)
@@ -333,6 +336,49 @@ extension ValueChecker {
 }
 
 extension ValueChecker {
+    // A local guard failure skips one element. Never emit a function
+    // return or release the outer function's captures on that edge.
+    private func guardedCompactMap(_ id: NodeID, base: NodeID, closure: NodeID) throws -> Value {
+        let parts = tree.children(closure)
+        guard let annotation = parts.first, let code = parts.last,
+              case .optional(.record(let target)) = resolve(tree.text(annotation)),
+              index.listAccessors[target] != nil else {
+            throw error(closure, "expected a supported optional element type")
+        }
+        let statements = tree.children(code)
+        guard statements.count == 2, let check = statements.first, tree[check].kind == .guardStmt,
+              let failure = tree.children(check).last, tree.children(failure).count == 1,
+              let skip = tree.children(failure).first, tree[skip].kind == .exit,
+              let nothing = tree.children(skip).first, tree[nothing].kind == .reference, tree.text(nothing) == "nil",
+              let exit = statements.last, tree[exit].kind == .exit, let result = tree.children(exit).first else {
+            throw error(closure, "expected guard returning nil followed by a return")
+        }
+        let source = try expr(base)
+        guard case .collection(let item, false) = source.type else { throw error(base, "expected a record array") }
+        let output = allocate(.collection(target, keyed: false))
+        collectionCall(.makeList, item: target)
+        pop(output)
+        try forEachElement(source, item: item, at: id) { input in
+            let start = self.owners.count
+            self.scopes.append([self.tree.text(id): Place(value: input, mutable: false)])
+            let bindings = try self.conditions(self.tree.children(check).dropLast())
+            self.body.code.append(.branch)
+            self.scopes.append(bindings)
+            let mark = self.temporaries.count
+            let value = try self.require(result, .optional(.record(target)))
+            self.body.code += [.get(value.first), .branch]
+            let payload = Value(type: .record(target), first: value.first + 1, count: value.count - 1)
+            try self.storeCell(output, key: nil, item: payload, unique: false, at: id)
+            self.body.code.append(.end)
+            _ = self.endOperands(mark, preserving: .void)
+            self.body.code.append(.end)
+            self.releaseOwners(from: start)
+            self.owners.removeLast(self.owners.count - start)
+            self.scopes.removeLast(2)
+        }
+        return try acceptOwned(output, at: id)
+    }
+
     // A nested traversal must unwind only the current iteration. An
     // outer capture or group array may still be read by the next iteration.
     private func forEachElement(_ source: Value, item: String, at id: NodeID,

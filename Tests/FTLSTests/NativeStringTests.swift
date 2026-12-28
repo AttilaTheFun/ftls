@@ -298,7 +298,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let invalid = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
     #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
     for (from, to) in [
-        ("number: Int", "number: Int?"),
+        ("number: Int", "number: UInt?"),
         ("title: String", "title: String?"),
         ("body: String = \"\"", "body: String = \"text\""),
         ("title: String", "title: UInt"),
@@ -307,6 +307,33 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         let bad = source.replacingOccurrences(of: from, with: to)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
     }
+}
+
+@Test func wideRecordInterfaceRoundTrip() throws {
+    let fields = (0..<70).map { "v\($0)" }
+    let source = """
+        public struct Large: Codable {
+            public var name: String
+            \(fields.map { "public var \($0): Int" }.joined(separator: "\n"))
+            public var count: Int?
+            public init(name: String, \(fields.map { "\($0): Int" }.joined(separator: ", ")), count: Int? = nil) {
+                self.name = name
+                \(fields.map { "self.\($0) = \($0)" }.joined(separator: "\n"))
+                self.count = count
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Large.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    let restored = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
+    #expect(restored == api)
+    let declarations = try restored.swiftDeclarations()
+    #expect(declarations.contains("public var `v69`: Swift.Int"))
+    #expect(declarations.contains("Swift.Int? = nil"))
 }
 
 @Test func recursiveRecordArrayRequiresSelfSubstitution() {
