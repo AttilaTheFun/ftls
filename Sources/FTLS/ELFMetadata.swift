@@ -1199,12 +1199,109 @@ extension ELFMetadata {
         recordMethod(name, start, text.count, strings: &strings)
     }
 
+    // Save Swift arguments before calling any runtime helpers. The input
+    // area can be reused for the owned return lanes once the arguments
+    // have been expanded. Stack arguments use eight-byte Linux slots.
+    mutating func recordFactory(_ args: [WordRecord.FactoryParameter], signature: Signature, owner: WordRecord,
+                                records: [String: WordRecord], name: String, slot: Int,
+                                text: inout Bytes, strings: inout Bytes) throws {
+        let start = text.count
+        let count = signature.parameters.count
+        let scratch = max(0, count - 8)
+        let inputs = scratch + count
+        let saved = inputs + max(owner.internalWords, args.count * 2)
+        let frame = (saved + 3) & ~1
+        let error = SourceFile(name: owner.name, source: "").error(0, "unsupported record factory calling convention")
+        guard frame <= 510, signature.resultCount == owner.internalWords else { throw error }
+        func store(_ reg: Int, _ index: Int) { text.words(0xf90003e0 | (index << 10) | reg) }
+        func load(_ reg: Int, _ index: Int) { text.words(0xf94003e0 | (index << 10) | reg) }
+        func call(_ target: Int) {
+            textRelocations.quads(text.count, (target << 32) | 283, 0)
+            text.words(0x94000000)
+        }
+        text.words(0xd10003ff | (frame << 13))
+        store(30, saved)
+        store(8, saved + 1)
+        var incoming = 0
+        var widths: [Int] = []
+        for arg in args {
+            let width: Int
+            switch arg.kind {
+            case .text: width = 2
+            case .record(let type): width = records[type]?.directTagList == true ? 2 : 1
+            default: width = 1
+            }
+            widths.append(width)
+            for _ in 0..<width {
+                if incoming < 8 { store(incoming, inputs + incoming) }
+                else { load(9, frame + incoming - 8); store(9, inputs + incoming) }
+                incoming += 1
+            }
+        }
+        var source = inputs
+        var lane = scratch
+        for (i, arg) in args.enumerated() {
+            let width = widths[i]
+            defer { source += width }
+            if case .record(let type) = arg.kind, let record = records[type], !record.directTagList {
+                load(0, source)
+                recordShape(record, register: 1, text: &text)
+                text.words(0x910003e2 | (lane << 13))
+                call(external(arg.nullable ? "ftls1_record_readChild" : "ftls1_record_borrow", strings: &strings))
+                lane += record.internalWords + (arg.nullable ? 1 : 0)
+                continue
+            }
+            if arg.nullable {
+                load(9, source + width - 1)
+                text.words(0xf100013f, 0x9a9f07e9)
+                store(9, lane)
+                lane += 1
+            }
+            for word in 0..<width {
+                load(9, source + word)
+                if word == 0 {
+                    switch arg.kind {
+                    case .tag, .record: text.words(0x53001d29)
+                    case .flag: text.words(0x12000129)
+                    default: break
+                    }
+                }
+                store(9, lane)
+                lane += 1
+            }
+        }
+        guard lane == inputs else { throw error }
+        var gp = 0, fp = 0, stack = 0
+        for (i, scalar) in signature.parameters.enumerated() {
+            if scalar.floating && fp < 8 {
+                text.words(0xfd4003e0 | ((scratch + i) << 10) | fp)
+                fp += 1
+            } else if !scalar.floating && gp < 8 {
+                load(gp, scratch + i)
+                gp += 1
+            } else {
+                load(9, scratch + i)
+                store(9, stack)
+                stack += 1
+            }
+        }
+        text.words(0x910003e8 | (inputs << 13))
+        call(1 + localCount + slot)
+        load(0, saved + 1)
+        recordShape(owner, register: 1, text: &text)
+        text.words(0x910003e2 | (inputs << 13))
+        call(external("ftls1_record_finish", strings: &strings))
+        load(30, saved)
+        text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+        recordMethod(name, start, text.count, strings: &strings)
+    }
+
     mutating func recordMember(_ member: WordRecord.Member, name: String, slot: Int, tagList: Bool = false,
                                text: inout Bytes, strings: inout Bytes) {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .recordQuery, .recordInt, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .factory, .recordQuery, .recordInt, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.
@@ -1216,7 +1313,7 @@ extension ELFMetadata {
             text.words(0xf100007f, 0x1a9f07e1) // cmp x3,#0 ; cset w1,ne
             textRelocations.quads(text.count, (symbol << 32) | 282, 0)
             text.words(0x14000000)
-        case .value, .list, .constant, .staticString, .staticInt64, .staticIntegers:
+        case .staticUInt16, .value, .list, .constant, .staticString, .staticInt64, .staticIntegers:
             // A client compiled against static let can call the addressor
             // directly. Publish stable storage and once-initialize the owned
             // value even when the first access comes from a different DSO.
@@ -1354,7 +1451,7 @@ extension ELFMetadata {
                                               strings: inout Bytes) {
         let release = external("swift_bridgeObjectRelease", strings: &strings)
         let inputs = record.initializerSpills
-        let outputs = inputs + record.words
+        let outputs = inputs + record.initializerInputs
         let saved = outputs + record.internalWords
         let frame = record.initializerFrameWords
         text.words(0xd10003ff | (frame << 13))

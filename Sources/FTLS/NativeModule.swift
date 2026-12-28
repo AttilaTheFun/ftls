@@ -182,6 +182,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { ($0.members ?? []).contains(where: \.typeMember) || $0.internalWords > 256 }) == true { return 57 }
         for record in records ?? [] {
             if record.children.contains(where: { $0.table != nil }) { return 56 }
             if record.embedded != nil && record.projections != nil { return 55 }
@@ -638,7 +639,7 @@ extension Index {
                        let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
-                        if member.wrapsReceiver {
+                        if member.wrapsReceiver || member.typeMember {
                             if member.form == .recordText { declarations[slot].signature.swiftTuple = true }
                             declarations[slot].linkName = symbol + "_ftls"
                             declarations[slot].recordMember = member

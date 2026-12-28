@@ -45,6 +45,38 @@ public enum SwiftSymbol {
         let stem = context + name
         switch member.form {
         case .staticString: return stem + "SSvgZ"
+        case .staticUInt16: return stem + "s6UInt16VvgZ"
+        case .factory(let args):
+            let unlabeled = !args.isEmpty && args.allSatisfy { $0.label == "_" }
+            var prefix = stem
+            if unlabeled { prefix += "y" }
+            else {
+                for arg in args {
+                    if arg.label == "_" { prefix += "_"; continue }
+                    guard valid(arg.label), let label = words.encode(arg.label) else { return nil }
+                    prefix += label
+                }
+            }
+            if args.isEmpty { return prefix + "ACyFZ" }
+            var encoder = Types(words: words, next: words.seen.count + 1)
+            encoder.tokens.append(.reference(2))
+            let single = unlabeled && args.count == 1
+            for (i, arg) in args.enumerated() {
+                switch arg.kind {
+                case .tag(let type), .record(let type), .array(let type):
+                    guard valid(type), let name = encoder.words.encode(type) else { return nil }
+                    let array = arg.kind == .array(type)
+                    if array { encoder.tokens.append(.literal("Say")) }
+                    encoder.tokens.append(.reference(0))
+                    encoder.tokens.append(.literal(name + (arg.kind == .tag(type) ? "O" : "V")))
+                    encoder.next += 2
+                    if array { encoder.tokens.append(.literal("G")); encoder.next += 1 }
+                    if arg.nullable { encoder.tokens.append(.literal("Sg")); encoder.next += 1 }
+                default: guard encoder.append(arg.spelling) else { return nil }
+                }
+                if i == 0 && !single { encoder.tokens.append(.literal("_")) }
+            }
+            return prefix + encoder.render() + (single ? "FZ" : "tFZ")
         case .recordQuery(let first, let type, let second):
             guard valid(first), valid(second), valid(type), let a = words.encode(first),
                   let b = words.encode(second), let input = words.encode(type) else { return nil }

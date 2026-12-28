@@ -680,7 +680,7 @@ struct ValueIndex: Sendable {
                 layout.defaults.append((field, value))
             }
             layout.lanes += lanes(fieldType)
-            let limit = wordRecords[name] == nil ? 128 : 256
+            let limit = wordRecords[name] == nil ? 128 : 500
             guard layout.lanes.count <= limit else {
                 throw tree.file.error(record.offset, "struct exceeds \(limit) scalar lanes")
             }
@@ -778,7 +778,7 @@ struct ValueIndex: Sendable {
         for p in info.parameters { args += lanes(p.type) }
         if info.owner == .fixedInteger { args += [.nativeUInt, .nativeUInt] }
         let results = (info.mutates ? lanes(info.receiver!) : []) + lanes(info.result)
-        guard args.count <= 512, results.count <= 256 else {
+        guard args.count <= 512, results.count <= 512 else {
             throw info.tree.file.error(info.function.offset, "function exceeds value calling convention limits")
         }
         let signature = Signature(parameters: args, result: results.first ?? .void,
