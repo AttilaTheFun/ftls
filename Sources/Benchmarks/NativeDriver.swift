@@ -1031,14 +1031,17 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var entries: [Meter]
             public var name: String?
             public var pending: [Meter]
+            public var history: [Batch]
             public var batch: Batch?
             public var flags: [String] = []
-            public init(channel: Channel, endpoint: Endpoint, entries: [Meter] = [], name: String? = nil, pending: [Meter] = [], batch: Batch? = nil) {
+            public init(channel: Channel, endpoint: Endpoint, entries: [Meter] = [], name: String? = nil, pending: [Meter] = [],
+                        history: [Batch] = [], batch: Batch? = nil) {
                 self.channel = channel
                 self.endpoint = endpoint
                 self.entries = entries
                 self.name = name
                 self.pending = pending
+                self.history = history
                 self.batch = batch
             }
             public func via(_ target: Endpoint?) -> Inbox {
@@ -1266,6 +1269,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let saved = inbox
         let nestedBatch = Batch(note: long, entries: [Meter(label: long)], label: long)
         let populated = Inbox(channel: .normal, endpoint: .local, batch: nestedBatch)
+        let archived = Inbox(channel: .normal, endpoint: .local, history: [nestedBatch], batch: nestedBatch)
+        precondition(archived.history.first == archived.batch && archived.batch == nestedBatch)
         precondition(populated.batch == nestedBatch && saved.batch == nil)
         inbox.batch = nestedBatch
         var cleared = inbox

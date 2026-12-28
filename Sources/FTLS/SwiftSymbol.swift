@@ -112,6 +112,12 @@ public enum SwiftSymbol {
         var encoder = Types(words: words, next: words.seen.count + 1)
         func parameter(_ i: Int, to encoder: inout Types) -> Bool {
             if let child = type.embedded, child.index == i {
+                if encoder.positions[child.type] != nil {
+                    guard encoder.append(child.type) else { return false }
+                    encoder.tokens.append(.literal("Sg"))
+                    encoder.next += 1
+                    return true
+                }
                 guard let name = encoder.words.encode(child.type) else { return false }
                 encoder.tokens.append(.reference(0))
                 encoder.tokens.append(.literal(name + "VSg"))
@@ -130,6 +136,7 @@ public enum SwiftSymbol {
                 if encoder.positions[spelling] != nil { return encoder.append(spelling) }
                 guard let name = encoder.words.encode(list.element) else { return false }
                 encoder.tokens.append(.literal("SayAA" + name + "VG"))
+                encoder.positions[list.element] = encoder.next + 1
                 encoder.positions[spelling] = encoder.next + 2
                 encoder.next += 3 // element identifier, nominal type and specialized array
                 return true
