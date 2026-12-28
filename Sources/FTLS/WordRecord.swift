@@ -4,6 +4,8 @@ import FTLSCore
 /// managed records with an indirect result.
 struct WordRecord: Codable, Equatable, Sendable {
     let name: String
+    var parentName: String? { name.firstIndex(of: ".").map { String(name[..<$0]) } }
+    var leafName: String { name.lastIndex(of: ".").map { String(name[name.index(after: $0)...]) } ?? name }
     let fields: [String]
     let mutable: UInt16
     let optional: UInt16
@@ -342,7 +344,11 @@ struct WordRecord: Codable, Equatable, Sendable {
     var size: Int { offset(fields.count) }
 
     func valid(module: String) -> Bool {
-        guard isIdentifier(name), name != "_", (1...14).contains(fields.count),
+        if let parentName {
+            guard isIdentifier(parentName), parentName != "_", nested == nil, list == nil, wrapper == nil,
+                  rawString == nil, identity == nil, embedded == nil, projections == nil, members == nil else { return false }
+        }
+        guard isIdentifier(leafName), leafName != "_", (1...14).contains(fields.count),
               Int(mutable | optional | strings | booleans) < (1 << fields.count), !hashable || equatable,
               fields.allSatisfy({ isIdentifier($0) && $0 != "_" }),
               Set(fields).count == fields.count,
@@ -410,7 +416,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             // Self arrays use a nominal substitution in both accessor and
             // initializer symbols. Do not emit a regular element reference.
             guard list.element != name, fields.indices.contains(list.index),
-                  isIdentifier(list.element), list.element != "_",
+                  (isIdentifier(list.element) || (list.element.hasPrefix(name + ".") &&
+                   isIdentifier(String(list.element.dropFirst(name.count + 1))))), list.element != "_",
                   !isString(list.index), !isByte(list.index), !isDouble(list.index), !isOptional(list.index),
                   !isInt64(list.index),
                   managed != nil else { return false }
@@ -475,8 +482,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                           enums: [String: Nested], children: [String: Self] = [:]) -> Self? {
         let name = record.name
         guard tree.publicNominals.contains(name), (1...14).contains(record.fields.count),
-              let inheritance = tree.inheritances.first(where: { tree.text($0) == name }),
-              !tree.records.contains(where: { $0.name.hasPrefix(name + ".") }) else { return nil }
+              let inheritance = tree.inheritances.first(where: { tree.text($0) == name }) else { return nil }
         let bases = tree.children(inheritance).map(tree.text)
         let raw = bases.contains("RawRepresentable")
         let codable = bases.contains("Codable")
@@ -569,7 +575,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                 if let initial = parts.dropFirst().first {
                     guard variable, tree[initial].kind == .array, tree.children(initial).isEmpty else { return nil }
                 }
-                arrays.append(List(index: i, element: String(spelling.dropFirst().dropLast())))
+                let element = String(spelling.dropFirst().dropLast())
+                let qualified = name + "." + element
+                let local = tree.records.contains { $0.name == qualified }
+                arrays.append(List(index: i, element: local ? qualified : element))
             case _ where child?.index == i && parts.count == 1: break
             case _ where enums[spelling] != nil && parts.count == 1:
                 let tag = enums[spelling]!
@@ -679,7 +688,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         else if equatable { protocols.append("Swift.Equatable") }
         if sendable { protocols.append("Swift.Sendable") }
         if identity != nil { protocols.append("Swift.Identifiable") }
-        var source = "@frozen public struct " + quoted(name) + " : " + protocols.joined(separator: ", ") + " {\n"
+        var source = parentName.map { "extension " + quoted($0) + " {\n" } ?? ""
+        source += "@frozen public struct " + quoted(leafName) + " : " + protocols.joined(separator: ", ") + " {\n"
         if rawString == true { source += "  public typealias RawValue = Swift.String\n" }
         if identity != nil { source += "  public typealias ID = Swift.String\n" }
         if identity == .computed { source += "  public var id: Swift.String { get }\n" }
@@ -696,7 +706,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             if let embedded, embedded.index == i { return quoted(embedded.type) + "?" }
             if let wrapper, wrapper.index == i { return quoted(wrapper.type) + (isNullableString(i) ? "?" : "") }
             if let list = arrayField(i) {
-                return list.element == "String" ? "[Swift.String]" : "[" + quoted(list.element) + "]"
+                return list.element == "String" ? "[Swift.String]" : "[" + list.element.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".") + "]"
             }
             if let nested = tagField(i) { return quoted(nested.name) + (isOptionalTag(i) ? "?" : "") }
             return "Swift." + spelling(i)
@@ -736,7 +746,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             source += "  public func encode(to encoder: any Swift.Encoder) throws\n"
         }
         if equatable {
-            source += "  public static func == (a: \(quoted(name)), b: \(quoted(name))) -> Swift.Bool\n"
+            source += "  public static func == (a: \(quoted(leafName)), b: \(quoted(leafName))) -> Swift.Bool\n"
         }
         if hashable {
             source += "  public var hashValue: Swift.Int { get }\n"
@@ -746,6 +756,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let nested, nested.external != true {
             source += "extension " + quoted(name) + "." + quoted(nested.name) + " : Swift.RawRepresentable {}\n"
         }
+        if parentName != nil { source += "}\n" }
         return source
     }
 

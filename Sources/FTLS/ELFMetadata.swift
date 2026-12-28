@@ -1478,7 +1478,7 @@ extension ELFMetadata {
         let fields = Section.fields.rawValue
         let count = record.fields.count
         let table = recordWitnesses(record, getTag: getTag, storeTag: storeTag, text: &text, strings: &strings)
-        let name = parts[ro].data.string(record.name)
+        let name = parts[ro].data.string(record.leafName)
         parts[ro].data.align(4)
         let descriptor = parts[ro].data.count
         let metadata = parts[rw].data.count + 16
@@ -1492,7 +1492,10 @@ extension ELFMetadata {
         globals.quads(metadata, 16 + 4 * count)
 
         parts[ro].data.words(0x51) // unique struct
-        parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4))
+        if let parent = record.parentName, let stem = SwiftSymbol.recordContext(module: module, name: parent) {
+            let symbol = external(stem + "Mn", strings: &strings)
+            parts[ro].pointer(to: symbol)
+        } else { parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4)) }
         parts[ro].data.u32(UInt32(truncatingIfNeeded: name - descriptor - 8))
         parts[ro].pointer(to: accessor)
         let fieldOffset = parts[fields].data.count
@@ -1651,6 +1654,7 @@ extension ELFMetadata {
                 if optional { text.words(0x53001c01 | ((slot + 1) << 5)) } // uxtb w1, wTag
                 text.words(0xd65f03c0)
             }
+            computedProperty(member + "vg", strings: &strings)
             if record.rawString == true && field == "rawValue" { rawGetter = get }
             if record.identity == .stored && field == "id" { idGetter = get }
             recordMethod(member + "vg", get, text.count, strings: &strings)
@@ -1863,12 +1867,13 @@ extension ELFMetadata {
                                           keys: Int, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
         let shape = record.shape
+        let selfType = record.parentName == nil ? "AC" : "AE"
         if record.hasCoders {
             let decoder = record.rawString == true ? "ftls1_record_decodeString" : "ftls1_record_decode"
             let encoder = record.rawString == true ? "ftls1_record_encodeString" : "ftls1_record_encode"
             let initStart = text.count
             wordCall(decoder, first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
-            recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
+            recordMethod(prefix + "4from" + selfType + "s7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
             let encodeStart = text.count
             wordCall(encoder, first: 1, record: record, keys: keys, text: &text, strings: &strings)
             recordMethod(prefix + "6encode2toys7Encoder_p_tKF", encodeStart, text.count, strings: &strings)
@@ -1933,8 +1938,9 @@ extension ELFMetadata {
         }
         // A serialized Swift module refers to the derived equality symbol.
         // Importing a textual declaration of == can use the operator symbol.
-        recordMethod(prefix + "23__derived_struct_equalsySbAC_ACtFZ", compare, equal, strings: &strings)
-        recordMethod(prefix + "2eeoiySbAC_ACtFZ", compare, equal, strings: &strings)
+        let suffix = "ySb" + selfType + "_" + selfType + "tFZ"
+        recordMethod(prefix + "23__derived_struct_equals" + suffix, compare, equal, strings: &strings)
+        recordMethod(prefix + "2eeoi" + suffix, compare, equal, strings: &strings)
         let equality = conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
             Witness("SQ2eeoiySbx_xtFZTq", function: equal)
         ], strings: &strings)

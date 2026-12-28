@@ -410,7 +410,8 @@ struct ValueIndex: Sendable {
         if let type = types[name] { return type }
         if runtime, name.first == "[", name.last == "]" {
             let keyed = name.hasPrefix("[String:")
-            let item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
+            var item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
+            if let owner, wordRecords[owner.name + "." + item] != nil { item = owner.name + "." + item }
             if !keyed, caseIterableEnums.contains(.record(item)), stringRawValues[.record(item)] != nil,
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)
