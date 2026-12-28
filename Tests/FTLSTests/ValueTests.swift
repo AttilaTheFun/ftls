@@ -283,3 +283,16 @@ func rejectInvalidInitializationOrEffect(_ source: String) {
         """
     _ = try fast.compile(source)
 }
+
+@Test func overloadPrefersFailableConstructorResult() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible))
+    _ = try compiler.compile("""
+        struct Count {
+            let n: Int32
+            init?(_ n: Int32) { self.n = n }
+        }
+        func read(_ count: Count) -> Int32 { count.n }
+        func read(_ count: Count?) -> Int32 { count?.n ?? 0 }
+        func use(_ n: Int32) -> Int32 { read(Count(n)) }
+        """)
+}
