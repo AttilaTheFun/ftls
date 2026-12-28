@@ -1546,13 +1546,13 @@ extension ELFMetadata {
             for i in 0..<count {
                 text.words(0xf90003e0 | (i << 10) | i, 0xf90013e0 | (i << 10) | (count + i))
             }
-            text.words(0x910003e0, 0x910083e1, 0xd2800002 | (shape << 5))
+            text.words(0x910003e0, 0x910083e1)
+            recordShape(shape, register: 2, text: &text)
             let helper = external(equalityName, strings: &strings)
             textRelocations.quads(text.count, (helper << 32) | 283, 0)
             text.words(0x94000000, 0xf94023fe, 0x910143ff, 0xd65f03c0)
             equal = text.count
             recordShape(shape, register: 2, text: &text)
-            if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
         } else {
             for i in 0..<count {
