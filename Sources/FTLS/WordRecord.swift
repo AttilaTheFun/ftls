@@ -267,6 +267,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         let values: [String]
         let sendable: Bool
         var nullable: Bool?
+        var codable: Bool?
         var external: Bool?
     }
 
@@ -415,7 +416,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .stored:
                 guard let i = fields.firstIndex(of: "id"), isString(i), !isNullableString(i) else { return false }
             case .computed:
-                guard embedded == nil, nested == nil, !fields.contains("id") else { return false }
+                guard embedded == nil, nested == nil || indirect, !fields.contains("id") else { return false }
             }
         }
         if let additionalLists {
@@ -445,7 +446,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         for nested in tags {
             if nested.external == true && !directPair && (list == nil || nested.nullable == true) { return false }
-            guard managed != nil, fields.indices.contains(nested.index), isIdentifier(nested.name),
+            guard (nested.codable != false || !hasCoders), managed != nil, fields.indices.contains(nested.index), isIdentifier(nested.name),
                   !["_", "Bool", "String", "Int"].contains(nested.name),
                   !sendable || nested.sendable, !isBool(nested.index), !isString(nested.index), !isOptional(nested.index),
                   (2...256).contains(nested.cases.count), nested.cases.count == nested.values.count,
@@ -533,7 +534,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                   let inheritance = tree.inheritances.first(where: { tree.text($0) == full }),
                   !tree.functions.contains(where: { $0.owner == full }) else { return nil }
             let bases = tree.children(inheritance).map(tree.text)
-            guard bases.first == "String", bases.contains("Codable"),
+            guard bases.first == "String", !codable || bases.contains("Codable"),
                   bases.allSatisfy({ ["String", "Codable", "Sendable", "Equatable", "Hashable"].contains($0) })
             else { return nil }
             let matches = fields.indices.filter { index in
@@ -543,7 +544,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             guard matches.count == 1, let index = matches.first else { return nil }
             let field = Nested(index: index, name: short, cases: tree.children(id).map(tree.text),
                            values: raw, sendable: bases.contains("Sendable"),
-                           nullable: tree.children(record.fields[index]).first.map(tree.text) == short + "?" ? true : nil)
+                           nullable: tree.children(record.fields[index]).first.map(tree.text) == short + "?" ? true : nil,
+                           codable: bases.contains("Codable") ? nil : false)
             if child == nil { child = field } else { extraTags.append(field) }
         }
         if let id = nested.first(where: { tree.text($0) == name + ".CodingKeys" }) {
@@ -721,7 +723,9 @@ struct WordRecord: Codable, Equatable, Sendable {
         if identity != nil { source += "  public typealias ID = Swift.String\n" }
         if identity == .computed { source += "  public var id: Swift.String { get }\n" }
         for nested in tags where nested.external != true {
-            source += "  @frozen public enum " + quoted(nested.name) + " : Swift.String, Swift.Codable, Swift.Hashable"
+            source += "  @frozen public enum " + quoted(nested.name) + " : Swift.String"
+            if nested.codable != false { source += ", Swift.Codable" }
+            source += ", Swift.Hashable"
             if nested.sendable { source += ", Swift.Sendable" }
             source += " {\n"
             for item in nested.cases { source += "    case " + quoted(item) + "\n" }
