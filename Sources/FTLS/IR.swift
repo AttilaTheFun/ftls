@@ -74,6 +74,7 @@ struct Index: Sendable {
     let target: Target
     var values: ValueIndex?
     var interface: ModuleInterface?
+    var internalEnums: [EnumDescriptor] = []
 
     init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
         try self.init(trees, for: target, module: module, checking: checking)

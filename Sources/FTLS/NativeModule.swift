@@ -180,6 +180,18 @@ extension Index {
             } else if let offset = tree.publicTypeOffset {
                 throw tree.file.error(offset, "exporting nominal types and aliases is unsupported")
             }
+            // Internal enum metadata does not widen the imported API.
+            // Public cases still need their conformance records and witnesses.
+            if platform == .linux && module.runtime && !module.enumBodies {
+                for id in tree.enumerations {
+                    let name = tree.text(id)
+                    let cases = tree.children(id)
+                    guard !name.contains("."), !tree.publicNominals.contains(name),
+                          (2...256).contains(cases.count),
+                          cases.allSatisfy({ tree.children($0).isEmpty }) else { continue }
+                    internalEnums.append(EnumDescriptor(name: name, cases: cases.map(tree.text)))
+                }
+            }
             for fn in tree.functions {
                 defer { slot += 1 }
                 guard fn.isPublic else {

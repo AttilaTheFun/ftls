@@ -104,16 +104,18 @@ struct ObjectFile {
             }
         }
         var metadata = ELFMetadata()
-        if platform == .linux, let api = index.interface, api.version >= 2 {
+        if platform == .linux, let api = index.interface, api.version >= 2 || !index.internalEnums.isEmpty {
             // Emit one descriptor per namespace, including for split-object
             // builds. The file defining the first exported method owns it.
             let included = range.map { slots in Set(slots.map { index.declarations[$0].symbol }) }
             var seen: Set<String> = []
-            var owners: [String] = []
+            // The first nonempty split owns module-local type records,
+            // including declarations from files without function bodies.
+            var owners = definitions.contains(0) || range == nil ? index.internalEnums : []
             for item in api.exports {
                 guard let owner = item.enumOwner, seen.insert(owner).inserted,
                       included?.contains(item.symbol) != false else { continue }
-                owners.append(owner)
+                owners.append(EnumDescriptor(name: owner, cases: []))
             }
             try metadata.emit(module: api.name, owners: owners, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count)
