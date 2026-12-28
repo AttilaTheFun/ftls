@@ -138,15 +138,18 @@ struct ELFMetadata {
             recordShape(layout.shape, register: 3, text: &text)
             tailCall("ftls1_payload_" + op, text: &text, strings: &strings)
         }
-        let delta = (layout.cases.count - 1) << 10
+        // Multi-payload enums assign extra inhabitants from 255 down.
+        // Generic iteration writes Optional.none through this witness,
+        // then the specialized caller compares its tag directly with 255.
+        let limit = layout.cases.count << 10
         let get = text.count
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)
-        text.words(0x14000000, 0x39404000, 0x71000000 | delta, 0x1a9f8000, 0xd65f03c0)
+        text.words(0x14000000, 0x39404000, 0x7100001f | limit, 0x52802009, 0x4b000120, 0x1a9f2000, 0xd65f03c0)
         let store = text.count
         text.words(0x10000044)
         textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
-        text.words(0x14000000, 0x11000021 | delta)
+        text.words(0x14000000, 0x4b0103e1) // neg w1,w1, low byte is 256 - tag
         let inject = text.count
         text.words(0x39004001, 0xd65f03c0)
         let tag = text.count
