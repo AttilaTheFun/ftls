@@ -1130,6 +1130,17 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.name = name
             }
         }
+        public struct Page: Codable, Hashable {
+            public enum Phase: String, Codable, Hashable { case ready, blank }
+            public var phase: Phase
+            public var rows: [BundlePart]
+            public init(_ phase: Phase, rows: [BundlePart] = []) {
+                self.phase = phase
+                self.rows = phase == .ready ? rows : []
+            }
+            public static let blank = Page(.blank)
+            public var isBlank: Bool { phase == .blank }
+        }
         public struct BundlePair: Codable, Hashable {
             public var name: String
             public var first: BundlePart
@@ -1717,6 +1728,17 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let tagWord = withUnsafeBytes(of: outerNil(PartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
         let stockWord = withUnsafeBytes(of: outerNil(StockPartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
         precondition(stockWord == 1 && tagWord == stockWord)
+        let page = Page(.ready, rows: [leftPart])
+        precondition(Page.blank.isBlank && Page.blank.rows.isEmpty)
+        precondition(!page.isBlank && page.rows == [leftPart])
+        precondition(Page(.blank, rows: [leftPart]) == Page.blank)
+        var changedPage = page
+        changedPage.rows.append(rightPart)
+        precondition(page.rows.count == 1 && changedPage.rows.count == 2)
+        let pages: [Page?] = [page, nil, .blank, changedPage]
+        let encodedPages = try JSONEncoder().encode(pages)
+        let decodedPages = try JSONDecoder().decode([Page?].self, from: encodedPages)
+        precondition(decodedPages == pages && Set(decodedPages).count == 4)
         let pair = BundlePair(name: long, first: leftPart, second: rightPart, note: long)
         var edited = pair
         edited.first = rightPart

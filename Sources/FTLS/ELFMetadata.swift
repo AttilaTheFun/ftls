@@ -743,6 +743,10 @@ extension ELFMetadata {
     // receiver by address in x20. Materialize the integer and floating
     // argument banks independently, spilling excess words to the frame.
     private func recordArguments(_ record: WordRecord, spillWords: Int, text: inout Bytes) {
+        if record.directTagList {
+            text.words(0x53001c00) // uxtb w0,w0. The borrowed array is already in x1.
+            return
+        }
         precondition(record.internalWords <= 8 + spillWords)
         var gp = 0, fp = 0
         func send(_ op: Int, presence: Bool = false, invert: Bool = false) {
@@ -866,6 +870,17 @@ extension ELFMetadata {
                 let helper = external(target, strings: &strings)
                 textRelocations.quads(text.count, (helper << 32) | 283, 0)
                 text.words(0x94000000)
+            }
+            if record.directTagList {
+                // Optional.none uses a null array pointer. The private
+                // initializer returns presence, tag and array via x8.
+                text.words(0x394003ea, 0x394023e0)
+                load(1, 2)
+                text.words(0x7100015f, 0x9a9f1021) // cmp w10,#0 ; csel x1,x1,xzr,ne
+                load(30, frame - 1)
+                text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+                recordMethod(symbol, start, text.count, strings: &strings)
+                return
             }
             load(8, saved + 3)
             text.words(0x394003ea)
@@ -1126,7 +1141,7 @@ extension ELFMetadata {
         recordMethod(name, start, text.count, strings: &strings)
     }
 
-    mutating func recordMember(_ member: WordRecord.Member, name: String, slot: Int,
+    mutating func recordMember(_ member: WordRecord.Member, name: String, slot: Int, tagList: Bool = false,
                                text: inout Bytes, strings: inout Bytes) {
         let start = text.count
         let symbol = 1 + localCount + slot
@@ -1183,7 +1198,13 @@ extension ELFMetadata {
             text.u32(0x94000000 | (delta & 0x03ffffff))
             text.words(0xf84107fe)
             for word in (0..<(bytes / 8)).reversed() { text.words(0xf9400000 | (word << 10) | word) }
-            if member.form == .constant || member.staticWords != nil { text.words(0xd65f03c0) }
+            if tagList {
+                // Retain the array in x1 while preserving the discriminator.
+                text.words(0xa9bf7be0, 0xaa0103e0)
+                let retain = external("swift_bridgeObjectRetain", strings: &strings)
+                textRelocations.quads(text.count, (retain << 32) | 283, 0)
+                text.words(0x94000000, 0xaa0003e1, 0xa8c17be0, 0xd65f03c0)
+            } else if member.form == .constant || member.staticWords != nil { text.words(0xd65f03c0) }
             else { tailCall(bytes == 8 ? "swift_bridgeObjectRetain" : "ftls1_string_copy", text: &text, strings: &strings) }
             recordMethod(name, getter, text.count, strings: &strings)
             return
@@ -1459,6 +1480,18 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (release << 32) | 283, 0)
             text.words(0x94000000, 0xa94107e0, 0xf94013e2)
             text.words(0xa8c37be9, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
+        if record.directTagList {
+            // Swift consumes x1. Borrow it for the private initializer
+            // and release it after the initializer writes its own result.
+            text.words(0xa9be7be1, 0x53001c00, 0x910043e8) // stp x1,lr,[sp,#-32]! ; uxtb w0,w0 ; add x8,sp,#16
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0xf94003e0)
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            textRelocations.quads(text.count, (release << 32) | 283, 0)
+            text.words(0x94000000, 0x394043e0, 0xf9400fe1, 0xa8c27be9, 0xd65f03c0)
             recordMethod(name, start, text.count, strings: &strings)
             return
         }
@@ -1816,6 +1849,9 @@ extension ELFMetadata {
                 text.words(0xaa0803e0, 0x91000281 | (offset << 10))
                 recordShape(child.optionalShape, register: 2, text: &text)
                 tailCall("ftls1_record_copy", text: &text, strings: &strings)
+            } else if record.directTagList && record.isList(i) {
+                text.words(0xaa0103e0)
+                tailCall("swift_bridgeObjectRetain", text: &text, strings: &strings)
             } else if record.isList(i) {
                 text.words(0xf9400280 | (slot << 10))
                 if record.isOptionalList(i) { text.words(0xb4000040) }
@@ -2139,11 +2175,13 @@ extension ELFMetadata {
             }
             text.words(0x910003e0, 0x910083e1)
             recordShape(record, register: 2, text: &text)
+            if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
             let helper = external(equalityName, strings: &strings)
             textRelocations.quads(text.count, (helper << 32) | 283, 0)
             text.words(0x94000000, 0xf94023fe, 0x910143ff, 0xd65f03c0)
             equal = text.count
             recordShape(record, register: 2, text: &text)
+            if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
         } else {
             for i in 0..<count {

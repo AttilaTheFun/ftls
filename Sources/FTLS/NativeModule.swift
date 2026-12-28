@@ -178,6 +178,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.directTagList }) == true { return 46 }
         if enums?.contains(where: { $0.members?.contains(where: { $0.typeProperty != nil }) == true }) == true { return 45 }
         for record in records ?? [] {
             for list in record.lists where list.dictionary == true || list.enumeration == true { return 44 }
@@ -310,7 +311,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     }
                 }
                 for flag in record.flagGetters ?? [] {
-                    guard record.indirect, record.embedded == nil, isIdentifier(flag), flag != "_", !record.fields.contains(flag),
+                    guard record.indirect || record.directTagList, record.embedded == nil, isIdentifier(flag), flag != "_", !record.fields.contains(flag),
                           let base = SwiftSymbol.recordContext(module: name, name: record.name, member: flag),
                           symbols.insert(base + "Sbvg").inserted else { throw file.error(0, "invalid record getter") }
                 }
@@ -608,7 +609,7 @@ extension Index {
                         }
                         continue
                     }
-                    if record.rawString == true || record.directPair, fn.isPublic, let info = values?.functions[slot],
+                    if record.rawString == true || record.directPair || (record.directTagList && fn.kind == .typeGetter && tree.storedGetterOffsets.contains(fn.offset)), fn.isPublic, let info = values?.functions[slot],
                        let member = WordRecord.Member(info, owner: record.name),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
@@ -625,14 +626,14 @@ extension Index {
                         declarations[slot].linkName = prefix + "local_\(slot)"
                         continue
                     }
-                    if record.indirect, record.embedded == nil, fn.kind == .getter, fn.isPublic, fn.result == "Bool",
+                    if record.indirect || record.directTagList, record.embedded == nil, fn.kind == .getter, fn.isPublic, fn.result == "Bool",
                        let base = SwiftSymbol.recordContext(module: module.name, name: fn.owner, member: fn.name) {
                         declarations[slot].recordFlag = base + "Sbvg"
                         declarations[slot].linkName = base + "Sbvg_ftls"
                         flagGetters[fn.owner, default: []].append(fn.name)
                         continue
                     }
-                    if fn.isPublic, let info = values?.functions[slot], record.indirect, record.managed != nil, record.embedded == nil,
+                    if fn.isPublic, let info = values?.functions[slot], record.indirect || record.directTagList, record.managed != nil, record.embedded == nil,
                        fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?" && labels.count == 1 &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),
                        case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,

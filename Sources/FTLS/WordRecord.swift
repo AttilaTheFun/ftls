@@ -181,6 +181,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                         $0.name == type && $0.indirect && $0.packed && $0.embedded == nil &&
                         $0.nested == nil && $0.isString(0) && !$0.isNullableString(0)
                     })
+            case .value: return owner.directTagList || owner.rawString == true
             default: return takesPair ? owner.directPair : owner.rawString == true
             }
         }
@@ -363,6 +364,15 @@ struct WordRecord: Codable, Equatable, Sendable {
         !hasCoders && fields.count == 2 && nested?.external == true && nested?.index == 0 &&
             wrapper?.index == 1 && nullableStrings == 2 && mutable == 0 &&
             parameters == [0, 1] && nested?.nullable != true
+    }
+    // Swift passes a byte discriminator followed by one owned Array reference.
+    var directTagList: Bool {
+        fields.count == 2 && parameters == [0, 1] && nested?.index == 0 &&
+            nested?.external != true && nested?.nullable != true && additionalTags == nil &&
+            list?.index == 1 && list?.nullable != true && list?.dictionary != true && additionalLists == nil &&
+            managed != nil && strings == 0 && booleans == 0 && optional == 0 &&
+            embedded == nil && wrapper == nil && stringFields == nil && numeric == nil &&
+            coding.map(\.index) == [0, 1] && coding.allSatisfy { $0.key != nil && !$0.decodeDefault }
     }
     var directStringTag: Bool {
         !hasCoders && fields.count == 2 && strings == 1 && nullableStrings == 0 && wrapper == nil &&
@@ -612,10 +622,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                   nullableStrings == 0, mutable == 0, identity == nil, nested == nil, list == nil,
                   managed?.defaults == 0 else { return false }
         }
-        if initializerLabels != nil && ((!directPair && !directStringTag) || labels.count != parameters.count ||
+        if initializerLabels != nil && ((!directPair && !directStringTag && !directTagList) || labels.count != parameters.count ||
             !labels.allSatisfy(isIdentifier) || labels.allSatisfy({ $0 == "_" })) { return false }
         if let defaultCase, nested?.cases.contains(defaultCase) != true { return false }
-        if extended && !directPair {
+        if extended && !directPair && !directTagList {
             // A nonoptional String or an Array supplies 4096 spare values.
             guard indirect, let first = fields.indices.first(where: isString),
                   lists.contains(where: { $0.nullable != true }) || !isNullableString(first),
@@ -691,7 +701,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             else { return false }
         }
         if let projections {
-            guard indirect, managed != nil, !projections.isEmpty,
+            guard indirect || directTagList, managed != nil, !projections.isEmpty,
                   projections.allSatisfy({ isIdentifier($0.name) && isIdentifier($0.type) &&
                                           $0.name != "_" && $0.type != "_" }) else { return false }
         }
@@ -699,7 +709,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             let defaultIndex = literalDefault?.index ?? integerDefault.flatMap { fields.firstIndex(of: $0) }
             var integerMask: UInt128 = defaultIndex.map { 1 << $0 } ?? 0
             for i in fields.indices where spelling(i) == "Int" { integerMask |= 1 << i }
-            guard strings != 0, (packed || optional == 0), strings & booleans == 0,
+            guard strings != 0 || directTagList, (packed || optional == 0), strings & booleans == 0,
                   managed.defaults & ~(strings | booleans | optional | integerMask | listMask | (embedded.map { 1 << $0.index } ?? 0) | (defaultCase == nil && !tags.contains(where: { $0.nullable == true }) ? 0 : bytes)) == 0,
                   managed.trueDefaults & ~(managed.defaults & booleans) == 0,
                   fields.indices.allSatisfy({ managed.defaults & (1 << $0) == 0 || parameters.contains($0) }),
@@ -948,10 +958,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             parameters.append(i)
         }
         guard strings != 0 || booleans == 0 else { return nil }
-        let managed = strings == 0 ? nil : Managed(strings: strings, booleans: booleans, defaults: defaults,
+        let managed = strings == 0 && arrays.isEmpty ? nil : Managed(strings: strings, booleans: booleans, defaults: defaults,
                                                     trueDefaults: trueDefaults,
                                                     nullableStrings: nullableStrings == 0 ? nil : nullableStrings)
-        let numeric = wide != 0 || (doubles != 0 || defaults != 0) && strings == 0
+        let numeric = wide != 0 || (doubles != 0 || defaults != 0) && managed == nil
             ? Numeric(int64: wide, doubles: doubles, defaults: defaults) : nil
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters, managed: managed,
@@ -1075,6 +1085,30 @@ struct WordRecord: Codable, Equatable, Sendable {
 }
 
 extension FileTree {
+    // A constructor with a single implicit enum case can supply a
+    // stored static value. The record ABI validates its full layout.
+    mutating func lowerTagConstants() {
+        var lowered: Set<Int> = []
+        for property in staticProperties where property.isPublic {
+            let call = property.value
+            guard self[call].kind == .call, text(call) == property.owner,
+                  property.type == nil || property.type == property.owner,
+                  children(call).count == 1, let argument = children(call).first,
+                  self[argument].kind == .member, children(argument).isEmpty,
+                  let record = records.first(where: { $0.name == property.owner }),
+                  record.fields.count == 2, let first = record.fields.first,
+                  let tag = children(first).first,
+                  enumerations.contains(where: { text($0) == property.owner + "." + text(tag) })
+            else { continue }
+            let body = append(.block, at: property.offset, children: [call])
+            functions.append(Function(name: property.name, offset: property.offset, parameters: [],
+                                      result: property.owner, body: body, owner: property.owner, kind: .typeGetter, isPublic: true))
+            storedGetterOffsets.insert(property.offset)
+            lowered.insert(property.offset)
+        }
+        staticProperties.removeAll { lowered.contains($0.offset) }
+    }
+
     // Accept only literal arithmetic and references to stored integer
     // literals. General lazy initialization requires a shared internal
     // addressor as well as the public one.

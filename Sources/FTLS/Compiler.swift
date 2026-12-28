@@ -254,6 +254,7 @@ public struct CompilationSession: ~Copyable {
                     tree.lowerStringCoders()
                     tree.lowerKeyedDecoders()
                     tree.lowerLiteralByteArrays()
+                    tree.lowerTagConstants()
                     tree.lowerIntegerRecords()
                 }
                 parsed[name] = tree

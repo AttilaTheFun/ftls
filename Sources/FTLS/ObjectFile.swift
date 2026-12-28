@@ -188,6 +188,7 @@ struct ObjectFile {
                                                slot: slot - definitions.lowerBound, text: &table.text, strings: &table.strings)
                     } else {
                         metadata.recordMember(member, name: name, slot: slot - definitions.lowerBound,
+                                              tagList: index.values?.wordRecords[decl.function.owner]?.directTagList == true,
                                               text: &table.text, strings: &table.strings)
                     }
                 }
