@@ -167,4 +167,52 @@ import WireValues
     other.hidden = 0
     #expect(other != mapping)
 }
+
+@inline(never) func checkInline<T: Codable & Hashable>(_ a: T, _ b: T, _ size: Int, _ stride: Int) throws {
+    precondition(MemoryLayout<T>.size == size && MemoryLayout<T>.stride == stride)
+    precondition(MemoryLayout<T?>.size == size + 1)
+    let items: [T] = [a, b, a]
+    let optional: [T?] = [a, nil, b]
+    let nested: [T??] = [.some(.some(a)), nil, .some(nil), .some(.some(b))]
+    let erased: [Any] = [a, b, a]
+    let copy = try JSONDecoder().decode([T].self, from: JSONEncoder().encode(items))
+    precondition(copy == items && Set(copy).count == 2)
+    precondition((erased[1] as? T) == b && (erased[2] as? T) == a)
+    precondition(optional[1] == nil && optional[2] == b)
+    guard case .some(.some(let first)) = nested[0], case .none = nested[1],
+          case .some(.none) = nested[2], case .some(.some(let last)) = nested[3],
+          first == a, last == b else { fatalError("nested optional tags") }
+}
+
+@Test func inlineRecordStorage() throws {
+    try checkInline(Maybe(value: nil), Maybe(value: 0), 9, 16)
+    try checkInline(Trailing(index: 3, value: nil), Trailing(index: 3, value: Int.max), 17, 24)
+    try checkInline(Leading(value: nil, index: 4), Leading(value: Int.min, index: 4), 24, 24)
+}
+
+@Test func managedRecordStorage() throws {
+    let long = String(repeating: "café 🐳", count: 16)
+    let original = Entry(index: -3, title: long)
+    #expect(original.body.isEmpty)
+    var changed = original
+    changed.body = long
+    changed.title.append("!")
+    changed.index = 8
+    #expect(original.title == long && changed.title == long + "!")
+    #expect(changed.body == long && original.index == -3)
+    let bytes = try JSONEncoder().encode([original, changed])
+    let decoded = try JSONDecoder().decode([Entry].self, from: bytes)
+    #expect(decoded == [original, changed])
+    #expect(Set(decoded + [original]).count == 2)
+    let message = Message(sender: long, body: long)
+    let erased: Any = message
+    #expect((erased as? Message) == message)
+    #expect(message.title.isEmpty && message.sender == long && message.body == long)
+    do {
+        _ = try JSONDecoder().decode(Message.self, from: Data(("{\"sender\":\"" + long + "\"}").utf8))
+        Issue.record("missing required String")
+    } catch DecodingError.keyNotFound(let key, _) {
+        #expect(key.stringValue == "title")
+    }
+}
 #endif

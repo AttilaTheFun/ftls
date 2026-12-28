@@ -547,6 +547,7 @@ extension ValueChecker {
         func isLiteral(_ node: NodeID) -> Bool {
             switch callee.tree[node].kind {
             case .boolean, .floating, .integer: true
+            case .string: callee.tree.text(node) == "\"\""
             case .reference: callee.tree.text(node) == "nil"
             case .member:
                 callee.tree.children(node).isEmpty &&
