@@ -1071,6 +1071,9 @@ extension ELFMetadata {
         store(30, saved)
         store(8, saved + 1)
         switch member.form {
+        case .sliceInit:
+            call(external("ftls1_string_materializeSlice", strings: &strings))
+            store(1, saved + 2)
         case .parse: store(1, saved + 2)
         case .convert:
             store(20, saved + 2)
@@ -1086,6 +1089,9 @@ extension ELFMetadata {
         text.words(0x910003e8 | (output << 13))
         call(1 + localCount + slot)
         if case .parse = member.form {
+            load(0, saved + 2)
+            call(external("swift_bridgeObjectRelease", strings: &strings))
+        } else if member.form == .sliceInit {
             load(0, saved + 2)
             call(external("swift_bridgeObjectRelease", strings: &strings))
         } else if let source {
@@ -1118,6 +1124,15 @@ extension ELFMetadata {
     // into the private lane order before assigning the two register banks.
     mutating func managedMethod(_ member: WordRecord.Member, signature: Signature, owner: WordRecord, records: [String: WordRecord],
                                 name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
+        if case .nestedText(let type) = member.form, let child = records[type] {
+            let start = text.count
+            text.words(0xa9bf7bf4, 0xaa0003f4)
+            recordArguments(child, spillWords: 0, text: &text)
+            textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
+            text.words(0x94000000, 0xa8c17bf4, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         if member.usesStringLayout {
             stringMethod(member, owner: owner, records: records, name: name, slot: slot, text: &text, strings: &strings)
             return
@@ -1127,7 +1142,7 @@ extension ELFMetadata {
         let boolean: Bool
         switch member.form {
         case .datedPredicate, .recordQuery: result = nil; count = 0; boolean = false
-        case .renderText, .recordInt, .recordDouble, .recordBool, .recordText: result = nil; count = 0; boolean = false
+        case .listGetter, .renderText, .recordInt, .recordDouble, .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
         case .query(let labels, let type):
@@ -1336,7 +1351,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .sliceInit, .listGetter, .textTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .pairInit:
             // Save the consumed argument's owner and preserve the four
             // result registers across its release.

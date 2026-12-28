@@ -186,6 +186,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.hasRequiredNested || ($0.nestedParser && $0.members != nil) }) == true { return 66 }
         if unions?.contains(where: { $0.optionalTexts }) == true { return 65 }
         if records?.contains(where: { $0.stringPair && $0.members?.contains(where: {
             if case .stringLookup = $0.form { return true }
@@ -354,7 +355,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
                 for field in record.children {
                     guard let child = wordRecords.first(where: { $0.name == field.type }),
-                          child.embedding(at: field.index, required: field.required == true) == field, child.hasCoders,
+                          child.embedding(at: field.index, required: field.required == true) == field, !record.hasCoders || child.hasCoders,
                           !record.sendable || child.sendable, !record.equatable || child.equatable,
                           !record.hashable || child.hashable else {
                         throw file.error(0, "missing or incompatible optional record field")
@@ -697,8 +698,9 @@ extension Index {
                        let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
-                        if member.wrapsReceiver || member.typeMember {
-                            if member.form == .recordText || member.form == .renderText { declarations[slot].signature.swiftTuple = true }
+                        if member.wrapsReceiver || member.typeMember || member.form == .staticString {
+                            if member.form == .recordText || member.form == .renderText || member.form == .staticString { declarations[slot].signature.swiftTuple = true }
+                            if case .nestedText = member.form { declarations[slot].signature.swiftTuple = true }
                             declarations[slot].linkName = symbol + "_ftls"
                             declarations[slot].recordMember = member
                         } else {
