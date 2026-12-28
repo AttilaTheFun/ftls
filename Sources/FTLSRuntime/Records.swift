@@ -11,7 +11,7 @@ private struct CodingEntry {
     var useDefault: Bool { flags & 4 != 0 }
     var list: Bool { flags & 48 == 48 }
     var string: Bool { flags & 48 == 16 }
-    var wrapper: Bool { string && table[index + 4] == 1 }
+    var usesWitness: Bool { (string && table[index + 4] == 1) || (enumeration && caseCount == 0) }
     // The relative reference points at the element's Swift metadata.
     // String has a reserved zero offset and needs no relocation.
     var element: Any.Type {
@@ -92,7 +92,7 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             completed += 1
             continue
         }
-        if entry.wrapper {
+        if entry.usesWitness {
             func decode<T: Decodable>(_ type: T.Type) throws {
                 if entry.optional {
                     let value = try container.decodeIfPresent(type, forKey: entry.key)
@@ -185,7 +185,7 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
                 try container.encode(array, forKey: entry.key)
             }
             try _openExistential(entry.element as! any Encodable.Type, do: encode)
-        } else if entry.wrapper {
+        } else if entry.usesWitness {
             func encode<T: Encodable>(_ type: T.Type) throws {
                 let field = source + entry.offset
                 if entry.optional {
@@ -353,6 +353,11 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
         if entry.list {
             func combine<T: Hashable>(_ element: T.Type) {
                 hasher.combine((source + entry.offset).assumingMemoryBound(to: [T].self).pointee)
+            }
+            _openExistential(entry.element as! any Hashable.Type, do: combine)
+        } else if entry.enumeration && entry.usesWitness {
+            func combine<T: Hashable>(_ type: T.Type) {
+                hasher.combine((source + entry.offset).assumingMemoryBound(to: T.self).pointee)
             }
             _openExistential(entry.element as! any Hashable.Type, do: combine)
         } else if entry.enumeration {

@@ -1026,12 +1026,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public init(text: String) { self.text = text }
         }
         public struct Inbox: Codable, Hashable {
+            public var channel: Channel
             public var endpoint: Endpoint
             public var entries: [Meter]
             public var name: String?
             public var pending: [Meter]
             public var flags: [String] = []
-            public init(endpoint: Endpoint, entries: [Meter] = [], name: String? = nil, pending: [Meter] = []) {
+            public init(channel: Channel, endpoint: Endpoint, entries: [Meter] = [], name: String? = nil, pending: [Meter] = []) {
+                self.channel = channel
                 self.endpoint = endpoint
                 self.entries = entries
                 self.name = name
@@ -1226,7 +1228,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(match.channel == .normal && match.endpoint == .local)
         let missing = Endpoint.resolve(from: long)
         precondition(missing.channel == .retired && missing.endpoint == nil)
-        var inbox = Inbox(endpoint: .local)
+        var inbox = Inbox(channel: .normal, endpoint: .local)
         let saved = inbox
         inbox.endpoint = Endpoint(rawValue: long)
         inbox.entries.append(Meter(label: long))
@@ -1237,7 +1239,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         var revised = inbox
         revised.pending.removeAll()
         precondition(revised != inbox && inbox.pending.count == 1)
-        precondition(Mirror(reflecting: inbox).children.first?.value is Endpoint)
+        precondition(Mirror(reflecting: inbox).children.first?.value is Channel)
         let payload = try JSONEncoder().encode(inbox)
         let decodedInbox = try JSONDecoder().decode(Inbox.self, from: payload)
         precondition(inbox == decodedInbox && Set([inbox, decodedInbox]).count == 1)
@@ -1245,6 +1247,11 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(fields["endpoint"] as? String == long)
         precondition(fields["flags"] as? [String] == [long])
         precondition(decodedInbox.pending.first?.label == "later")
+        var legacy = fields
+        legacy["channel"] = "urgent"
+        let old = try JSONSerialization.data(withJSONObject: legacy)
+        let migrated = try JSONDecoder().decode(Inbox.self, from: old)
+        precondition(migrated.channel == .priority)
         func instances<T: CaseIterable>(_ type: T.Type) -> [T] { Array(T.allCases) }
         precondition(Channel.allCases == [.priority, .normal])
         precondition(instances(Channel.self) == [.priority, .normal])

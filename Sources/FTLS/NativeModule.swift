@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.nested?.external == true && !$0.directPair }) == true { return 24 }
         if records?.contains(where: { $0.additionalLists != nil }) == true { return 23 }
         if records?.contains(where: { $0.directPair }) == true { return 22 }
         if records?.contains(where: { !$0.hasCoders }) == true { return 21 }
@@ -246,7 +247,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
                 if let tag = record.nested, tag.external == true {
                     guard rawEnums?.contains(where: {
-                        $0.name == tag.name && $0.values == tag.values && $0.cases == tag.cases && $0.sendable == tag.sendable
+                        $0.name == tag.name && $0.values == tag.values && $0.cases == tag.cases && $0.sendable == tag.sendable &&
+                        (!record.hasCoders || $0.codable)
                     }) == true else { throw file.error(0, "incompatible enum field") }
                 }
                 for member in record.members ?? [] {

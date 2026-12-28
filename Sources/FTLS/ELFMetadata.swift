@@ -1574,7 +1574,19 @@ extension ELFMetadata {
                 } else { throw SourceFile(name: module, source: "").error(0, "invalid list element") }
                 parts[ro].data.words(0)
             } else if let nested = record.nested, nested.index == entry.index {
-                parts[ro].data.words(flags | 64, start, cursor, tableOffset, nested.values.count)
+                if nested.external == true && record.hasCoders {
+                    guard let type = SwiftSymbol.enumContext(module: module, name: nested.name) else {
+                        throw SourceFile(name: module, source: "").error(0, "invalid enum element")
+                    }
+                    // A zero case count selects witness-based coding, so a
+                    // custom decoder also runs inside a synthesized record.
+                    parts[ro].data.words(flags | 64, start, cursor)
+                    let symbol = external(type + "N", strings: &strings)
+                    parts[ro].pointer(to: symbol)
+                    parts[ro].data.words(0)
+                } else {
+                    parts[ro].data.words(flags | 64, start, cursor, tableOffset, nested.values.count)
+                }
             } else {
                 parts[ro].data.words(flags, start, cursor)
                 parts[ro].data.quads(entry.value ?? 0)
@@ -1583,7 +1595,7 @@ extension ELFMetadata {
         for entry in record.coding {
             if let key = entry.key { parts[ro].data.data += key.utf8 }
         }
-        if let nested = record.nested {
+        if let nested = record.nested, nested.external != true || !record.hasCoders {
             let start = try rawStrings(nested.values, module: module)
             assert(start - keys == tableOffset)
         }

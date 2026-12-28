@@ -286,7 +286,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         var bytes = booleans
         if let nested {
-            if nested.external == true && !directPair { return false }
+            if nested.external == true && !directPair && (list == nil || nested.nullable == true) { return false }
             guard managed != nil, fields.indices.contains(nested.index), isIdentifier(nested.name),
                   !["_", "Bool", "String", "Int"].contains(nested.name),
                   !sendable || nested.sendable, !isBool(nested.index), !isString(nested.index), !isOptional(nested.index),
