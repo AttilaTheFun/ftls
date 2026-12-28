@@ -181,7 +181,7 @@ private struct RecordShape {
     func code(_ i: Int) -> Int { (bits >> (4 + i * 4)) & 15 }
     func real(_ i: Int) -> Bool { packed ? code(i) == 2 : bits & (1 << (32 + i)) != 0 }
     func byte(_ i: Int) -> Bool { packed ? code(i) == 1 : bits & ((extended ? 256 : 16) << i) != 0 }
-    func optional(_ i: Int) -> Bool { packed ? code(i) == 3 : !extended && bits & (256 << i) != 0 && !byte(i) }
+    func optional(_ i: Int) -> Bool { packed ? code(i) == 3 || code(i) == 6 : !extended && bits & (256 << i) != 0 && !byte(i) }
     func string(_ i: Int) -> Bool { packed ? code(i) == 4 || code(i) == 5 : bits & ((extended ? 65536 : 4096) << i) != 0 }
     func nullableString(_ i: Int) -> Bool { packed ? code(i) == 5 : bits & (1 << (24 + i)) != 0 }
     func offset(_ i: Int) -> Int {
@@ -214,7 +214,7 @@ public func equalWords(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape
             if lhs.load(fromByteOffset: offset, as: Double.self) != rhs.load(fromByteOffset: offset, as: Double.self) {
                 return false
             }
-        } else if layout.packed && layout.optional(i) {
+        } else if layout.packed && layout.code(i) == 3 {
             if optionalDouble(lhs, offset) != optionalDouble(rhs, offset) { return false }
         } else if layout.optional(i) {
             if optionalInt(lhs, offset) != optionalInt(rhs, offset) { return false }

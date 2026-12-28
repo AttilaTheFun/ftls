@@ -933,14 +933,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var start: Double
             public var end: Double?
             public var mode: Mode
+            public var pinned: Bool
             public var elapsed: Double?
             public var reason: String?
 
-            public init(label: String, start: Double, end: Double? = nil, mode: Mode = .active) {
+            public init(label: String, start: Double, end: Double? = nil, mode: Mode = .active, pinned: Bool = false) {
                 self.label = label
                 self.start = start
                 self.end = end
                 self.mode = mode
+                self.pinned = pinned
             }
             public var active: Bool { mode == .active }
         }
@@ -999,6 +1001,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         var span = Span(label: long, start: -3.5)
         precondition(span.active && span.elapsed == nil && span.end == nil && span.reason == nil)
         precondition(MemoryLayout<Span>.offset(of: \Span.mode) == 33)
+        precondition(!span.pinned && MemoryLayout<Span>.offset(of: \Span.pinned) == 34)
+        span.pinned = true
         span.mode = .paused
         span.end = 3.5
         span.reason = long
@@ -1008,7 +1012,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let restored = try JSONDecoder().decode(Span.self, from: serialized)
         precondition(restored == span && restored.hashValue == span.hashValue)
         span.end = nil
-        precondition(span.mode == .paused && span != restored)
+        precondition(span.mode == .paused && span.pinned && span != restored)
         for note: String? in [nil, long] {
             var row = Log(time: 1.25, state: .on, source: long, target: "dst", note: note)
             row.time += 1

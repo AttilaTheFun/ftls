@@ -19,7 +19,10 @@ struct WordRecord: Codable, Equatable, Sendable {
     var optionalRealMask: UInt16?
     var defaultCase: String?
     var flagGetters: [String]?
-    var packed: Bool { nested?.nullable == true || fields.count > 8 || optionalRealMask != nil || defaultCase != nil }
+    var packed: Bool {
+        if nested?.nullable == true || fields.count > 8 || optionalRealMask != nil || defaultCase != nil { return true }
+        return fields.indices.contains { isByte($0) && offset($0) != slot($0) * 8 }
+    }
     var projections: [Projection]?
     struct Projection: Codable, Equatable, Sendable {
         let name: String
@@ -80,32 +83,22 @@ struct WordRecord: Codable, Equatable, Sendable {
     func isString(_ i: Int) -> Bool { strings & (1 << i) != 0 }
     func isBool(_ i: Int) -> Bool { booleans & (1 << i) != 0 }
     func isByte(_ i: Int) -> Bool { isBool(i) || nested?.index == i }
-    // An enum tag sets both the byte and optional bits. The combination
-    // is otherwise unused because only Int is nullable here.
+    // Field count followed by four bits per field. Bit 62 identifies
+    // the offset-based encoding to the runtime.
     var shape: Int {
-        if packed {
-            // Four bits per field, starting above the count. Bit 62
-            // distinguishes this from older byte-mask representations.
-            var shape = (1 << 62) | fields.count
-            for i in fields.indices {
-                let code: Int
-                if isNullableString(i) { code = 5 }
-                else if isString(i) { code = 4 }
-                else if isByte(i) { code = 1 }
-                else if isDouble(i) { code = 2 }
-                else if isOptionalDouble(i) { code = 3 }
-                else { code = 0 }
-                shape |= code << (4 + i * 4)
-            }
-            return shape
+        var shape = (1 << 62) | fields.count
+        for i in fields.indices {
+            let code: Int
+            if isNullableString(i) { code = 5 }
+            else if isString(i) { code = 4 }
+            else if isByte(i) { code = 1 }
+            else if isDouble(i) { code = 2 }
+            else if isOptionalDouble(i) { code = 3 }
+            else if isOptional(i) { code = 6 }
+            else { code = 0 }
+            shape |= code << (4 + i * 4)
         }
-        let tag = nested.map { 1 << $0.index } ?? 0
-        // Extended managed shapes always have at least one String, so
-        // their high half distinguishes them from the original 16 bits.
-        if extended {
-            return fields.count | ((Int(booleans) | tag) << 8) | (Int(strings) << 16) | (Int(nullableStrings) << 24) | (Int(realMask ?? 0) << 32)
-        }
-        return fields.count | ((Int(booleans) | tag) << 4) | ((Int(optional) | tag) << 8) | (Int(strings) << 12)
+        return shape
     }
     func isOptional(_ i: Int) -> Bool { optional & (1 << i) != 0 }
     func isMutable(_ i: Int) -> Bool { mutable & (1 << i) != 0 }
@@ -122,7 +115,6 @@ struct WordRecord: Codable, Equatable, Sendable {
     // Register lanes are independent of stored byte offsets. A one-byte
     // field can occupy the tail padding after an optional discriminator.
     func offset(_ i: Int) -> Int {
-        if !packed { return slot(i) * 8 }
         var end = 0
         for j in 0..<i {
             if !isByte(j) { end = (end + 7) & ~7 }
@@ -130,11 +122,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         return i == fields.count || isByte(i) ? end : (end + 7) & ~7
     }
-    var size: Int {
-        if packed { return offset(fields.count) }
-        let last = fields.count - 1
-        return words * 8 - (isOptional(last) || isByte(last) ? 7 : 0)
-    }
+    var size: Int { offset(fields.count) }
 
     func valid(module: String) -> Bool {
         guard isIdentifier(name), name != "_", (1...14).contains(fields.count),
@@ -191,9 +179,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                                           $0.name != "_" && $0.type != "_" }) else { return false }
         }
         if let managed {
-            // Legacy shapes allocate a whole word per byte field.
             guard strings != 0, (packed || optional == 0), strings & booleans == 0,
-                  packed || bytes & (bytes >> 1) == 0,
                   managed.defaults & ~(strings | booleans | optional | (defaultCase == nil && nested?.nullable != true ? 0 : bytes)) == 0,
                   managed.trueDefaults & ~(managed.defaults & booleans) == 0,
                   fields.indices.allSatisfy({ managed.defaults & (1 << $0) == 0 || parameters.contains($0) }),
