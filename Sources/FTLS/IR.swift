@@ -72,6 +72,7 @@ struct Declaration: Sendable {
     var signature: Signature
     var linkName: String?
     var recordFlag: String?
+    var recordMember: WordRecord.Member?
     var projection: WordRecord.Projection?
     var unionEntry: (owner: String, entry: UnionEntry)?
     var enumEntry: String?

@@ -945,6 +945,77 @@ extension ELFMetadata {
         parts[ro].data.words(0)
     }
 
+    mutating func recordMember(_ member: WordRecord.Member, name: String, slot: Int,
+                               text: inout Bytes, strings: inout Bytes) {
+        let start = text.count
+        let symbol = 1 + localCount + slot
+        switch member.form {
+        case .textGetter, .textMethod:
+            // Swift passes an explicit array first. Move it after the
+            // receiver and expand its optional String to three lanes.
+            if member.form == .textGetter {
+                text.words(0xaa0203e3, 0xaa0103e2, 0x53001c00)
+            } else {
+                text.words(0xaa0003e4, 0x53001c20) // mov x4,x0 ; uxtb w0,w1
+            }
+            text.words(0xf100007f, 0x1a9f07e1) // cmp x3,#0 ; cset w1,ne
+            textRelocations.quads(text.count, (symbol << 32) | 282, 0)
+            text.words(0x14000000)
+        case .value, .list:
+            // A client compiled against static let can call the addressor
+            // directly. Publish stable storage and once-initialize the owned
+            // value even when the first access comes from a different DSO.
+            let data = Section.caches.rawValue
+            parts[data].data.align(8)
+            let token = parts[data].data.count
+            let bytes = member.form == .list ? 8 : 16
+            parts[data].data.zeroes(8 + bytes)
+            let property = String(name.dropLast(2)) // ...v
+            globals.words(strings.string(property + "pZ"), (Section.caches.index << 16) | 0x311)
+            globals.quads(token + 8, bytes)
+            let ro = Section.descriptors.rawValue
+            parts[ro].data.align(4)
+            globals.words(strings.string(property + "pZMV"), (Section.descriptors.index << 16) | 0x311)
+            globals.quads(parts[ro].data.count, 4)
+            parts[ro].data.words(0)
+
+            address(.caches, token, register: 0, text: &text)
+            text.words(0x91002002, 0xa9bf7be2) // add x2,x0,#8 ; stp x2,lr,[sp,#-16]!
+            text.words(0x10000081) // adr x1,callback (+16)
+            let once = external("swift_once", strings: &strings)
+            textRelocations.quads(text.count, (once << 32) | 283, 0)
+            text.words(0x94000000, 0xa8c17be0, 0xd65f03c0)
+            recordMethod(property + "au", start, text.count, strings: &strings)
+
+            // swift_once passes its context in x0. Save the destination
+            // across the FTLS initializer and transfer the +1 result.
+            text.words(0xa9bf7be0)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0xa8c17be2, bytes == 8 ? 0xf9000040 : 0xa9000440, 0xd65f03c0)
+            let getter = text.count
+            text.words(0xf81f0ffe)
+            let delta = UInt32(truncatingIfNeeded: (start - text.count) / 4)
+            text.u32(0x94000000 | (delta & 0x03ffffff))
+            text.words(0xf84107fe, bytes == 8 ? 0xf9400000 : 0xa9400400)
+            tailCall(bytes == 8 ? "swift_bridgeObjectRetain" : "ftls1_string_copy", text: &text, strings: &strings)
+            recordMethod(name, getter, text.count, strings: &strings)
+            return
+        case .string:
+            // Swift takes the enum argument before the borrowed String receiver.
+            text.words(0x53001c09, 0xaa0103e0, 0xaa0203e1, 0x2a0903e2)
+            textRelocations.quads(text.count, (symbol << 32) | 282, 0)
+            text.words(0x14000000)
+        case .pair:
+            // FTLS returns (enum, some, low, high). Swift encodes nil as
+            // a null String object word in the final lane of the tuple.
+            text.words(0xf81f0ffe)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0x7100003f, 0x9a9f1041, 0x9a9f1062) // cmp w1,#0 ; csel x1,x2,xzr,ne ; csel x2,x3,xzr,ne
+            text.words(0xf84107fe, 0xd65f03c0)
+        }
+        recordMethod(name, start, text.count, strings: &strings)
+    }
+
     mutating func enumMember(_ name: String, slot: Int, arguments: Int, optional: Bool,
                              text: inout Bytes, strings: inout Bytes) {
         // Swift passes the byte-sized receiver after the explicit arguments.
@@ -1093,6 +1164,21 @@ extension ELFMetadata {
     private mutating func recordInitializer(_ record: WordRecord, symbol: Int, name: String,
                                             text: inout Bytes, strings: inout Bytes) {
         let start = text.count
+        if record.directPair {
+            // Save the consumed optional's object and LR. Reconstruct the
+            // explicit tag before calling the four-lane initializer.
+            text.words(0xa9bd7be2, 0x53001c00, 0xaa0203e3, 0xaa0103e2, 0xf100007f, 0x1a9f07e1)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0x7100003f, 0x9a9f1041, 0x9a9f1062)
+            text.words(0xf94003e9, 0xb40000e9) // ldr x9,[sp] ; cbz x9,restore
+            text.words(0xa90107e0, 0xf90013e2, 0xaa0903e0)
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            textRelocations.quads(text.count, (release << 32) | 283, 0)
+            text.words(0x94000000, 0xa94107e0, 0xf94013e2)
+            text.words(0xa8c37be9, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         if record.extended {
             extendedInitializer(record, symbol: symbol, text: &text, strings: &strings)
             recordMethod(name, start, text.count, strings: &strings)
@@ -1215,10 +1301,9 @@ extension ELFMetadata {
             recordShape(record.shape, register: 2, text: &text)
             tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
         }
-        // Linux ARM64 uses low invalid addresses of the first String's
-        // object word for 4096 extra inhabitants. Other tags use the
-        // generic runtime's discriminator following the payload.
-        let spare = record.fields.indices.first(where: {
+        // Linux ARM64 reserves 4096 low object addresses. In a direct
+        // pair the optional already uses zero, leaving tags 1...4095.
+        let spare = record.directPair ? 2 : record.fields.indices.first(where: {
             record.isList($0) || record.isString($0) && !record.isNullableString($0)
         }).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
         let get = text.count
@@ -1227,7 +1312,8 @@ extension ELFMetadata {
         text.words(0x14000000)
         if let spare {
             text.words(0xf9400009 | (spare << 10), 0xf140053f) // ldr x9, [x0,#offset] ; cmp x9,#4096
-            text.words(0x11000529, 0x1a9f3120) // add w9,w9,#1 ; csel w0,w9,wzr,lo
+            if !record.directPair { text.words(0x11000529) }
+            text.words(0x1a9f3120) // csel w0,w9,wzr,lo
         } else { text.words(0x2a1f03e0) }
         text.words(0xd65f03c0)
         let store = text.count
@@ -1235,7 +1321,9 @@ extension ELFMetadata {
         textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
         text.words(0x14000000)
         if let spare {
-            text.words(0x51000421, 0xf9000001 | (spare << 10)) // str zero-extended tag - 1
+            if !record.directPair { text.words(0x51000421) }
+            else { text.words(0x2a0103e1) }
+            text.words(0xf9000001 | (spare << 10)) // str x1,[x0,#offset]
         }
         text.words(0xd65f03c0)
         let rw = Section.metadata.rawValue
@@ -1247,7 +1335,7 @@ extension ELFMetadata {
             parts[rw].pointer(to: localCount, offset: function, absolute: true)
         }
         parts[rw].data.quads(size, (size + 7) & ~7)
-        if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, 4096) }
+        if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, record.directPair ? 4095 : 4096) }
         else { parts[rw].data.words(size > 24 ? 0x20007 : 7, 0) }
         return offset
     }
@@ -1309,6 +1397,7 @@ extension ELFMetadata {
         let doubleRef = parts[refs].data.string("SdSg")
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
         parts[fields].data.words(0, 12 << 16, count)
+        var rawGetter: Int?
         var idGetter = identityGetter
         for (i, field) in record.fields.enumerated() {
             guard let base = SwiftSymbol.recordContext(module: module, name: record.name, member: field) else {
@@ -1320,7 +1409,17 @@ extension ELFMetadata {
             let byte = record.isByte(i)
             let member: String
             let ref: Int
-            if let list = record.list, list.index == i {
+            if let wrapper = record.wrapper, wrapper.index == i {
+                guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
+                                                            type: wrapper.type),
+                      let type = SwiftSymbol.recordContext(module: module, name: wrapper.type) else {
+                    throw SourceFile(name: module, source: "").error(0, "unsupported wrapper property symbol")
+                }
+                let suffix = record.isNullableString(i) ? "Sg" : ""
+                member = symbol + suffix
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string(String(type.dropFirst(2)) + suffix)
+            } else if let list = record.list, list.index == i {
                 parts[refs].data.align(2)
                 if list.element == "String" {
                     member = base + "SaySSG"
@@ -1334,6 +1433,15 @@ extension ELFMetadata {
                     member = symbol
                     ref = parts[refs].data.string("Say" + element.dropFirst(2) + "G")
                 }
+            } else if let child = record.nested, child.index == i, child.external == true {
+                guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
+                                                            type: child.name, enumeration: true),
+                      let type = SwiftSymbol.enumContext(module: module, name: child.name) else {
+                    throw SourceFile(name: module, source: "").error(0, "unsupported enum field symbol")
+                }
+                member = symbol
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string(String(type.dropFirst(2)))
             } else if let child = record.nested, child.index == i {
                 guard let symbol = SwiftSymbol.nestedField(module: module, record: record.name,
                                                             field: field, child: child.name) else {
@@ -1376,6 +1484,10 @@ extension ELFMetadata {
                 tailCall("swift_bridgeObjectRetain", text: &text, strings: &strings)
             } else if record.isDouble(i) {
                 text.words(0xfd400280 | (slot << 10), 0xd65f03c0)
+            } else if record.directPair && record.isNullableString(i) {
+                text.words(0xaa0103e0, 0xaa0203e1, 0xb4000041) // mov x0,x1 ; mov x1,x2 ; cbz x1,done
+                tailCall("ftls1_string_copy", text: &text, strings: &strings)
+                text.words(0xd65f03c0)
             } else if record.isNullableString(i) {
                 text.words(0x91000280 | (slot << 13))
                 tailCall("ftls1_record_getOptionalString", text: &text, strings: &strings)
@@ -1399,6 +1511,7 @@ extension ELFMetadata {
                 if optional { text.words(0x53001c01 | ((slot + 1) << 5)) } // uxtb w1, wTag
                 text.words(0xd65f03c0)
             }
+            if record.rawString == true && field == "rawValue" { rawGetter = get }
             if record.identity == .stored && field == "id" { idGetter = get }
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
@@ -1446,7 +1559,13 @@ extension ELFMetadata {
             if record.isInt64(entry.index) { flags |= 192 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
-            if let list = record.list, list.index == entry.index {
+            if let wrapper = record.wrapper, wrapper.index == entry.index,
+               let type = SwiftSymbol.recordContext(module: module, name: wrapper.type) {
+                parts[ro].data.words(flags, start, cursor)
+                let symbol = external(type + "N", strings: &strings)
+                parts[ro].pointer(to: symbol)
+                parts[ro].data.words(1) // generic coding through the wrapper's witness
+            } else if let list = record.list, list.index == entry.index {
                 parts[ro].data.words(flags | 48, start, cursor)
                 if list.element == "String" { parts[ro].data.words(0) }
                 else if let name = SwiftSymbol.recordContext(module: module, name: list.element) {
@@ -1470,6 +1589,21 @@ extension ELFMetadata {
         }
         recordProtocols(record, prefix: prefix, descriptor: descriptor, value: metadata,
                         keys: keys, text: &text, strings: &strings)
+        if let rawGetter {
+            association("RawValue", protocolName: "$sSY", typeRef: typeRef, target: stringRef)
+            // The nonfailable initializer satisfies the generic failable
+            // requirement. A String has the same layout as .some(String).
+            let initialize = text.count
+            text.words(0xa9400400, 0xa9000500, 0xd65f03c0)
+            let getter = text.count
+            text.words(0xa9400680) // ldp x0,x1,[x20]
+            indirectResult(rawGetter, store: 0xa9000500, text: &text)
+            conformance("SY", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("8RawValueSYTl", reference: stringRef),
+                Witness("SY8rawValuexSg03RawB0Qz_tcfCTq", function: initialize),
+                Witness("SY8rawValue03RawB0QzvgTq", function: getter),
+            ], strings: &strings)
+        }
         if record.identity != nil {
             guard let idGetter else {
                 throw SourceFile(name: module, source: "").error(0, "missing public String id getter")
@@ -1557,27 +1691,31 @@ extension ELFMetadata {
                                           keys: Int, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
         let shape = record.shape
-        let initStart = text.count
-        wordCall("ftls1_record_decode", first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
-        recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
-        let encodeStart = text.count
-        wordCall("ftls1_record_encode", first: 1, record: record, keys: keys, text: &text, strings: &strings)
-        recordMethod(prefix + "6encode2toys7Encoder_p_tKF", encodeStart, text.count, strings: &strings)
+        if record.hasCoders {
+            let decoder = record.rawString == true ? "ftls1_record_decodeString" : "ftls1_record_decode"
+            let encoder = record.rawString == true ? "ftls1_record_encodeString" : "ftls1_record_encode"
+            let initStart = text.count
+            wordCall(decoder, first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
+            recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
+            let encodeStart = text.count
+            wordCall(encoder, first: 1, record: record, keys: keys, text: &text, strings: &strings)
+            recordMethod(prefix + "6encode2toys7Encoder_p_tKF", encodeStart, text.count, strings: &strings)
 
-        let decode = text.count
-        text.words(0xaa0803e1) // mov x1, x8
-        address(.descriptors, keys, register: 2, text: &text)
-        tailCall("ftls1_record_decode", text: &text, strings: &strings)
-        let encode = text.count
-        text.words(0xaa1403e1) // mov x1, x20
-        address(.descriptors, keys, register: 2, text: &text)
-        tailCall("ftls1_record_encode", text: &text, strings: &strings)
-        conformance("Se", prefix: prefix, descriptor: descriptor, requirements: [
-            Witness("Se4fromxs7Decoder_p_tKcfCTq", function: decode)
-        ], strings: &strings)
-        conformance("SE", prefix: prefix, descriptor: descriptor, requirements: [
-            Witness("SE6encode2toys7Encoder_p_tKFTq", function: encode)
-        ], strings: &strings)
+            let decode = text.count
+            text.words(0xaa0803e1) // mov x1, x8
+            address(.descriptors, keys, register: 2, text: &text)
+            tailCall(decoder, text: &text, strings: &strings)
+            let encode = text.count
+            text.words(0xaa1403e1) // mov x1, x20
+            address(.descriptors, keys, register: 2, text: &text)
+            tailCall(encoder, text: &text, strings: &strings)
+            conformance("Se", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("Se4fromxs7Decoder_p_tKcfCTq", function: decode)
+            ], strings: &strings)
+            conformance("SE", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("SE6encode2toys7Encoder_p_tKFTq", function: encode)
+            ], strings: &strings)
+        }
 
         guard record.equatable else { return }
         let compare = text.count

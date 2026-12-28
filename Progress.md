@@ -1765,3 +1765,32 @@ values, type mismatch errors and the restricted list of startable
 agents. Whole and split objects and the stock client relink passed
 at -Onone and -O. The full compilation still stops at AgentCatalog
 line 3 before the Visor build and application tests.
+
+## Importing route catalogs and choices from official Swift
+
+FTLS can export a String-backed RawRepresentable record with matching
+single-value coding, static stored values, and a two-field Hashable
+record pairing an external enum with an optional String wrapper. The
+compiler also lowers array searches, filtering, flatMap and concatenation
+for the supported element types. These layouts and member signatures
+are restricted. An arbitrary RawRepresentable or decoder body is still
+outside this ABI.
+
+On Linux ARM64, a clean Nimbus run at f81650c compiled 43 original
+VisorProtocol files from Visor 9472e05e, adding AgentRoute,
+AgentRouteCatalog and AgentChoice. The Bazel action inputs and worker
+manifest agreed on all 43 paths. The official Swift client imported
+the interface and matched stock behavior. With all 124 original paths
+present, the worker stopped at AgentCatalog.swift line 3 on Codable.
+Visor itself has yet to build and run against a full FTLS module.
+
+The combined sources and tests at 5edceb9 on fe1ec07 passed the agent
+container checks with Swift 6.4 and Bazel 9.1.1. SwiftPM passed 134
+compiler, 9 inventory and 32 differential tests. Both Bazel test targets
+passed and both worker modes produced matching outputs. The parsers
+agreed on all 124 originals. Node checked every Unicode scalar in Fast
+and Compatible. The 43-file direct and split builds passed cross-reading
+and relinking the same stock client object at -Onone and -O.
+The driver also checks a 256-case failable String initializer with known
+and unknown inputs in both modes. Compiler tests reject a preceding
+statement or a second throwing call in the restricted enum decoder.

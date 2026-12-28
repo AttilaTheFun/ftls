@@ -537,3 +537,94 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
     }
 }
+
+@Test func validateSingleStringWitnesses() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("TokenWire", runtime: true))
+    let source = """
+        public struct Endpoint: RawRepresentable, Codable, Hashable {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public init(from input: Decoder) throws {
+                rawValue = try input.singleValueContainer().decode(String.self)
+            }
+            public func encode(to output: Encoder) throws {
+                var box = output.singleValueContainer()
+                try box.encode(rawValue)
+            }
+        }
+        """
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    for (from, to) in [
+        ("self.rawValue = rawValue", "self.rawValue = rawValue.uppercased()"),
+        ("decode(String.self)", "decode(Int.self)"),
+        ("try input.", "try other."),
+        ("try box.encode(rawValue)", "try box.encode(rawValue.uppercased())"),
+        ("try box.encode(rawValue)", "try box.encode(rawValue); try box.encode(rawValue)"),
+        ("var box", "var other"),
+        ("let rawValue", "var rawValue"),
+    ] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
+@Test func recordWithoutCodable() throws {
+    let source = """
+        public struct Handle: Hashable, Sendable {
+            public let text: String
+            public init(text: String) { self.text = text }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Handle.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    let declarations = try api.swiftDeclarations()
+    #expect(api.version == 21)
+    #expect(declarations.contains("Swift.Hashable"))
+    #expect(!declarations.contains("Codable"))
+    #expect(!declarations.contains("Decoder"))
+    #expect(!declarations.contains("Encoder"))
+    let invalid = source + """
+
+        public struct Group: Codable {
+            public let text: String
+            public let handles: [Handle]
+            public let note: String?
+            public init(text: String, handles: [Handle], note: String?) {
+                self.text = text
+                self.handles = handles
+                self.note = note
+            }
+        }
+        """
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+}
+
+@Test func restrictThrowingEnumInitializer() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Wire", runtime: true))
+    let read = "try input.singleValueContainer().decode(String.self)"
+    for (body, diagnostic) in [
+        ("let unused = 1; let raw = " + read, "expected single value String decoding as the first statement"),
+        ("let raw = " + read + "; let next = " + read, "only the first String decode may throw in an enum initializer"),
+    ] {
+        let source = """
+            public enum Mode: String, Codable {
+                case on, off
+                public init(from input: Decoder) throws {
+                    \(body)
+                    self = Mode(rawValue: raw) ?? .off
+                }
+            }
+            """
+        do {
+            _ = try compiler.compile(source, to: .arm64(.linux))
+            Issue.record("accepted unsupported decoder")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.message == diagnostic)
+        }
+    }
+}

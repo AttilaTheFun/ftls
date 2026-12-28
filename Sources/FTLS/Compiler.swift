@@ -249,7 +249,8 @@ public struct CompilationSession: ~Copyable {
             if let tree = parsed[name] {
                 trees.append(tree)
             } else {
-                let tree = try compiler.parser.parse(sources[name]!)
+                var tree = try compiler.parser.parse(sources[name]!)
+                if compiler.module?.runtime == true { tree.lowerStringCoders() }
                 parsed[name] = tree
                 trees.append(tree)
                 metrics.filesParsed += 1

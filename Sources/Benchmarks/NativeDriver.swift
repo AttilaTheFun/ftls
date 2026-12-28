@@ -801,7 +801,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     }
     for (name, count) in [("Almost", 255), ("Full", 256)] {
         let cases = (0..<count).map { "t\($0)" }.joined(separator: ", ")
-        try write(name + ".swift", "public enum \(name): String, Hashable, Sendable { case \(cases) }")
+        let initializer = count == 256 ? """
+            public init?(key: String) {
+                guard key == "t255" else { return nil }
+                self = .t255
+            }
+            """ : ""
+        try write(name + ".swift", """
+            public enum \(name): String, Hashable, Sendable {
+                case \(cases)
+                \(initializer)
+            }
+            """)
     }
     try write("Kind.swift", """
         public enum Kind: String, Codable, CaseIterable, Sendable {
@@ -973,6 +984,58 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
+    try write("Endpoint.swift", """
+        public struct Endpoint: RawRepresentable, Codable, Hashable {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public static let local = Endpoint(rawValue: "here")
+            public static let defaults: [Endpoint] = [.local]
+            public func key(for channel: Channel) -> String { rawValue + ":" + channel.rawValue }
+            public static func resolve(from value: String) -> (channel: Channel, endpoint: Endpoint?) {
+                for item in defaults {
+                    for channel in Channel.allCases where item.key(for: channel) == value {
+                        return (channel, item)
+                    }
+                }
+                return (.retired, nil)
+            }
+            public init(from input: Decoder) throws {
+                rawValue = try input.singleValueContainer().decode(String.self)
+            }
+            public func encode(to output: Encoder) throws {
+                var box = output.singleValueContainer()
+                try box.encode(rawValue)
+            }
+        }
+        """)
+    try write("Inbox.swift", """
+        public struct Destination: Hashable {
+            public let channel: Channel
+            public let endpoint: Endpoint?
+            public init(_ channel: Channel, via endpoint: Endpoint? = nil) {
+                self.channel = channel
+                self.endpoint = endpoint
+            }
+            public var key: String { endpoint?.key(for: channel) ?? channel.rawValue }
+            public func key(among entries: [Destination]) -> String {
+                entries.contains { $0.channel == channel && $0.endpoint != nil } ? "multiple" : key
+            }
+        }
+        public struct Handle: Hashable, Sendable {
+            public let text: String
+            public init(text: String) { self.text = text }
+        }
+        public struct Inbox: Codable, Hashable {
+            public var endpoint: Endpoint
+            public var entries: [Meter]
+            public var name: String?
+            public init(endpoint: Endpoint, entries: [Meter] = [], name: String? = nil) {
+                self.endpoint = endpoint
+                self.entries = entries
+                self.name = name
+            }
+        }
+        """)
     try write("Channel.swift", """
         public enum Channel: String, CaseIterable, Codable {
             case normal, priority, retired
@@ -1021,6 +1084,48 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 pair[1].level == nil && pair[1].scale == .high && pair[1].peak == 8.75 &&
                 batch.entries[2].level == -2.5 && batch.entries[2].label == value && pair[1].label == value
         }
+        public func headWord(_ text: String, _ fallback: String) -> String {
+            text.split(separator: "[").first.map(String.init) ?? fallback
+        }
+        public func expandChannels(_ text: String) -> Bool {
+            let input: [Meter] = [Meter(label: text), Meter(label: "tail")]
+            let output: [Meter] = Channel.allCases.flatMap { channel in
+                [Meter(label: channel.rawValue)] + input.map { Meter(label: $0.label + channel.rawValue) }
+            }
+            return input.count == 2 && input[0].label == text && output.count == 6 &&
+                output[0].label == "priority" && output[1].label == text + "priority" &&
+                output[3].label == "normal" && output[5].label == "tailnormal"
+        }
+        public func formatWords(_ text: String) -> String {
+            let parts = text.split(separator: "-").map(String.init)
+            var words: [String] = []
+            for part in parts {
+                if part.allSatisfy(\.isNumber) {
+                    words.append(part)
+                } else {
+                    words.append(part.prefix(1).uppercased() + part.dropFirst())
+                }
+            }
+            return words.joined(separator: " ")
+        }
+        public func inspectBatch(_ value: String) -> Bool {
+            var batch = Batch(label: value)
+            batch.entries = [Meter(label: value, level: 1), Meter(label: "second"), Meter(label: value, level: 3)]
+            let chosen = batch.entries.filter { $0.level != nil }
+            guard chosen.count == 2, let first = chosen.first(where: { $0.level == 3 }),
+                  first.label == value, chosen.contains(where: { $0.level == 1 }),
+                  chosen.allSatisfy({ $0.label == value }) else { return false }
+            var total = 0
+            for entry in batch.entries where entry.level != nil {
+                total += 1
+                batch.entries.append(entry)
+            }
+            guard total == 2, batch.entries.count == 5 else { return false }
+            for channel in Channel.allCases where channel.rawValue == "normal" {
+                return Channel.allCases.first { $0.rawValue == "priority" } == .priority
+            }
+            return false
+        }
         public func mapBatch(_ value: String) -> Bool {
             var batch = Batch(label: value)
             batch.entries.append(Meter(label: value, level: 2.5))
@@ -1062,7 +1167,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -1087,6 +1192,48 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        precondition(formatWords("-hello-ßeta-１２--") == "Hello SSeta １２")
+        precondition(formatWords("---") == "")
+        precondition(headWord("α[large]", long) == "α")
+        precondition(headWord("[[", long) == long)
+        precondition(headWord("[[abc[tail", "") == "abc")
+        precondition(expandChannels(long))
+        precondition(formatWords("🦉test-owl") == "🦉test Owl")
+        @inline(never) func make<T: RawRepresentable>(_ type: T.Type, _ value: T.RawValue) -> T.RawValue {
+            type.init(rawValue: value)!.rawValue
+        }
+        let destination = Destination(.priority)
+        let custom = Destination(.priority, via: Endpoint(rawValue: long))
+        precondition(MemoryLayout<Destination?>.size == 24 && MemoryLayout<Destination??>.size == 24)
+        precondition(destination.endpoint == nil && custom.endpoint?.rawValue == long)
+        precondition(custom.key == long + ":priority")
+        precondition(destination.key(among: [destination, custom]) == "multiple")
+        precondition(destination.key(among: [Destination(.retired, via: .local)]) == "priority")
+        precondition(Set([destination, custom, Destination(.retired)]).count == 3)
+        indirect(custom, destination)
+        indirect(destination, custom)
+        let handle: Any = Handle(text: long)
+        precondition(handle is any Hashable)
+        precondition(!(handle is any Encodable) && !(handle is any Decodable))
+        precondition((handle as? Handle)?.text == long)
+        precondition(make(Endpoint.self, long) == long)
+        precondition(Endpoint.defaults == [.local])
+        precondition(Endpoint.local.key(for: .priority) == "here:priority")
+        let match = Endpoint.resolve(from: "here:normal")
+        precondition(match.channel == .normal && match.endpoint == .local)
+        let missing = Endpoint.resolve(from: long)
+        precondition(missing.channel == .retired && missing.endpoint == nil)
+        var inbox = Inbox(endpoint: .local)
+        let saved = inbox
+        inbox.endpoint = Endpoint(rawValue: long)
+        inbox.entries.append(Meter(label: long))
+        precondition(saved.endpoint == .local && saved.entries.isEmpty)
+        precondition(Mirror(reflecting: inbox).children.first?.value is Endpoint)
+        let payload = try JSONEncoder().encode(inbox)
+        let decodedInbox = try JSONDecoder().decode(Inbox.self, from: payload)
+        precondition(inbox == decodedInbox && Set([inbox, decodedInbox]).count == 1)
+        let fields = try JSONSerialization.jsonObject(with: payload) as! [String: Any]
+        precondition(fields["endpoint"] as? String == long)
         func instances<T: CaseIterable>(_ type: T.Type) -> [T] { Array(T.allCases) }
         precondition(Channel.allCases == [.priority, .normal])
         precondition(instances(Channel.self) == [.priority, .normal])
@@ -1130,6 +1277,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let before = references(tracked)
         for _ in 0..<32 {
             try checkTags(tracked)
+            precondition(inspectBatch(tracked))
             precondition(appendBatch(tracked))
             precondition(mapBatch(tracked))
         }
@@ -1279,6 +1427,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
               case .t255? = Full(rawValue: b), case nil = Full(rawValue: bad) else { fatalError("tag") }
         boundary(Almost.t0, Almost.t254, a)
         boundary(Full.t0, Full.t255, b)
+        // Full? needs a second byte. Every one-byte pattern is a case.
+        guard case .t255? = Full(key: b), case nil = Full(key: bad),
+              case nil = Full(key: long) else { fatalError("full failable initializer") }
         try check(Kind.self)
         let swapped = Swapped(x: 21, y: -4)
         precondition(swapped.x == -4 && swapped.y == 21)
