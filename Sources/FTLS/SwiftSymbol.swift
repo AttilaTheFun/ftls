@@ -49,6 +49,7 @@ public enum SwiftSymbol {
             guard valid(first), valid(second), valid(type), let a = words.encode(first),
                   let b = words.encode(second), let input = words.encode(type) else { return nil }
             return stem + a + b + "SSSgAA" + input + "V_SStF"
+        case .recordInt: return stem + "Sivg"
         case .recordBool: return stem + "Sbvg"
         case .predicate(let type):
             guard valid(type), let item = words.encode(type) else { return nil }
@@ -165,6 +166,15 @@ public enum SwiftSymbol {
                 return true
             }
             if let child = type.embeddedField(i) {
+                if child.required == true {
+                    if encoder.positions[child.type] != nil { return encoder.append(child.type) }
+                    guard let name = encoder.words.encode(child.type) else { return false }
+                    encoder.tokens.append(.reference(0))
+                    encoder.positions[child.type] = encoder.next + 1
+                    encoder.tokens.append(.literal(name + "V"))
+                    encoder.next += 2
+                    return true
+                }
                 let spelling = child.type + "?"
                 if encoder.positions[spelling] != nil { return encoder.append(spelling) }
                 if encoder.positions[child.type] != nil {

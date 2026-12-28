@@ -1113,7 +1113,7 @@ extension ELFMetadata {
         let boolean: Bool
         switch member.form {
         case .recordQuery: result = nil; count = 0; boolean = false
-        case .recordBool, .recordText: result = nil; count = 0; boolean = false
+        case .recordInt, .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
         case .query(let labels, let type):
@@ -1204,7 +1204,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .recordQuery, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .recordQuery, .recordInt, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.
@@ -1311,24 +1311,30 @@ extension ELFMetadata {
             recordShape(record.shape, register: register, text: &text)
             return
         }
-        let ro = Section.descriptors.rawValue
-        if recordTables[record.name] == nil {
-            parts[ro].data.align(4)
-            recordTables[record.name] = parts[ro].data.count
-            parts[ro].data.words(record.storageCount, record.size)
-            for field in record.storageFields {
-                parts[ro].data.words((field.offset << 8) | field.code)
-            }
-            // A child shape lives after the field table at its own
-            // field index. No process-specific pointers cross objects.
-            if record.embedded != nil {
-                for i in record.fields.indices {
-                    let shape = record.embeddedField(i)?.shape ?? 0
-                    parts[ro].data.words(shape & 0xffff_ffff, shape >> 32)
-                }
-            }
+        recordTable(record.name, words: record.tableWords, register: register, text: &text)
+    }
+
+    private mutating func childShape(_ child: WordRecord.Embedded, storage: Bool, register: Int, text: inout Bytes) {
+        guard let table = child.table else {
+            recordShape(storage ? child.optionalShape : child.shape, register: register, text: &text)
+            return
         }
-        address(.descriptors, recordTables[record.name]!, register: register, text: &text)
+        if storage && child.required != true {
+            recordTable(child.type + "?", words: [1, UInt32(child.size), 16, 5, 0] + table,
+                        register: register, text: &text)
+        } else {
+            recordTable(child.type, words: table, register: register, text: &text)
+        }
+    }
+
+    private mutating func recordTable(_ name: String, words: @autoclosure () -> [UInt32], register: Int, text: inout Bytes) {
+        let ro = Section.descriptors.rawValue
+        if recordTables[name] == nil {
+            parts[ro].data.align(4)
+            recordTables[name] = parts[ro].data.count
+            for word in words() { parts[ro].data.u32(word) }
+        }
+        address(.descriptors, recordTables[name]!, register: register, text: &text)
         // mvn xN,xN. The runtime reserves negative values for tables.
         text.words(0xaa2003e0 | (register << 16) | register)
     }
@@ -1382,10 +1388,10 @@ extension ELFMetadata {
         var childStart = outputs
         for child in record.children where !child.direct && record.parameters.contains(child.index) {
             load(0, inputs + record.slot(child.index))
-            recordShape(child.shape, register: 1, text: &text)
+            childShape(child, storage: false, register: 1, text: &text)
             text.words(0x910003e2 | (childStart << 13))
-            callHelper("ftls1_record_readChild")
-            childStart += 1 + child.lanes
+            callHelper(child.required == true ? "ftls1_record_borrow" : "ftls1_record_readChild")
+            childStart += child.inputWords
         }
         childStart = outputs
         var lane = 0
@@ -1426,13 +1432,13 @@ extension ELFMetadata {
                     for n in 0..<child.lanes { send(slot + n) }
                     continue
                 }
-                for n in 0...child.lanes {
-                    if child.floating(n) {
+                for n in 0..<child.inputWords {
+                    if child.floating(n) && fp < 8 {
                         text.words(0xfd4003e0 | ((childStart + n) << 10) | fp)
                         fp += 1
                     } else { send(childStart + n - inputs) }
                 }
-                childStart += 1 + child.lanes
+                childStart += child.inputWords
                 continue
             }
             if record.isOptionalTag(i) {
@@ -1466,7 +1472,7 @@ extension ELFMetadata {
         text.words(0x94000000)
         for child in record.children where !child.direct && record.parameters.contains(child.index) {
             load(0, inputs + record.slot(child.index))
-            recordShape(child.optionalShape, register: 1, text: &text)
+            childShape(child, storage: true, register: 1, text: &text)
             callHelper("ftls1_record_destroy")
         }
         for group in record.stringFields ?? [] {
@@ -1495,11 +1501,11 @@ extension ELFMetadata {
                     continue
                 }
                 text.words(0x91000100 | (slot << 13))
-                recordShape(child.shape, register: 1, text: &text)
+                childShape(child, storage: false, register: 1, text: &text)
                 text.words(0x910003e2 | (lane << 13))
-                callHelper("ftls1_record_writeChild")
+                callHelper(child.required == true ? "ftls1_record_finish" : "ftls1_record_writeChild")
                 load(8, saved + 1)
-                lane += 1 + child.lanes
+                lane += child.inputWords
                 continue
             }
             if record.isOptionalTag(i) {
@@ -1823,9 +1829,10 @@ extension ELFMetadata {
                       let type = SwiftSymbol.recordContext(module: module, name: child.type) else {
                     throw SourceFile(name: module, source: "").error(0, "unsupported optional record symbol")
                 }
-                member = symbol + "Sg"
+                let suffix = child.required == true ? "" : "Sg"
+                member = symbol + suffix
                 parts[refs].data.align(2)
-                ref = parts[refs].data.string(String(type.dropFirst(2)) + "Sg")
+                ref = parts[refs].data.string(String(type.dropFirst(2)) + suffix)
             } else if let wrapper = record.wrapper, wrapper.index == i {
                 guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
                                                             type: wrapper.type),
@@ -1927,7 +1934,7 @@ extension ELFMetadata {
                 text.words(0x39400280 | ((slot + child.lanes) << 13) | child.lanes, 0xd65f03c0)
             } else if let child = record.embeddedField(i) {
                 text.words(0xaa0803e0, 0x91000281 | (offset << 10))
-                recordShape(child.optionalShape, register: 2, text: &text)
+                childShape(child, storage: true, register: 2, text: &text)
                 tailCall("ftls1_record_copy", text: &text, strings: &strings)
             } else if record.directTagList && record.isList(i) {
                 text.words(0xaa0103e0)
@@ -1987,7 +1994,7 @@ extension ELFMetadata {
                     text.words(0x39000280 | ((slot + child.lanes) << 13) | child.lanes, 0xd65f03c0)
                 } else if let child = record.embeddedField(i) {
                     text.words(0xaa0003e1, 0x91000280 | (offset << 10))
-                    recordShape(child.optionalShape, register: 2, text: &text)
+                    childShape(child, storage: true, register: 2, text: &text)
                     tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
                 } else if record.isList(i) {
                     // Exchange the owned array buffer, then consume the old reference.
@@ -2072,7 +2079,7 @@ extension ELFMetadata {
                 parts[ro].data.words(0)
             } else if let child = record.embeddedField(entry.index),
                let type = SwiftSymbol.recordContext(module: module, name: child.type) {
-                parts[ro].data.words(flags | 0x61, start, cursor)
+                parts[ro].data.words(flags | (child.required == true ? 0x60 : 0x61), start, cursor)
                 let symbol = external(type + "N", strings: &strings)
                 parts[ro].pointer(to: symbol)
                 parts[ro].data.words(0)

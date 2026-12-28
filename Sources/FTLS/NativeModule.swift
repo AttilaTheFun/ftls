@@ -183,6 +183,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
         for record in records ?? [] {
+            if record.children.contains(where: { $0.table != nil }) { return 56 }
             if record.embedded != nil && record.projections != nil { return 55 }
             for member in record.members ?? [] {
                 if case .recordQuery = member.form { return 54 }
@@ -259,7 +260,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         // constituent sizes before summing any untrusted interface values.
         for record in wordRecords ?? [] {
             guard record.children.count <= record.fields.count,
-                  record.children.allSatisfy({ (1...28).contains($0.lanes) && (1...224).contains($0.size) }),
+                  record.children.allSatisfy({ (1...240).contains($0.lanes) && (1...2048).contains($0.size) }),
                   (record.stringFields ?? []).count <= record.fields.count,
                   (record.stringFields ?? []).allSatisfy({ (3...14).contains($0.count) }) else {
                 throw file.error(0, "invalid nested layout")
@@ -324,7 +325,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
                 for field in record.children {
                     guard let child = wordRecords.first(where: { $0.name == field.type }),
-                          child.embedding(at: field.index) == field, child.hasCoders,
+                          child.embedding(at: field.index, required: field.required == true) == field, child.hasCoders,
                           !record.sendable || child.sendable, !record.equatable || child.equatable,
                           !record.hashable || child.hashable else {
                         throw file.error(0, "missing or incompatible optional record field")
@@ -660,7 +661,7 @@ extension Index {
                         }
                         continue
                     }
-                    if !fn.isPublic && (fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?")) {
+                    if !fn.isPublic && (fn.kind == .getter || (fn.kind == .method && tree.restrictions[fn.offset] != nil) || (fn.kind == .initializer && fn.result == "Self?")) {
                         declarations[slot].linkName = prefix + "local_\(slot)"
                         continue
                     }

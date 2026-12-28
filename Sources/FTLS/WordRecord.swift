@@ -26,7 +26,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     struct Member: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
             case value, list, textGetter
-            case recordText, recordBool, predicate(String)
+            case recordInt, recordText, recordBool, predicate(String)
             case recordQuery(first: String, type: String, second: String)
             case staticText, constant, staticString
             case staticInt64, staticIntegers(words: Int)
@@ -113,6 +113,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                     form = .recordText
                     return
                 }
+                if info.function.kind == .getter && info.result == .scalar(.nativeInt) {
+                    form = .recordInt
+                    return
+                }
                 if info.function.kind == .getter && info.result == .bool {
                     form = .recordBool
                     return
@@ -185,13 +189,13 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         var readsRecord: Bool {
             switch form {
-            case .recordText, .recordBool, .predicate: true
+            case .recordText, .recordInt, .recordBool, .predicate: true
             default: false
             }
         }
         var wrapsReceiver: Bool {
             switch form {
-            case .recordQuery, .recordText, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
+            case .recordQuery, .recordText, .recordInt, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
             default: false
             }
         }
@@ -203,7 +207,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return owner.indirect && owner.tags.allSatisfy({ $0.nullable != true }) && records.contains {
                     $0.name == type && $0.usesTable && owner.internalWords + $0.internalWords <= 244
                 }
-            case .recordText, .recordBool, .predicate: return owner.usesTable && owner.indirect && owner.embedded != nil
+            case .recordText, .recordInt, .recordBool, .predicate: return owner.usesTable && owner.indirect && owner.embedded != nil
             case .directText: return owner.singleString
             case .parse: return owner.stringLayout || owner.singleString
             case .staticString, .indirectText, .optionalSelf, .select: return owner.stringLayout
@@ -237,7 +241,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             switch form {
             case .select(_, let type, _), .predicate(let type): type
             case .convert, .indirectText, .directText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
-            case .recordQuery, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
+            case .recordQuery, .recordInt, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
         }
@@ -250,6 +254,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .staticString: return "  public static var \(base): Swift.String { get }\n"
             case .recordQuery(let first, let type, let second):
                 return "  public func \(base)(`\(first)` input: `\(type)`, `\(second)` text: Swift.String) -> Swift.String?\n"
+            case .recordInt: return "  public var \(base): Swift.Int { get }\n"
             case .recordBool: return "  public var \(base): Swift.Bool { get }\n"
             case .predicate(let type): return "  public func \(base)(_ value: `\(type)`) -> Swift.Bool\n"
             case .recordText, .indirectText, .directText: return "  public var \(base): Swift.String { get }\n"
@@ -373,7 +378,11 @@ struct WordRecord: Codable, Equatable, Sendable {
         let lanes: Int
         // Direct integer payloads use a trailing nil byte. Indirect
         // managed children have a compact shape and spare references.
-        var direct: Bool { shape == 0 }
+        var table: [UInt32]?
+        var required: Bool?
+        var floatingLanes: [Int]?
+        var direct: Bool { shape == 0 && table == nil }
+        var inputWords: Int { lanes + (required == true ? 0 : 1) }
         var needsStoredInitialization: Bool {
             (0..<(shape & 15)).contains {
                 let code = (shape >> (4 + 4 * $0)) & 15
@@ -383,11 +392,14 @@ struct WordRecord: Codable, Equatable, Sendable {
         var tagList: Bool { size == 16 && lanes == 2 && shape == ((1 << 62) | 0x712) }
         var optionalShape: Int { (1 << 62) | 0x81 | (shape << 8) }
         func floating(_ lane: Int) -> Bool {
+            if let floatingLanes { return floatingLanes.contains(lane) }
             var n = 1
             for i in 0..<(shape & 15) {
                 let code = (shape >> (4 + i * 4)) & 15
                 if lane == n { return code == 2 }
-                n += code == 5 ? 3 : (code == 4 || code == 10) ? 2 : 1
+                if code == 3 && lane == n + 1 { return true }
+                if (11...13).contains(code) { n += code - 9 }
+                else { n += code == 5 ? 3 : [3, 4, 6, 9, 10].contains(code) ? 2 : 1 }
             }
             return false
         }
@@ -424,7 +436,49 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let embedded, embedded.index == i { return embedded }
         return additionalEmbedded?.first { $0.index == i }
     }
-    func embedding(at index: Int) -> Embedded? {
+    // The descriptor stores field codes followed by either a compact
+    // child shape or a relative offset to a nested descriptor.
+    var tableWords: [UInt32] {
+        var result = [UInt32(storageCount), UInt32(size)]
+        for field in storageFields {
+            result.append(UInt32((field.offset << 8) | field.code))
+        }
+        if embedded != nil {
+            result += Array(repeating: 0, count: 2 * storageCount)
+            for child in children {
+                let start = 2 + storageCount + child.index * 2
+                if let table = child.table {
+                    result[start] = UInt32(result.count)
+                    result += table
+                } else {
+                    result[start] = UInt32(truncatingIfNeeded: child.shape)
+                    result[start + 1] = UInt32(truncatingIfNeeded: child.shape >> 32)
+                }
+            }
+        }
+        return result
+    }
+
+    func embedding(at index: Int, required: Bool = false) -> Embedded? {
+        if usesTable || required {
+            guard hasCoders, managed != nil, indirect, isString(0), !isNullableString(0),
+                  internalWords <= 240, size <= 2048 else { return nil }
+            var floats: [Int] = []
+            var cursor = required ? 0 : 1
+            for i in fields.indices {
+                if let child = embeddedField(i) {
+                    for lane in 0..<child.inputWords where child.floating(lane) { floats.append(cursor + lane) }
+                    cursor += child.inputWords
+                } else {
+                    if isDouble(i) { floats.append(cursor) }
+                    if isOptionalDouble(i) { floats.append(cursor + 1) }
+                    cursor += payloadWords(i)
+                    if isOptional(i) || isNullableString(i) || isOptionalTag(i) || isOptionalList(i) { cursor += 1 }
+                }
+            }
+            return Embedded(index: index, type: name, shape: 0, size: size, lanes: internalWords,
+                            table: tableWords, required: required ? true : nil, floatingLanes: floats)
+        }
         if managed == nil, optional == 0, (1...3).contains(fields.count), hasCoders {
             return Embedded(index: index, type: name, shape: 0, size: 8 * fields.count + 1, lanes: fields.count)
         }
@@ -543,7 +597,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         // A nontrivial argument arrives by address. Private calls carry
         // each payload word instead of that address.
         let expanded = (stringFields ?? []).reduce(0) { $0 + 2 * $1.count - 1 }
-        let child = children.reduce(0) { $0 + ($1.direct ? 0 : $1.lanes) }
+        let child = children.reduce(0) { $0 + ($1.direct ? 0 : $1.inputWords - 1) }
         let nullable = lists.filter { $0.nullable == true }.count + tags.filter { $0.nullable == true }.count
         return words + expanded + child + nullable + nullableStrings.nonzeroBitCount + (optionalBooleans ?? 0).nonzeroBitCount
     }
@@ -552,7 +606,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     var initializerSpills: Int {
         var count = 0
         for i in parameters {
-            if let child = embeddedField(i) { count += child.lanes + 1 }
+            if let child = embeddedField(i) { count += child.inputWords }
             else if isOptional(i) { count += 2 }
             else {
                 count += payloadWords(i)
@@ -577,7 +631,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     func isByte(_ i: Int) -> Bool { isBool(i) || tagField(i) != nil }
     var storageCount: Int { fields.count + (stringFields ?? []).reduce(0) { $0 + $1.count - 1 } }
     var usesTable: Bool {
-        if additionalEmbedded != nil || storageCount > 14 || tags.filter({ $0.nullable == true }).count > 1 { return true }
+        if embedded?.table != nil || additionalEmbedded != nil || storageCount > 14 || tags.filter({ $0.nullable == true }).count > 1 { return true }
         if let embedded, !embedded.direct { return fields.count + (embedded.shape & 15) >= 14 }
         return false
     }
@@ -596,7 +650,10 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
 
     func storageCode(_ i: Int) -> Int {
-        if let child = embeddedField(i) { return child.direct ? 10 + child.lanes : 8 }
+        if let child = embeddedField(i) {
+            if child.table != nil { return child.required == true ? 15 : 16 }
+            return child.direct ? 10 + child.lanes : 8
+        }
         if isList(i) { return isOptionalList(i) ? 10 : 7 }
         if isNullableString(i) { return 5 }
         if isString(i) { return 4 }
@@ -632,7 +689,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     func isMutable(_ i: Int) -> Bool { mutable & (1 << i) != 0 }
     func spelling(_ i: Int) -> String {
         if let group = group(i) { return group.type }
-        if let embedded = embeddedField(i) { return embedded.type + "?" }
+        if let embedded = embeddedField(i) { return embedded.type + (embedded.required == true ? "" : "?") }
         if let wrapper, wrapper.index == i { return wrapper.type + (isNullableString(i) ? "?" : "") }
         if let list = arrayField(i) { return (list.dictionary == true ? "[String:" : "[") + list.element + (isOptionalList(i) ? "]?" : "]") }
         if let nested = tagField(i) { return nested.name + (isOptionalTag(i) ? "?" : "") }
@@ -682,7 +739,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             guard fields.indices.contains(i), spelling(i) == "Int", integerDefault == nil,
                   let managed, managed.defaults & (1 << i) != 0 else { return false }
         }
-        guard children.count <= fields.count, children.allSatisfy({ (1...224).contains($0.size) && (1...28).contains($0.lanes) }) else { return false }
+        guard children.count <= fields.count, children.allSatisfy({ (1...2048).contains($0.size) && (1...240).contains($0.lanes) }) else { return false }
         if let presenceFlag {
             let i = presenceFlag.index
             guard indirect, fields.indices.contains(i), isMutable(i), isOptionalBool(i),
@@ -759,6 +816,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             if child.direct {
                 guard (1...3).contains(child.lanes), child.size == 8 * child.lanes + 1,
                       parameters.contains(i), simpleMembers else { return false }
+            } else if child.table != nil {
+                guard usesTable, simpleMembers, child.shape == 0, child.size > 32,
+                      child.required != true || parameters.contains(i),
+                      child.required == true || !parameters.contains(i) else { return false }
             } else {
                 guard !child.needsStoredInitialization || (!parameters.contains(i) && simpleMembers),
                       simpleMembers || (parameters.last == i && list != nil), (1...12).contains(child.shape & 15),
@@ -1052,6 +1113,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                     groups.append(group)
                     break
                 }
+                if !spelling.hasSuffix("?"), !wrappers.contains(type), let field = children[type]?.embedding(at: i, required: true) {
+                    if embedded == nil { embedded = field } else { otherChildren.append(field) }
+                    break
+                }
                 guard wrapper == nil, wrappers.contains(type) else { return nil }
                 wrapper = Wrapper(index: i, type: type)
                 strings |= 1 << i
@@ -1207,7 +1272,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         func type(_ i: Int) -> String {
             if let group = group(i) { return quoted(group.type) }
-            if let embedded = embeddedField(i) { return quoted(embedded.type) + "?" }
+            if let embedded = embeddedField(i) { return quoted(embedded.type) + (embedded.required == true ? "" : "?") }
             if let wrapper, wrapper.index == i { return quoted(wrapper.type) + (isNullableString(i) ? "?" : "") }
             if let list = arrayField(i) {
                 let item = list.element == "String" ? "Swift.String" : list.element.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")

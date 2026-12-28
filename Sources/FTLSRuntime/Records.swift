@@ -305,7 +305,13 @@ private struct RecordShape {
         return (11...13).contains(kind) ? kind - 10 : 0
     }
     func child(_ i: Int) -> RecordShape? {
-        guard packed && code(i) == 8 else { return nil }
+        guard packed else { return nil }
+        if let table, code(i) == 15 || code(i) == 16 {
+            // Offsets are relative to the containing table in UInt32 units.
+            let start = Int(table[2 + count + i * 2])
+            return RecordShape(bits: ~Int(bitPattern: table + start))
+        }
+        guard code(i) == 8 else { return nil }
         if let table {
             let start = 2 + count + i * 2
             return RecordShape(bits: Int(table[start]) | (Int(table[start + 1]) << 32))
@@ -329,7 +335,14 @@ private struct RecordShape {
         }
     }
     var lanes: Int {
-        (0..<count).reduce(0) { $0 + (nullableString($1) ? 3 : string($1) || optional($1) || optionalList($1) ? 2 : 1 + inlineWords($1)) }
+        var result = 0
+        for i in 0..<count {
+            if let nested = child(i) { result += nested.lanes + (code(i) == 15 ? 0 : 1) }
+            else if nullableString(i) { result += 3 }
+            else if string(i) || optional(i) || optionalList(i) || code(i) == 9 || code(i) == 14 { result += 2 }
+            else { result += 1 + inlineWords(i) }
+        }
+        return result
     }
     func list(_ i: Int) -> Bool { packed && (code(i) == 7 || code(i) == 10) }
     func optionalList(_ i: Int) -> Bool { packed && code(i) == 10 }
@@ -379,7 +392,11 @@ private func equalFields(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ sha
         if layout.child(i) != nil || layout.inlineWords(i) > 0 {
             let entry = CodingEntry(table: keys!, index: 1 + i * 5)
             func equal<T: Equatable>(_ type: T.Type) -> Bool {
-                (lhs + offset).assumingMemoryBound(to: T?.self).pointee ==
+                if !entry.optional {
+                    return (lhs + offset).assumingMemoryBound(to: T.self).pointee ==
+                        (rhs + offset).assumingMemoryBound(to: T.self).pointee
+                }
+                return (lhs + offset).assumingMemoryBound(to: T?.self).pointee ==
                     (rhs + offset).assumingMemoryBound(to: T?.self).pointee
             }
             if !_openExistential(entry.element as! any Equatable.Type, do: equal) { return false }
@@ -557,7 +574,7 @@ public func destroyRecord(_ value: UnsafeMutableRawPointer, _ shape: Int) {
     for i in 0..<layout.count {
         let offset = layout.offset(i)
         if let child = layout.child(i) {
-            if child.present(value + offset) { destroyRecord(value + offset, child.bits) }
+            if layout.code(i) == 15 || child.present(value + offset) { destroyRecord(value + offset, child.bits) }
         } else if layout.optionalList(i) {
             (value + offset).assumingMemoryBound(to: AnyObject?.self).deinitialize(count: 1)
         } else if layout.list(i) {
@@ -577,8 +594,8 @@ public func copyRecord(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
     for i in 0..<layout.count {
         let offset = layout.offset(i)
         if let child = layout.child(i) {
-            let present = child.present(source + offset)
-            child.setPresence(destination + offset, present)
+            let present = layout.code(i) == 15 || child.present(source + offset)
+            if layout.code(i) != 15 { child.setPresence(destination + offset, present) }
             if present { _ = copyRecord(destination + offset, source + offset, child.bits) }
         } else if layout.optionalList(i) {
             let field = (source + offset).assumingMemoryBound(to: AnyObject?.self)
@@ -704,8 +721,9 @@ private func readLanes(_ layout: RecordShape, _ base: UnsafeRawPointer, _ spare:
     for i in 0..<layout.count {
         let field = base + layout.offset(i)
         if let child = layout.child(i) {
-            readChild(field, child.bits, output + lane)
-            lane += 1 + child.lanes
+            if layout.code(i) == 15 { readLanes(child, field, 0, output + lane) }
+            else { readChild(field, child.bits, output + lane); lane += 1 }
+            lane += child.lanes
         } else if layout.inlineWords(i) > 0 {
             let n = layout.inlineWords(i)
             let present = field.load(fromByteOffset: 8 * n, as: UInt8.self) == 0
@@ -746,8 +764,9 @@ private func writeLanes(_ layout: RecordShape, _ base: UnsafeMutableRawPointer, 
     for i in 0..<layout.count {
         let field = base + layout.offset(i)
         if let child = layout.child(i) {
-            writeChild(field, child.bits, input + lane)
-            lane += 1 + child.lanes
+            if layout.code(i) == 15 { writeLanes(child, field, 0, input + lane) }
+            else { writeChild(field, child.bits, input + lane); lane += 1 }
+            lane += child.lanes
         } else if layout.inlineWords(i) > 0 {
             let n = layout.inlineWords(i)
             for j in 0..<n { field.storeBytes(of: input[lane + j + 1], toByteOffset: 8 * j, as: UInt.self) }

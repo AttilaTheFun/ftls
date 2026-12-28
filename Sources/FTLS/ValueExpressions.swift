@@ -62,10 +62,18 @@ extension ValueChecker {
                    tree.text(argument) == "rawValue" { return .optional(type) }
                 // Initializers can differ in failability. Only hint the
                 // result when all possible constructors agree on it.
+                let labels = parts.map { tree[$0].kind == .argument ? tree.text($0) : "_" }
                 var result: ValueType? = index.layouts[type]?.memberwise == true ? type : nil
                 for slot in index.overloads["init"] ?? [] {
                     let candidate = index.functions[slot]
-                    guard candidate.owner == type else { continue }
+                    guard candidate.owner == type, visible(candidate) else { continue }
+                    var remaining = labels[...]
+                    var matches = true
+                    for parameter in candidate.parameters {
+                        if remaining.first == parameter.label { remaining = remaining.dropFirst() }
+                        else if parameter.defaultValue == nil { matches = false; break }
+                    }
+                    guard matches && remaining.isEmpty else { continue }
                     if let result, result != candidate.result { return nil }
                     result = candidate.result
                 }
