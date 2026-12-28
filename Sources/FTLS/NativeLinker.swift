@@ -147,7 +147,7 @@ struct NativeLinker {
         out.words(0x6474e551, 6) // PT_GNU_STACK, read and write
         out.quads(0, 0, 0, 0, 0, 16)
         // bl entry, mov x8, #__NR_exit, svc #0, brk #0
-        out.words(0x94000000, 0xd2800ba8, 0xd4000001, 0xd4200000)
+        for word: UInt32 in [0x94000000, 0xd2800ba8, 0xd4000001, 0xd4200000] { out.u32(word) }
         return out.data
     }
 }

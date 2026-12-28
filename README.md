@@ -100,6 +100,10 @@ also works from a compilation session and server requests.
 
 ## Embed the library
 
+The [browser Worker check](Tools/BrowserWorker/README.md) runs FTLS
+itself in Chromium. It compiles edited Swift to Wasm in memory and
+keeps the last working function after a diagnostic.
+
 Add the FTLS package to an application, for example with a local checkout
 using `.package(path: "../ftls")` and the target dependency
 `.product(name: "FTLS", package: "ftls")`.
