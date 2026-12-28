@@ -535,6 +535,25 @@ public func appendRecord<T>(_ list: consuming [T], _ shape: Int, _ spare: Int,
     return list
 }
 
+// Method thunks borrow the receiver. An indirect result transfers its
+// owned lanes to Swift without retaining a second copy.
+@_cdecl("ftls1_record_borrow")
+public func borrowRecord(_ source: UnsafeRawPointer, _ shape: Int, _ output: UnsafeMutablePointer<UInt>) {
+    readLanes(RecordShape(bits: shape), source, 0, output)
+}
+
+@_cdecl("ftls1_record_finish")
+public func finishRecord(_ result: UnsafeMutableRawPointer, _ shape: Int, _ input: UnsafePointer<UInt>) {
+    writeLanes(RecordShape(bits: shape), result, 0, input)
+}
+
+@_cdecl("ftls1_record_finishOptional")
+public func finishOptionalRecord(_ result: UnsafeMutableRawPointer, _ shape: Int, _ input: UnsafePointer<UInt>) {
+    // The first field is a nonoptional String. Its object word supplies nil.
+    if input[0] == 0 { result.storeBytes(of: 0 as UInt, toByteOffset: 8, as: UInt.self) }
+    else { finishRecord(result, shape, input + 1) }
+}
+
 @_cdecl("ftls1_record_readChild")
 public func readChild(_ field: UnsafeRawPointer, _ shape: Int, _ output: UnsafeMutablePointer<UInt>) {
     let child = RecordShape(bits: shape)

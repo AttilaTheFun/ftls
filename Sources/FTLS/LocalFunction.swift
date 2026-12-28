@@ -15,7 +15,7 @@ extension ValueChecker {
         let parts = tree.children(id)
         let name = tree.text(id)
         guard localFunctions[name] == nil, local(name) == nil,
-              let type = resolve(tree.text(parts[parts.endIndex - 2])), type != .void, !index.managed(type) else {
+              let type = resolve(tree.text(parts[parts.endIndex - 2])), type != .void else {
             throw error(id, "expected a unique local function with a result type")
         }
         // Keep mutable names visible for shadowing, but reject any
@@ -29,6 +29,7 @@ extension ValueChecker {
             }
         }
         defer {
+            localExpression = false
             localName = nil
             forbiddenCaptures.removeAll(keepingCapacity: true)
         }
@@ -49,7 +50,22 @@ extension ValueChecker {
         }
         let result = allocate(type)
         let start = body.code.count
-        guard try statements(parts.last!, localResult: result), body.code.count - start <= 512 else {
+        if index.managed(type) {
+            // A single return has one cleanup path. Move or retain the
+            // result before releasing any other owned intermediates.
+            let statements = tree.children(parts.last!)
+            guard statements.count == 1, let exit = statements.first,
+                  let expression = tree[exit].kind == .exit ? tree.children(exit).first : exit else {
+                throw error(id, "expected one return for a managed local function")
+            }
+            localExpression = true
+            let mark = temporaries.count
+            initializeResult(result, from: try require(expression, type))
+            _ = endOperands(mark, preserving: .void)
+        } else if try !statements(parts.last!, localResult: result) {
+            throw error(id, "local function needs a final return")
+        }
+        guard body.code.count - start <= 512 else {
             throw error(id, "local function needs a final return and at most 512 IR instructions")
         }
         let code = Array(body.code[start...])

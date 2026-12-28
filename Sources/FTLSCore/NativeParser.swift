@@ -246,6 +246,7 @@ struct Parser: ~Copyable {
                                                type: type, offset: property.offset, value: value))
             return
         }
+        tree.storedGetterOffsets.insert(property.offset)
         let result = type ?? (kind == .string ? "String" : "Int")
         let body = tree.append(.block, at: first.offset, children: [value])
         tree.functions.append(Function(name: property.text, offset: property.offset, parameters: [], result: result,

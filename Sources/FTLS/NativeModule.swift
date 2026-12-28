@@ -165,6 +165,10 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.arrayDefault != nil || ($0.indirect && $0.identity == .computed) }) == true { return 29 }
+        if records?.contains(where: { $0.integerDefault != nil }) == true { return 28 }
+        if records?.contains(where: { $0.additionalTags != nil || ($0.extended && $0.parameters != $0.parameters.sorted()) }) == true { return 27 }
+        if records?.contains(where: { $0.embedded != nil && $0.members != nil }) == true { return 26 }
         if records?.contains(where: { $0.embedded != nil }) == true { return 25 }
         if records?.contains(where: { $0.nested?.external == true && !$0.directPair }) == true { return 24 }
         if records?.contains(where: { $0.additionalLists != nil }) == true { return 23 }
@@ -254,14 +258,17 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                           let base = SwiftSymbol.recordContext(module: name, name: record.name, member: flag),
                           symbols.insert(base + "Sbvg").inserted else { throw file.error(0, "invalid record getter") }
                 }
-                if let tag = record.nested, tag.external == true {
+                for tag in record.tags where tag.external == true {
                     guard rawEnums?.contains(where: {
                         $0.name == tag.name && $0.values == tag.values && $0.cases == tag.cases && $0.sendable == tag.sendable &&
                         (!record.hasCoders || $0.codable)
                     }) == true else { throw file.error(0, "incompatible enum field") }
                 }
+                if let key = record.integerDefault, record.members?.contains(.init(constant: key)) != true {
+                    throw file.error(0, "missing integer default getter")
+                }
                 for member in record.members ?? [] {
-                    guard member.takesPair ? record.directPair : record.rawString == true,
+                    guard member.valid(owner: record, records: wordRecords, enums: rawEnums ?? []),
                           member.enumType.map({ type in rawEnums?.contains { $0.name == type } == true }) ?? true,
                           let symbol = SwiftSymbol.recordMember(module: name, owner: record.name, member: member),
                           symbols.insert(symbol).inserted else { throw file.error(0, "invalid raw record member") }
@@ -488,6 +495,28 @@ extension Index {
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
+                    if fn.kind == .typeGetter, fn.isPublic, fn.result == "Int", record.integerDefault == fn.name,
+                       tree.storedGetterOffsets.contains(fn.offset),
+                       let base = SwiftSymbol.recordContext(module: module.name, name: fn.owner, member: fn.name) {
+                        let member = WordRecord.Member(constant: fn.name)
+                        recordMembers[record.name, default: []].append(member)
+                        declarations[slot].linkName = base + "SivgZ_ftls"
+                        declarations[slot].recordMember = member
+                        continue
+                    }
+                    if record.embedded != nil, fn.isPublic, let values,
+                       let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
+                       let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
+                        recordMembers[record.name, default: []].append(member)
+                        if member.wrapsReceiver {
+                            declarations[slot].linkName = symbol + "_ftls"
+                            declarations[slot].recordMember = member
+                        } else {
+                            declarations[slot].signature.swiftTuple = signature.resultCount > 1
+                            declarations[slot].linkName = symbol
+                        }
+                        continue
+                    }
                     if record.rawString == true || record.directPair, fn.isPublic, let info = values?.functions[slot],
                        let member = WordRecord.Member(info, owner: record.name),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
@@ -528,11 +557,11 @@ extension Index {
                         continue
                     }
                     if record.identity == .computed, fn.kind == .getter, fn.isPublic,
-                       fn.name == "id", fn.result == "String", signature.parameters.count == record.words,
+                       fn.name == "id", fn.result == "String", signature.parameters.count == record.internalWords,
                        signature.result == .u64, signature.moreResults == [.u64],
                        let member = SwiftSymbol.recordContext(module: module.name, name: record.name, member: "id") {
                         declarations[slot].signature.swiftTuple = true
-                        declarations[slot].linkName = member + "SSvg"
+                        declarations[slot].linkName = member + (record.indirect ? "SSvg_ftls" : "SSvg")
                         continue
                     }
                     guard fn.isPublic, fn.kind == .initializer, fn.result == "Self",

@@ -1822,3 +1822,36 @@ The verified Bazel subset remains 43 originals. The focused catalog
 compilation now reaches the public by(_:) method at line 31. The
 124-file compile stops during declaration indexing at AgentHello's
 Codable conformance. A full application build and tests remain open.
+
+## Catalogs, agent handshakes and proxy entries
+
+On Linux ARM64 the source and tests at 8fe0b7d added five originals
+from Visor 9472e05e. AgentCatalog and AgentHello each include their
+JSON extension. AgentProxyEntryInfo includes its JSON initializer in
+the same file. The compiler now supports a bounded set of methods on
+indirect records with optional managed children, local functions with
+one managed return expression, failable initializer references in
+Optional.flatMap, and reordered parameters with a static Int default.
+An array element can be reused as an optional child in the same Swift
+initializer symbol.
+
+Official Swift clients exercised all 48 originals in one object and
+as split objects. JSON cross-reading, Set and Dictionary checks and
+relinking the same stock client object passed at -Onone and -O.
+The clients called the catalog methods with and without routes,
+matched model aliases, copied account limits, read and overrode the
+handshake version, and accessed an indirect record's id generically.
+A separate initializer test combined an array of AgentAccount and an
+optional AgentAccount and passed both client modes at both levels.
+
+Swift 6.4 passed 136 compiler tests, 9 inventory and 32 differential
+tests. Both parsers agreed on all 124 files. Bazel 9.1.1 passed both
+test targets and the two worker configurations had matching outputs.
+Node covered every Unicode scalar in Fast and Compatible.
+
+A clean Nimbus run confirmed all 48 original paths in both the Bazel
+action graph and the FTLS worker manifest, with the interface reaching
+the official Swift consumer. The full worker also received exactly
+124 original paths. On this revision it stopped at AgentQuestion.swift
+line 5, which needs a nested Option record. The Visor build and tests
+against the full module remain open.

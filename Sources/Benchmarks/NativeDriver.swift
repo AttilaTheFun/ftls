@@ -1009,6 +1009,36 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Inbox.swift", """
+        public struct Contact: Equatable, Identifiable {
+            public var label: String
+            public var note: String?
+            public var groups: [String]
+            public var id: String { label }
+            public init(label: String, note: String? = nil, groups: [String] = ["friends", "work"]) {
+                self.label = label
+                self.note = note
+                self.groups = groups
+            }
+        }
+        public func groupCount(_ label: String) -> Int { Contact(label: label).groups.count }
+        public struct Revision: Codable, Hashable {
+            public static let version = 7
+            public var version: Int
+            public var name: String
+            public var channel: Channel
+            public var tags: [String]
+            public var kind: Kind
+            public init(name: String, channel: Channel, tags: [String] = [], kind: Kind, version: Int = Self.version) {
+                self.version = version
+                self.name = name
+                self.channel = channel
+                self.tags = tags
+                self.kind = kind
+            }
+        }
+        public func currentRevision(_ text: String) -> Int {
+            Revision(name: text, channel: .normal, kind: .remote).version
+        }
         public struct Destination: Hashable {
             public let channel: Channel
             public let endpoint: Endpoint?
@@ -1031,16 +1061,43 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var entries: [Meter]
             public var name: String?
             public var pending: [Meter]
+            public var history: [Batch]
             public var batch: Batch?
             public var flags: [String] = []
-            public init(channel: Channel, endpoint: Endpoint, entries: [Meter] = [], name: String? = nil, pending: [Meter] = [], batch: Batch? = nil) {
+            public init(channel: Channel, endpoint: Endpoint, entries: [Meter] = [], name: String? = nil, pending: [Meter] = [],
+                        history: [Batch] = [], batch: Batch? = nil) {
                 self.channel = channel
                 self.endpoint = endpoint
                 self.entries = entries
                 self.name = name
                 self.pending = pending
+                self.history = history
                 self.batch = batch
             }
+            public func via(_ target: Endpoint?) -> Inbox {
+                guard let target else { return self }
+                return Inbox(channel: channel, endpoint: target, batch: batch)
+            }
+            public func tags(for text: String?) -> Tags? {
+                guard let text else { return nil }
+                return Tags(label: text, names: flags, visible: true, title: endpoint.rawValue)
+            }
+            public func equal(_ left: String?, to right: String?) -> Bool? {
+                guard let left, let right else { return nil }
+                return left == right
+            }
+            public func lookup(key: String?) -> String? {
+                guard let key else { return batch?.note }
+                func prefix(_ label: String) -> String { label.split(separator: "-").first.map(String.init) ?? label }
+                return prefix(key) + prefix(key)
+            }
+            public static func channels(in boxes: [Inbox]) -> [Channel] {
+                Channel.allCases.filter { value in boxes.contains { $0.channel == value } }
+            }
+            public static func formatted(_ text: String) -> String { text + "!" }
+        }
+        public func selectedChannel(_ key: String?) -> String? {
+            key.flatMap(Channel.init(key:))?.rawValue
         }
         public func storedBatch(_ text: String) -> String {
             let batch = Batch(note: text, label: text)
@@ -1237,11 +1294,26 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(match.channel == .normal && match.endpoint == .local)
         let missing = Endpoint.resolve(from: long)
         precondition(missing.channel == .retired && missing.endpoint == nil)
+        func identity<T: Identifiable>(_ item: T) -> String where T.ID == String { item.id }
+        var contact = Contact(label: long, note: long)
+        precondition(contact.id == long && identity(contact) == long)
+        precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
+        contact.label = "new"
+        precondition(identity(contact) == "new")
+        let revision = Revision(name: long, channel: .priority, tags: [long], kind: .special)
+        precondition(currentRevision(long) == 7 && revision.version == Revision.version)
+        let previous = Revision(name: long, channel: .normal, kind: .local, version: 2)
+        precondition(previous.version == 2 && previous.tags.isEmpty)
+        let encodedRevision = try JSONEncoder().encode(revision)
+        let decodedRevision = try JSONDecoder().decode(Revision.self, from: encodedRevision)
+        precondition(revision == decodedRevision && Set([decodedRevision, revision, previous]).count == 2)
         var inbox = Inbox(channel: .normal, endpoint: .local)
         precondition(storedBatch(long) == long)
         let saved = inbox
         let nestedBatch = Batch(note: long, entries: [Meter(label: long)], label: long)
         let populated = Inbox(channel: .normal, endpoint: .local, batch: nestedBatch)
+        let archived = Inbox(channel: .normal, endpoint: .local, history: [nestedBatch], batch: nestedBatch)
+        precondition(archived.history.first == archived.batch && archived.batch == nestedBatch)
         precondition(populated.batch == nestedBatch && saved.batch == nil)
         inbox.batch = nestedBatch
         var cleared = inbox
@@ -1255,6 +1327,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         inbox.pending.append(Meter(label: "later"))
         precondition(saved.endpoint == .local && saved.entries.isEmpty)
         precondition(saved.flags.isEmpty && saved.pending.isEmpty)
+        precondition(inbox.via(nil) == inbox && inbox.via(.local).batch == nestedBatch)
+        precondition(inbox.tags(for: long)?.names == [long] && inbox.tags(for: nil) == nil)
+        precondition(inbox.equal(long, to: long) == true && inbox.equal(long, to: "different") == false)
+        precondition(inbox.equal(nil, to: long) == nil && saved.lookup(key: nil) == nil)
+        precondition(inbox.lookup(key: nil) == long && inbox.lookup(key: "abc-123") == "abcabc")
+        precondition(Inbox.channels(in: [saved, inbox]) == [.normal])
+        precondition(Inbox.formatted(long) == long + "!")
+        precondition(selectedChannel("urgent") == "priority" && selectedChannel(nil) == nil)
         var revised = inbox
         revised.pending.removeAll()
         precondition(revised != inbox && inbox.pending.count == 1)
