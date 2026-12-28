@@ -23,8 +23,12 @@ public enum SwiftSymbol {
 
     static func recordContext(module: String, name: String, member: String? = nil) -> String? {
         var words = Words()
-        guard let parent = words.encode(module), let type = words.encode(name) else { return nil }
-        var symbol = "$s" + parent + type + "V"
+        guard let parent = words.encode(module) else { return nil }
+        var symbol = "$s" + parent
+        for part in name.split(separator: ".") {
+            guard let type = words.encode(String(part)) else { return nil }
+            symbol += type + "V"
+        }
         if let member {
             guard let suffix = words.encode(member) else { return nil }
             symbol += suffix
@@ -102,15 +106,22 @@ public enum SwiftSymbol {
 
     static func recordInitializer(module: String, type: WordRecord) -> String? {
         var words = Words()
-        guard let parent = words.encode(module), let name = words.encode(type.name) else { return nil }
-        var symbol = "$s" + parent + name + "V"
+        guard let context = words.encode(module) else { return nil }
+        var symbol = "$s" + context
+        if let parent = type.parentName {
+            guard let name = words.encode(parent) else { return nil }
+            symbol += name + "V"
+        }
+        guard let leaf = words.encode(type.leafName) else { return nil }
+        symbol += leaf + "V"
+        let position = type.parentName == nil ? 2 : 4
         for label in type.labels {
             if label == "_" { symbol += "_"; continue }
             guard let suffix = words.encode(label) else { return nil }
             symbol += suffix
         }
-        guard let first = type.parameters.first else { return symbol + "ACycfC" }
-        var encoder = Types(words: words, next: words.seen.count + 1)
+        guard let first = type.parameters.first else { return symbol + (position == 2 ? "ACycfC" : "AEycfC") }
+        var encoder = Types(words: words, next: words.seen.count + position / 2)
         func parameter(_ i: Int, to encoder: inout Types) -> Bool {
             if let child = type.embedded, child.index == i {
                 if encoder.positions[child.type] != nil {
@@ -135,11 +146,23 @@ public enum SwiftSymbol {
             if let list = type.arrayField(i), list.element != "String" {
                 let spelling = type.spelling(i)
                 if encoder.positions[spelling] != nil { return encoder.append(spelling) }
-                guard let name = encoder.words.encode(list.element) else { return false }
-                encoder.tokens.append(.literal("SayAA" + name + "VG"))
-                encoder.positions[list.element] = encoder.next + 1
-                encoder.positions[spelling] = encoder.next + 2
-                encoder.next += 3 // element identifier, nominal type and specialized array
+                let array = "[" + list.element + "]"
+                if encoder.positions[array] != nil {
+                    guard encoder.append(array) else { return false }
+                } else {
+                    let local = list.element.hasPrefix(type.name + ".")
+                    let item = local ? String(list.element.dropFirst(type.name.count + 1)) : list.element
+                    guard let name = encoder.words.encode(item) else { return false }
+                    encoder.tokens.append(.literal((local ? "SayAC" : "SayAA") + name + "VG"))
+                    encoder.positions[list.element] = encoder.next + 1
+                    encoder.positions[array] = encoder.next + 2
+                    encoder.next += 3 // element identifier, nominal type and specialized array
+                }
+                if list.nullable == true {
+                    encoder.tokens.append(.literal("Sg"))
+                    encoder.positions[spelling] = encoder.next
+                    encoder.next += 1
+                }
                 return true
             }
             if let nested = type.tagField(i) {
@@ -152,7 +175,7 @@ public enum SwiftSymbol {
             }
             return encoder.append(type.spelling(i))
         }
-        encoder.tokens.append(.reference(2)) // constructed struct
+        encoder.tokens.append(.reference(position)) // constructed struct
         guard parameter(first, to: &encoder) else { return nil }
         encoder.tokens.append(.literal("_"))
         for i in type.parameters.dropFirst() {
@@ -196,8 +219,11 @@ public enum SwiftSymbol {
     static func listField(module: String, record: String, field: String, element: String) -> String? {
         var words = Words()
         guard let module = words.encode(module), let parent = words.encode(record),
-              let member = words.encode(field), let type = words.encode(element) else { return nil }
-        return "$s" + module + parent + "V" + member + "SayAA" + type + "VG"
+              let member = words.encode(field) else { return nil }
+        let local = element.hasPrefix(record + ".")
+        let item = local ? String(element.dropFirst(record.count + 1)) : element
+        guard let type = words.encode(item) else { return nil }
+        return "$s" + module + parent + "V" + member + (local ? "SayAC" : "SayAA") + type + "VG"
     }
 
     static func nestedField(module: String, record: String, field: String, child: String) -> String? {
@@ -284,6 +310,10 @@ public enum SwiftSymbol {
                 return true
             }
             switch type {
+            case "Date":
+                guard let module = words.encode("FoundationEssentials"), let date = words.encode("Date") else { return false }
+                tokens.append(.literal(module + date + "V"))
+                next += 2
             case "[Int]", "[UInt8]", "[Bool]", "[String]", "[Unicode.Scalar]":
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
