@@ -604,6 +604,14 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if value.type == .string, name == "trimmingCharacters", tree.importsFoundation,
+               args.map(\.label) == ["in"], tree[args[0].value].kind == .member,
+               tree.children(args[0].value).isEmpty, tree.text(args[0].value) == "whitespacesAndNewlines" {
+                stringCall(.trimWhitespace, value)
+                let result = allocate(.string)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if value.type == .string, name == "replacing", args.map(\.label) == ["_", "with"] {
                 stringCall(.replacing, value, try require(args[0].value, .string), try require(args[1].value, .string))
                 let result = allocate(.string)
@@ -706,7 +714,10 @@ extension ValueChecker {
             }
             if value.type == .string, args.count == 1, args[0].label == "_",
                let operation = StringOperation(rawValue: name), [.hasPrefix, .hasSuffix, .contains].contains(operation) {
-                let operand = try require(args[0].value, .string)
+                let operand = try expr(args[0].value, expected: .string)
+                guard operand.type == .string || (operation == .contains && operand.type == .character) else {
+                    throw error(id, "expected a String or Character operand")
+                }
                 stringCall(operation, value, operand)
                 return scalar(.bool)
             }

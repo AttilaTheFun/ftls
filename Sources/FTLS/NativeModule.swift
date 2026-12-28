@@ -27,6 +27,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         public let result: String
         public let symbol: String
         public let enumOwner: String?
+        var storedText: Bool?
         var qualifiedName: String { enumOwner.map { $0 + "." + name } ?? name }
 
         public init(name: String, labels: [String], parameters: [String], result: String, symbol: String,
@@ -182,6 +183,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if exports.contains(where: { $0.storedText != nil }) { return 60 }
         if records?.contains(where: { record in
             (record.dateMask ?? 0) & record.optional != 0 || record.tags.contains { $0.initialCase != nil }
         }) == true { return 59 }
@@ -423,6 +425,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
         }
         for fn in exports {
+            if let stored = fn.storedText {
+                guard stored, let owner = fn.enumOwner, fn.parameters.isEmpty, fn.labels.isEmpty, fn.result == "String",
+                      let stem = SwiftSymbol.enumProperty(module: name, name: owner, property: fn.name),
+                      fn.symbol == stem + "SSvgZ" else { throw file.error(0, "invalid static String export") }
+            }
             guard fn.signature(on: platform) != nil, names.insert(fn.qualifiedName).inserted,
                   fn.enumOwner.map({ isIdentifier($0) && $0 != "_" }) ?? true,
                   symbols.insert(fn.symbol).inserted else {
@@ -488,6 +495,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
         var emitted: Set<String> = []
         func declaration(_ fn: Export, member: Bool) -> String {
+            if fn.storedText == true { return "  public static let `\(fn.name)`: Swift.String\n" }
             let args = fn.parameters.enumerated().map { i, type in
                 let label = fn.labels[i] == "_" ? "_" : "`\(fn.labels[i])`"
                 return "\(label) p\(i): \(spelling(type))"
@@ -837,6 +845,19 @@ extension Index {
                     declarations[slot].namespaceFactory = (type, symbol)
                     declarations[slot].linkName = symbol + "_ftls"
                     factories[type, default: []].append(fn.name)
+                    continue
+                }
+                if fn.kind == .typeGetter, namespaces.contains(fn.owner), fn.result == "String",
+                   tree.storedGetterOffsets.contains(fn.offset), module.runtime, platform == .linux,
+                   let stem = SwiftSymbol.enumProperty(module: module.name, name: fn.owner, property: fn.name) {
+                    let symbol = stem + "SSvgZ"
+                    var item = ModuleInterface.Export(name: fn.name, labels: [], parameters: [], result: fn.result,
+                                                      symbol: symbol, enumOwner: fn.owner)
+                    item.storedText = true
+                    declarations[slot].linkName = symbol + "_ftls"
+                    declarations[slot].enumEntry = symbol
+                    declarations[slot].signature.swiftTuple = true
+                    exports.append(item)
                     continue
                 }
                 let owner = fn.kind == .typeMethod && namespaces.contains(fn.owner) ? fn.owner : nil

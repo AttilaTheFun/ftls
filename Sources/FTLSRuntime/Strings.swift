@@ -345,3 +345,19 @@ public func replacingText(_ text: String, _ part: String, _ replacement: String)
 public func stringsSubset(_ a: [String], _ b: [String]) -> Bool {
     Set(a).isSubset(of: Set(b))
 }
+
+@_silgen_name("ftls1_string_nextCharacter")
+public func nextCharacter(_ text: String, _ offset: Int) -> (String, Int) {
+    let index = position(text, offset)
+    guard index != text.endIndex else { return ("", -1) }
+    return (String(text[index]), text.utf8.distance(from: text.startIndex, to: text.index(after: index)))
+}
+
+@_silgen_name("ftls1_string_isASCII")
+public func characterASCII(_ text: String) -> Bool { Character(text).isASCII }
+
+@_silgen_name("ftls1_string_isLetter")
+public func characterLetter(_ text: String) -> Bool { Character(text).isLetter }
+
+@_silgen_name("ftls1_string_isNumber")
+public func characterNumber(_ text: String) -> Bool { Character(text).isNumber }

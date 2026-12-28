@@ -289,6 +289,10 @@ extension ValueChecker {
             pop(result)
             return try acceptOwned(result, at: id)
         }
+        if value.type == .character, let op = StringOperation(rawValue: name), [.isASCII, .isLetter, .isNumber].contains(op) {
+            stringCall(op, value)
+            return scalar(.bool)
+        }
         if value.type == .character, name == "isWhitespace" || name == "isNewline" {
             stringCall(name == "isWhitespace" ? .whitespace : .newline, value)
             return scalar(.bool)

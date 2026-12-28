@@ -114,7 +114,7 @@ struct ObjectFile {
             var owners = index.byteEnums.filter { source == nil || $0.source == source }
             for item in api.exports {
                 guard let owner = item.enumOwner, seen.insert(owner).inserted,
-                      included?.contains(item.symbol) != false else { continue }
+                      included?.contains(item.storedText == true ? item.symbol + "_ftls" : item.symbol) != false else { continue }
                 owners.append(EnumDescriptor(name: owner, cases: []))
             }
             let records = (api.wordRecords ?? []).filter { record in
@@ -138,7 +138,8 @@ struct ObjectFile {
             // defining file owns every nominal type in the module.
             let needsRecordTable = definitions.contains { slot in
                 let decl = index.declarations[slot]
-                return decl.recordMember?.wrapsReceiver == true || decl.recordMember?.typeMember == true ||
+                return (decl.enumEntry != nil && decl.function.kind == .typeGetter) ||
+                    decl.recordMember?.wrapsReceiver == true || decl.recordMember?.typeMember == true ||
                     (decl.projection != nil && index.values?.wordRecords[decl.function.owner]?.usesTable == true)
             }
             try metadata.emit(module: api.name, owners: owners, records: records,

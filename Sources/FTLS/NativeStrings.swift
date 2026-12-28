@@ -14,12 +14,15 @@ enum StringOperation: String, CaseIterable {
 
     case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix, arrayContains
     case splitSlice, splitWhitespace, replacing, prefix, subset
+    case nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
         let string: [Scalar] = [.u64, .u64]
         switch self {
         case .sliceTail, .removeFirstSlice: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .nextCharacter: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .isASCII, .isLetter, .isNumber: return Signature(parameters: string, result: .bool)
         case .subset: return Signature(parameters: [.nativeUInt, .nativeUInt], result: .bool)
         case .splitSlice: return Signature(parameters: string + string, result: .bool, moreResults: [.u64, .u64, .nativeInt], swiftTuple: true)
         case .splitWhitespace: return Signature(parameters: string, result: .nativeUInt)
@@ -31,7 +34,7 @@ enum StringOperation: String, CaseIterable {
         case .firstCharacter, .lastCharacter:
             return Signature(parameters: string, result: .bool, moreResults: string, nullableResult: true)
         case .whitespace, .newline: return Signature(parameters: string, result: .bool)
-        case .copy, .dropLast, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .trimWhitespace, .copy, .dropLast, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
         case .roundDouble, .truncateDouble: return Signature(parameters: [.f64], result: .f64)
         case .integerDouble: return Signature(parameters: [.f64], result: .i64)
         case .doubleText:

@@ -119,6 +119,26 @@ extension ValueChecker {
             }) == true:
             stringCall(.allNumbers, source)
             return scalar(.bool)
+        case .string where method == "allSatisfy" || method == "contains":
+            let all = method == "allSatisfy"
+            body.code.append(.literal(.bool, all ? 1 : 0))
+            let answer = scalar(.bool)
+            let offset = zero(.scalar(.nativeInt))
+            let character = allocate(.character)
+            scopes[scopes.count - 1][name] = Place(value: character, mutable: false)
+            body.code.append(.loop)
+            stringCall(.nextCharacter, source, offset)
+            pop(offset)
+            pop(character)
+            // End of input returns an empty, immortal String and -1.
+            body.code += [.get(offset.first), .literal(.nativeInt, 0), .binary(.ge, .nativeInt), .test]
+            let predicate = try require(expression, .bool)
+            _ = endOperands(mark, preserving: .void)
+            manage(character, copy: false)
+            push(predicate)
+            if all { body.code.append(.not) }
+            body.code += [.branch, .get(predicate.first), .set(answer.first), .breakLoop, .end, .repeatLoop]
+            return answer
         case .optional(let payload) where method == "map" || flat:
             let input = Value(type: payload, first: source.first + 1, count: source.count - 1)
             scopes[scopes.count - 1][name] = Place(value: input, mutable: false)

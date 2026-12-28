@@ -1839,7 +1839,20 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    try write("FieldNames.swift", """
+        import Foundation
+        public enum FieldNames {
+            public static let defaultName = "a long static name"
+            public static func accepts(_ name: String) -> Bool {
+                let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                return !text.isEmpty && text.allSatisfy { $0.isASCII && ($0.isNumber || $0.isLetter || "-_".contains($0)) }
+            }
+            public static func covers(_ a: [String], _ b: [String]) -> Bool {
+                Set(b).isSubset(of: Set(a))
+            }
+        }
+        """)
+    let names = ["FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2121,6 +2134,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
         contact.label = "new"
         precondition(identity(contact) == "new")
+        precondition(FieldNames.defaultName == "a long static name")
+        precondition(FieldNames.accepts(" \nA_b-1") && !FieldNames.accepts("🇨🇦") && !FieldNames.accepts("a b"))
+        precondition(FieldNames.covers(["a", "b"], ["b", "b"]) && !FieldNames.covers([], ["b"]))
         let stamp = Date(timeIntervalSince1970: -8.75)
         precondition(seconds(-8.75) == stamp.timeIntervalSince1970)
         for done: Bool? in [nil, true, false] {
@@ -2463,7 +2479,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         print("ok")
         """#)
-    let runtime = ["Arrays", "Strings", "Records", "IntegerValues", "EnumPayloads", "EnumCollections"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+    let runtime = ["Arrays", "Strings", "FoundationStrings", "Records", "IntegerValues", "EnumPayloads", "EnumCollections"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
     for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects)] {
         try run(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
         guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
