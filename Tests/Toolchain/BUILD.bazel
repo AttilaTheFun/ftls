@@ -32,9 +32,21 @@ ftls_swift_library(
     imports = [":Measurements_metadata"],
 )
 
+ftls_swift_library(
+    name = "WireValues",
+    srcs = ["WireValues.swift"],
+    module_name = "WireValues",
+    runtime = True,
+    tags = ["manual"],
+    type_checking = "compatible",
+)
+
 swift_test(
     name = "ToolchainTests",
     srcs = ["ToolchainTests.swift"],
     features = ["swift.enable_v6"],
-    deps = [":Report", ":Measurements"],
+    deps = [":Report", ":Measurements"] + select({
+        "@platforms//os:linux": [":WireValues"],
+        "//conditions:default": [],
+    }),
 )

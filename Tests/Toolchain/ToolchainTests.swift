@@ -42,3 +42,29 @@ import Testing
         #expect(caption(long, extra: suffix) == expected)
     }
 }
+
+#if os(Linux)
+import Foundation
+import WireValues
+
+@Test func importedEnumWitnesses() throws {
+    let sources = Array(ReadingSource.allCases)
+    #expect(sources == [.local, .remote, .archive])
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
+    let wire = try encoder.encode(sources)
+    #expect(String(decoding: wire, as: UTF8.self) == #"["local","other-device","archive"]"#)
+    let decoded = try decoder.decode([ReadingSource].self, from: wire)
+    #expect(Set(sources + decoded).count == 3)
+    let labels = [ReadingSource.remote: "device"]
+    #expect(labels[decoded[1]] == "device")
+    do {
+        _ = try decoder.decode([String: [ReadingSource]].self, from: Data(#"{"items":["bad"]}"#.utf8))
+        Issue.record("invalid enum case decoded")
+    } catch DecodingError.dataCorrupted(let context) {
+        #expect(context.codingPath.count == 2)
+        #expect(context.codingPath.first?.stringValue == "items")
+        #expect(context.codingPath.last?.intValue == 0)
+    }
+}
+#endif
