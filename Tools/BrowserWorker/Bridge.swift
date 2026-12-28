@@ -8,11 +8,26 @@ public func allocate(_ count: Int32) -> UnsafeMutablePointer<UInt8> {
 }
 
 @_cdecl("ftls_compile")
-public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32) -> Int32 {
+public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
+                    _ contractSize: Int32, _ fuel: UInt32) -> Int32 {
     defer { source.deallocate() }
     let bytes = UnsafeBufferPointer(start: source, count: Int(count))
     do {
-        let wasm = try Compiler().compile(String(decoding: bytes, as: UTF8.self), to: .wasm)
+        var plugins: [any CompilerPlugin] = []
+        if contractSize > 0 {
+            // Host contract follows the exact source bytes in the same allocation.
+            let contract = UnsafeBufferPointer(start: source + Int(count), count: Int(contractSize))
+            let fields = String(decoding: contract, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
+            guard fields.count >= 2, !fields[0].isEmpty else { throw ContractError.invalid }
+            func type(_ field: Substring) throws -> WasmEntryPoint.Value {
+                guard let value = WasmEntryPoint.Value(rawValue: String(field)) else { throw ContractError.invalid }
+                return value
+            }
+            let result = fields[1] == "Void" ? nil : try type(fields[1])
+            plugins.append(WasmEntryPoint(String(fields[0]), parameters: try fields.dropFirst(2).map(type), result: result))
+        }
+        let compiler = Compiler(configuration: .init(wasmFuel: fuel), plugins: plugins)
+        let wasm = try compiler.compile(String(decoding: bytes, as: UTF8.self), to: .wasm)
         wasm.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
         return 0
     } catch {
@@ -21,6 +36,8 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32) -> In
         return 1
     }
 }
+
+private enum ContractError: Error { case invalid }
 
 @_extern(wasm, module: "ftls", name: "output")
 private func send(_ bytes: UnsafePointer<UInt8>, _ count: Int32)

@@ -61,16 +61,35 @@ async function boot() {
     self.postMessage({ready:true});
 }
 
-self.onmessage = ({data: source}) => {
+self.onmessage = ({data}) => {
+    const {id, source, entry, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
+    if (typeof source !== "string" || !Number.isInteger(fuel) || fuel < 0 || fuel > 0xffffffff) {
+        self.postMessage({id, diagnostic: "Expected Swift source text and a UInt32 fuel limit"});
+        return;
+    }
+    let contract = "";
+    if (entry != null) {
+        const fields = [entry.name, entry.result, ...(Array.isArray(entry.parameters) ? entry.parameters : [])];
+        if (!Array.isArray(entry.parameters) || fields.some(x => typeof x !== "string" || !x || x.includes("\0"))) {
+            self.postMessage({id, diagnostic: "Invalid Wasm entry contract"});
+            return;
+        }
+        contract = fields.join("\0");
+    }
     try {
-        const input = new TextEncoder().encode(source);
-        const ptr = runtime.ftls_alloc(input.length);
-        bytes(ptr, input.length).set(input);
+        const encoder = new TextEncoder();
+        const input = encoder.encode(source);
+        const signature = encoder.encode(contract);
+        const length = input.length + signature.length;
+        if (length > 0x7fffffff) throw Error("compiler input too large");
+        const ptr = runtime.ftls_alloc(length);
+        bytes(ptr, length).set(input);
+        bytes(ptr, length).set(signature, input.length);
         output = undefined;
-        const status = runtime.ftls_compile(ptr, input.length);
+        const status = runtime.ftls_compile(ptr, input.length, signature.length, fuel);
         if (!output) throw Error("compiler returned no result");
-        if (status) self.postMessage({diagnostic:new TextDecoder().decode(output)});
-        else self.postMessage({wasm:output}, [output.buffer]);
+        if (status) self.postMessage({id, diagnostic:new TextDecoder().decode(output)});
+        else self.postMessage({id, wasm:output}, [output.buffer]);
     } catch (error) { self.postMessage({fatal:String(error)}); }
 };
 boot().catch(error => self.postMessage({fatal:String(error)}));

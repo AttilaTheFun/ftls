@@ -111,6 +111,14 @@ private struct Buffer: ~Copyable {
         return slot
     }
 
+    // Private mutable i32 global 0. Check before subtracting so a
+    // trapped instance remains exhausted, even when called again.
+    mutating func consumeFuel() {
+        bytes += [0x23, 0, 0x45] // global.get 0, i32.eqz
+        trapIf()
+        bytes += [0x23, 0, 0x41, 1, 0x6b, 0x24, 0] // fuel -= 1
+    }
+
     mutating func trapIf() {
         // if { unreachable }
         bytes.append(contentsOf: [0x04, 0x40, 0x00, 0x0b])
@@ -122,10 +130,12 @@ struct WebAssembly: ~Copyable {
     private var code = Buffer()
     private let definitionCount: Int
     private let importCount: Int
+    private let metered: Bool
 
     var header: [UInt8] { module.bytes }
 
-    init(_ index: Index, includeHeader: Bool, cachedHeader: [UInt8]?) {
+    init(_ index: Index, fuel: UInt32?, includeHeader: Bool, cachedHeader: [UInt8]?) {
+        metered = fuel != nil
         definitionCount = index.declarations.count
         importCount = index.values?.imports.count ?? 0
         guard index.target == .wasm, includeHeader else { return }
@@ -163,6 +173,13 @@ struct WebAssembly: ~Copyable {
         module.section(1, table)
         if importCount > 0 { module.section(2, imports) }
         module.section(3, functions)
+        if let fuel {
+            var globals = Buffer()
+            globals.bytes = [1, 0x7f, 1, 0x41] // one mutable i32, i32.const
+            globals.signed(Int64(Int32(bitPattern: fuel)))
+            globals.byte(0x0b)
+            module.section(6, globals)
+        }
         module.section(7, exports)
     }
 
@@ -178,6 +195,7 @@ struct WebAssembly: ~Copyable {
 
     mutating func append(_ body: borrowing Body, parameters: Int) {
         var instructions = Buffer()
+        if metered { instructions.consumeFuel() }
         // Lazily allocate three reusable scratch slots per integer width.
         var conditionals = 0
         var loops: [Int] = []
@@ -207,6 +225,7 @@ struct WebAssembly: ~Copyable {
             case .loop:
                 loops.append(conditionals)
                 instructions.bytes += [0x02, 0x40, 0x03, 0x40]
+                if metered { instructions.consumeFuel() }
             case .test: instructions.bytes += [0x45, 0x0d, 1]
             case .breakLoop, .continueLoop:
                 // The inner loop label continues. Its enclosing block exits.

@@ -5,7 +5,7 @@ const http = require("node:http");
 
 async function check() {
     const server = http.createServer((req, res) => {
-        const types = {"/worker.js":"text/javascript", "/ftls.wasm":"application/wasm"};
+        const types = {"/compiler.js":"text/javascript", "/worker.js":"text/javascript", "/ftls.wasm":"application/wasm"};
         if (req.url === "/") {
             res.setHeader("Content-Type", "text/html");
             return res.end("<!doctype html><title>FTLS worker test</title>");
@@ -23,38 +23,65 @@ async function check() {
         const page = await browser.newPage();
         page.on("console", msg => console.log(msg.text()));
         await page.goto("http://127.0.0.1:" + server.address().port);
-        const results = await page.evaluate(async () => {
-            const worker = new Worker("/worker.js");
-            const receive = () => new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(Error("worker timeout")), 30000);
-                worker.onerror = e => { clearTimeout(timer); reject(Error(e.message)); };
-                worker.onmessage = ({data}) => {
-                    clearTimeout(timer);
-                    if (data.fatal) reject(Error(data.fatal));
-                    else resolve(data);
-                };
-            });
+        const source = fs.readFileSync("Radius.swift", "utf8");
+        const results = await Promise.race([page.evaluate(async source => {
+            const {FTLSCompiler} = await import("/compiler.js");
+            const compiler = new FTLSCompiler();
+            const contract = {entry: {name:"radiusV1", parameters:Array(4).fill("Float"), result:"Float"}, fuel:4096};
             try {
-                if (!(await receive()).ready) throw Error("expected ready");
-                let radius;
+                const [plain, bad] = await Promise.all([
+                    compiler.compile("func square(_ x: Int32) -> Int32 { x * x }"),
+                    compiler.compile(source, {fuel: -1}),
+                ]);
+                const {instance} = await WebAssembly.instantiate(plain.wasm);
+                if (instance.exports.square(9) !== 81 || !bad.diagnostic) throw Error("request routing failed");
+                let active, original;
+                const edits = [
+                    source,
+                    source.replace("bulge * 4", "bulge * 8"),
+                    source.replace("bulge * 4", "missing * 4"),
+                    source.replace("_ t: Float", "_ t: Double"),
+                    source.replace("    base +", "    var i: Int32 = 0\n    while i < 5000 { i += 1 }\n    return base +"),
+                    source.replace("bulge * 4", "bulge * 2"),
+                ];
                 const outputs = [];
-                for (const body of ["base + t", "base + t * 2.0", "base + typo", "base - t"]) {
-                    const next = receive();
-                    worker.postMessage("func radius(_ base: Float, _ t: Float) -> Float { " + body + " }");
-                    const result = await next;
+                for (const edit of edits) {
+                    const result = await compiler.compile(edit, contract);
+                    let diagnostic = result.diagnostic;
                     if (result.wasm) {
-                        const {instance} = await WebAssembly.instantiate(result.wasm);
-                        radius = instance.exports.radius;
+                        const candidate = await WebAssembly.compile(result.wasm);
+                        const {exports} = await WebAssembly.instantiate(candidate);
+                        try {
+                            // Validate a complete profile before publishing the replacement.
+                            for (let i = 0; i <= 512; ++i) {
+                                const radius = exports.radiusV1(i / 512, 2, 1, 1);
+                                if (!(radius > 0 && radius <= 32)) throw Error("bad radius");
+                            }
+                            active = candidate;
+                            original ??= Array.from(result.wasm);
+                        } catch (error) {
+                            if (!(error instanceof WebAssembly.RuntimeError)) throw error;
+                            diagnostic = "Wasm trap";
+                        }
                     }
-                    outputs.push([radius(4, 0.5), result.diagnostic || ""]);
+                    if (!active) throw Error(diagnostic || "no live module");
+                    const {exports} = await WebAssembly.instantiate(active);
+                    outputs.push([exports.radiusV1(0.5, 2, 1, 1), diagnostic || ""]);
                 }
-                return outputs;
-            } finally { worker.terminate(); }
-        });
-        console.log(results);
-        assert.deepEqual(results.map(row => row[0]), [4.5, 5, 5, 3.5]);
-        assert.match(results[2][1], /error:.*typo/);
-        console.log("Worker compiled and ran scalar edits, retained the previous function on error and recovered.");
+                return {outputs, original};
+            } finally { compiler.close(); }
+        }, source), new Promise((_, reject) => {
+            setTimeout(() => reject(Error("worker timeout")), 30000).unref();
+        })]);
+        const {outputs, original} = results;
+        assert.deepEqual(outputs.map(row => row[0]), [2.5, 3.5, 3.5, 3.5, 3.5, 2]);
+        assert.match(outputs[2][1], /error:.*missing/);
+        assert.match(outputs[3][1], /expected nonthrowing Wasm entry 'radiusV1/);
+        assert.equal(outputs[4][1], "Wasm trap");
+        const bits = await page.evaluate(require("./verify-radius.cjs"), original);
+        const stock = require("node:child_process").execFileSync("./reference", {encoding: "utf8"});
+        assert.equal(bits.join("\n") + "\n", stock);
+        console.log("513 samples matched Swift. Edits, signature checks, traps and recovery passed.");
     } finally {
         server.close();
         await browser.close();

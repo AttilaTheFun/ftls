@@ -87,6 +87,7 @@ func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws 
         }
     }
     try arithmeticChecks(temp)
+    try verifyWasmFuel(temp, driver: driver)
 }
 
 private func serverCheck(_ driver: String) throws {
@@ -254,4 +255,54 @@ private func verifyProofs(_ directory: URL, _ temp: URL, _ driver: String?) thro
           replies[3].diagnostic?.message.contains("expected // ftls:prove") == true,
           replies[4].wasm == Data(expected) else { throw Failure("invalid proof session") }
     print("Range contracts, ordinary Swift type checking and server recovery passed")
+}
+
+private func verifyWasmFuel(_ temp: URL, driver: String?) throws {
+    let source = """
+        func step(_ x: Int32) -> Int32 { x + 1 }
+        func loop(_ x: Int32) -> Int32 {
+            var i: Int32 = 0
+            while i < x { i += 1 }
+            return i
+        }
+        func nested(_ x: Int32) -> Int32 {
+            if x == 0 { return x }
+            return nested(x - 1)
+        }
+        """
+    let file = temp.appendingPathComponent("Fuel.swift")
+    try source.write(to: file, atomically: true, encoding: .utf8)
+    let test = """
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const load = i => new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(process.argv[i]))).exports;
+        const trap = f => assert.throws(f, WebAssembly.RuntimeError);
+        trap(() => load(1).step(1));
+        const e = load(2);
+        assert.equal(e.step(1), 2);
+        assert.equal(e.loop(2), 2); // function entry + three loop headers
+        trap(() => e.step(1));
+        trap(() => e.loop(0));
+        assert.equal(load(2).nested(4), 0);
+        trap(() => load(2).nested(5));
+        trap(() => load(2).loop(4));
+        assert.equal(load(3).step(1), 2);
+        """
+    for optimize in [false, true] {
+        var paths: [String] = []
+        for limit in [UInt32(0), 5, .max] {
+            let compiler = Compiler(configuration: .init(optimize: optimize, wasmFuel: limit))
+            let bytes = try compiler.compile(source)
+            let url = temp.appendingPathComponent("fuel-\(limit).wasm")
+            try Data(bytes).write(to: url)
+            paths.append(url.path)
+            if let driver, optimize {
+                let output = temp.appendingPathComponent("fuel-cli.wasm")
+                try run([driver, "--wasm-fuel", String(limit), file.path, "-o", output.path])
+                guard try Data(contentsOf: output) == Data(bytes) else { throw Failure("CLI fuel output differs") }
+            }
+        }
+        try run(["node", "-e", test] + paths)
+    }
+    print("Wasm instance limits passed for loops, calls and recursion")
 }
