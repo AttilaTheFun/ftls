@@ -159,3 +159,22 @@ private func chain(_ value: String) -> SourceFile {
         try decode([4, 1, Float.nan.bitPattern, 0, 0, 0, 0, 0])
     }
 }
+
+@Test func modifierArgumentCapacityAndOwnership() throws {
+    typealias Schema = WasmModifierInterface
+    func schema(_ count: Int) -> Schema {
+        let fields = (0..<count).map { Schema.Parameter("f\($0)", .int, hasDefault: true) }
+        return Schema(version: 1, module: "Scene", receiver: "Node", entry: "finish",
+                      methods: [.init("Scene", "apply", fields)])
+    }
+    let header: UInt64 = 1 << 32 | 1
+    var words = [UInt32(1), 32, 0, 0, 0, 0, 0, UInt32.max].map(\.littleEndian)
+    let decoded = try words.withUnsafeBytes { try schema(6).decode(header: header, memory: $0) }
+    words[7] = 0
+    #expect(decoded[0]["f5"] == .int(-1))
+    #expect(decoded[0]["f0"] == nil)
+    #expect(decoded[0]["f6"] == nil)
+    #expect(throws: Schema.DecodeError.invalidInterface) {
+        try words.withUnsafeBytes { try schema(7).decode(header: header, memory: $0) }
+    }
+}

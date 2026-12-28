@@ -63,10 +63,11 @@ new language frontends.
    Use the [Float batch adapter](Tools/BrowserWorker/README.md#batch-an-ordinary-swift-function)
    for geometry. The [literal modifier interface](Tools/BrowserWorker/README.md#specialize-a-chain-of-value-returning-methods)
    specializes ordinary Swift calls into a versioned command table.
-   Float inspector snapshots can now drive numeric arguments across
-   edits. Next support conditional operations and generic protocol
-   witnesses. Test scene identity, inspector values and undo across
-   replacements.
+   Inspector values can now [select an entire chain](Tools/BrowserWorker/README.md#selecting-a-chain-at-runtime)
+   without recompilation. The Swift host can decode the same operations
+   as the browser. Test a native Wasm runtime on device, support generic
+   protocol witnesses and verify scene identity, inspector values and
+   undo across replacements.
    Validate new state layouts before migrating a copy, then commit
    the whole edit or keep the prior version. Evaluate opt-in native
    replacement on hosts that permit executable code.
