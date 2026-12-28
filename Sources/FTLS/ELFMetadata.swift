@@ -294,7 +294,18 @@ struct ELFMetadata {
             parts[refs].data.zeroes(1)
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
             parts[fields].data.words(0, (12 << 16) | 2, count)
-            for item in type.cases {
+            for (tag, item) in type.cases.enumerated() {
+                // Resilient Swift consumers load each case's tag from a
+                // protected UInt32. The payload-free order is declaration order.
+                if type.exported {
+                    guard let name = SwiftSymbol.enumProperty(module: module, name: type.name, property: item) else {
+                        throw SourceFile(name: module, source: "").error(0, "unsupported enum case symbol '\(item)'")
+                    }
+                    parts[ro].data.align(4)
+                    globals.words(strings.string(name + "yA2CmFWC"), (Section.descriptors.index << 16) | 0x311)
+                    globals.quads(parts[ro].data.count, 4)
+                    parts[ro].data.words(tag)
+                }
                 let fieldName = parts[ro].data.string(item)
                 parts[fields].data.words(0, 0)
                 parts[fields].pointer(to: Section.descriptors.symbol, offset: fieldName)
