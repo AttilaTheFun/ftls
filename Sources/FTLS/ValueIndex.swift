@@ -346,7 +346,10 @@ struct ValueIndex: Sendable {
                     throw tree.file.error(fn.offset, "setters are unsupported")
                 }
             }
-            for fn in tree.functions { try declare(tree, fn) }
+            for fn in tree.functions {
+                guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
+                try declare(tree, fn)
+            }
         }
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             for tree in trees {

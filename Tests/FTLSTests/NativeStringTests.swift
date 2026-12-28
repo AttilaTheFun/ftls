@@ -430,8 +430,29 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         }
         """
     _ = try compiler.compile(source, to: .arm64(.linux))
-    // One more optional String would make 257 internal result lanes.
-    let tooWide = source.replacingOccurrences(of: "n: Int?", with: "n: String?")
+    // Passing 256 lanes is valid when only the first field is supplied.
+    let wider = source.replacingOccurrences(of: "n: Int?", with: "n: String?")
+    _ = try compiler.compile(wider, to: .arm64(.linux))
+    // 2 + 44 * 3 + 2 * (1 + 2 + 60 * 3) = 500 lanes.
+    func fields(_ count: Int) -> String {
+        (0..<count).map { "public var item\($0): String?" }.joined(separator: "\n")
+    }
+    let full = """
+        public struct Content: Codable {
+            public var title: String
+            \(fields(60))
+            public init(title: String) { self.title = title }
+        }
+        public struct Container: Codable {
+            public var title: String
+            \(fields(44))
+            public var first: Content?
+            public var second: Content?
+            public init(title: String) { self.title = title }
+        }
+        """
+    _ = try compiler.compile(full, to: .arm64(.linux))
+    let tooWide = full.replacingOccurrences(of: "public var second:", with: "public var extra: Int?\npublic var second:")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(tooWide, to: .arm64(.linux)) }
     // The same result with all parameters explicit exceeds the ARM64
     // wrapper's immediate stack adjustment, despite fitting 256 lanes.

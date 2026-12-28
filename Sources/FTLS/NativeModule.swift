@@ -183,9 +183,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
         if records?.contains(where: { ($0.members ?? []).contains(where: \.typeMember) || $0.internalWords > 256 }) == true { return 57 }
+        if records?.contains(where: { $0.children.contains { $0.table != nil } }) == true { return 56 }
+        if records?.contains(where: { $0.embedded != nil && $0.projections != nil }) == true { return 55 }
         for record in records ?? [] {
-            if record.children.contains(where: { $0.table != nil }) { return 56 }
-            if record.embedded != nil && record.projections != nil { return 55 }
             for member in record.members ?? [] {
                 if case .recordQuery = member.form { return 54 }
             }

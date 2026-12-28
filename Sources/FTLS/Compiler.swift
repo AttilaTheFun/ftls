@@ -251,6 +251,13 @@ public struct CompilationSession: ~Copyable {
             } else {
                 var tree = try compiler.parser.parse(sources[name]!)
                 if compiler.module?.runtime == true {
+                    // Both parsers preserve the full property in source order.
+                    // Only function bodies receive slots in the native ABI.
+                    let properties = tree.functions.filter { tree[$0.body].kind == .accessors }
+                    if !properties.isEmpty {
+                        tree.readWriteProperties = properties
+                        tree.functions = tree.functions.filter { tree[$0.body].kind != .accessors }
+                    }
                     tree.lowerStringCoders()
                     tree.lowerKeyedDecoders()
                     tree.lowerLiteralByteArrays()

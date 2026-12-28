@@ -2075,3 +2075,46 @@ At 4e6a4ee, including the leading nested field fix, the local Visor
 Bazel worker and action graph matched 89 inputs and the official Swift
 client output matched stock. The separate all-source target matched 124
 paths at 9472e05 and stopped at Envelope.swift line 14 on Codable.
+
+### Envelope Codable and nested session records
+
+The Linux ARM64 probe at Visor 9472e05 now uses 101 unchanged source
+files. It adds TurnState and its JSON projection, AgentMessageMarkers,
+TurnOrigin, SessionInfo with its notification and JSON extensions, both
+migration models with their JSON extensions, and Envelope.swift. This
+covers the Codable representation of Envelope. Its separate hand-written
+wire codec in Envelope+JSON.swift remains outside this subset.
+
+FTLS now lays out nested table-backed records by relative offsets, borrows
+record arguments to methods and static factories, and handles multiple
+optional enum tags with different nil discriminators. A keyed decoder can
+skip transient fields, tolerate individual failed reads and supply literal
+defaults. The private optional Boolean behind a public switch is recognized
+only for the tested getter and setter pattern. Other setters still fail
+with a diagnostic. The compiler accepts up to 500 internal lanes for a
+managed record subject to the initializer frame limit.
+
+In the 101-source comparison, official Swift imported the FTLS interface.
+Whole-module and per-file objects matched stock output at -Onone and -O.
+A single client object compiled against the stock module at each level
+also linked and ran unchanged against both providers. SessionInfo had
+size 930 and stride 936, MigrationOffer 1008 and 1008, and Envelope 2512
+and 2512. All 43 static Envelope factory symbols and the defaultPort
+getter matched stock. The client exchanged 13 envelopes in each direction
+including a nested migration, notification controls, a transcript and an approval.
+It checked a malformed offer, legacy session defaults, routed sessions,
+pin omission, notification decisions, copying and mutation. Symbol
+comparison covers more factories than the execution test.
+
+At a92306c the local Bazel worker manifest and action graph matched the
+101 input paths exactly. The official Swift client produced the same
+output as stock. The separate full target received all 124 paths and
+first diagnosed unsupported Codable on OwnerGitHubStanding.swift at 7:36.
+The complete protocol library and Visor application tests are still open.
+
+After moving read-write property handling into the shared lowering step,
+local checks passed with 144 SwiftPM compiler tests, 9 inventory tests,
+32 differential tests, both Bazel test targets, both driver builds and
+the two worker modes. Both parsers agreed on all 124 files. Node ran the
+Unicode scalar corpus in Fast and Compatible modes. These checks used
+the Linux ARM64 agent container, with local scratch paths and four jobs.

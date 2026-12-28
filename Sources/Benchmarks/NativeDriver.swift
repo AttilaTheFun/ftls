@@ -1216,6 +1216,40 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.timestamp = timestamp
             }
         }
+        public struct SavedFilter: Codable, Equatable {
+            public var name: String
+            public var settings: FilterSettings
+            public var attachments: [Attachment]
+            public init(name: String, settings: FilterSettings, attachments: [Attachment]) {
+                self.name = name
+                self.settings = settings
+                self.attachments = attachments
+            }
+            public var total: Int { attachments.reduce(0) { $0 + $1.key.count } }
+        }
+        public struct Delivery: Codable {
+            public var subject: String
+            public var target: String?
+            public var filter: SavedFilter?
+            public var page: Page?
+            public var file: Attachment?
+            public var details: [String: String]?
+            public var enabled: Bool?
+            public var items: [FilterSettings]?
+            public init(subject: String) { self.subject = subject }
+            public static let revision: UInt16 = 32769
+            public static func package(subject: String, target: String?, page: Page, items: [FilterSettings],
+                                       enabled: Bool, file: Attachment?, details: [String: String]? = nil) -> Delivery {
+                var result = Delivery(subject: subject)
+                result.target = target
+                result.page = page
+                result.items = items
+                result.enabled = enabled
+                result.file = file
+                result.details = details
+                return result
+            }
+        }
         public struct Preferences: Codable, Hashable {
             public var name: String
             public var path: String
@@ -1885,7 +1919,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         var absent = [UInt](repeating: UInt.max & ~255, count: 4)
         var childBytes = [UInt](repeating: 0, count: 4)
         childBytes.withUnsafeMutableBytes { buffer in
-            writeChild(buffer.baseAddress!, (1 << 62) | 0x6012, &absent)
+            // Two fields, Int then Int?, followed by the outer nil byte.
+            let shape = (1 << 62) | (6 << 8) | 2
+            writeChild(buffer.baseAddress!, shape, &absent)
             precondition(buffer[17] == 1)
         }
         var settings = FilterSettings(title: long, timestamp: 1.25)
@@ -1899,6 +1935,19 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let restoredSettings = try JSONDecoder().decode(FilterSettings.self, from: filteredData)
         precondition(settings == restoredSettings && restoredSettings.favorite)
         settings.favorite = false
+        let nestedAttachment = Attachment(key: "xyz", label: long)
+        let savedFilter = SavedFilter(name: long, settings: settings, attachments: [nestedAttachment, nestedAttachment])
+        precondition(savedFilter.total == 6)
+        var delivery = Delivery.package(subject: long, target: nil, page: page, items: [settings], enabled: false,
+                                        file: nestedAttachment, details: ["identifier":long])
+        precondition(Delivery.revision == 32769 && delivery.filter == nil && delivery.file == nestedAttachment)
+        delivery.filter = savedFilter
+        let archivedDelivery = try JSONEncoder().encode(delivery)
+        let decodedDelivery = try JSONDecoder().decode(Delivery.self, from: archivedDelivery)
+        delivery.filter = nil
+        precondition(decodedDelivery.filter == savedFilter && decodedDelivery.items == [settings])
+        precondition(decodedDelivery.details == ["identifier":long] && decodedDelivery.enabled == false)
+        precondition(decodedDelivery.page == page && decodedDelivery.target == nil && decodedDelivery.subject == long)
         let unstarred = try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as! [String: Any]
         precondition(unstarred["starred"] == nil)
         let preferences = try JSONDecoder().decode(Preferences.self, from: legacyData)
