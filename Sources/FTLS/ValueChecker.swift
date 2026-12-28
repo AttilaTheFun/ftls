@@ -49,6 +49,7 @@ final class ValueChecker {
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
+    var localProcedure = false
     var localName: String?
     var localExpression = false
     var forbiddenCaptures: Set<Int> = []
@@ -780,7 +781,7 @@ final class ValueChecker {
         if tree[lhs].kind == .subscriptCall {
             let parts = tree.children(lhs)
             if parts.count == 2, let target = place(parts.first!), case .collection(let item, true) = target.value.type {
-                guard op == "=", target.mutable, !inDefault, localName == nil else {
+                guard op == "=", target.mutable, !inDefault, localName == nil || localProcedure else {
                     throw error(lhs, "expected mutable dictionary assignment")
                 }
                 try checkRead(target.value, at: lhs)

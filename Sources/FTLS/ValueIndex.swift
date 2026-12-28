@@ -152,7 +152,7 @@ struct ValueIndex: Sendable {
             // remain relative to the original String.
             let origin = Field(name: "$origin", type: .scalar(.nativeInt), first: 2, mutable: false)
             layouts[.substring] = Layout(fields: [storage, origin], managed: true, lanes: [.u64, .u64, .nativeInt],
-                                         memberwise: false, equatable: false)
+                                         memberwise: false, equatable: true)
             layouts[.stringRange] = Layout(fields: [
                 Field(name: "lowerBound", type: .stringIndex, first: 0, mutable: false),
                 Field(name: "upperBound", type: .stringIndex, first: 1, mutable: false)

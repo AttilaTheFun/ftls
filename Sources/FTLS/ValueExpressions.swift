@@ -235,6 +235,12 @@ extension ValueChecker {
             }
             return result
         }
+        if name == "first", let (text, separator) = try splitOperands(first) {
+            stringCall(.splitSlice, text, separator)
+            let result = allocate(.optional(.substring))
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
         if name == "count", let (text, separator) = try splitOperands(first) {
             stringCall(.splitCount, text, separator)
             return scalar(.nativeInt)
@@ -542,6 +548,10 @@ extension ValueChecker {
             cellCall(keyed ? .equalMap : .equalList, a, b)
         case .array(let element): arrayCall(element, .equal, a, b)
         case .string: stringCall(.equal, a, b)
+        case .substring:
+            // String equality ignores the slice's starting index.
+            stringCall(.equal, Value(type: .string, first: a.first, count: 2),
+                       Value(type: .string, first: b.first, count: 2))
         case .tuple: throw error(id, "tuple equality is unsupported")
         case .record:
             if index.cases[type] != nil {

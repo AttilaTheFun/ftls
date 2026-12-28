@@ -1113,7 +1113,7 @@ extension ELFMetadata {
         let boolean: Bool
         switch member.form {
         case .recordQuery: result = nil; count = 0; boolean = false
-        case .recordInt, .recordBool, .recordText: result = nil; count = 0; boolean = false
+        case .renderText, .recordInt, .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
         case .query(let labels, let type):
@@ -1135,7 +1135,8 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (target << 32) | 283, 0)
             text.words(0x94000000)
         }
-        text.words(0xd10003ff | (frame << 13))
+        if frame >= 512 { text.words(0xd14007ff) }
+        text.words(0xd10003ff | ((frame & 511) << 13))
         store(30, saved)
         store(8, saved + 1)
         if input != nil {
@@ -1173,7 +1174,7 @@ extension ELFMetadata {
                 else { store(reg, stack); stack += 1 }
             }
         }
-        text.words(0x910003e8 | (output << 13))
+        if !member.readsRecord { text.words(0x910003e8 | (output << 13)) }
         call(1 + localCount + slot)
         if member.readsRecord {
             // Bool and Swift.String already occupy their result registers.
@@ -1195,24 +1196,26 @@ extension ELFMetadata {
             text.words(0x7100013f, 0x9a9f1000, 0x9a9f1021)
         }
         load(30, saved)
-        text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+        text.words(0x910003ff | ((frame & 511) << 13))
+        if frame >= 512 { text.words(0x914007ff) }
+        text.words(0xd65f03c0)
         recordMethod(name, start, text.count, strings: &strings)
     }
 
     // Save Swift arguments before calling any runtime helpers. The input
     // area can be reused for the owned return lanes once the arguments
     // have been expanded. Stack arguments use eight-byte Linux slots.
-    mutating func recordFactory(_ args: [WordRecord.FactoryParameter], signature: Signature, owner: WordRecord,
+    mutating func recordFactory(_ args: [WordRecord.FactoryParameter], nullable: Bool, signature: Signature, owner: WordRecord,
                                 records: [String: WordRecord], name: String, slot: Int,
                                 text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
         let count = signature.parameters.count
         let scratch = max(0, count - 8)
         let inputs = scratch + count
-        let saved = inputs + max(owner.internalWords, args.count * 2)
+        let saved = inputs + max(signature.resultCount, args.count * 2)
         let frame = (saved + 3) & ~1
         let error = SourceFile(name: owner.name, source: "").error(0, "unsupported record factory calling convention")
-        guard frame <= 510, signature.resultCount == owner.internalWords else { throw error }
+        guard frame <= 510, signature.resultCount == owner.internalWords + (nullable ? 1 : 0) else { throw error }
         func store(_ reg: Int, _ index: Int) { text.words(0xf90003e0 | (index << 10) | reg) }
         func load(_ reg: Int, _ index: Int) { text.words(0xf94003e0 | (index << 10) | reg) }
         func call(_ target: Int) {
@@ -1287,10 +1290,17 @@ extension ELFMetadata {
         }
         text.words(0x910003e8 | (inputs << 13))
         call(1 + localCount + slot)
-        load(0, saved + 1)
-        recordShape(owner, register: 1, text: &text)
-        text.words(0x910003e2 | (inputs << 13))
-        call(external("ftls1_record_finish", strings: &strings))
+        if owner.directTagList {
+            // The private callee writes both lanes through x8. Swift returns
+            // the enum tag and the array storage in consecutive registers.
+            load(0, inputs)
+            load(1, inputs + 1)
+        } else {
+            load(0, saved + 1)
+            recordShape(owner, register: 1, text: &text)
+            text.words(0x910003e2 | (inputs << 13))
+            call(external(nullable ? "ftls1_record_finishOptional" : "ftls1_record_finish", strings: &strings))
+        }
         load(30, saved)
         text.words(0x910003ff | (frame << 13), 0xd65f03c0)
         recordMethod(name, start, text.count, strings: &strings)
@@ -1301,7 +1311,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .factory, .recordQuery, .recordInt, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.

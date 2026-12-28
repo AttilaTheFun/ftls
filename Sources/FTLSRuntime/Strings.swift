@@ -321,3 +321,22 @@ public func lastRange(_ text: String, _ key: String) -> (Bool, Int, Int) {
 public func joinSuffix(_ values: [String], _ index: Int, _ separator: String) -> String {
     values[index...].joined(separator: separator)
 }
+
+@_silgen_name("ftls1_string_splitSlice")
+public func splitSlice(_ text: String, _ separator: String) -> (Bool, String, Int) {
+    guard let head = text.split(separator: Character(separator), maxSplits: 1).first else { return (false, "", 0) }
+    return (true, String(head), text.utf8.distance(from: text.startIndex, to: head.startIndex))
+}
+
+@_silgen_name("ftls1_string_splitWhitespace")
+public func splitWhitespace(_ text: String) -> [String] {
+    text.split(whereSeparator: \.isWhitespace).map(String.init)
+}
+
+@_silgen_name("ftls1_string_prefix")
+public func stringPrefix(_ text: String, _ count: Int) -> String { String(text.prefix(count)) }
+
+@_silgen_name("ftls1_string_replacing")
+public func replacingText(_ text: String, _ part: String, _ replacement: String) -> String {
+    text.replacing(part, with: replacement)
+}

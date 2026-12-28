@@ -182,6 +182,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        for record in records ?? [] {
+            for member in record.members ?? [] {
+                if case .maybeFactory = member.form { return 58 }
+                if member.form == .renderText || (record.directTagList && member.factoryArguments != nil) { return 58 }
+            }
+        }
         if records?.contains(where: { ($0.members ?? []).contains(where: \.typeMember) || $0.internalWords > 256 }) == true { return 57 }
         if records?.contains(where: { $0.children.contains { $0.table != nil } }) == true { return 56 }
         if records?.contains(where: { $0.embedded != nil && $0.projections != nil }) == true { return 55 }
@@ -640,7 +646,7 @@ extension Index {
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
                         if member.wrapsReceiver || member.typeMember {
-                            if member.form == .recordText { declarations[slot].signature.swiftTuple = true }
+                            if member.form == .recordText || member.form == .renderText { declarations[slot].signature.swiftTuple = true }
                             declarations[slot].linkName = symbol + "_ftls"
                             declarations[slot].recordMember = member
                         } else {
@@ -662,7 +668,7 @@ extension Index {
                         }
                         continue
                     }
-                    if !fn.isPublic && (fn.kind == .getter || (fn.kind == .method && tree.restrictions[fn.offset] != nil) || (fn.kind == .initializer && fn.result == "Self?")) {
+                    if !fn.isPublic && (fn.kind == .getter || fn.kind == .typeGetter || fn.kind == .typeMethod || (fn.kind == .method && tree.restrictions[fn.offset] != nil) || (fn.kind == .initializer && fn.result == "Self?")) {
                         declarations[slot].linkName = prefix + "local_\(slot)"
                         continue
                     }

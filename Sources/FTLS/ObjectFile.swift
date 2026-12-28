@@ -193,9 +193,9 @@ struct ObjectFile {
                 }
                 if let member = decl.recordMember,
                    let name = SwiftSymbol.recordMember(module: api.name, owner: decl.function.owner, member: member) {
-                    if case .factory(let args) = member.form, let records = index.values?.wordRecords,
+                    if let args = member.factoryArguments, let records = index.values?.wordRecords,
                        let owner = records[decl.function.owner] {
-                        try metadata.recordFactory(args, signature: decl.signature, owner: owner, records: records,
+                        try metadata.recordFactory(args, nullable: member.form == .maybeFactory(args), signature: decl.signature, owner: owner, records: records,
                                                    name: name, slot: slot - definitions.lowerBound,
                                                    text: &table.text, strings: &table.strings)
                     } else if member.wrapsReceiver, let records = index.values?.wordRecords,

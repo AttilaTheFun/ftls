@@ -2,6 +2,7 @@ import FTLSCore
 
 /// Nonescaping, nonrecursive local functions with immutable local captures
 /// and a terminal return. A range may return early through a guard.
+/// Void helpers can also conditionally update a captured dictionary.
 /// Check once at declaration and splice the short template at direct calls. Parameter slots are assigned only after all
 /// arguments have been evaluated, so nested calls can reuse the same slots.
 struct LocalFunction {
@@ -15,20 +16,24 @@ extension ValueChecker {
         let parts = tree.children(id)
         let name = tree.text(id)
         guard localFunctions[name] == nil, local(name) == nil,
-              let type = resolve(tree.text(parts[parts.endIndex - 2])), type != .void else {
+              let type = resolve(tree.text(parts[parts.endIndex - 2])) else {
             throw error(id, "expected a unique local function with a result type")
         }
         // Keep mutable names visible for shadowing, but reject any
         // access to their storage. Filtering them could expose an older
         // binding of the same name.
         let saved = (scopes, receiver, localFunctions)
+        guard localName == nil else { throw error(id, "nested local declarations are unsupported") }
         localName = name
+        localProcedure = type == .void
         for scope in scopes {
             for capture in scope.values where capture.mutable {
+                if localProcedure, case .collection(_, true) = capture.value.type { continue }
                 forbiddenCaptures.formUnion(capture.value.slots)
             }
         }
         defer {
+            localProcedure = false
             localExpression = false
             localName = nil
             forbiddenCaptures.removeAll(keepingCapacity: true)
@@ -50,7 +55,20 @@ extension ValueChecker {
         }
         let result = allocate(type)
         let start = body.code.count
-        if index.managed(type) {
+        if localProcedure {
+            // Permit one guarded write with no control transfer out of the
+            // template. The normal branch cleanup releases bound payloads.
+            let items = tree.children(parts.last!)
+            guard items.count == 1, let branch = items.first, tree[branch].kind == .branch,
+                  tree.children(branch).count == 2, let arm = tree.children(branch).last,
+                  tree.children(arm).count == 1, let write = tree.children(arm).first,
+                  tree[write].kind == .assign, let lhs = tree.children(write).first,
+                  tree[lhs].kind == .subscriptCall else {
+                throw error(id, "expected a conditional subscript assignment in a local procedure")
+            }
+            localExpression = true
+            _ = try statements(parts.last!)
+        } else if index.managed(type) {
             // A single return has one cleanup path. Move or retain the
             // result before releasing any other owned intermediates.
             let statements = tree.children(parts.last!)

@@ -2118,3 +2118,41 @@ local checks passed with 144 SwiftPM compiler tests, 9 inventory tests,
 the two worker modes. Both parsers agreed on all 124 files. Node ran the
 Unicode scalar corpus in Fast and Compatible modes. These checks used
 the Linux ARM64 agent container, with local scratch paths and four jobs.
+
+## Envelope wire codec and turn precedence
+
+At Visor 9472e05e48617c7c168b8e6fbebbc301bba9bd60 the subset reached
+105 of 124 original Swift files. The four additions since 101 are
+OwnerGitHubStanding, Envelope+JSON, TurnState+Precedence and CommandWords.
+The source files were unchanged. The test used an isolated Bazel target
+and an official Swift consumer on Linux ARM64.
+
+The decoder needed a 33,568-byte frame before stack slot reuse. For large
+nonleaf functions FTLS now reserves arguments and loop locals and reuses
+other slots after their final access. The encoder uses two nonescaping
+local procedures with a conditional dictionary write. Their bodies are
+checked once and inserted at each call. These changes do not implement
+general escaping captures.
+
+The client checked login and nested migration wire round trips, invalid
+input, the default REST body type, omitted values and an explicit false.
+A migration comparison exposed an empty optional child whose trailing
+tag was set but whose payload still contained an old case index. FTLS now
+clears that payload. The client also compared 64 combinations of turn
+state inputs and nine command comparisons including escapes and Unicode.
+The tests compare decoded fields, without requiring a particular JSON
+object key order.
+
+At 6faacfd the 105-source client matched stock Swift for whole-module
+and split objects at -Onone and -O. At each level a client object compiled
+against stock also ran unchanged with the FTLS provider. The Bazel action
+graph and worker manifest matched the 105 paths and the imported client
+matched stock output. The full target supplied all 124 paths and stopped
+at QueueEntry.swift:10:27 on the Codable conformance. Visor itself has
+not yet been built or tested against a complete FTLS provider.
+
+Local checks passed on Linux ARM64 with four jobs and isolated scratch
+paths. SwiftPM ran 145 compiler tests, 9 inventory tests and 32 differential
+tests. Both Bazel targets, both driver builds and both worker modes passed.
+The parsers agreed on all 124 files. Node passed all Unicode scalar values
+and invalid boundaries in Fast and Compatible modes.

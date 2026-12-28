@@ -297,9 +297,14 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     object["version"] = 4
     let invalid = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
     #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    // A later required String supplies the spare word when the first is nullable.
+    let leading = source.replacingOccurrences(of: "title: String", with: "title: String?")
+    _ = try compiler.compile(leading, to: .arm64(.linux))
+    let allNullable = leading.replacingOccurrences(of: "body: String = \"\"", with: "body: String? = nil")
+        .replacingOccurrences(of: "var body: String", with: "var body: String?")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(allNullable, to: .arm64(.linux)) }
     for (from, to) in [
         ("number: Int", "number: UInt?"),
-        ("title: String", "title: String?"),
         ("body: String = \"\"", "body: String = \"text\""),
         ("title: String", "title: UInt"),
         ("var body: String", "var body: String = \"\""),
@@ -416,6 +421,21 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     object["wordRecords"] = records
     let invalid = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
     #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+}
+
+@Test func largeNonLeafStackSlots() throws {
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    // The temporary String and Int slots exceed 32 KiB before reuse.
+    let body = String(repeating: "n = n &+ s.count\n", count: 1600)
+    let source = """
+        public func total(_ s: String, _ start: Int) -> Int {
+            var n: Int = start
+            \(body)
+            while n < 0 { n = n &+ s.count }
+            return n
+        }
+        """
+    _ = try compiler.compile(source, to: .arm64(.linux))
 }
 
 @Test func sparseRecordBoundaries() throws {
