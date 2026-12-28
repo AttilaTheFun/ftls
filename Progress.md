@@ -2484,6 +2484,40 @@ and 32 reference tests. Both parsers matched 123 pinned sources. Both
 drivers, both Bazel targets, both worker modes and the independent Node
 Unicode sweeps passed. The rebase left compiler and Worker sources unchanged.
 
+### Choosing a material from a live snapshot
+
+[FinishChoice.swift](Tools/BrowserWorker/FinishChoice.swift) is ordinary
+Swift. A change to weight or weathering chooses a complete modifier
+chain inside Wasm. The compiler checks both branches and folds a sequence
+of immutable receiver bindings into each path. A guest still uses one
+fixed page and spends one fuel unit per call. The result count covers
+only the selected operations, including an empty chain.
+
+In debug and optimized Chromium runs at a8cf7ab, replaying five
+snapshots against Shaker b63af58 produced the same complete Nodes as
+calling the function compiled by official Swift. Tests included both
+thresholds, a return to the first inputs, a shorter result in reused
+memory, a 64-operation path, fuel exhaustion and a nonfinite argument
+in one branch. The two parsers agreed on Wasm bytes for an if expression,
+a ternary and a chain split across bindings.
+
+The [Swift decoder](Tools/BrowserWorker/README.md#decoding-in-a-swift-host)
+checked three buffers from a single Chromium instance. Native FTLS on
+Linux ARM64 emitted exactly the Worker bytes for the same function.
+A separate executable linked the original Swift sources with the five
+Shaker modules without FTLS. The guest ran in Chromium. Device execution
+and application state migration remain untested. Only a single outer
+choice and a closed set of host methods are supported.
+
+SwiftPM passed 163 compiler tests, 10 inventory tests and 33 reference
+tests. Both parsers matched all 123 pinned VisorProtocol files. The
+decoder checks include malformed headers and argument masks, nonfinite
+Floats, truncated input, the sixth argument slot and ownership after
+overwriting the guest buffer. Independent Node sweeps passed every
+Unicode scalar and the invalid boundaries in Fast and Compatible modes.
+Both drivers, the two Bazel test targets and both worker modes passed
+at 7298a7a, with identical worker outputs across the two modes.
+
 ### Inspector snapshots in Wasm
 
 At f3d351f, both debug and optimized Chromium Workers compiled
