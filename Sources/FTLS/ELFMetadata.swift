@@ -666,6 +666,93 @@ extension ELFMetadata {
         globals.quads(start, end - start)
     }
 
+    mutating func unionEntry(_ entry: UnionEntry, symbol: String, slot: Int, layout: UnionLayout,
+                             fields: [Field?], text: inout Bytes, strings: inout Bytes) throws {
+        let start = text.count
+        let ordered = layout.order
+        let error = SourceFile(name: layout.name, source: "").error(0, "unsupported payload register layout")
+        func mov(_ dst: Int, _ src: Int) { text.words(0xaa0003e0 | (src << 16) | dst) }
+        func load(_ reg: Int, _ lane: Int) { text.words(0xf94003e0 | (lane << 10) | reg) }
+        func immediate(_ reg: Int, _ value: Int) { text.words(0xd2800000 | (value << 5) | reg) }
+        func select(_ dst: Int, _ src: Int) {
+            text.words(0x9a800000 | (dst << 16) | (src << 5) | dst) // csel dst,src,dst,eq
+        }
+        // Ten private result slots plus saved LR. All managed inputs
+        // are borrowed and results transfer the active payload to Swift.
+        text.words(0xd10183ff, 0xf9002ffe)
+        if entry.form != .parse {
+            let parameters = entry.form == .key ? 2 : entry.form == .index ? 1 : 0
+            mov(9, parameters)
+            mov(10, parameters + 1)
+            text.words(0x53001c0b | ((parameters + 2) << 5)) // uxtb w11, tag
+            let real = fields.compactMap { $0 }.first { $0.type == .scalar(.f64) }?.first
+            var gp = 1
+            for field in fields.compactMap({ $0 }) where field.type != .scalar(.f64) {
+                let index = field.first - ((real ?? Int.max) < field.first ? 1 : 0)
+                gp = max(gp, index + (field.type == .string ? 2 : 1))
+            }
+            guard gp + parameters <= 8 else { throw error }
+            for i in (0..<parameters).reversed() { mov(gp + i, i) }
+            for i in 0..<gp { mov(i, 31) }
+            for (tag, ordinal) in ordered.enumerated() {
+                immediate(12, ordinal)
+                text.words(0x7100017f | (tag << 10)) // cmp w11,#tag
+                select(0, 12)
+                guard let field = fields[ordinal], field.type != .scalar(.f64) else { continue }
+                let reg = field.first - ((real ?? Int.max) < field.first ? 1 : 0)
+                if field.type == .bool {
+                    text.words(0x9240012c) // and x12,x9,#1
+                    select(reg, 12)
+                } else { select(reg, 9) }
+                if field.type == .string { select(reg + 1, 10) }
+            }
+            if real != nil { text.words(0x9e670120) } // fmov d0,x9
+        }
+        text.words(0x910003e8) // mov x8,sp
+        textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
+        text.words(0x94000000)
+        switch entry.result {
+        case .flag: break
+        case .string: load(0, 0); load(1, 1)
+        case .maybeString: load(0, 1); load(1, 2)
+        case .maybeList, .maybeMap: load(0, 1)
+        case .maybeInt, .maybeWide, .maybeDouble:
+            load(0, 1)
+            text.words(0xb94003e1, 0x52000021) // invert presence to Swift's nil byte
+        case .maybeBool:
+            text.words(0xb94003e9, 0xb9400be0, 0x7100013f, 0x5280004a, 0x1a800140)
+        case .value, .optional:
+            let first = entry.result == .optional ? 1 : 0
+            text.words(0xb94003eb | (first << 10))
+            mov(0, 31)
+            mov(1, 31)
+            mov(2, 31)
+            for (tag, ordinal) in ordered.enumerated() {
+                immediate(12, tag)
+                text.words(0x7100017f | (ordinal << 10))
+                select(2, 12)
+                if let field = fields[ordinal] {
+                    let lane = first + field.first
+                    guard lane < 10 else { throw error }
+                    load(9, lane)
+                    select(0, 9)
+                    if field.type == .string {
+                        load(10, lane + 1)
+                        select(1, 10)
+                    }
+                }
+            }
+            if first != 0 {
+                text.words(0xb94003e9, 0x7100013f)
+                immediate(10, 255)
+                select(2, 10)
+            }
+        }
+        text.words(0xf9402ffe, 0x910183ff, 0xd65f03c0)
+        recordMethod(symbol, start, text.count, strings: &strings)
+        if entry.form == .getter { computedProperty(symbol, strings: &strings) }
+    }
+
     mutating func integerInitializer(_ name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
         // Swift supplies d0, Self metadata in x0 and its witness in x1.
         // FTLS returns a retained box. Transfer it into the indirect

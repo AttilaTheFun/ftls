@@ -193,6 +193,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 guard item.valid, owners.insert(item.name).inserted else {
                     throw file.error(0, "invalid or duplicate payload enum")
                 }
+                for entry in item.entries ?? [] {
+                    guard let symbol = entry.symbol(module: name, owner: item.name), symbols.insert(symbol).inserted else {
+                        throw file.error(0, "invalid payload enum entry")
+                    }
+                }
             }
         }
         if let wordRecords {
@@ -322,6 +327,7 @@ extension Index {
         var rawEnums: [ModuleInterface.RawEnum] = []
         var unions: [UnionLayout] = []
         var wordRecords: [WordRecord] = []
+        var unionMembers: [String: [UnionEntry]] = [:]
         var enumMembers: [String: [ModuleInterface.RawEnum.Member]] = [:]
         var initializers: Set<String> = []
         var slot = 0
@@ -426,6 +432,18 @@ extension Index {
                     declarations[slot].linkName = prefix + "local_\(slot)"
                     continue
                 }
+                if let info = values?.functions[slot],
+                   case .record(let owner) = info.receiver ?? info.result.payload,
+                   values?.nativeUnions[owner] != nil {
+                    guard let entry = UnionEntry(info, owner: owner),
+                          let symbol = entry.symbol(module: module.name, owner: owner) else {
+                        throw tree.file.error(fn.offset, "unsupported public payload enum entry")
+                    }
+                    declarations[slot].linkName = symbol + "_ftls"
+                    declarations[slot].unionEntry = (owner, entry)
+                    unionMembers[owner, default: []].append(entry)
+                    continue
+                }
                 let lowered = declarations[slot].signature
                 var labels = fn.parameters.map { p in
                     tree.children(p).dropFirst().first.map(tree.text) ?? "_"
@@ -500,6 +518,7 @@ extension Index {
             }
         }
         // Extensions may precede the file containing the type.
+        for i in unions.indices { unions[i].entries = unionMembers[unions[i].name] }
         for i in rawEnums.indices {
             rawEnums[i].members = enumMembers.removeValue(forKey: rawEnums[i].name)
         }
