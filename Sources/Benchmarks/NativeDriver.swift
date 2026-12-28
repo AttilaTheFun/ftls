@@ -951,6 +951,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var label: String
             public var level: Double?
             public var scale: Scale?
+            public var peak: Double?
 
             public init(label: String, level: Double? = nil, scale: Scale? = nil) {
                 self.label = label
@@ -987,7 +988,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(MemoryLayout<Meter>.offset(of: \Meter.scale) == 25)
         for scale: Meter.Scale? in [nil, .low, .high] {
             var meter = Meter(label: long, level: 2.5, scale: scale)
-            precondition(meter.scale == scale && meter.level == 2.5)
+            precondition(meter.scale == scale && meter.level == 2.5 && meter.peak == nil)
             let encoded = try JSONEncoder().encode(meter)
             let decoded = try JSONDecoder().decode(Meter.self, from: encoded)
             precondition(decoded == meter && decoded.hashValue == meter.hashValue)

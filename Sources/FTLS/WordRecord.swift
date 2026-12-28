@@ -72,7 +72,9 @@ struct WordRecord: Codable, Equatable, Sendable {
     var internalWords: Int { words + nullableStrings.nonzeroBitCount + (nested?.nullable == true ? 1 : 0) }
     func isOptionalTag(_ i: Int) -> Bool { nested?.nullable == true && nested?.index == i }
     func isNullableString(_ i: Int) -> Bool { nullableStrings & (1 << i) != 0 }
-    var indirect: Bool { words > 4 }
+    // Packed byte fields can share a register in a direct result.
+    // Only use the indirect wrapper when storage exceeds four words.
+    var indirect: Bool { size > 32 }
     var needsWrapper: Bool { optional != 0 || managed != nil }
     var words: Int { fields.count + (optional | strings).nonzeroBitCount }
     func isString(_ i: Int) -> Bool { strings & (1 << i) != 0 }
