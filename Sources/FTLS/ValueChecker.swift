@@ -64,7 +64,7 @@ final class ValueChecker {
         tree.file.error(Int(tree[id].offset), message)
     }
 
-    func resolve(_ name: String) -> ValueType? { index.resolve(name, owner: info.owner) }
+    func resolve(_ name: String) -> ValueType? { index.resolve(name, owner: info.owner, file: tree.file.name) }
 
     func allocate(_ type: ValueType) -> Value {
         let first = body.locals.count
@@ -121,8 +121,8 @@ final class ValueChecker {
     func visibleField(_ name: String, in type: ValueType) -> Field? {
         guard let field = index.field(name, in: type) else { return nil }
         guard let restriction = field.restriction else { return field }
-        guard let (source, _) = index.records[type.name],
-              permits(restriction, file: source.file.name, owner: type.name) else { return nil }
+        guard let (source, record) = index.records[type.name],
+              permits(restriction, file: source.file.name, owner: record.name) else { return nil }
         return field
     }
 
