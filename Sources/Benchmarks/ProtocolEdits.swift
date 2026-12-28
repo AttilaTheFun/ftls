@@ -10,7 +10,7 @@ func replayProtocolEdits(sources: URL, driver: String) throws {
     func path(_ name: String) -> String { temp.appendingPathComponent(name).path }
 
     let names = try manager.contentsOfDirectory(atPath: sources.path).filter { $0.hasSuffix(".swift") }.sorted()
-    guard names.count == 124 else { throw Failure("expected the 124 original VisorProtocol sources") }
+    guard names.count == 123 else { throw Failure("expected the 123 original VisorProtocol sources") }
     for name in names {
         // Copy the bytes, never a link to an original that might then be edited.
         try Data(contentsOf: sources.appendingPathComponent(name)).write(to: temp.appendingPathComponent(name))

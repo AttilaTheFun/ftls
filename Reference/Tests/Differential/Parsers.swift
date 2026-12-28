@@ -790,6 +790,9 @@ func rejection(_ source: String) {
             func best() -> Int? {
                 compactMap { item in item.score }.max { $0.0 < $1.0 }?.1
             }
+            func longest() -> Pair? {
+                self.filter(\\.active).max(by: { $0.name.count < $1.name.count })
+            }
         }
         struct State {
             var flag: Bool?

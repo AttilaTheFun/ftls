@@ -715,9 +715,11 @@ private func discriminator(_ input: UnsafePointer<UInt>, _ lane: Int) -> UInt {
 
 @_cdecl("ftls1_record_finishOptional")
 public func finishOptionalRecord(_ result: UnsafeMutableRawPointer, _ shape: Int, _ input: UnsafePointer<UInt>) {
-    // The leading String, possibly in a required child, supplies nil.
-    if discriminator(input, 0) == 0 { result.storeBytes(of: 0 as UInt, toByteOffset: 8, as: UInt.self) }
-    else { finishRecord(result, shape, input + 1) }
+    if discriminator(input, 0) != 0 { return finishRecord(result, shape, input + 1) }
+    // Table layouts can supply their first spare reference after scalar
+    // fields. Compact return layouts here have a leading String.
+    if shape < 0 { RecordShape(bits: shape).setPresence(result, false) }
+    else { result.storeBytes(of: 0 as UInt, toByteOffset: 8, as: UInt.self) }
 }
 
 @_cdecl("ftls1_record_readChild")

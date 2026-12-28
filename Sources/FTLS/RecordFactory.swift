@@ -17,6 +17,13 @@ extension WordRecord {
         let nullable: Bool
         let fallback: Default?
 
+        // The supported nested payload enums occupy two words and a tag.
+        // Top-level raw enums occupy a single argument register.
+        var packedTag: Bool {
+            if case .tag(let type) = kind { return type.contains(".") }
+            return false
+        }
+
         init?(field: Int, in record: WordRecord) {
             label = record.fields[field]
             nullable = true
@@ -59,7 +66,7 @@ extension WordRecord {
             }
             switch kind {
             case .tag(let name):
-                if !nullable { return enums.contains { $0.name == name } }
+                if !packedTag { return !nullable && enums.contains { $0.name == name } }
                 return records.contains { record in
                     record.tags.contains { $0.payload != nil && name == record.name + "." + $0.name }
                 }
