@@ -481,3 +481,14 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
     }
 }
+
+@Test func rejectCustomPayloadEquality() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("TreeTools", runtime: true))
+    let head = "public enum Tree: Equatable { case none, text(String), number(Double), children([Tree])\n"
+    let op = "public static func == (a: Tree, b: Tree) -> Bool { true }"
+    _ = try compiler.compile(head + "}", to: .arm64(.linux))
+    for source in [head + op + "\n}", head + "}\nextension Tree { " + op + " }"] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+    }
+}

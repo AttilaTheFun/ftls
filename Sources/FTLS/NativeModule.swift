@@ -154,13 +154,18 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         self.integerLabels = integerLabels.isEmpty ? nil : integerLabels
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = !unions.isEmpty ? 12 : integerLabels.isEmpty ? Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords) : 11
+        self.version = Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords,
+                                   integers: self.integerLabels, unions: self.unions)
         self.name = name
         self.platform = platform
         self.exports = exports
     }
 
-    private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?) -> Int {
+    private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
+                               integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if unions?.contains(where: { $0.entries != nil }) == true { return 13 }
+        if unions != nil { return 12 }
+        if integers != nil { return 11 }
         if records?.contains(where: { $0.extended }) == true { return 10 }
         if records?.contains(where: { $0.identity != nil }) == true { return 9 }
         if records?.contains(where: { $0.numeric != nil }) == true { return 8 }
@@ -175,7 +180,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        let expected = unions != nil ? 12 : integerLabels == nil ? Self.format(exports: exports, enums: rawEnums, records: wordRecords) : 11
+        let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords,
+                                   integers: integerLabels, unions: unions)
         if let integerLabels {
             guard platform == .linux, !integerLabels.isEmpty, Set(integerLabels).count == integerLabels.count,
                   integerLabels.allSatisfy({ $0 != "exactly" && SwiftSymbol.integerInitializer(module: name, label: $0) != nil }) else {
@@ -192,6 +198,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             for item in unions {
                 guard item.valid, owners.insert(item.name).inserted else {
                     throw file.error(0, "invalid or duplicate payload enum")
+                }
+                for entry in item.entries ?? [] {
+                    guard let symbol = entry.symbol(module: name, owner: item.name), symbols.insert(symbol).inserted else {
+                        throw file.error(0, "invalid payload enum entry")
+                    }
                 }
             }
         }
@@ -322,6 +333,7 @@ extension Index {
         var rawEnums: [ModuleInterface.RawEnum] = []
         var unions: [UnionLayout] = []
         var wordRecords: [WordRecord] = []
+        var unionMembers: [String: [UnionEntry]] = [:]
         var enumMembers: [String: [ModuleInterface.RawEnum.Member]] = [:]
         var initializers: Set<String> = []
         var slot = 0
@@ -385,6 +397,10 @@ extension Index {
             }
             for fn in tree.functions {
                 defer { slot += 1 }
+                if fn.name == "==", let info = values?.functions[slot], let type = info.parameters.first?.type,
+                   info.parameters.map(\.type) == [type, type], values?.nativeUnions[type.name] != nil {
+                    throw tree.file.error(fn.offset, "custom equality on a public payload enum is unsupported")
+                }
                 if let callable = values?.functions[slot], callable.owner == .fixedInteger {
                     guard let label = callable.parameters.first?.label,
                           let symbol = SwiftSymbol.integerInitializer(module: module.name, label: label) else {
@@ -424,6 +440,18 @@ extension Index {
                 }
                 guard fn.isPublic else {
                     declarations[slot].linkName = prefix + "local_\(slot)"
+                    continue
+                }
+                if let info = values?.functions[slot],
+                   case .record(let owner) = info.receiver ?? info.result.payload,
+                   values?.nativeUnions[owner] != nil {
+                    guard let entry = UnionEntry(info, owner: owner),
+                          let symbol = entry.symbol(module: module.name, owner: owner) else {
+                        throw tree.file.error(fn.offset, "unsupported public payload enum entry")
+                    }
+                    declarations[slot].linkName = symbol + "_ftls"
+                    declarations[slot].unionEntry = (owner, entry)
+                    unionMembers[owner, default: []].append(entry)
                     continue
                 }
                 let lowered = declarations[slot].signature
@@ -500,6 +528,7 @@ extension Index {
             }
         }
         // Extensions may precede the file containing the type.
+        for i in unions.indices { unions[i].entries = unionMembers[unions[i].name] }
         for i in rawEnums.indices {
             rawEnums[i].members = enumMembers.removeValue(forKey: rawEnums[i].name)
         }

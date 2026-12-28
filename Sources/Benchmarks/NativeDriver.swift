@@ -846,6 +846,38 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             case children([Tree])
             case fields([String: Tree])
         }
+        """)
+    try write("TreeMembers.swift", """
+        extension Tree {
+            public var number: Double? {
+                if case .number(let n) = self { return n }
+                return nil
+            }
+            public var text: String? {
+                if case .text(let t) = self { return t }
+                return nil
+            }
+            public var flag: Bool? {
+                if case .flag(let b) = self { return b }
+                return nil
+            }
+            public var items: [Tree]? {
+                if case .children(let items) = self { return items }
+                return nil
+            }
+            public subscript(key: String) -> Tree {
+                if case .fields(let items) = self { return items[key] ?? .empty }
+                return .empty
+            }
+            public subscript(i: Int) -> Tree {
+                if case .children(let items) = self, i >= 0, i < items.count { return items[i] }
+                return .empty
+            }
+        }
+        public func nested(_ value: String) -> Tree? {
+            if value.isEmpty { return nil }
+            return .fields(["k": .children([.text(value), .number(-3.25), .flag(false)])])
+        }
         public func roundTripTree(_ text: String) -> Int {
             var children: [Tree] = [.text(text), .number(-3.5)]
             let snapshot = children
@@ -862,7 +894,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             return value.count
         }
         """)
-    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "Tree"]
+    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -886,6 +918,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        precondition(nested("") == nil)
+        let root = nested(long)!
+        let items = root["k"]
+        precondition(items[0].text == long && items[0].number == nil && items[0].flag == nil)
+        precondition(items[1].number == -3.25 && items[2].flag == false)
+        precondition(items[3] == .empty && root["missing"] == .empty)
+        var values = items.items!
+        values[0] = .empty
+        precondition(items[0] == .text(long) && values[0] == .empty)
         let nodes: [Tree] = [.empty, .flag(true), .name(long), .text(long), .number(1.25),
                              .children([.text(long)]), .fields(["x": .children([.name(long)])])]
         let labels = [nil, "flag", "name", "text", "number", "children", "fields"]
