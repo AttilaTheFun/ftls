@@ -392,6 +392,26 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func rejectPackedDirectRecord() {
+    // The discriminator and the following tag fit in the same register.
+    // Five private lanes do not imply a Swift indirect return through x8.
+    let source = """
+        public struct Meter: Codable, Hashable {
+            public enum Scale: String, Codable { case low, high }
+            public var label: String
+            public var level: Double?
+            public var scale: Scale?
+            public init(label: String, level: Double?, scale: Scale?) {
+                self.label = label
+                self.level = level
+                self.scale = scale
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+}
+
 @Test func publicNumericRecord() throws {
     let source = """
         public struct Rates: Codable, Hashable {

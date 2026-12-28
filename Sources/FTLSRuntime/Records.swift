@@ -84,7 +84,13 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             continue
         }
         if entry.enumeration {
-            let raw = try container.decode(String.self, forKey: entry.key)
+            let input = entry.optional ? try container.decodeIfPresent(String.self, forKey: entry.key)
+                                       : try container.decode(String.self, forKey: entry.key)
+            guard let raw = input else {
+                destination.storeBytes(of: UInt8(entry.caseCount), toByteOffset: entry.offset, as: UInt8.self)
+                completed += 1
+                continue
+            }
             let tag = enumLookup(raw, entry.labels, entry.caseCount)
             guard tag < entry.caseCount else {
                 throw DecodingError.dataCorruptedError(forKey: entry.key, in: container,
@@ -144,7 +150,9 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
         } else if entry.string {
             try container.encode((source + entry.offset).assumingMemoryBound(to: String.self).pointee, forKey: entry.key)
         } else if entry.enumeration {
-            try container.encode(entry.rawValue(source), forKey: entry.key)
+            if !entry.optional || Int(source.load(fromByteOffset: entry.offset, as: UInt8.self)) < entry.caseCount {
+                try container.encode(entry.rawValue(source), forKey: entry.key)
+            }
         } else if entry.boolean {
             try container.encode(source.load(fromByteOffset: entry.offset, as: Bool.self), forKey: entry.key)
         } else if entry.double && !entry.optional {
@@ -273,7 +281,10 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
         if entry.enumeration {
-            hasher.combine(entry.rawValue(source))
+            if entry.optional {
+                let tag = Int(source.load(fromByteOffset: entry.offset, as: UInt8.self))
+                hasher.combine(tag < entry.caseCount ? entry.rawValue(source) : nil)
+            } else { hasher.combine(entry.rawValue(source)) }
         } else if entry.string && entry.optional {
             hasher.combine((source + entry.offset).assumingMemoryBound(to: String?.self).pointee)
         } else if entry.string {

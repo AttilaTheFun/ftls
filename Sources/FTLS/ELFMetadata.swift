@@ -684,6 +684,14 @@ extension ELFMetadata {
         for i in record.fields.indices {
             let offset = record.offset(i)
             let slot = offset / 8
+            if record.isOptionalTag(i) {
+                let reg = gp < 8 ? gp : 9
+                text.words(0x39400280 | (offset << 10) | reg,
+                           0x7100001f | (record.nested!.cases.count << 10) | (reg << 5),
+                           0x1a9f07e0 | reg)
+                if gp >= 8 { text.words(0xf90003e9 | ((gp - 8) << 10)) }
+                gp += 1
+            }
             if record.isOptionalDouble(i) {
                 send(0x39400280 | ((offset + 8) << 10), invert: true)
             }
@@ -785,6 +793,13 @@ extension ELFMetadata {
             text.words(0x394003ea)
             var lane = 1
             for i in record.fields.indices {
+                if record.isOptionalTag(i) {
+                    text.words(0x394003eb | (lane << 13), 0x394003e9 | ((lane + 1) << 13),
+                               0x7100017f, 0x5280000c | (record.nested!.cases.count << 5), 0x1a890189,
+                               0x39000109 | (record.offset(i) << 10))
+                    lane += 2
+                    continue
+                }
                 if record.isOptionalDouble(i) {
                     let offset = record.offset(i)
                     load(9, lane + 1)
@@ -954,6 +969,14 @@ extension ELFMetadata {
         for i in record.parameters {
             if record.isDouble(i) { fp += 1; continue }
             let slot = record.slot(i)
+            if record.isOptionalTag(i) {
+                let reg = lane < 8 ? lane : 9
+                text.words(0x394003e0 | ((inputs + slot) << 13) | reg,
+                           0x7100001f | (record.nested!.cases.count << 10) | (reg << 5),
+                           0x1a9f07e0 | reg)
+                if lane >= 8 { store(reg, lane - 8) }
+                lane += 1
+            }
             if record.isOptionalDouble(i) {
                 text.words(0xfd4003e0 | ((inputs + slot) << 10) | fp)
                 fp += 1
@@ -981,6 +1004,13 @@ extension ELFMetadata {
         lane = outputs
         for i in record.fields.indices {
             let slot = record.offset(i) / 8
+            if record.isOptionalTag(i) {
+                text.words(0x394003eb | (lane << 13), 0x394003e9 | ((lane + 1) << 13),
+                           0x7100017f, 0x5280000c | (record.nested!.cases.count << 5), 0x1a890189,
+                           0x39000109 | (record.offset(i) << 10))
+                lane += 2
+                continue
+            }
             if record.isOptionalDouble(i) {
                 load(9, lane + 1)
                 text.words(0xf9000109 | (slot << 10), 0x394003eb | (lane << 13), 0x5200016b,
@@ -1240,12 +1270,13 @@ extension ELFMetadata {
                                                             field: field, child: child.name) else {
                     throw SourceFile(name: module, source: "").error(0, "unsupported nested property symbol")
                 }
-                member = symbol
+                member = symbol + (record.isOptionalTag(i) ? "Sg" : "")
                 parts[refs].data.align(2)
                 ref = parts[refs].data.count
                 parts[refs].data.data.append(1)
                 nestedFields[record.name + "." + child.name] = (descriptor, ref + 1)
-                parts[refs].data.zeroes(5)
+                parts[refs].data.zeroes(4)
+                _ = parts[refs].data.string(record.isOptionalTag(i) ? "Sg" : "")
             } else if record.isNullableString(i) {
                 member = base + "SSSg"
                 parts[refs].data.align(2)
@@ -1329,7 +1360,7 @@ extension ELFMetadata {
         let tableOffset = (cursor + record.coding.reduce(0) { $0 + ($1.key?.utf8.count ?? 0) } + 3) & ~3
         for entry in record.coding {
             var flags = record.offset(entry.index) << 8 // offset in bytes above the flag byte
-            if record.isOptional(entry.index) || record.isNullableString(entry.index) { flags |= 1 }
+            if record.isOptional(entry.index) || record.isNullableString(entry.index) || record.isOptionalTag(entry.index) { flags |= 1 }
             if entry.key == nil { flags |= 2 }
             if entry.decodeDefault { flags |= 4 }
             if entry.value == nil { flags |= 8 }
