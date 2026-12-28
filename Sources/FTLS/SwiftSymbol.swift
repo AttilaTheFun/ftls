@@ -32,6 +32,14 @@ public enum SwiftSymbol {
         return symbol
     }
 
+    static func projection(module: String, owner: String, entry: WordRecord.Projection) -> String? {
+        var words = Words()
+        guard let parent = words.encode(module), let record = words.encode(owner),
+              let label = words.encode(entry.name), let type = words.encode(entry.type) else { return nil }
+        let stem = "$s" + parent + record + "V" + label
+        return stem + (entry.initializer ? "ACSgAA" + type + "O_tcfC" : "AA" + type + "Ovg")
+    }
+
     static func recordInitializer(module: String, type: WordRecord) -> String? {
         var words = Words()
         guard let parent = words.encode(module), let name = words.encode(type.name) else { return nil }

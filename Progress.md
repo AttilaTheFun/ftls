@@ -1630,3 +1630,29 @@ relink, 124 parser comparisons and independent Node scalar tests
 passed. The complete 124-source action stopped at AdminAuditEntry
 line 8 before the app build. Repository CI passed on d014504, with
 the extra custom equality tests on 80d280b.
+
+## Codable records and recursive enum conversions
+
+FTLS supports indirect records with required Double fields alongside
+managed Strings, nested raw enum fields, getters returning a public
+payload enum and failable initializers consuming one. This includes
+conversions defined in a separate file. The private body borrows the
+argument. The Swift initializer releases its owned argument on both
+success and failure. Optional flatMap can now apply a String enum's
+raw initializer directly.
+
+On Nimbus Linux ARM64, c3c4822 passed SwiftPM (129 compiler tests,
+9 inventory tests, 32 differential tests), Bazel and both worker
+modes. All 124 original sources matched parser snapshots. Node checked
+the scalar range in Fast and Compatible. The 32-source Visor client
+passed at -Onone and -O with whole objects, split objects and a
+stock consumer relinked with FTLS. The graph and worker manifest
+matched the 32 tracked inputs. These add AdminAuditEntry and nine
+original JSON extensions. Three of those extensions are internal.
+The public clients exercise the six public extensions directly.
+
+The separate AdminAuditEntry client checked encoding, decoding,
+nested enum lookup, missing and invalid data, signed zero and NaN.
+Its tracked String returned to one reference after 100 iterations.
+The full worker received all 124 paths and advanced to AdminPlacement
+line 10. The app and its dependent tests are still outstanding.

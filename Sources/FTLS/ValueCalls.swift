@@ -271,6 +271,18 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if name == "flatMap", args.count == 1, args[0].label == "_",
+               tree[args[0].value].kind == .functionReference, tree.text(args[0].value) == "rawValue",
+               let initializer = tree.children(args[0].value).first, tree.text(initializer) == "init",
+               let qualifier = tree.children(initializer).first, let type = staticBase(qualifier),
+               let names = index.stringRawValues[type], index.runtime, names.count <= 64 {
+                let value = try require(base, .optional(.string))
+                body.code += [.get(value.first), .branch]
+                let mark = temporaries.count
+                let raw = Value(type: .string, first: value.first + 1, count: 2)
+                let result = try rawEnum(type, names, raw, at: id)
+                return try finishOptional(result, mark: mark, at: id)
+            }
             if name == "Scalar", tree[base].kind == .reference, tree.text(base) == "Unicode",
                local("Unicode") == nil, resolve("Unicode") == nil,
                args.count == 1, args[0].label == "_" {
@@ -482,24 +494,28 @@ extension ValueChecker {
         }
     }
 
+    private func rawEnum(_ type: ValueType, _ names: [String], _ input: Value, at id: NodeID) throws -> Value {
+        let result = zero(.optional(type))
+        for (tag, name) in names.enumerated() {
+            let mark = temporaries.count
+            let key = try stringValue(name, at: id)
+            stringCall(.equal, input, key)
+            let matched = scalar(.bool)
+            _ = endOperands(mark, preserving: .void)
+            body.code += [.get(matched.first), .branch, .literal(.bool, 1), .set(result.first),
+                          .literal(.i32, UInt64(tag)), .set(result.first + 1), .alternate]
+        }
+        for _ in names { body.code.append(.end) }
+        return result
+    }
+
     private func construct(_ type: ValueType, _ args: [Argument], at id: NodeID) throws -> Value {
         if let names = index.stringRawValues[type], args.count == 1, args[0].label == "rawValue" {
             guard index.runtime && names.count <= 64 else {
                 throw error(id, "raw initializer requires FTLSRuntime and up to 64 String cases")
             }
             let input = try require(args[0].value, .string)
-            let result = zero(.optional(type))
-            for (tag, name) in names.enumerated() {
-                let mark = temporaries.count
-                let key = try stringValue(name, at: id)
-                stringCall(.equal, input, key)
-                let matched = scalar(.bool)
-                _ = endOperands(mark, preserving: .void)
-                body.code += [.get(matched.first), .branch, .literal(.bool, 1), .set(result.first),
-                              .literal(.i32, UInt64(tag)), .set(result.first + 1), .alternate]
-            }
-            for _ in names { body.code.append(.end) }
-            return result
+            return try rawEnum(type, names, input, at: id)
         }
         if let layout = index.layouts[type], layout.memberwise,
            args.elementsEqual(layout.fields, by: { $0.label == $1.name }) {
