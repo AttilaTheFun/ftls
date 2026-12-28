@@ -11,6 +11,12 @@ private struct CodingEntry {
     var useDefault: Bool { flags & 4 != 0 }
     var string: Bool { flags & 16 != 0 }
     var boolean: Bool { flags & 32 != 0 }
+    var enumeration: Bool { flags & 64 != 0 }
+    var labels: UnsafePointer<UInt32> { table + Int(table[index + 3]) / 4 }
+    var caseCount: Int { Int(table[index + 4]) }
+    func rawValue(_ source: UnsafeRawPointer) -> String {
+        enumRawText(source.load(fromByteOffset: offset, as: UInt8.self), labels)
+    }
     var initial: Int? {
         if flags & 8 != 0 { return nil }
         return Int(bitPattern: UInt(table[index + 3]) | (UInt(table[index + 4]) << 32))
@@ -62,6 +68,17 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             completed += 1
             continue
         }
+        if entry.enumeration {
+            let raw = try container.decode(String.self, forKey: entry.key)
+            let tag = enumLookup(raw, entry.labels, entry.caseCount)
+            guard tag < entry.caseCount else {
+                throw DecodingError.dataCorruptedError(forKey: entry.key, in: container,
+                                                       debugDescription: "Invalid enum raw value: \(raw)")
+            }
+            destination.storeBytes(of: UInt8(tag), toByteOffset: entry.offset, as: UInt8.self)
+            completed += 1
+            continue
+        }
         if entry.boolean {
             let flag = try container.decode(Bool.self, forKey: entry.key)
             destination.storeBytes(of: flag, toByteOffset: entry.offset, as: Bool.self)
@@ -89,6 +106,8 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
         if entry.omitted { continue }
         if entry.string {
             try container.encode((source + entry.offset).assumingMemoryBound(to: String.self).pointee, forKey: entry.key)
+        } else if entry.enumeration {
+            try container.encode(entry.rawValue(source), forKey: entry.key)
         } else if entry.boolean {
             try container.encode(source.load(fromByteOffset: entry.offset, as: Bool.self), forKey: entry.key)
         } else if entry.optional {
@@ -104,14 +123,14 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
 private struct RecordShape {
     let bits: Int
     var count: Int { bits & 15 }
-    func boolean(_ i: Int) -> Bool { bits & (16 << i) != 0 }
-    func optional(_ i: Int) -> Bool { bits & (256 << i) != 0 }
+    func byte(_ i: Int) -> Bool { bits & (16 << i) != 0 }
+    func optional(_ i: Int) -> Bool { bits & (256 << i) != 0 && !byte(i) }
     func string(_ i: Int) -> Bool { bits & (4096 << i) != 0 }
     func offset(_ i: Int) -> Int {
-        let wide = (bits >> 8) | (bits >> 12)
+        let wide = ((bits >> 8) & ~(bits >> 4)) | (bits >> 12)
         return (i + (wide & ((1 << i) - 1)).nonzeroBitCount) * 8
     }
-    var size: Int { offset(count) - (boolean(count - 1) || optional(count - 1) ? 7 : 0) }
+    var size: Int { offset(count) - (byte(count - 1) || optional(count - 1) ? 7 : 0) }
 }
 
 @_silgen_name("ftls1_record_equal")
@@ -124,8 +143,8 @@ public func equalWords(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape
                 (rhs + offset).assumingMemoryBound(to: String.self).pointee { return false }
         } else if layout.optional(i) {
             if optionalInt(lhs, offset) != optionalInt(rhs, offset) { return false }
-        } else if layout.boolean(i) {
-            if lhs.load(fromByteOffset: offset, as: Bool.self) != rhs.load(fromByteOffset: offset, as: Bool.self) {
+        } else if layout.byte(i) {
+            if lhs.load(fromByteOffset: offset, as: UInt8.self) != rhs.load(fromByteOffset: offset, as: UInt8.self) {
                 return false
             }
         } else {
@@ -146,7 +165,7 @@ public func hashWords(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ shap
             hasher.combine((source + offset).assumingMemoryBound(to: String.self).pointee)
         } else if layout.optional(i) {
             hasher.combine(optionalInt(source, offset))
-        } else if layout.boolean(i) {
+        } else if layout.byte(i) {
             hasher.combine(source.load(fromByteOffset: offset, as: Bool.self))
         } else {
             hasher.combine(source.load(fromByteOffset: offset, as: Int.self))
@@ -158,6 +177,31 @@ public func hashWords(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ shap
 public func hashValueWords(_ source: UnsafeRawPointer, _ shape: Int) -> Int {
     var hasher = Hasher()
     hashWords(&hasher, source, shape)
+    return hasher.finalize()
+}
+
+// For records with a nested enum the emitted coding order is the field
+// order. Hash the wire spelling as Swift's RawRepresentable default does.
+@_silgen_name("ftls1_record_keyedHash")
+public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys: UnsafePointer<UInt32>) {
+    for i in 0..<Int(keys[0]) {
+        let entry = CodingEntry(table: keys, index: 1 + i * 5)
+        if entry.enumeration {
+            hasher.combine(entry.rawValue(source))
+        } else if entry.string {
+            hasher.combine((source + entry.offset).assumingMemoryBound(to: String.self).pointee)
+        } else if entry.boolean {
+            hasher.combine(source.load(fromByteOffset: entry.offset, as: Bool.self))
+        } else {
+            hasher.combine(source.load(fromByteOffset: entry.offset, as: Int.self))
+        }
+    }
+}
+
+@_silgen_name("ftls1_record_keyedHashValue")
+public func hashKeyedValue(_ source: UnsafeRawPointer, _ keys: UnsafePointer<UInt32>) -> Int {
+    var hasher = Hasher()
+    hashKeyed(&hasher, source, keys)
     return hasher.finalize()
 }
 
@@ -189,9 +233,9 @@ public func copyRecord(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
         if layout.string(i) {
             let field = (source + offset).assumingMemoryBound(to: String.self)
             (destination + offset).initializeMemory(as: String.self, to: field.pointee)
-        } else if layout.boolean(i) {
-            destination.storeBytes(of: source.load(fromByteOffset: offset, as: Bool.self),
-                                   toByteOffset: offset, as: Bool.self)
+        } else if layout.byte(i) {
+            destination.storeBytes(of: source.load(fromByteOffset: offset, as: UInt8.self),
+                                   toByteOffset: offset, as: UInt8.self)
         } else {
             destination.storeBytes(of: source.load(fromByteOffset: offset, as: Int.self),
                                    toByteOffset: offset, as: Int.self)

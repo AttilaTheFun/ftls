@@ -57,6 +57,8 @@ struct ELFMetadata {
     }
 
     private var parts = [Part]()
+    // Nested types are emitted after the record containing their field.
+    private var nestedFields: [String: (parent: Int, reference: Int)] = [:]
     private var exported = false
     private var firstGlobal = 0
     private var cells: [String: Int] = [:]
@@ -136,30 +138,35 @@ struct ELFMetadata {
         globals.quads(start, text.count - start)
     }
 
+    private mutating func rawStrings(_ names: [String], module: String) throws -> Int {
+        let ro = Section.descriptors.rawValue
+        parts[ro].data.align(4)
+        let table = parts[ro].data.count
+        var offset = (names.count + 1) * 4
+        parts[ro].data.words(offset)
+        for name in names {
+            offset += name.utf8.count
+            guard offset <= Int(UInt32.max) else {
+                throw SourceFile(name: module, source: "").error(0, "enum raw values exceed 4 GiB")
+            }
+            parts[ro].data.words(offset)
+        }
+        for name in names { parts[ro].data.data.append(contentsOf: name.utf8) }
+        return table
+    }
+
     private mutating func enumEntries(_ type: EnumDescriptor, module: String, value: Int,
                                       raw: Int, cases: Int, prefix: String, descriptor: Int, typeRef: Int,
                                       text: inout Bytes, strings: inout Bytes) throws {
         let count = type.cases.count
+        let substitution = type.name.contains(".") ? "AE" : "AC"
         var rawGetter: Int?
         var rawInit: Int?
         var rawTable: Int?
         var allCases: Int?
         if let names = type.rawValues,
            let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "rawValue") {
-            let ro = Section.descriptors.rawValue
-            parts[ro].data.align(4)
-            let table = parts[ro].data.count
-            var offset = (names.count + 1) * 4
-            parts[ro].data.words(offset)
-            for name in names {
-                offset += name.utf8.count
-                guard offset <= Int(UInt32.max) else {
-                    throw SourceFile(name: module, source: "").error(0, "enum raw values exceed 4 GiB")
-                }
-                parts[ro].data.words(offset)
-            }
-            for name in names { parts[ro].data.data.append(contentsOf: name.utf8) }
-
+            let table = try rawStrings(names, module: module)
             rawTable = table
             let getter = text.count
             address(.descriptors, table, register: 1, text: &text)
@@ -169,7 +176,7 @@ struct ELFMetadata {
             rawInit = initializer
             address(.descriptors, table, register: 2, text: &text)
             text.words(0xd2800003 | (count << 5)) // mov x3, #count
-            forward(property + "ACSgSS_tcfC", start: initializer, helper: raw + 1, text: &text, strings: &strings)
+            forward(property + substitution + "SgSS_tcfC", start: initializer, helper: raw + 1, text: &text, strings: &strings)
         }
         if type.iterable,
            let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "allCases") {
@@ -260,7 +267,8 @@ struct ELFMetadata {
                 throw SourceFile(name: module, source: "").error(0, "cannot encode Swift enum context")
             }
 
-            let name = parts[ro].data.string(owner)
+            let nested = nestedFields[owner]
+            let name = parts[ro].data.string(String(owner.split(separator: ".").last!))
             parts[ro].data.align(4)
             let descriptor = parts[ro].data.count
             let value = parts[rw].data.count + 16
@@ -279,9 +287,13 @@ struct ELFMetadata {
             address(.metadata, value, register: 0, text: &text)
             text.words(0xaa1f03e1, 0xd65f03c0)
 
-            // Unique enum. Parent and name are local relative pointers.
+            // Unique enum. A nested type points to its parent struct
+            // descriptor instead of the module at offset zero.
+            if let nested {
+                parts[refs].relocations.quads(nested.reference, (Section.descriptors.symbol << 32) | 261, descriptor)
+            }
             parts[ro].data.words(0x52)
-            parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4))
+            parts[ro].data.u32(UInt32(truncatingIfNeeded: (nested?.parent ?? 0) - descriptor - 4))
             parts[ro].data.u32(UInt32(truncatingIfNeeded: name - descriptor - 8))
             parts[ro].pointer(to: accessor)
             let fieldOffset = parts[fields].data.count
@@ -314,7 +326,7 @@ struct ELFMetadata {
                         throw SourceFile(name: module, source: "").error(0, "unsupported enum case symbol '\(item)'")
                     }
                     parts[ro].data.align(4)
-                    globals.words(strings.string(name + "yA2CmFWC"), (Section.descriptors.index << 16) | 0x311)
+                    globals.words(strings.string(name + (nested == nil ? "yA2CmFWC" : "yA2EmFWC")), (Section.descriptors.index << 16) | 0x311)
                     globals.quads(parts[ro].data.count, 4)
                     parts[ro].data.words(tag)
                 }
@@ -595,13 +607,18 @@ extension ELFMetadata {
         if record.managed != nil {
             // The Swift initializer consumes every String parameter. Save
             // each bridge object while the FTLS body borrows it. The body
-            // writes its independently owned result to the caller's x8.
+            // writes its independently owned result to x8. Direct returns
+            // need a scratch buffer while the bridge references are released.
             let release = external("swift_bridgeObjectRelease", strings: &strings)
-            text.words(0xd100c3ff, 0xf90013fe) // reserve 48, save LR
+            text.words(0xd10143ff, 0xf90013fe) // reserve 80, save LR at 32
+            if !record.indirect { text.words(0x910003e8) } // mov x8, sp
             var count = 0
             for i in record.parameters {
+                if record.nested?.index == i {
+                    text.words(0x53001c00 | (register << 5) | register) // uxtb wTag, wTag
+                }
                 if record.isString(i) {
-                    text.words(0xf90003e0 | (count << 10) | (register + 1))
+                    text.words(0xf90003e0 | ((5 + count) << 10) | (register + 1))
                     count += 1
                     register += 1
                 }
@@ -610,11 +627,12 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (symbol << 32) | 283, 0)
             text.words(0x94000000)
             for slot in (0..<count).reversed() {
-                text.words(0xf94003e0 | (slot << 10))
+                text.words(0xf94003e0 | ((5 + slot) << 10))
                 textRelocations.quads(text.count, (release << 32) | 283, 0)
                 text.words(0x94000000)
             }
-            text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
+            if !record.indirect { loadDirectResult(record, text: &text) }
+            text.words(0xf94013fe, 0x910143ff, 0xd65f03c0)
             recordMethod(name, start, text.count, strings: &strings)
             return
         }
@@ -705,11 +723,14 @@ extension ELFMetadata {
         text.words(0xd65f03c0)
         let rw = Section.metadata.rawValue
         let offset = parts[rw].data.count
-        for function in [bufferCopy, destroy, initialize, assign, copy, takeAssign, get, store] {
+        // An inline value buffer holds the value itself. Copying that
+        // buffer must retain any managed fields just like initializeWithCopy.
+        let initializeBuffer = size > 24 ? bufferCopy : initialize
+        for function in [initializeBuffer, destroy, initialize, assign, copy, takeAssign, get, store] {
             parts[rw].pointer(to: localCount, offset: function, absolute: true)
         }
         parts[rw].data.quads(size, (size + 7) & ~7)
-        if spare != nil { parts[rw].data.words(0x2030007, 4096) }
+        if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, 4096) }
         else { parts[rw].data.words(size > 24 ? 0x20007 : 7, 0) }
         return offset
     }
@@ -774,21 +795,42 @@ extension ELFMetadata {
             let writable = record.isMutable(i)
             let optional = record.isOptional(i)
             let string = record.isString(i)
-            let boolean = record.isBool(i)
-            let member = base + (string ? "SS" : boolean ? "Sb" : optional ? "SiSg" : "Si")
+            let byte = record.isByte(i)
+            let member: String
+            let ref: Int
+            if let child = record.nested, child.index == i {
+                guard let symbol = SwiftSymbol.nestedField(module: module, record: record.name,
+                                                            field: field, child: child.name) else {
+                    throw SourceFile(name: module, source: "").error(0, "unsupported nested property symbol")
+                }
+                member = symbol
+                parts[refs].data.align(2)
+                ref = parts[refs].data.count
+                parts[refs].data.data.append(1)
+                nestedFields[record.name + "." + child.name] = (descriptor, ref + 1)
+                parts[refs].data.zeroes(5)
+            } else {
+                member = base + (string ? "SS" : byte ? "Sb" : optional ? "SiSg" : "Si")
+                ref = string ? stringRef : byte ? boolRef : optional ? optionalRef : intRef
+            }
             let slot = record.slot(i)
             let label = parts[ro].data.string(field)
             parts[fields].data.words(writable ? 2 : 0)
-            let ref = string ? stringRef : boolean ? boolRef : optional ? optionalRef : intRef
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
             if string {
-                text.words(0xa9400680 | (slot << 15)) // ldp x0,x1,[x20,#offset]
+                if record.indirect {
+                    text.words(0xa9400680 | (slot << 15)) // ldp x0,x1,[x20,#offset]
+                } else if slot > 0 {
+                    text.words(0xaa0003e0 | (slot << 16), 0xaa0003e1 | ((slot + 1) << 16))
+                }
                 tailCall("ftls1_string_copy", text: &text, strings: &strings)
-            } else if boolean {
+            } else if byte && !record.indirect {
+                text.words(0x53001c00 | (slot << 5), 0xd65f03c0)
+            } else if byte {
                 text.words(0x39400280 | (slot << 13), 0xd65f03c0)
-            } else if record.managed != nil {
+            } else if record.indirect {
                 text.words(0xf9400280 | (slot << 10), 0xd65f03c0)
             } else {
                 text.words(0xaa0003e0 | (slot << 16))
@@ -801,7 +843,8 @@ extension ELFMetadata {
                 if string {
                     text.words(0x91000282 | (slot << 13)) // add x2,x20,#offset
                     tailCall("ftls1_record_setString", text: &text, strings: &strings)
-                } else if boolean {
+                } else if byte {
+                    if record.isBool(i) { text.words(0x12000000) } // and w0,w0,#1
                     text.words(0x39000280 | (slot << 13), 0xd65f03c0)
                 } else {
                     text.words(0xf9000280 | (slot << 10))
@@ -820,6 +863,7 @@ extension ELFMetadata {
         let keys = parts[ro].data.count
         var cursor = 4 * (1 + count * 5)
         parts[ro].data.words(count)
+        let tableOffset = (cursor + record.coding.reduce(0) { $0 + ($1.key?.utf8.count ?? 0) } + 3) & ~3
         for entry in record.coding {
             var flags = record.slot(entry.index) << 11 // offset in bytes above the flag byte
             if record.isOptional(entry.index) { flags |= 1 }
@@ -830,14 +874,32 @@ extension ELFMetadata {
             if record.isBool(entry.index) { flags |= 32 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
-            parts[ro].data.words(flags, start, cursor)
-            parts[ro].data.quads(entry.value ?? 0)
+            if let nested = record.nested, nested.index == entry.index {
+                parts[ro].data.words(flags | 64, start, cursor, tableOffset, nested.values.count)
+            } else {
+                parts[ro].data.words(flags, start, cursor)
+                parts[ro].data.quads(entry.value ?? 0)
+            }
         }
         for entry in record.coding {
             if let key = entry.key { parts[ro].data.data += key.utf8 }
         }
+        if let nested = record.nested {
+            let start = try rawStrings(nested.values, module: module)
+            assert(start - keys == tableOffset)
+        }
         recordProtocols(record, prefix: prefix, descriptor: descriptor, value: metadata,
                         keys: keys, text: &text, strings: &strings)
+    }
+
+    private func loadDirectResult(_ record: WordRecord, text: inout Bytes) {
+        for i in record.fields.indices {
+            let slot = record.slot(i)
+            if record.isByte(i) { text.words(0x394003e0 | (slot << 13) | slot) }
+            else { text.words(0xf94003e0 | (slot << 10) | slot) }
+            if record.isOptional(i) { text.words(0x394003e0 | ((slot + 1) << 13) | (slot + 1)) }
+            if record.isString(i) { text.words(0xf94003e0 | ((slot + 1) << 10) | (slot + 1)) }
+        }
     }
 
     // Direct methods take up to four word arguments. Spill them to a
@@ -847,7 +909,7 @@ extension ELFMetadata {
                                     result: Bool = false, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
         let shape = record.shape
-        if record.managed != nil {
+        if record.indirect {
             // Large concrete results arrive indirectly in x8, and methods
             // receive the address of self in x20 just like their witnesses.
             if result { text.words(0xaa0803e1) }
@@ -870,11 +932,7 @@ extension ELFMetadata {
         if result {
             // Skip loads of uninitialized results on the throwing path.
             text.words(0xb5000015 | ((count + 1) << 5)) // cbnz x21, restore
-            for i in record.fields.indices {
-                let slot = record.slot(i)
-                text.words(0xf94003e0 | (slot << 10) | slot)
-                if record.isOptional(i) { text.words(0x394003e0 | ((slot + 1) << 13) | (slot + 1)) }
-            }
+            loadDirectResult(record, text: &text)
         }
         text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
     }
@@ -908,13 +966,13 @@ extension ELFMetadata {
         guard record.equatable else { return }
         let compare = text.count
         let equal: Int
-        if record.managed != nil {
+        if record.indirect {
             text.words(0xd2800002 | (shape << 5))
             tailCall("ftls1_record_equal", text: &text, strings: &strings)
             equal = text.count
             text.words(0xd2800002 | (shape << 5))
             tailCall("ftls1_record_equal", text: &text, strings: &strings)
-        } else if record.optional != 0 {
+        } else if record.optional != 0 || record.managed != nil {
             // Never compare the unspecified payload of nil or alignment
             // padding. Reconstitute both values for the field-wise helper.
             text.words(0xd10143ff, 0xf90023fe) // reserve 80, save LR at 64
@@ -951,10 +1009,13 @@ extension ELFMetadata {
         ], strings: &strings)
         guard record.hashable else { return }
         let hashStart = text.count
-        wordCall("ftls1_record_hash", first: 1, record: record, text: &text, strings: &strings)
+        let hashKeys = record.nested == nil ? nil : keys
+        let combineName = hashKeys == nil ? "ftls1_record_hash" : "ftls1_record_keyedHash"
+        let hashName = hashKeys == nil ? "ftls1_record_hashValue" : "ftls1_record_keyedHashValue"
+        wordCall(combineName, first: 1, record: record, keys: hashKeys, text: &text, strings: &strings)
         recordMethod(prefix + "4hash4intoys6HasherVz_tF", hashStart, text.count, strings: &strings)
         let hashValueStart = text.count
-        wordCall("ftls1_record_hashValue", first: 0, record: record, text: &text, strings: &strings)
+        wordCall(hashName, first: 0, record: record, keys: hashKeys, text: &text, strings: &strings)
         recordMethod(prefix + "9hashValueSivg", hashValueStart, text.count, strings: &strings)
         let base = accessorRef(text.count)
         address(.descriptors, equality, register: 0, text: &text)
@@ -962,11 +1023,15 @@ extension ELFMetadata {
         text.words(0xaa1f03e2)
         tailCall("swift_getWitnessTable", text: &text, strings: &strings)
         let hash = text.count
-        text.words(0xaa1403e0, 0xd2800001 | (shape << 5))
-        tailCall("ftls1_record_hashValue", text: &text, strings: &strings)
+        text.words(0xaa1403e0)
+        if let hashKeys { address(.descriptors, hashKeys, register: 1, text: &text) }
+        else { text.words(0xd2800001 | (shape << 5)) }
+        tailCall(hashName, text: &text, strings: &strings)
         let combine = text.count
-        text.words(0xaa1403e1, 0xd2800002 | (shape << 5))
-        tailCall("ftls1_record_hash", text: &text, strings: &strings)
+        text.words(0xaa1403e1)
+        if let hashKeys { address(.descriptors, hashKeys, register: 2, text: &text) }
+        else { text.words(0xd2800002 | (shape << 5)) }
+        tailCall(combineName, text: &text, strings: &strings)
         let seeded = text.count
         tailCall("$sSHsE13_rawHashValue4seedS2i_tF", text: &text, strings: &strings)
         conformance("SH", prefix: prefix, descriptor: descriptor, requirements: [

@@ -301,7 +301,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         ("number: Int", "number: Int?"),
         ("title: String", "title: String?"),
         ("body: String = \"\"", "body: String = \"text\""),
-        ("title: String", "title: Int"),
+        ("title: String", "title: UInt"),
         ("var body: String", "var body: String = \"\""),
     ] {
         let bad = source.replacingOccurrences(of: from, with: to)
@@ -357,5 +357,37 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     ] {
         let invalid = "public enum Route: String { case local, remote\n\(extra)\n}"
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
+@Test func nestedRawFieldInterface() throws {
+    let source = """
+        public struct Ticket: Codable, Hashable, Sendable {
+            public enum Phase: String, Codable, Sendable { case opened, closed = "finished" }
+            public var title: String
+            public var phase: Phase
+            public init(title: String, phase: Phase) { self.title = title; self.phase = phase }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Ticket.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 7)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
+    let text = try decoded.swiftDeclarations()
+    #expect(text.contains("public var `phase`: `Phase`"))
+    #expect(text.contains("extension `Ticket`.`Phase` : Swift.RawRepresentable"))
+    #expect(!text.contains("finished"))
+    for (from, to) in [
+        ("public enum", "enum"),
+        ("String, Codable", "String"),
+        ("phase: Phase", "phase: Phase?"),
+        ("case opened", "case opened = \"finished\""),
+    ] {
+        let bad = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
     }
 }

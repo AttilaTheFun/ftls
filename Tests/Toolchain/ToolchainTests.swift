@@ -47,6 +47,48 @@ import Testing
 import Foundation
 import WireValues
 
+@Test func importedNestedEnums() throws {
+    let encoder = JSONEncoder(), decoder = JSONDecoder()
+    encoder.outputFormatting = [.sortedKeys]
+    #expect(MemoryLayout<NotificationItem>.size == 17)
+    #expect(MemoryLayout<NotificationItem?>.size == 17)
+    #expect(MemoryLayout<NamedValue>.size == 40)
+    #expect(MemoryLayout<ShortPair>.size == 32)
+    #expect(MemoryLayout<Stamp>.size == 24)
+    let item = NotificationItem(sender: "m", state: .delivered)
+    #expect(NotificationItem.State(rawValue: "sent-out") == .delivered)
+    #expect(NotificationItem.State(rawValue: "delivered") == nil)
+    #expect(item.state.rawValue == "sent-out")
+    let wire = try encoder.encode(item)
+    #expect(String(decoding: wire, as: UTF8.self) == #"{"sender":"m","state":"sent-out"}"#)
+    let copy = try decoder.decode(NotificationItem.self, from: wire)
+    #expect(copy == item && copy.hashValue == item.hashValue)
+    #expect([item: true][copy] == true)
+    #expect(Mirror(reflecting: copy).children.first(where: { $0.label == "state" })?.value as? NotificationItem.State == .delivered)
+    let raw = try encoder.encode([item.state])
+    #expect(try decoder.decode([NotificationItem.State].self, from: raw) == [.delivered])
+    do {
+        _ = try decoder.decode(NotificationItem.self, from: Data(#"{"sender":"m","state":"bad"}"#.utf8))
+        Issue.record("invalid nested tag decoded")
+    } catch DecodingError.dataCorrupted(let context) {
+        #expect(context.codingPath.map(\.stringValue) == ["state"])
+    }
+    let text = String(repeating: "long string 🦊", count: 40)
+    let original = NamedValue(name: text, state: .other)
+    var changed = original
+    changed.value = text
+    changed.state = .hidden
+    #expect(original.state == .other && changed != original)
+    let array = [original, changed]
+    #expect(try decoder.decode([NamedValue].self, from: encoder.encode(array)) == array)
+    let pair = ShortPair(key: text, value: "xyz")
+    #expect(pair.key == text && pair.value == "xyz")
+    #expect(try decoder.decode(ShortPair.self, from: encoder.encode(pair)) == pair)
+    let stamp = Stamp(number: 42, text: text)
+    #expect(stamp.number == 42 && stamp.text == text)
+    #expect(try decoder.decode(Stamp.self, from: encoder.encode(stamp)) == stamp)
+}
+
 private protocol HasBoundary { var boundary: Int { get } }
 extension Channel: HasBoundary {}
 

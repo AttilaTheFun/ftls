@@ -28,25 +28,54 @@ public enum SwiftSymbol {
         }
         guard let first = type.parameters.first else { return symbol + "ACycfC" }
         var encoder = Types(words: words, next: words.seen.count + 1)
-        guard encoder.append(type.spelling(first)) else { return nil }
+        func parameter(_ i: Int, to encoder: inout Types) -> Bool {
+            if let nested = type.nested, nested.index == i {
+                guard let child = encoder.words.encode(nested.name) else { return false }
+                encoder.tokens.append(.reference(2))
+                encoder.tokens.append(.literal(child + "O"))
+                return true
+            }
+            return encoder.append(type.spelling(i))
+        }
+        encoder.tokens.append(.reference(2)) // constructed struct
+        guard parameter(first, to: &encoder) else { return nil }
         encoder.tokens.append(.literal("_"))
         for i in type.parameters.dropFirst() {
-            guard encoder.append(type.spelling(i)) else { return nil }
+            guard parameter(i, to: &encoder) else { return nil }
         }
-        return symbol + "AC" + encoder.render() + "tcfC"
+        return symbol + encoder.render() + "tcfC"
     }
 
     static func enumContext(module: String, name: String) -> String? {
         var words = Words()
-        guard let context = words.encode(module), let owner = words.encode(name) else { return nil }
-        return "$s" + context + owner + "O"
+        return enumContext(module: module, name: name, words: &words)
+    }
+
+    private static func enumContext(module: String, name: String, words: inout Words) -> String? {
+        guard let context = words.encode(module) else { return nil }
+        var stem = "$s" + context
+        var owner = name
+        if let dot = name.firstIndex(of: ".") {
+            guard let parent = words.encode(String(name[..<dot])) else { return nil }
+            stem += parent + "V"
+            owner = String(name[name.index(after: dot)...])
+        }
+        guard let identifier = words.encode(owner) else { return nil }
+        return stem + identifier + "O"
     }
 
     static func enumProperty(module: String, name: String, property: String) -> String? {
         var words = Words()
-        guard let context = words.encode(module), let owner = words.encode(name),
+        guard let context = enumContext(module: module, name: name, words: &words),
               let property = words.encode(property) else { return nil }
-        return "$s" + context + owner + "O" + property
+        return context + property
+    }
+
+    static func nestedField(module: String, record: String, field: String, child: String) -> String? {
+        var words = Words()
+        guard let module = words.encode(module), let parent = words.encode(record),
+              let member = words.encode(field), let type = words.encode(child) else { return nil }
+        return "$s" + module + parent + "V" + member + "AC" + type + "O"
     }
 
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],

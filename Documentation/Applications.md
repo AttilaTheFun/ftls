@@ -383,7 +383,7 @@ let decoded = try JSONDecoder().decode(ImageSize.self, from: data)
 precondition(decoded == size && decoded.width == 960)
 print(String(decoding: data, as: UTF8.self))
 SWIFT
-swiftc -I . main.swift Protocol.o "$runtime/Records.swift" -o client
+swiftc -I . main.swift Protocol.o "$runtime"/*.swift -o client
 ./client
 ```
 
@@ -446,12 +446,43 @@ witnesses retain the Strings on copy and transfer ownership on a move.
 When decoding throws, the runtime destroys only the Strings it already
 initialized, in reverse coding order.
 
-FTLS metadata version 5 describes these layouts. The supported form has
-three or four public properties occupying five to eight words, including
-at least one `String`. Other fields can be `Int` or `Bool`. Boolean fields
-cannot be adjacent. Empty String and Boolean literals are supported as
-initializer parameter defaults. Optional managed fields, nested public
-types and custom protocol implementations still require compiler work.
+FTLS metadata version 5 describes records containing a String, with up
+to four public properties and eight words. Other fields can be `Int` or
+`Bool`. The public initializer returns up to four words in registers.
+For values up to 24 bytes the inline value buffer also needs to retain
+Strings when copied. Empty String and Boolean literals are supported as
+initializer parameter defaults.
+
+### A nested enum in a record
+
+Version 7 adds one nested, public String enum with synthesized Codable.
+The record must have a String field and store the enum once. The enum
+can have 2 through 256 cases and explicit raw spellings. Adjacent byte
+fields, optional managed fields, custom protocol implementations, and
+combining this form with CodingKeys remain unsupported.
+
+For example, pass the unmodified `TaskItem.swift` and
+`RelayReceipt.swift` to the same compiler command instead of the five
+paths above. Use this Swift client to check the direct and indirect
+return conventions and the nested type names.
+
+```swift
+import Foundation
+import VisorProtocol
+
+let task = TaskItem(title: "Check result", state: .active)
+let receipt = RelayReceipt(message: "id", outcome: .read)
+let encoder = JSONEncoder()
+let decoder = JSONDecoder()
+let copy = try decoder.decode(TaskItem.self, from: encoder.encode(task))
+let reply = try decoder.decode(RelayReceipt.self, from: encoder.encode(receipt))
+precondition(copy == task && reply == receipt)
+print(copy.state.rawValue, reply.outcome.rawValue)
+```
+
+The record codec maps a tag to its raw String in the keyed container.
+A custom encoder or decoder that inspects the generic field type can
+distinguish this from Swift's synthesized call with the enum type.
 
 ## Calling String enum members from Swift
 

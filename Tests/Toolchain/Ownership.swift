@@ -33,7 +33,9 @@ private struct PartialDecoder: Decoder {
             if key.stringValue == "sender" { return text }
             throw DecodingError.keyNotFound(key, .init(codingPath: [], debugDescription: "intentional"))
         }
-        func decode<T: Decodable>(_ type: T.Type, forKey key: K) throws -> T { fatalError() }
+        func decode<T: Decodable>(_ type: T.Type, forKey key: K) throws -> T {
+            throw DecodingError.keyNotFound(key, .init(codingPath: [], debugDescription: "intentional"))
+        }
         func nestedContainer<N: CodingKey>(keyedBy: N.Type, forKey: K) throws -> KeyedDecodingContainer<N> { fatalError() }
         func nestedUnkeyedContainer(forKey: K) throws -> any UnkeyedDecodingContainer { fatalError() }
         func superDecoder() throws -> any Decoder { fatalError() }
@@ -59,6 +61,10 @@ private struct PartialDecoder: Decoder {
         _ = try Message(from: PartialDecoder(text: text))
         fatalError()
     } catch DecodingError.keyNotFound(let k, _) { precondition(k.stringValue == "title") }
+    do {
+        _ = try NotificationItem(from: PartialDecoder(text: text))
+        fatalError()
+    } catch DecodingError.keyNotFound(let k, _) { precondition(k.stringValue == "state") }
 }
 
 // Instantiate through generic code so the test reaches value witnesses
@@ -81,6 +87,17 @@ private struct PartialDecoder: Decoder {
 }
 
 @inline(never) private func exerciseOwnership(_ text: String) {
+    let item = NotificationItem(sender: text, state: .ready)
+    var sent = item
+    sent.state = .delivered
+    exerciseWitnesses(item, sent)
+    let inline: Any = item
+    let copiesOfInline = Array(repeating: inline, count: 4)
+    precondition(copiesOfInline[3] as? NotificationItem == item)
+    let named = NamedValue(name: text, state: .known, value: text)
+    exerciseWitnesses(named, NamedValue(name: text, state: .hidden))
+    let pair = ShortPair(key: text, value: text)
+    exerciseWitnesses(pair, ShortPair(key: text, value: ""))
     let original = Message(sender: text, body: text)
     var changed = original
     changed.title = text
