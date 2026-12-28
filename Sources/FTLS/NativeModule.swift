@@ -154,14 +154,19 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         self.integerLabels = integerLabels.isEmpty ? nil : integerLabels
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = wordRecords.contains(where: { $0.projections != nil || $0.realMask != nil }) ? 13 : !unions.isEmpty ? 12 : integerLabels.isEmpty ? Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords) : 11
+        self.version = Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords,
+                                   integers: self.integerLabels, unions: self.unions)
         self.name = name
         self.platform = platform
         self.exports = exports
     }
 
-    private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?) -> Int {
-        if records?.contains(where: { $0.realMask != nil || $0.projections != nil }) == true { return 13 }
+    private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
+                               integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.realMask != nil || $0.projections != nil }) == true { return 14 }
+        if unions?.contains(where: { $0.entries != nil }) == true { return 13 }
+        if unions != nil { return 12 }
+        if integers != nil { return 11 }
         if records?.contains(where: { $0.extended }) == true { return 10 }
         if records?.contains(where: { $0.identity != nil }) == true { return 9 }
         if records?.contains(where: { $0.numeric != nil }) == true { return 8 }
@@ -176,7 +181,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        let expected = wordRecords?.contains(where: { $0.projections != nil || $0.realMask != nil }) == true ? 13 : unions != nil ? 12 : integerLabels == nil ? Self.format(exports: exports, enums: rawEnums, records: wordRecords) : 11
+        let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords,
+                                   integers: integerLabels, unions: unions)
         if let integerLabels {
             guard platform == .linux, !integerLabels.isEmpty, Set(integerLabels).count == integerLabels.count,
                   integerLabels.allSatisfy({ $0 != "exactly" && SwiftSymbol.integerInitializer(module: name, label: $0) != nil }) else {
@@ -398,6 +404,10 @@ extension Index {
             }
             for fn in tree.functions {
                 defer { slot += 1 }
+                if fn.name == "==", let info = values?.functions[slot], let type = info.parameters.first?.type,
+                   info.parameters.map(\.type) == [type, type], values?.nativeUnions[type.name] != nil {
+                    throw tree.file.error(fn.offset, "custom equality on a public payload enum is unsupported")
+                }
                 if let callable = values?.functions[slot], callable.owner == .fixedInteger {
                     guard let label = callable.parameters.first?.label,
                           let symbol = SwiftSymbol.integerInitializer(module: module.name, label: label) else {
