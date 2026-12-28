@@ -1910,3 +1910,42 @@ Foundation Date in a stored field, names deeper than one parent, and
 unsupported self conversions. All 138 compiler tests, the importing
 client suite, Node scalar checks, and the focused ConnectionCode and
 SSHKeyLink clients passed. The clean 69-file audit above was at 26c0d34.
+
+### Wider records and 78 original VisorProtocol files
+
+The ARM64 Linux backend now uses a table of field kinds and byte
+offsets for managed records with more than 14 fields. Smaller shapes
+keep the compact representation. Getter and JSON projection call frames
+follow the actual lane count. The current bound is 128 internal lanes.
+Arrays of table-backed records and embedding those records as stored
+properties remain unsupported.
+
+The nine additional originals since #73 are AdminAppName, StatusItem,
+ResumableSession, SessionBackup and TurnWait, plus the latter four's
+JSON extensions. They exercise nested plain enums, guarded compactMap,
+an external enum's custom Decodable witness, and an optional instance
+of another type's nested enum. The Swift client checks both unknown
+and historic agent names, absent and present values, reflection,
+mutation, equality and hashing.
+
+With the implementation in 02cff96, the 78-file set from Visor 9472e05 passed whole and split
+compilation and stock-client relinking at -Onone and -O. The original
+client object uses the official compiler's module and links against
+either provider. Direct imports use the FTLS Swift interface.
+
+The optimized Swift 6.4.2 compiler crashed in SemanticARCOpts on the
+nested closure used for interface version selection. Replacing it with
+a loop fixed the worker build at f9ea5bd. With the pinned Visor archive
+and a separate probe target, the local Bazel worker manifest and action
+graph matched 78 originals and the official Swift client matched stock
+output. The full VisorProtocol target's worker parameters matched all
+124 original paths. That action still failed on Envelope.swift line 14
+at Codable. The full app and application tests remain pending.
+
+Swift 6.4.2 in the agent container passed 139 compiler, 9 inventory and
+32 differential tests. The SwiftPM and Bazel drivers, both worker modes
+and their output comparison passed. Parser comparison matched all 124
+originals. Node ran all Unicode scalar values and invalid boundaries in
+Fast and Compatible. The 73-field synthetic Swift client covers high
+mask bits, spilled arguments, a far String getter, Int? and JSON
+projection frames.
