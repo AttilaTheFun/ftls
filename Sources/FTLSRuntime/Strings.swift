@@ -304,6 +304,12 @@ public func splitOmitting(_ text: String, _ separator: String, _ omit: Bool) -> 
     text.split(separator: Character(separator), omittingEmptySubsequences: omit).map(String.init)
 }
 
+@_silgen_name("ftls1_string_dropWhitespace")
+public func dropWhitespace(_ text: String) -> (String, Int) {
+    let slice = text.drop(while: \.isWhitespace)
+    return (String(slice), text.utf8.distance(from: text.startIndex, to: slice.startIndex))
+}
+
 @_silgen_name("ftls1_string_dropping")
 public func dropping(_ text: String, _ count: Int) -> (String, Int) {
     let slice = text.dropFirst(count)
@@ -370,4 +376,27 @@ public func limitedSplit(_ input: String, _ separator: String, _ limit: Int) -> 
 @_silgen_name("ftls1_string_characterAt")
 public func characterAt(_ text: String, _ offset: Int) -> String {
     String(text[text.index(text.startIndex, offsetBy: offset)])
+}
+
+@_silgen_name("ftls1_string_materializeSlice")
+public func materializeSlice(_ text: consuming Substring) -> (String, Int) {
+    (String(text), text.base.utf8.distance(from: text.base.startIndex, to: text.startIndex))
+}
+
+@_silgen_name("ftls1_string_lastIndex")
+public func lastCharacterIndex(_ text: String, _ key: String) -> Int {
+    guard let i = text.lastIndex(of: Character(key)) else { return -1 }
+    return text.utf8.distance(from: text.startIndex, to: i)
+}
+
+@_silgen_name("ftls1_string_parseInt")
+public func parseInt(_ text: String) -> (Bool, Int) {
+    guard let number = Int(text) else { return (false, 0) }
+    return (true, number)
+}
+
+@_silgen_name("ftls1_string_splitSlices")
+public func splitSlices(_ text: String, _ separator: String) -> ([String], [Int]) {
+    let slices = text.split(separator: Character(separator))
+    return (slices.map(String.init), slices.map { text.utf8.distance(from: text.startIndex, to: $0.startIndex) })
 }

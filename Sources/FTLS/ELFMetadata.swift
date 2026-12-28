@@ -399,7 +399,7 @@ struct ELFMetadata {
             parts[ro].pointer(to: accessor)
             let fieldOffset = parts[fields].data.count
             parts[ro].pointer(to: Section.fields.symbol, offset: fieldOffset)
-            let payloads = type.union == nil ? 0 : count - 1
+            let payloads = type.union?.kinds.filter { $0 != .empty }.count ?? 0
             parts[ro].data.words(payloads, count - payloads)
 
             parts[rw].data.quads(0)
@@ -821,6 +821,10 @@ extension ELFMetadata {
                              fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false,
                              accessor: String = "", text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
+        if entry?.form == .storedList {
+            recordMember(.init(storedList: symbol), name: symbol, slot: slot, text: &text, strings: &strings)
+            return
+        }
         let ordered = layout.order
         let error = SourceFile(name: layout.name, source: "").error(0, "unsupported payload register layout")
         func mov(_ dst: Int, _ src: Int) { text.words(0xaa0003e0 | (src << 16) | dst) }
@@ -868,7 +872,9 @@ extension ELFMetadata {
         } else if let record {
             recordArguments(record, spillWords: spill, text: &text)
         }
-        if consumes || (entry != nil && entry?.form != .parse) {
+        if entry?.form == .initializer {
+            text.words(0xf90003e1 | (saved << 10))
+        } else if consumes || (entry != nil && entry?.form != .parse) {
             let parameters = entry?.form == .key ? 2 : entry?.form == .index ? 1 : 0
             mov(9, parameters)
             mov(10, parameters + 1)
@@ -899,6 +905,12 @@ extension ELFMetadata {
         text.words(0x910003e8 | (spill << 13))
         textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
         text.words(0x94000000)
+        if entry?.form == .initializer {
+            load(0, saved)
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            textRelocations.quads(text.count, (release << 32) | 283, 0)
+            text.words(0x94000000)
+        }
         if let record, consumes {
             // The private body borrows its argument. Destroy the Swift
             // initializer's owned copy on both success and failure.
@@ -994,11 +1006,11 @@ extension ELFMetadata {
                 text.words(0x7100017f | (ordinal << 10))
                 select(2, 12)
                 if let field = fields[ordinal] {
-                    let lane = first + field.first
+                    let lane = first + field.first + (layout.optionalTexts ? 1 : 0)
                     guard lane < 10 else { throw error }
                     load(9, lane)
                     select(0, 9)
-                    if field.type == .string {
+                    if field.type == .string || layout.optionalTexts {
                         load(10, lane + 1)
                         select(1, 10)
                     }
@@ -1058,7 +1070,15 @@ extension ELFMetadata {
         text.words(0xd10003ff | (frame << 13))
         store(30, saved)
         store(8, saved + 1)
+        let consumesText: Bool
         switch member.form {
+        case .sliceInit, .parse: consumesText = true
+        default: consumesText = false
+        }
+        switch member.form {
+        case .sliceInit:
+            call(external("ftls1_string_materializeSlice", strings: &strings))
+            store(1, saved + 2)
         case .parse: store(1, saved + 2)
         case .convert:
             store(20, saved + 2)
@@ -1073,7 +1093,7 @@ extension ELFMetadata {
         }
         text.words(0x910003e8 | (output << 13))
         call(1 + localCount + slot)
-        if case .parse = member.form {
+        if consumesText {
             load(0, saved + 2)
             call(external("swift_bridgeObjectRelease", strings: &strings))
         } else if let source {
@@ -1106,6 +1126,15 @@ extension ELFMetadata {
     // into the private lane order before assigning the two register banks.
     mutating func managedMethod(_ member: WordRecord.Member, signature: Signature, owner: WordRecord, records: [String: WordRecord],
                                 name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
+        if case .nestedText(let type) = member.form, let child = records[type] {
+            let start = text.count
+            text.words(0xa9bf7bf4, 0xaa0003f4)
+            recordArguments(child, spillWords: 0, text: &text)
+            textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
+            text.words(0x94000000, 0xa8c17bf4, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         if member.usesStringLayout {
             stringMethod(member, owner: owner, records: records, name: name, slot: slot, text: &text, strings: &strings)
             return
@@ -1115,7 +1144,7 @@ extension ELFMetadata {
         let boolean: Bool
         switch member.form {
         case .datedPredicate, .recordQuery: result = nil; count = 0; boolean = false
-        case .renderText, .recordInt, .recordDouble, .recordBool, .recordText: result = nil; count = 0; boolean = false
+        case .listGetter, .renderText, .recordInt, .recordDouble, .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
         case .query(let labels, let type):
@@ -1324,7 +1353,24 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .sliceInit, .listGetter, .textTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .pairInit:
+            // Save the consumed argument's owner and preserve the four
+            // result registers across its release.
+            text.words(0xa9bd7be1)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0xa90107e0, 0xa9020fe2, 0xf94003e0)
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            textRelocations.quads(text.count, (release << 32) | 283, 0)
+            text.words(0x94000000, 0xa94107e0, 0xa9420fe2, 0xa8c37bff, 0xd65f03c0)
+        case .stringLookup(_, let array):
+            // Rotate the borrowed receiver ahead of the String argument.
+            text.words(0xaa0003e9, 0xaa0103ea)
+            let width = array ? 1 : 4
+            for i in 0..<width { text.words(0xaa0003e0 | ((i + 2) << 16) | i) }
+            text.words(0xaa0903e0 | width, 0xaa0a03e0 | (width + 1))
+            textRelocations.quads(text.count, (symbol << 32) | 282, 0)
+            text.words(0x14000000)
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.

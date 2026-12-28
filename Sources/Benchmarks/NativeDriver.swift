@@ -1869,7 +1869,77 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var isLocal: Bool { name.hasPrefix("local") }
         }
         """)
-    let names = ["LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    try write("Ranked.swift", """
+        public struct Ranked: Hashable, Sendable {
+            public var key: String
+            public var value: String
+            public init(key: String, value: String) {
+                self.key = key
+                self.value = value
+            }
+            public init(_ text: String) { self.init(key: text, value: text) }
+            public func match(prefix text: String) -> String? {
+                guard text.hasPrefix(key) else { return nil }
+                return value
+            }
+        }
+        extension Array where Element == Ranked {
+            public func match(prefix text: String) -> String? {
+                compactMap { entry in entry.match(prefix: text).map { (entry.key.count, $0) } }.max { $0.0 < $1.0 }?.1
+            }
+        }
+        """)
+    try write("Action.swift", #"""
+        public enum Action: Equatable, Sendable {
+            case show(String?)
+            case hide(String?)
+            case reset(String?)
+            public static let suggestions = [Ranked(key: "show", value: "Show everything in the directory")]
+            public init?(_ input: String) {
+                let text = input.drop(while: \.isWhitespace)
+                let name = text.prefix { !$0.isWhitespace }
+                let tail = text.dropFirst(name.count).drop(while: \.isWhitespace)
+                let value = tail.isEmpty ? nil : String(tail)
+                switch name {
+                case "show": self = .show(value)
+                case "hide": self = .hide(value)
+                case "reset": self = .reset(value)
+                default: return nil
+                }
+            }
+        }
+        """#)
+    try write("Itinerary.swift", """
+        public struct Itinerary: Hashable, Sendable {
+            public struct Stop: Hashable, Sendable {
+                public var city: String
+                public var code: String
+                public var number: Int
+                public init(city: String, code: String, number: Int) {
+                    self.city = city
+                    self.code = code
+                    self.number = number
+                }
+                public init?(_ text: Substring) {
+                    guard let i = text.lastIndex(of: "#"),
+                          let n = Int(text[text.index(after: i)...]) else { return nil }
+                    self.init(city: String(text[..<i]), code: "XYZ", number: n)
+                }
+                public var label: String { city + code }
+            }
+            public var end: Stop
+            public var earlier: [Stop]
+            public var note: String?
+            public init(end: Stop, earlier: [Stop] = [], note: String? = nil) {
+                self.end = end
+                self.earlier = earlier
+                self.note = note
+            }
+            public var stops: [Stop] { earlier + [end] }
+            public static func title(_ stop: Stop) -> String { stop.label }
+        }
+        """)
+    let names = ["Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2151,6 +2221,17 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
         contact.label = "new"
         precondition(identity(contact) == "new")
+        let stop = Itinerary.Stop(("🪐/" + long + "#42").dropFirst(2))!
+        precondition(stop.number == 42 && Itinerary.title(stop) == long + "XYZ")
+        precondition(Itinerary.Stop("invalid"[...]) == nil)
+        let trip = Itinerary(end: stop, earlier: [stop], note: long)
+        precondition(trip.stops == [stop, stop] && Set([trip, trip]).count == 1)
+        let ranked = [Ranked("a"), Ranked(key: "abc", value: long), Ranked(key: "abc", value: "tie")]
+        precondition(ranked.match(prefix: "abcd") == long && ranked.match(prefix: "xyz") == nil)
+        precondition(ranked[0].match(prefix: "a") == "a" && [Ranked]().match(prefix: "a") == nil)
+        precondition(Action.suggestions.first?.value == "Show everything in the directory")
+        let actions = [Action("  show " + long), Action("hide"), Action("reset   "), Action("unknown")]
+        precondition(actions == [.show(long), .hide(nil), .reset(nil), nil])
         let parts = FieldNames.parts(long + "/🇨🇦")
         precondition(parts?.key == long && parts?.rest == "/🇨🇦")
         precondition(LinkName("/missing") == nil && LinkName("local/root")?.isLocal == true)

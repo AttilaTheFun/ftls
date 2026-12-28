@@ -1,7 +1,7 @@
 import FTLSCore
 
 struct UnionEntry: Sendable, Codable, Equatable {
-    enum Form: String, Sendable, Codable { case getter, method, index, key, parse }
+    enum Form: String, Sendable, Codable { case getter, method, index, key, parse, initializer, storedList }
     enum Result: String, Sendable, Codable {
         case value, optional, string, flag, maybeString, maybeDouble, maybeInt, maybeWide, maybeBool, maybeList, maybeMap
 
@@ -40,11 +40,20 @@ struct UnionEntry: Sendable, Codable, Equatable {
     let form: Form
     let name: String
     let result: Result
+    var element: String?
 
     init?(_ info: Callable, owner: String) {
         name = info.function.name
         guard info.parameters.allSatisfy({ $0.defaultValue == nil && $0.label == "_" }) else { return nil }
         switch info.function.kind {
+        case .initializer where info.parameters.map(\.type) == [.string] && info.result == .optional(.record(owner)):
+            form = .initializer
+            result = .optional
+        case .typeGetter where info.tree.storedGetterOffsets.contains(info.function.offset):
+            guard case .collection(let type, false) = info.result else { return nil }
+            form = .storedList
+            result = .value
+            element = type
         case .free where info.parameters.map(\.type) == [.string] && info.result == .optional(.record(owner)):
             form = .parse
             result = .optional
@@ -77,6 +86,10 @@ struct UnionEntry: Sendable, Codable, Equatable {
     func symbol(module: String, owner: String) -> String? {
         guard isIdentifier(name), name != "_", let prefix = SwiftSymbol.enumContext(module: module, name: owner) else { return nil }
         switch form {
+        case .initializer: return result == .optional ? prefix + "yACSgSScfC" : nil
+        case .storedList:
+            guard result == .value, let element, isIdentifier(element) else { return nil }
+            return SwiftSymbol.enumList(module: module, name: owner, property: name, element: element)
         case .parse:
             guard result == .optional else { return nil }
             return SwiftSymbol.enumParser(module: module, name: name, owner: owner)
@@ -93,6 +106,8 @@ struct UnionEntry: Sendable, Codable, Equatable {
     func declaration(owner: String) -> String {
         let type = result.spelling(owner)
         switch form {
+        case .initializer: return "  public init?(_ text: Swift.String)\n"
+        case .storedList: return "  public static let `\(name)`: [`\(element ?? "")`]\n"
         case .getter: return "  public var `\(name)`: \(type) { get }\n"
         case .method: return "  public func `\(name)`() -> \(type)\n"
         case .index: return "  public subscript(index: Swift.Int) -> \(type) { get }\n"

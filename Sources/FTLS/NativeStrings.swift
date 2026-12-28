@@ -5,15 +5,15 @@ import FTLSCore
 enum StringOperation: String, CaseIterable {
     case copy, release, concat, append, removeLast, uppercase, lowercase, utf8, decode
     case signed, unsigned, boolean, splitCount, splitContains, dropFirst
-    case splitStrings, splitHead, allNumbers, uppercasePrefix
+    case splitSlices, splitStrings, splitHead, allNumbers, uppercasePrefix
     case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty, splitFirst, join
 
-    case firstIndex, indexAfter, before, through, from
+    case lastIndex, parseInt, firstIndex, indexAfter, before, through, from
     case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
     case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix, arrayContains
-    case splitSlice, splitWhitespace, replacing, prefix, subset
+    case dropWhitespace, splitSlice, splitWhitespace, replacing, prefix, subset
     case characterAt, nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
     case percentEncode, percentDecode, replaceOccurrences, limitedSplit
     var symbol: String { "ftls1_string_" + rawValue }
@@ -33,6 +33,7 @@ enum StringOperation: String, CaseIterable {
         case .splitWhitespace: return Signature(parameters: string, result: .nativeUInt)
         case .replaceOccurrences, .replacing: return Signature(parameters: string + string + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .splitOmitting: return Signature(parameters: string + string + [.bool], result: .nativeUInt)
+        case .dropWhitespace: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .dropping: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .joinSuffix: return Signature(parameters: [.nativeUInt, .nativeInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .range, .lastRange: return Signature(parameters: string + string, result: .bool, moreResults: [.nativeInt, .nativeInt], swiftTuple: true)
@@ -63,7 +64,9 @@ enum StringOperation: String, CaseIterable {
             return Signature(parameters: string + string + [.bool] + string, result: .u64,
                              moreResults: [.u64], swiftString: true)
         case .indexAfter: return Signature(parameters: string + [.nativeInt], result: .nativeInt)
-        case .firstIndex, .splitCount: return Signature(parameters: string + string, result: .nativeInt)
+        case .parseInt: return Signature(parameters: string, result: .bool, moreResults: [.nativeInt], swiftTuple: true)
+        case .lastIndex, .firstIndex, .splitCount: return Signature(parameters: string + string, result: .nativeInt)
+        case .splitSlices: return Signature(parameters: string + string, result: .nativeUInt, moreResults: [.nativeUInt], swiftTuple: true)
         case .splitStrings: return Signature(parameters: string + string, result: .nativeUInt)
         case .allNumbers: return Signature(parameters: string, result: .bool)
         case .arrayContains: return Signature(parameters: [.nativeUInt] + string, result: .bool)
@@ -187,7 +190,8 @@ extension ValueChecker {
               let separator = tree.children(label).first, tree[separator].kind == .string else { return nil }
         let literal = tree.text(separator)
         guard Self.scalarLiteral(literal) != nil else { throw error(separator, "expected one scalar separator") }
-        let text = try require(base, .string)
+        let text = try expr(base)
+        guard text.type == .string || text.type == .substring else { throw error(base, "expected String or Substring") }
         return (text, try require(separator, .string))
     }
 

@@ -466,6 +466,10 @@ extension ValueChecker {
         let comparison = Binary(rawValue: name)?.comparison == true
         let context = comparison ? nil : expected
         let left = try expr(lhs, expected: hint(rhs) ?? context)
+        if left.type == .substring, tree[rhs].kind == .string, name == "==" || name == "!=" {
+            let text = Value(type: .string, first: left.first, count: 2)
+            return try binary(name, text, require(rhs, .string), at: id)
+        }
         let right: Value
         if name == "+", left.type == .string, tree[rhs].kind == .invoke,
            let method = tree.children(rhs).first, tree.text(method) == "dropFirst" {
@@ -527,7 +531,10 @@ extension ValueChecker {
         let thenNode = parts[parts.startIndex + 1]
         let mark = temporaries.count
         let yes: Value
-        if let expected, case .optional = expected {
+        if expected == nil, tree[thenNode].kind == .reference, tree.text(thenNode) == "nil",
+           let other = hint(parts.last!), other != .void {
+            yes = zero(.optional(other.payload))
+        } else if let expected, case .optional = expected {
             // Promote the first arm before choosing the join type so
             // both "flag ? n : nil" and "flag ? nil : n" can typecheck.
             yes = try require(thenNode, expected)

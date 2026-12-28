@@ -327,10 +327,18 @@ final class ValueChecker {
         let mark = owners.count
         let temp = temporaries.count
         let source: Value
+        var split: (offsets: Value, origin: Value)?
         if tree[sequence].kind == .member, ["utf8", "unicodeScalars"].contains(tree.text(sequence)) {
             source = try materializeArray(sequence, at: id)
         } else if let (input, separator) = try splitOperands(sequence) {
-            stringCall(.splitStrings, input, separator)
+            if input.type == .substring {
+                let offsets = allocate(.array(.int))
+                let origin = snapshot(Value(type: .scalar(.nativeInt), first: input.first + 2, count: 1))
+                stringCall(.splitSlices, input, separator)
+                pop(offsets)
+                owners.append(offsets)
+                split = (offsets, origin)
+            } else { stringCall(.splitStrings, input, separator) }
             let strings = allocate(.array(.string))
             pop(strings)
             source = try acceptOwned(strings, at: sequence)
@@ -365,7 +373,14 @@ final class ValueChecker {
             item = try readCell(array, item: name, keyed: false, key: i, at: id)
         default: throw error(sequence, "unsupported element access")
         }
-        let bound = index.managed(item.type) ? try binding(item, at: id) : item
+        var bound = index.managed(item.type) ? try binding(item, at: id) : item
+        if let split {
+            let slice = allocate(.substring)
+            copy(bound, to: slice.first)
+            arrayCall(.int, .get, split.offsets, i)
+            body.code += [.get(split.origin.first), .binary(.add, .nativeInt), .set(slice.first + 2)]
+            bound = slice
+        }
         if let (offset, name) = enumerated {
             if tree.text(offset) != "_" { try bind(offset, snapshot(i), mutable: false) }
             if tree.text(name) != "_" { try bind(name, bound, mutable: false) }

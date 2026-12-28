@@ -37,13 +37,29 @@ public enum SwiftSymbol {
     }
 
     static func recordMember(module: String, owner: String, member: WordRecord.Member) -> String? {
+        let owner = member.arrayExtension && owner.hasPrefix("Array<") ? String(owner.dropFirst(6).dropLast()) : owner
         var words = Words()
         func valid(_ name: String) -> Bool { isIdentifier(name) && name != "_" }
-        guard valid(member.name), let parent = words.encode(module), let record = words.encode(owner),
-              let name = words.encode(member.name) else { return nil }
-        let context = "$s" + parent + record + "V"
+        guard valid(member.name), let parent = words.encode(module) else { return nil }
+        var context = "$s" + parent
+        for part in owner.split(separator: ".") {
+            guard let encoded = words.encode(String(part)) else { return nil }
+            context += encoded + "V"
+        }
+        guard let name = words.encode(member.name) else { return nil }
         let stem = context + name
         switch member.form {
+        case .sliceInit: return context + "yAESgSscfC"
+        case .textTransform: return stem + "yS2SFZ"
+        case .nestedText(let type), .listGetter(let type):
+            guard type.hasPrefix(owner + "."), let leaf = words.encode(String(type.dropFirst(owner.count + 1))) else { return nil }
+            if case .nestedText = member.form { return stem + "ySSAC" + leaf + "VFZ" }
+            return stem + "SayAC" + leaf + "VGvg"
+        case .pairInit: return context + "yACSScfC"
+        case .stringLookup(let label, let array):
+            guard valid(label), let argument = words.encode(label) else { return nil }
+            let base = array ? "$sSa" + parent + "AA" + context.dropFirst(parent.count + 2) + "RszlE" + name : stem
+            return base + argument + "SSSgSS_tF"
         case .staticString: return stem + "SSvgZ"
         case .staticUInt16: return stem + "s6UInt16VvgZ"
         case .renderText: return stem + "SSyF"
@@ -215,8 +231,10 @@ public enum SwiftSymbol {
             if let child = type.embeddedField(i) {
                 if child.required == true {
                     if encoder.positions[child.type] != nil { return encoder.append(child.type) }
-                    guard let name = encoder.words.encode(child.type) else { return false }
-                    encoder.tokens.append(.reference(0))
+                    let local = child.type.hasPrefix(type.name + ".")
+                    let leaf = local ? String(child.type.dropFirst(type.name.count + 1)) : child.type
+                    guard let name = encoder.words.encode(leaf) else { return false }
+                    encoder.tokens.append(.reference(local ? 2 : 0))
                     encoder.positions[child.type] = encoder.next + 1
                     encoder.tokens.append(.literal(name + "V"))
                     encoder.next += 2
@@ -252,6 +270,12 @@ public enum SwiftSymbol {
                 let array = "[" + list.element + "]"
                 if encoder.positions[array] != nil {
                     guard encoder.append(array) else { return false }
+                } else if encoder.positions[list.element] != nil {
+                    encoder.tokens.append(.literal("Say"))
+                    guard encoder.append(list.element) else { return false }
+                    encoder.tokens.append(.literal("G"))
+                    encoder.positions[array] = encoder.next
+                    encoder.next += 1
                 } else {
                     let local = list.element.hasPrefix(type.name + ".")
                     let item = local ? String(list.element.dropFirst(type.name.count + 1)) : list.element
@@ -327,6 +351,13 @@ public enum SwiftSymbol {
         return stem + identifier + "O"
     }
 
+    static func enumList(module: String, name: String, property: String, element: String) -> String? {
+        var words = Words()
+        guard let context = enumContext(module: module, name: name, words: &words),
+              let property = words.encode(property), let item = words.encode(element) else { return nil }
+        return context + property + "SayAA" + item + "VGvgZ"
+    }
+
     static func enumProperty(module: String, name: String, property: String) -> String? {
         var words = Words()
         guard let context = enumContext(module: module, name: name, words: &words),
@@ -340,7 +371,9 @@ public enum SwiftSymbol {
               let member = words.encode(field) else { return nil }
         var symbol = "$s" + module + parent + "V" + member + "AA"
         let parts = type.split(separator: ".")
-        if enumeration && parts.count == 2 {
+        if !enumeration && parts.count == 2 && parts[0] == record {
+            symbol = String(symbol.dropLast(2)) + "AC"
+        } else if enumeration && parts.count == 2 {
             guard let owner = words.encode(String(parts[0])) else { return nil }
             symbol += owner + "V"
         } else if parts.count != 1 { return nil }

@@ -216,6 +216,12 @@ extension ValueChecker {
                     let child = args[0].value
                     let literalContext = tree[child].kind == .integer || s.floating
                     let value = try expr(child, expected: hint(child) ?? (literalContext ? type : nil))
+                    if index.runtime, s == .nativeInt, value.type == .substring || value.type == .string {
+                        stringCall(.parseInt, value)
+                        let result = allocate(.optional(.scalar(.nativeInt)))
+                        pop(result)
+                        return result
+                    }
                     guard case .scalar(let from) = value.type, from.integer || from.floating else {
                         throw error(id, "expected numeric argument")
                     }
@@ -665,6 +671,16 @@ extension ValueChecker {
                 return try acceptOwned(result, at: id)
             }
             let value = try expr(base)
+            if value.type == .string || value.type == .substring, name == "drop", args.map(\.label) == ["while"],
+               tree[args[0].value].kind == .keyPath, let path = tree.children(args[0].value).first,
+               tree[path].kind == .member, tree.text(path) == "isWhitespace",
+               let root = tree.children(path).first, tree[root].kind == .reference, tree.text(root) == "$0" {
+                stringCall(.dropWhitespace, value)
+                if value.type == .substring { body.code += [.get(value.first + 2), .binary(.add, .nativeInt)] }
+                let result = allocate(.substring)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if value.type == .string, name == "split", args.map(\.label) == ["whereSeparator"],
                tree[args[0].value].kind == .keyPath, let path = tree.children(args[0].value).first,
                tree[path].kind == .member, tree.text(path) == "isWhitespace",
@@ -759,12 +775,12 @@ extension ValueChecker {
                 }
                 return result
             }
-            if value.type == .string || value.type == .substring, name == "firstIndex", args.count == 1, args[0].label == "of" {
+            if value.type == .string || value.type == .substring, name == "firstIndex" || name == "lastIndex", args.count == 1, args[0].label == "of" {
                 let key = args[0].value
                 guard tree[key].kind == .string, Self.scalarLiteral(tree.text(key)) != nil else {
                     throw error(key, "expected single-scalar Character literal")
                 }
-                stringCall(.firstIndex, value, try require(key, .string))
+                stringCall(name == "firstIndex" ? .firstIndex : .lastIndex, value, try require(key, .string))
                 let result = allocate(.optional(.stringIndex))
                 body.code += [.set(result.first + 1), .get(result.first + 1), .literal(.nativeInt, 0),
                               .binary(.ge, .nativeInt), .set(result.first)]
@@ -785,8 +801,13 @@ extension ValueChecker {
                 }
                 return scalar(.f64)
             }
-            if value.type == .string, name == "index", args.count == 1, args[0].label == "after" {
-                stringCall(.indexAfter, value, try require(args[0].value, .stringIndex))
+            if value.type == .string || value.type == .substring, name == "index", args.count == 1, args[0].label == "after" {
+                let position = try require(args[0].value, .stringIndex)
+                if value.type == .substring {
+                    body.code += [.get(position.first), .get(value.first + 2), .binary(.sub, .nativeInt)]
+                    stringCall(.indexAfter, value, scalar(.nativeInt))
+                    body.code += [.get(value.first + 2), .binary(.add, .nativeInt)]
+                } else { stringCall(.indexAfter, value, position) }
                 let result = allocate(.stringIndex)
                 pop(result)
                 return result
