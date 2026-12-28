@@ -122,7 +122,8 @@ extension ValueChecker {
 
     func collectionLiteral(_ id: NodeID, item: String, keyed: Bool) throws -> Value {
         let parts = Array(tree.children(id))
-        guard (tree[id].kind == .dictionary) == keyed, parts.count <= 512 else {
+        guard (tree[id].kind == .dictionary) == keyed, parts.count <= 512,
+              !keyed || parts.count.isMultiple(of: 2) else {
             throw error(id, "invalid collection literal or too many elements")
         }
         cellCall(keyed ? .makeMap : .makeList)

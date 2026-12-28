@@ -325,6 +325,17 @@ extension ValueChecker {
                 pop(target.value)
                 return .void
             }
+            if name == "append", args.count == 1, args[0].label == "_",
+               let target = place(base), target.value.type == .string {
+                guard discardedExpression == id, target.mutable, !inDefault, localName == nil else {
+                    throw error(id, "String.append requires mutable storage")
+                }
+                try checkRead(target.value, at: id)
+                let text = try require(args[0].value, .string)
+                stringCall(.append, target.value, text)
+                pop(target.value)
+                return .void
+            }
             if let target = place(base), target.value.type == .string, name == "removeLast", args.isEmpty {
                 guard discardedExpression == id, target.mutable else {
                     throw error(id, "String.removeLast requires a mutable String and a discarded result")

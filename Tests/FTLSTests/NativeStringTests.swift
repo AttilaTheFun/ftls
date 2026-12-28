@@ -450,3 +450,34 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
     }
 }
+
+@Test func recursiveCollectionDiagnostics() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("TreeTools", runtime: true))
+    let source = """
+        enum Tree: Equatable {
+            case leaf(Int), children([Tree]), attributes([String: Tree])
+        }
+        public func count(_ n: Int) -> Int {
+            var nodes: [Tree] = [.leaf(n)]
+            var attrs: [String: Tree] = [:]
+            nodes.append(.children(nodes))
+            attrs["nodes"] = .children(nodes)
+            return attrs.count
+        }
+        """
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    for (from, to) in [
+        ("var nodes", "let nodes"),
+        ("var attrs", "let attrs"),
+        ("attrs[\"nodes\"]", "attrs[n]"),
+        (".children(nodes)", "n"),
+        ("[String: Tree]", "[Int: Tree]"),
+        ("children([Tree])", "children(Tree)"),
+        ("var attrs: [String: Tree] = [:]", "var attrs: [String: Tree] = []"),
+        ("enum Tree", "public enum Tree"),
+    ] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}

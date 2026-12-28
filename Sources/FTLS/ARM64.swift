@@ -579,6 +579,9 @@ struct ARM64: ~Copyable {
                     }
                     _ = pop()
                 } else if signature.swiftTuple {
+                    // Mixed floating tuples need a shared register assignment
+                    // on both sides. Only imported helpers return them today.
+                    assert((0..<signature.resultCount).allSatisfy { !signature.resultType($0).floating })
                     for i in (0..<signature.resultCount).reversed() {
                         let word = pop()
                         code.move(Reg(i), word, signature.resultType(i))

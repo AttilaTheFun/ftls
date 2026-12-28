@@ -345,6 +345,52 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let library = #"""
+        enum Branch: Equatable {
+            case absent
+            case count(Int)
+            case flag(Bool)
+            case ratio(Double)
+            case text(String)
+            case label(String)
+            case list([Branch])
+            case map([String: Branch])
+        }
+
+        func score(_ item: Branch) -> Int {
+            switch item {
+            case .absent: return -1
+            case .flag(let enabled): return enabled ? 8 : 1
+            case .count(let n): return n
+            case .ratio(let n): return n == 3.5 ? 3 : -1
+            case .text(let text): return text.count
+            case .label(let text): return text.count + 2
+            case .list(let list): return list.count + score(list[0])
+            case .map(let map): return map.count + score(map["path"] ?? .absent)
+            }
+        }
+
+        public func inspect(_ text: String, _ n: Int) -> Int {
+            var list: [Branch] = [.text(text), .ratio(3.5), .flag(true), .count(n)]
+            let old = list
+            list.append(.label(text))
+            if old.count != 4 || list == old || list[0] == list[4] { return -10 }
+            var map: [String: Branch] = ["path": .list(list)]
+            let saved = map
+            map["path"] = .map(saved)
+            map["one"] = .absent
+            if saved == map || map["missing"] != nil || saved["path"] != .list(list) { return -11 }
+            let nested = Branch.map(map)
+            let copy = nested
+            if copy != nested { return -12 }
+            return score(nested) + score(list[1]) + score(list[2]) + score(list[3]) + score(list[4])
+        }
+        public func matching(_ c: UInt32) -> String {
+            let scalar = Unicode.Scalar(c)
+            var result = "x"
+            if scalar == "a" { result.append("b") }
+            if "c" != scalar { result.append("d") }
+            return result
+        }
         enum Link: String, CaseIterable {
             case local, remote = "remote-link"
             static let legacy = "older connection type"
@@ -479,6 +525,8 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         for (i, value) in results.enumerated() {
             precondition(value == String(repeating: "λ", count: i + 16) + String(i + 16))
         }
+        precondition(matching(97) == "xbd" && matching(99) == "x" && matching(0xd800) == "xd")
+        precondition(inspect("🌿", 3) == 26)
         precondition(linkNames(false) == ["local", "remote-link"])
         precondition(linkNames(true) == ["local", "remote-link", "older connection type"])
         precondition(raw(true) == "remote-link" && raw(false) == "local")
@@ -534,6 +582,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(fallback("") == escaped())
         precondition(repaired([255, 97, 128]) == "�a�")
         for x in results {
+            precondition(inspect(x, x.count) == 3 * x.count + 21)
             let y = "ß😅" + x
             precondition(roundTrip(y) == y && joined(x, y) == x + "\n\n" + y)
             precondition(fallback(y) == y.lowercased())
@@ -551,6 +600,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
                  "--ftls-declarations", path("API.swift"), "-c", path("Text.swift"), "-o", path("Text.o")])
         try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
+                 root.appendingPathComponent("Sources/FTLSRuntime/PayloadCells.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
         guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
     }
