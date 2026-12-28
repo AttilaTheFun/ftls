@@ -352,6 +352,55 @@ Only FTLS reads the two implementation files in this sequence. The
 official compiler reads the emitted interface to build the importable
 module. Link the object and FTLSRuntime when running a client.
 
+### Testing a keyed record
+
+From the FTLS checkout, with the same pinned Visor source directory as
+above, build the original ImageSize definition and a separate official
+Swift consumer. This checks the record in isolation.
+
+```sh
+swift build --product swiftc
+compiler="$PWD/.build/debug/swiftc"
+runtime="$PWD/Sources/FTLSRuntime"
+sources="$VISOR/libraries/visor_protocol/Sources"
+out="$(mktemp -d)"
+cd "$out"
+"$compiler" --compatible --ftls-runtime -module-name VisorProtocol \
+    -parse-as-library -c -o Protocol.o \
+    -emit-module-interface-path VisorProtocol.swiftinterface \
+    --ftls-manifest coverage.json "$sources/ImageSize.swift"
+swiftc -frontend -compile-module-from-interface VisorProtocol.swiftinterface \
+    -module-name VisorProtocol -o VisorProtocol.swiftmodule
+cat > main.swift <<'SWIFT'
+import Foundation
+import VisorProtocol
+var size = ImageSize(width: 1920, height: 1080)
+size.width /= 2
+let encoder = JSONEncoder()
+encoder.outputFormatting = [.sortedKeys]
+let data = try encoder.encode(size)
+let decoded = try JSONDecoder().decode(ImageSize.self, from: data)
+precondition(decoded == size && decoded.width == 960)
+print(String(decoding: data, as: UTF8.self))
+SWIFT
+swiftc -I . main.swift Protocol.o "$runtime/Records.swift" -o client
+./client
+```
+
+The Linux ARM64 record path exports frozen structs with public `Int`
+and `Int?` properties and a single public initializer. Up to four
+64-bit words fit in this implementation. An optional takes two words,
+including its tag. Trailing padding belongs to the stride. For example,
+a record with an `Int` and a trailing `Int?` has size 17 and stride 24.
+FTLS compiles the initializer body and emits metadata, accessors and
+the requested protocol witnesses. The runtime uses keyed containers.
+
+The tests under `Tests/Toolchain` cover missing and null optionals,
+literal defaults, a private String-backed `CodingKeys` enum that changes
+key order and names and omits a property, error paths, hash collections
+and copying through `Any`. Managed fields, nested public types and
+custom protocol implementations require further compiler work.
+
 ## Reproducing the headless overlays
 
 Work on a disposable Linux ARM64 lease. Start with clean checkouts at

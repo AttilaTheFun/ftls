@@ -565,6 +565,11 @@ struct ARM64: ~Copyable {
                         code.move(Reg(i), payload, signature.moreResults[i])
                     }
                     _ = pop()
+                } else if signature.swiftTuple {
+                    for i in (0..<signature.resultCount).reversed() {
+                        let word = pop()
+                        code.move(Reg(i), word, signature.resultType(i))
+                    }
                 } else if signature.swiftString {
                     let high = pop()
                     let low = pop()

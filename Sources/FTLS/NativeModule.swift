@@ -100,6 +100,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         let sendable: Bool
     }
     let rawEnums: [RawEnum]?
+    let wordRecords: [WordRecord]?
 
     public let version: Int
     public let name: String
@@ -110,22 +111,37 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         self.init(name: name, platform: platform, exports: exports, rawEnums: [])
     }
 
-    init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum]) {
+    init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = []) {
+        self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = !rawEnums.isEmpty ? 3 : (exports.contains { $0.enumOwner != nil } ? 2 : 1)
+        self.version = Self.format(exports: exports, hasEnums: !rawEnums.isEmpty, hasRecords: !wordRecords.isEmpty)
         self.name = name
         self.platform = platform
         self.exports = exports
     }
 
+    private static func format(exports: [Export], hasEnums: Bool, hasRecords: Bool) -> Int {
+        if hasRecords { return 4 }
+        if hasEnums { return 3 }
+        return exports.contains { $0.enumOwner != nil } ? 2 : 1
+    }
+
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        let expected = rawEnums == nil ? (exports.contains { $0.enumOwner != nil } ? 2 : 1) : 3
+        let expected = Self.format(exports: exports, hasEnums: rawEnums != nil, hasRecords: wordRecords != nil)
         guard version == expected, isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
             throw file.error(0, "invalid native module name or interface version")
         }
         var names = Set<String>(), symbols = Set<String>()
         var owners = Set(exports.compactMap(\.enumOwner))
+        if let wordRecords {
+            guard platform == .linux, !wordRecords.isEmpty else { throw file.error(0, "invalid record interface") }
+            for record in wordRecords {
+                guard record.valid(module: name), owners.insert(record.name).inserted else {
+                    throw file.error(0, "invalid or duplicate record in \(name)")
+                }
+            }
+        }
         if let rawEnums {
             guard platform == .linux, !rawEnums.isEmpty else {
                 throw file.error(0, "invalid enum interface")
@@ -158,6 +174,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             return "Swift." + type
         }
         var text = "// FTLS scalar declarations for \(name)\n"
+        for record in wordRecords ?? [] { text += record.declarations }
         for item in rawEnums ?? [] {
             text += "public enum `\(item.name)` : Swift.String, Swift.Hashable"
             if item.sendable { text += ", Swift.Sendable" }
@@ -217,6 +234,8 @@ extension Index {
         let prefix = "ftls1_\(module.name.utf8.count)_\(module.name)_"
         var exports: [ModuleInterface.Export] = []
         var rawEnums: [ModuleInterface.RawEnum] = []
+        var wordRecords: [WordRecord] = []
+        var initializers: Set<String> = []
         var slot = 0
         let namespaces = Set(trees.flatMap(\.publicNamespaces))
         for tree in trees {
@@ -231,6 +250,12 @@ extension Index {
                 throw tree.file.error(offset, "exporting nominal types and aliases is unsupported")
             }
             if !module.enumBodies {
+                for record in tree.records where tree.publicNominals.contains(record.name) {
+                    guard let abi = values?.wordRecords[record.name] else {
+                        throw tree.file.error(record.offset, "unsupported public struct '\(record.name)'")
+                    }
+                    wordRecords.append(abi)
+                }
                 for id in tree.enumerations {
                     let name = tree.text(id)
                     guard !namespaces.contains(name) else { continue }
@@ -265,6 +290,26 @@ extension Index {
             }
             for fn in tree.functions {
                 defer { slot += 1 }
+                if let record = values?.wordRecords[fn.owner] {
+                    let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
+                    let signature = declarations[slot].signature
+                    guard fn.isPublic, fn.kind == .initializer, fn.result == "Self",
+                          labels == record.parameters.map({ record.fields[$0] }),
+                          signature.resultCount == record.words,
+                          let symbol = SwiftSymbol.recordInitializer(module: module.name, type: record),
+                          initializers.insert(record.name).inserted else {
+                        throw tree.file.error(fn.offset, "expected one supported public record initializer")
+                    }
+                    // Only the foreign entry needs the Swift optional layout.
+                    // Internal calls continue to pass presence before payload.
+                    if record.optional != 0 {
+                        declarations[slot].linkName = symbol + "_ftls"
+                    } else {
+                        declarations[slot].linkName = symbol
+                        declarations[slot].signature.swiftTuple = signature.resultCount > 1
+                    }
+                    continue
+                }
                 guard fn.isPublic else {
                     declarations[slot].linkName = prefix + "local_\(slot)"
                     continue
@@ -328,7 +373,11 @@ extension Index {
                 }
             }
         }
-        let result = ModuleInterface(name: module.name, platform: platform, exports: exports, rawEnums: rawEnums)
+        guard wordRecords.count == initializers.count else {
+            throw SourceFile(name: module.name, source: "").error(0, "missing public record initializer")
+        }
+        let result = ModuleInterface(name: module.name, platform: platform, exports: exports,
+                                     rawEnums: rawEnums, wordRecords: wordRecords)
         try result.validate()
         if let values {
             let localSymbols = Set(declarations.map(\.symbol))

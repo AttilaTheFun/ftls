@@ -7,6 +7,35 @@ public enum SwiftSymbol {
         encode(module: module, enumOwner: nil, name: name, labels: labels, parameters: parameters, result: result)
     }
 
+    static func recordContext(module: String, name: String, member: String? = nil) -> String? {
+        var words = Words()
+        guard let parent = words.encode(module), let type = words.encode(name) else { return nil }
+        var symbol = "$s" + parent + type + "V"
+        if let member {
+            guard let suffix = words.encode(member) else { return nil }
+            symbol += suffix
+        }
+        return symbol
+    }
+
+    static func recordInitializer(module: String, type: WordRecord) -> String? {
+        var words = Words()
+        guard let parent = words.encode(module), let name = words.encode(type.name) else { return nil }
+        var symbol = "$s" + parent + name + "V"
+        for index in type.parameters {
+            guard let suffix = words.encode(type.fields[index]) else { return nil }
+            symbol += suffix
+        }
+        guard let first = type.parameters.first else { return symbol + "ACycfC" }
+        var encoder = Types(words: words, next: words.seen.count + 1)
+        guard encoder.append(type.spelling(first)) else { return nil }
+        encoder.tokens.append(.literal("_"))
+        for i in type.parameters.dropFirst() {
+            guard encoder.append(type.spelling(i)) else { return nil }
+        }
+        return symbol + "AC" + encoder.render() + "tcfC"
+    }
+
     static func enumContext(module: String, name: String) -> String? {
         var words = Words()
         guard let context = words.encode(module), let owner = words.encode(name) else { return nil }
@@ -101,7 +130,7 @@ public enum SwiftSymbol {
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
                 tokens.append(.literal("G"))
-            case "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?":
+            case "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?":
                 guard append(String(type.dropLast())) else { return false }
                 tokens.append(.literal("Sg"))
             case "Unicode.Scalar":

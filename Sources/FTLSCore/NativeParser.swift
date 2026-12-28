@@ -69,7 +69,7 @@ struct Parser: ~Copyable {
                 try advance()
                 guard ["struct", "extension"].contains(token.text) else { throw error("expected a struct or extension") }
             }
-            if isPublic && token.text != "func" && token.text != "enum" { tree.publicTypeOffset = token.offset }
+            if isPublic && token.text != "func" && token.text != "enum" && token.text != "struct" { tree.publicTypeOffset = token.offset }
             switch token.text {
             case "import":
                 try advance()
@@ -113,11 +113,12 @@ struct Parser: ~Copyable {
         }
     }
 
-    mutating func enumeration(owner: String, isPublic: Bool = false) throws {
+    mutating func enumeration(owner: String, isPublic: Bool = false, restricted: Bool = false) throws {
         let first = tree.functions.count
         try require("enum")
         let type = try name()
         let full = owner.isEmpty ? type.text : owner + "." + type.text
+        if restricted && type.text != "CodingKeys" { throw error("restricted nested types are unsupported") }
         var hasStrings = false, iterable = false, equatable = false
         var bases: [(String, Int)] = []
         let inherits = try take(":")
@@ -134,13 +135,17 @@ struct Parser: ~Copyable {
                     guard !hasStrings else { throw error("duplicate enum raw type") }
                     hasStrings = true
                 }
-                guard ["String", "Sendable", "CaseIterable", "Equatable", "Hashable", "Codable"].contains(token.text) else {
+                guard ["String", "Sendable", "CaseIterable", "Equatable", "Hashable", "Codable"].contains(token.text) ||
+                        (token.text == "CodingKey" && type.text == "CodingKeys" && !owner.isEmpty && !isPublic) else {
                     throw error("unsupported enum inheritance")
                 }
                 try advance()
             } while try take(",")
         }
         try require("{")
+        if restricted && !bases.contains(where: { $0.0 == "CodingKey" }) {
+            throw error("expected a CodingKey enum")
+        }
         tree.recordInheritance(full, at: type.offset, bases)
         var cases: [NodeID] = []
         var raw: [String] = []
@@ -222,7 +227,7 @@ struct Parser: ~Copyable {
         if try take("private") { access = .lexical }
         else if try take("fileprivate") { access = .file }
         else { access = fileDefault ? .file : nil }
-        if access != nil && (token.text == "struct" || token.text == "enum") {
+        if access != nil && token.text == "struct" {
             throw error("restricted nested types are unsupported")
         }
         return access
@@ -294,7 +299,7 @@ struct Parser: ~Copyable {
                 continue
             }
             if token.text == "enum" {
-                try enumeration(owner: owner, isPublic: visible)
+                try enumeration(owner: owner, isPublic: visible, restricted: access != nil)
                 try separator()
                 continue
             }

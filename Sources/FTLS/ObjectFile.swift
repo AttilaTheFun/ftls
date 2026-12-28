@@ -117,7 +117,19 @@ struct ObjectFile {
                       included?.contains(item.symbol) != false else { continue }
                 owners.append(EnumDescriptor(name: owner, cases: []))
             }
-            try metadata.emit(module: api.name, owners: owners, text: &table.text,
+            let records = (api.wordRecords ?? []).filter { record in
+                guard let source else { return true }
+                return index.values?.records[record.name]?.0.file.name == source
+            }
+            var initializers: [String: Int] = [:]
+            if records.contains(where: { $0.optional != 0 }) {
+                for slot in definitions {
+                    let fn = index.declarations[slot].function
+                    if fn.kind == .initializer { initializers[fn.owner] = slot - definitions.lowerBound }
+                }
+            }
+            try metadata.emit(module: api.name, owners: owners, records: records,
+                              initializers: initializers, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count)
         }
         // Mach-O's r_symbolnum is 24 bits and r_address is signed. Keep
@@ -254,7 +266,7 @@ struct Bytes {
     mutating func quads(_ values: Int...) {
         for value in values {
             u32(UInt32(truncatingIfNeeded: value))
-            u32(UInt32(value >> 32))
+            u32(UInt32(truncatingIfNeeded: value >> 32))
         }
     }
 
