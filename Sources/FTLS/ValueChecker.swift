@@ -49,6 +49,7 @@ final class ValueChecker {
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
+    var terminalDelegation: NodeID?
     var localProcedure = false
     var localName: String?
     var localExpression = false
@@ -328,6 +329,11 @@ final class ValueChecker {
         let source: Value
         if tree[sequence].kind == .member, ["utf8", "unicodeScalars"].contains(tree.text(sequence)) {
             source = try materializeArray(sequence, at: id)
+        } else if let (input, separator) = try splitOperands(sequence) {
+            stringCall(.splitStrings, input, separator)
+            let strings = allocate(.array(.string))
+            pop(strings)
+            source = try acceptOwned(strings, at: sequence)
         } else { source = try expr(sequence) }
         let array = try binding(source, at: id)
         _ = endOperands(temp, preserving: .void)
@@ -364,7 +370,19 @@ final class ValueChecker {
             if tree.text(offset) != "_" { try bind(offset, snapshot(i), mutable: false) }
             if tree.text(name) != "_" { try bind(name, bound, mutable: false) }
         } else { try bind(id, bound, mutable: false) }
+        // A delegation immediately followed by a bare return cannot run
+        // twice. On the empty and exhausted paths self is still uninitialized.
+        let items = tree.children(block)
+        let outerDelegation = terminalDelegation
+        let before = initialized
+        let possible = possiblyInitialized
+        if info.initializer, items.count >= 2, let exit = items.last,
+           tree[exit].kind == .exit, tree.children(exit).isEmpty {
+            terminalDelegation = items[items.endIndex - 2]
+        }
         let exits = try statements(block)
+        terminalDelegation = outerDelegation
+        if info.initializer { initialized = before; possiblyInitialized = possible }
         if !exits { releaseOwners(from: itemMark) }
         owners.removeLast(owners.count - itemMark)
         body.code += step
@@ -376,7 +394,7 @@ final class ValueChecker {
                            localResult: Value? = nil, earlyExit: Value? = nil) throws {
         if localResult != nil && tree[range].kind != .binary { throw error(range, "expected a local integer range") }
         if index.runtime && (tree[range].kind == .reference || tree[range].kind == .member ||
-                             tree[range].kind == .transform) {
+                             tree[range].kind == .transform || tree[range].kind == .invoke) {
             return try arrayLoop(id, range, block)
         }
         let low: NodeID, high: NodeID, inclusive: Bool, descending: Bool

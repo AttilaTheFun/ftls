@@ -361,3 +361,8 @@ public func characterLetter(_ text: String) -> Bool { Character(text).isLetter }
 
 @_silgen_name("ftls1_string_isNumber")
 public func characterNumber(_ text: String) -> Bool { Character(text).isNumber }
+
+@_silgen_name("ftls1_string_limitedSplit")
+public func limitedSplit(_ input: String, _ separator: String, _ limit: Int) -> [String] {
+    input.split(separator: Character(separator), maxSplits: limit).map(String.init)
+}

@@ -463,7 +463,7 @@ extension ValueChecker {
                 return try invoke(name, type, nil, nil, args, context: context, at: id)
             }
             if name == "init", tree.text(base) == "self", info.initializer, let receiver {
-                guard possiblyInitialized.isDisjoint(with: receiver.value.slots), loopDepth == 0 else { throw error(id, "self already initialized") }
+                guard possiblyInitialized.isDisjoint(with: receiver.value.slots), loopDepth == 0 || terminalDelegation == id else { throw error(id, "self already initialized") }
                 let value = try construct(receiver.value.type, args, at: id)
                 if case .optional(let payload) = value.type {
                     guard case .optional = info.result, payload == receiver.value.type else {
@@ -576,6 +576,23 @@ extension ValueChecker {
                 }
                 throw error(id, "unsupported Array method")
             }
+            if name == "insert", args.map(\.label) == ["charactersIn"], tree.importsFoundation,
+               let target = place(base), target.value.type == .allowedCharacters {
+                guard discardedExpression == id, target.mutable, !inDefault, localName == nil else {
+                    throw error(id, "expected a mutable CharacterSet")
+                }
+                try checkRead(target.value, at: id)
+                stringCall(.append, target.value, try require(args[0].value, .string))
+                pop(target.value)
+                return .void
+            }
+            if name == "split", args.map(\.label) == ["separator", "maxSplits"],
+               let (text, separator) = try splitOperands(id, allowOmitFlag: true) {
+                stringCall(.limitedSplit, text, separator, try require(args[1].value, .scalar(.nativeInt)))
+                let result = allocate(.array(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if name == "split", args.map(\.label) == ["separator", "omittingEmptySubsequences"],
                let (text, separator) = try splitOperands(id, allowOmitFlag: true) {
                 stringCall(.splitOmitting, text, separator, try require(args[1].value, .bool))
@@ -601,6 +618,20 @@ extension ValueChecker {
                let root = tree.children(path).first, tree[root].kind == .reference, tree.text(root) == "$0" {
                 stringCall(.splitWhitespace, value)
                 let result = allocate(.array(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if value.type == .string, name == "addingPercentEncoding", tree.importsFoundation,
+               args.map(\.label) == ["withAllowedCharacters"] {
+                stringCall(.percentEncode, value, try require(args[0].value, .allowedCharacters))
+                let result = allocate(.optional(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if value.type == .string, name == "replacingOccurrences", tree.importsFoundation,
+               args.map(\.label) == ["of", "with"] {
+                stringCall(.replaceOccurrences, value, try require(args[0].value, .string), try require(args[1].value, .string))
+                let result = allocate(.string)
                 pop(result)
                 return try acceptOwned(result, at: id)
             }

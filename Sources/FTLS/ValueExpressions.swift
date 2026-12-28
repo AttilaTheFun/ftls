@@ -204,6 +204,12 @@ extension ValueChecker {
         let parts = tree.children(id)
         let first = parts.first
         if let location = place(id) { return try read(location, at: id) }
+        if index.runtime, tree.importsFoundation, name == "alphanumerics", let first,
+           tree[first].kind == .reference, tree.text(first) == "CharacterSet", local("CharacterSet") == nil,
+           resolve("CharacterSet") == nil {
+            let storage = smallString("".utf8)
+            return Value(type: .allowedCharacters, first: storage.first, count: 2)
+        }
         let type = first.map { staticBase($0) } ?? expected?.payload
         if let type {
             if let tag = index.cases[type]?.firstIndex(of: name) {
@@ -246,6 +252,12 @@ extension ValueChecker {
             return scalar(.nativeInt)
         }
         let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
+        if name == "removingPercentEncoding", value.type == .string, tree.importsFoundation {
+            stringCall(.percentDecode, value)
+            let result = allocate(.optional(.string))
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
         if name == "timeIntervalSince1970", value.type == .date, tree.importsFoundation, let slot = index.dateInterval {
             push(value)
             body.code.append(.call(index.functions.count + slot))
