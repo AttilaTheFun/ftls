@@ -680,8 +680,10 @@ final class ValueChecker {
                 }
                 try checkRead(target.value, at: lhs)
                 let mark = temporaries.count
-                let value = try require(rhs, .record(item))
+                // Evaluate subscript arguments before the RHS. Both may
+                // change state, so load the current dictionary in storeCell.
                 let key = try require(parts.last!, .string)
+                let value = try require(rhs, .record(item))
                 try storeCell(target.value, key: key, item: value, unique: false, at: lhs)
                 _ = endOperands(mark, preserving: .void)
                 return
