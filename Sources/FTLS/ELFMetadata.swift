@@ -1077,6 +1077,19 @@ extension ELFMetadata {
                 integer += 1
             }
         }
+        // Expand the borrowed optional payload before loading argument
+        // registers. Its temporary lanes can share the result buffer.
+        func callHelper(_ name: String) {
+            let target = external(name, strings: &strings)
+            textRelocations.quads(text.count, (target << 32) | 283, 0)
+            text.words(0x94000000)
+        }
+        if let child = record.embedded {
+            load(0, inputs + record.slot(child.index))
+            recordShape(child.shape, register: 1, text: &text)
+            text.words(0x910003e2 | (outputs << 13))
+            callHelper("ftls1_record_readChild")
+        }
         var lane = 0
         func send(_ slot: Int, tag: Bool = false, presence: Bool = false) {
             let reg = lane < 8 ? lane : 9
@@ -1093,6 +1106,15 @@ extension ELFMetadata {
         for i in record.parameters {
             if record.isDouble(i) { fp += 1; continue }
             let slot = record.slot(i)
+            if let child = record.embedded, child.index == i {
+                for n in 0...child.lanes {
+                    if child.floating(n) {
+                        text.words(0xfd4003e0 | ((outputs + n) << 10) | fp)
+                        fp += 1
+                    } else { send(outputs + n - inputs) }
+                }
+                continue
+            }
             if record.isOptionalTag(i) {
                 let reg = lane < 8 ? lane : 9
                 text.words(0x394003e0 | ((inputs + slot) << 13) | reg,
@@ -1118,6 +1140,11 @@ extension ELFMetadata {
         text.words(0x910003e8 | (outputs << 13))
         textRelocations.quads(text.count, (symbol << 32) | 283, 0)
         text.words(0x94000000)
+        if let child = record.embedded {
+            load(0, inputs + record.slot(child.index))
+            recordShape(child.optionalShape, register: 1, text: &text)
+            callHelper("ftls1_record_destroy")
+        }
         for i in record.parameters.reversed() where record.isString(i) || record.isList(i) {
             load(0, inputs + record.slot(i) + (record.isList(i) ? 0 : 1))
             if record.isNullableString(i) { text.words(0xb4000040) } // cbz x0, skip
@@ -1128,6 +1155,15 @@ extension ELFMetadata {
         lane = outputs
         for i in record.fields.indices {
             let slot = record.offset(i) / 8
+            if let child = record.embedded, child.index == i {
+                text.words(0x91000100 | (slot << 13))
+                recordShape(child.shape, register: 1, text: &text)
+                text.words(0x910003e2 | (lane << 13))
+                callHelper("ftls1_record_writeChild")
+                load(8, saved + 1)
+                lane += 1 + child.lanes
+                continue
+            }
             if record.isOptionalTag(i) {
                 text.words(0x394003eb | (lane << 13), 0x394003e9 | ((lane + 1) << 13),
                            0x7100017f, 0x5280000c | (record.nested!.cases.count << 5), 0x1a890189,
@@ -1409,7 +1445,16 @@ extension ELFMetadata {
             let byte = record.isByte(i)
             let member: String
             let ref: Int
-            if let wrapper = record.wrapper, wrapper.index == i {
+            if let child = record.embedded, child.index == i {
+                guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
+                                                            type: child.type),
+                      let type = SwiftSymbol.recordContext(module: module, name: child.type) else {
+                    throw SourceFile(name: module, source: "").error(0, "unsupported optional record symbol")
+                }
+                member = symbol + "Sg"
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string(String(type.dropFirst(2)) + "Sg")
+            } else if let wrapper = record.wrapper, wrapper.index == i {
                 guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
                                                             type: wrapper.type),
                       let type = SwiftSymbol.recordContext(module: module, name: wrapper.type) else {
@@ -1419,7 +1464,7 @@ extension ELFMetadata {
                 member = symbol + suffix
                 parts[refs].data.align(2)
                 ref = parts[refs].data.string(String(type.dropFirst(2)) + suffix)
-            } else if let list = record.list, list.index == i {
+            } else if let list = record.arrayField(i) {
                 parts[refs].data.align(2)
                 if list.element == "String" {
                     member = base + "SaySSG"
@@ -1479,7 +1524,11 @@ extension ELFMetadata {
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
-            if record.isList(i) {
+            if let child = record.embedded, child.index == i {
+                text.words(0xaa0803e0, 0x91000281 | (offset << 10))
+                recordShape(child.optionalShape, register: 2, text: &text)
+                tailCall("ftls1_record_copy", text: &text, strings: &strings)
+            } else if record.isList(i) {
                 text.words(0xf9400280 | (slot << 10))
                 tailCall("swift_bridgeObjectRetain", text: &text, strings: &strings)
             } else if record.isDouble(i) {
@@ -1516,7 +1565,11 @@ extension ELFMetadata {
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
                 let set = text.count
-                if record.isList(i) {
+                if let child = record.embedded, child.index == i {
+                    text.words(0xaa0003e1, 0x91000280 | (offset << 10))
+                    recordShape(child.optionalShape, register: 2, text: &text)
+                    tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
+                } else if record.isList(i) {
                     // Exchange the owned array buffer, then consume the old reference.
                     text.words(0xf9400289 | (slot << 10), 0xf9000280 | (slot << 10), 0xaa0903e0)
                     tailCall("swift_bridgeObjectRelease", text: &text, strings: &strings)
@@ -1559,13 +1612,19 @@ extension ELFMetadata {
             if record.isInt64(entry.index) { flags |= 192 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
-            if let wrapper = record.wrapper, wrapper.index == entry.index,
+            if let child = record.embedded, child.index == entry.index,
+               let type = SwiftSymbol.recordContext(module: module, name: child.type) {
+                parts[ro].data.words(flags | 0x61, start, cursor)
+                let symbol = external(type + "N", strings: &strings)
+                parts[ro].pointer(to: symbol)
+                parts[ro].data.words(0)
+            } else if let wrapper = record.wrapper, wrapper.index == entry.index,
                let type = SwiftSymbol.recordContext(module: module, name: wrapper.type) {
                 parts[ro].data.words(flags, start, cursor)
                 let symbol = external(type + "N", strings: &strings)
                 parts[ro].pointer(to: symbol)
                 parts[ro].data.words(1) // generic coding through the wrapper's witness
-            } else if let list = record.list, list.index == entry.index {
+            } else if let list = record.arrayField(entry.index) {
                 parts[ro].data.words(flags | 48, start, cursor)
                 if list.element == "String" { parts[ro].data.words(0) }
                 else if let name = SwiftSymbol.recordContext(module: module, name: list.element) {
@@ -1574,7 +1633,19 @@ extension ELFMetadata {
                 } else { throw SourceFile(name: module, source: "").error(0, "invalid list element") }
                 parts[ro].data.words(0)
             } else if let nested = record.nested, nested.index == entry.index {
-                parts[ro].data.words(flags | 64, start, cursor, tableOffset, nested.values.count)
+                if nested.external == true && record.hasCoders {
+                    guard let type = SwiftSymbol.enumContext(module: module, name: nested.name) else {
+                        throw SourceFile(name: module, source: "").error(0, "invalid enum element")
+                    }
+                    // A zero case count selects witness-based coding, so a
+                    // custom decoder also runs inside a synthesized record.
+                    parts[ro].data.words(flags | 64, start, cursor)
+                    let symbol = external(type + "N", strings: &strings)
+                    parts[ro].pointer(to: symbol)
+                    parts[ro].data.words(0)
+                } else {
+                    parts[ro].data.words(flags | 64, start, cursor, tableOffset, nested.values.count)
+                }
             } else {
                 parts[ro].data.words(flags, start, cursor)
                 parts[ro].data.quads(entry.value ?? 0)
@@ -1583,7 +1654,7 @@ extension ELFMetadata {
         for entry in record.coding {
             if let key = entry.key { parts[ro].data.data += key.utf8 }
         }
-        if let nested = record.nested {
+        if let nested = record.nested, nested.external != true || !record.hasCoders {
             let start = try rawStrings(nested.values, module: module)
             assert(start - keys == tableOffset)
         }

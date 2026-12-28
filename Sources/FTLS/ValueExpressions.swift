@@ -421,6 +421,9 @@ extension ValueChecker {
         if index.runtime, expected == nil, !parts.isEmpty, configuration.typeChecking != .explicit {
             let fallback: ValueType = tree[parts.first!].kind == .string ? .string : .scalar(.nativeInt)
             let inferred = parts.lazy.compactMap { self.hint($0) }.first ?? fallback
+            if case .record(let item) = inferred, case .collection = resolve("[" + item + "]") {
+                return try collectionLiteral(id, item: item, keyed: false)
+            }
             if let element = ArrayElement.allCases.first(where: { $0.type == inferred }) {
                 return try arrayLiteral(id, element)
             }

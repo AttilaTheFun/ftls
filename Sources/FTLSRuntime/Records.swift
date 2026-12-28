@@ -11,7 +11,8 @@ private struct CodingEntry {
     var useDefault: Bool { flags & 4 != 0 }
     var list: Bool { flags & 48 == 48 }
     var string: Bool { flags & 48 == 16 }
-    var wrapper: Bool { string && table[index + 4] == 1 }
+    var embedded: Bool { flags & 0xf0 == 0x60 }
+    var usesWitness: Bool { embedded || (string && table[index + 4] == 1) || (enumeration && caseCount == 0) }
     // The relative reference points at the element's Swift metadata.
     // String has a reserved zero offset and needs no relocation.
     var element: Any.Type {
@@ -73,6 +74,11 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
                 let entry = CodingEntry(table: keys, index: 1 + i * 5)
                 if entry.list {
                     (destination + entry.offset).assumingMemoryBound(to: AnyObject.self).deinitialize(count: 1)
+                } else if entry.embedded {
+                    func destroy<T>(_ type: T.Type) {
+                        (destination + entry.offset).assumingMemoryBound(to: T?.self).deinitialize(count: 1)
+                    }
+                    _openExistential(entry.element, do: destroy)
                 } else if entry.string && entry.optional {
                     (destination + entry.offset).assumingMemoryBound(to: String?.self).deinitialize(count: 1)
                 } else if entry.string {
@@ -92,7 +98,7 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             completed += 1
             continue
         }
-        if entry.wrapper {
+        if entry.usesWitness {
             func decode<T: Decodable>(_ type: T.Type) throws {
                 if entry.optional {
                     let value = try container.decodeIfPresent(type, forKey: entry.key)
@@ -185,7 +191,7 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
                 try container.encode(array, forKey: entry.key)
             }
             try _openExistential(entry.element as! any Encodable.Type, do: encode)
-        } else if entry.wrapper {
+        } else if entry.usesWitness {
             func encode<T: Encodable>(_ type: T.Type) throws {
                 let field = source + entry.offset
                 if entry.optional {
@@ -230,6 +236,19 @@ private struct RecordShape {
     var extended: Bool { bits > 0xffff }
     var packed: Bool { bits & (1 << 62) != 0 }
     func code(_ i: Int) -> Int { (bits >> (4 + i * 4)) & 15 }
+    // An optional child follows the parent codes as a second packed
+    // shape. Only children whose first spare word is an array qualify.
+    func child(_ i: Int) -> RecordShape? {
+        guard packed && code(i) == 8 else { return nil }
+        return RecordShape(bits: (1 << 62) | ((bits & ~(1 << 62)) >> (4 + count * 4)))
+    }
+    var spareOffset: Int { offset((0..<count).first(where: list)!) }
+    func present(_ field: UnsafeRawPointer) -> Bool {
+        field.load(fromByteOffset: spareOffset, as: UInt.self) != 0
+    }
+    var lanes: Int {
+        (0..<count).reduce(0) { $0 + (nullableString($1) ? 3 : string($1) || optional($1) ? 2 : 1) }
+    }
     func list(_ i: Int) -> Bool { packed && code(i) == 7 }
     func real(_ i: Int) -> Bool { packed ? code(i) == 2 : bits & (1 << (32 + i)) != 0 }
     func byte(_ i: Int) -> Bool { packed ? code(i) == 1 : bits & ((extended ? 256 : 16) << i) != 0 }
@@ -241,7 +260,7 @@ private struct RecordShape {
             var end = 0
             for j in 0..<i {
                 if !byte(j) { end = (end + 7) & ~7 }
-                end += byte(j) ? 1 : string(j) ? 16 : optional(j) ? 9 : 8
+                end += byte(j) ? 1 : string(j) ? 16 : optional(j) ? 9 : child(j)?.size ?? 8
             }
             return i == count || byte(i) ? end : (end + 7) & ~7
         }
@@ -267,7 +286,14 @@ private func equalFields(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ sha
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.list(i) {
+        if layout.child(i) != nil {
+            let entry = CodingEntry(table: keys!, index: 1 + i * 5)
+            func equal<T: Equatable>(_ type: T.Type) -> Bool {
+                (lhs + offset).assumingMemoryBound(to: T?.self).pointee ==
+                    (rhs + offset).assumingMemoryBound(to: T?.self).pointee
+            }
+            if !_openExistential(entry.element as! any Equatable.Type, do: equal) { return false }
+        } else if layout.list(i) {
             let entry = CodingEntry(table: keys!, index: 1 + i * 5)
             func equal<T: Equatable>(_ element: T.Type) -> Bool {
                 (lhs + offset).assumingMemoryBound(to: [T].self).pointee ==
@@ -355,6 +381,16 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
                 hasher.combine((source + entry.offset).assumingMemoryBound(to: [T].self).pointee)
             }
             _openExistential(entry.element as! any Hashable.Type, do: combine)
+        } else if entry.embedded {
+            func combine<T: Hashable>(_ type: T.Type) {
+                hasher.combine((source + entry.offset).assumingMemoryBound(to: T?.self).pointee)
+            }
+            _openExistential(entry.element as! any Hashable.Type, do: combine)
+        } else if entry.enumeration && entry.usesWitness {
+            func combine<T: Hashable>(_ type: T.Type) {
+                hasher.combine((source + entry.offset).assumingMemoryBound(to: T.self).pointee)
+            }
+            _openExistential(entry.element as! any Hashable.Type, do: combine)
         } else if entry.enumeration {
             if entry.optional {
                 let tag = Int(source.load(fromByteOffset: entry.offset, as: UInt8.self))
@@ -406,7 +442,9 @@ public func destroyRecord(_ value: UnsafeMutableRawPointer, _ shape: Int) {
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.list(i) {
+        if let child = layout.child(i) {
+            if child.present(value + offset) { destroyRecord(value + offset, child.bits) }
+        } else if layout.list(i) {
             (value + offset).assumingMemoryBound(to: AnyObject.self).deinitialize(count: 1)
         } else if layout.nullableString(i) {
             (value + offset).assumingMemoryBound(to: String?.self).deinitialize(count: 1)
@@ -422,7 +460,13 @@ public func copyRecord(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.list(i) {
+        if let child = layout.child(i) {
+            if child.present(source + offset) {
+                _ = copyRecord(destination + offset, source + offset, child.bits)
+            } else {
+                destination.storeBytes(of: 0 as UInt, toByteOffset: offset + child.spareOffset, as: UInt.self)
+            }
+        } else if layout.list(i) {
             let field = (source + offset).assumingMemoryBound(to: AnyObject.self)
             (destination + offset).initializeMemory(as: AnyObject.self, to: field.pointee)
         } else if layout.nullableString(i) {
@@ -473,35 +517,7 @@ public func readRecord<T>(_ list: [T], _ index: Int, _ shape: Int, _ spare: Int,
     withUnsafeTemporaryAllocation(of: T.self, capacity: 1) { storage in
         storage.initializeElement(at: 0, to: list[index])
         let base = UnsafeRawPointer(storage.baseAddress!)
-        var lane = 0
-        for i in 0..<layout.count {
-            let field = base + layout.offset(i)
-            if layout.optional(i) {
-                let present = field.load(fromByteOffset: 8, as: UInt8.self) == 0
-                output[lane] = present ? 1 : 0
-                output[lane + 1] = present ? field.load(as: UInt.self) : 0
-                lane += 2
-            } else if layout.byte(i) {
-                let tag = UInt(field.load(as: UInt8.self))
-                if spare >> 16 == i + 1 {
-                    output[lane] = tag == UInt(spare & 65535) ? 0 : 1
-                    lane += 1
-                }
-                output[lane] = tag
-                lane += 1
-            } else {
-                if layout.nullableString(i) {
-                    output[lane] = field.load(fromByteOffset: 8, as: UInt.self) == 0 ? 0 : 1
-                    lane += 1
-                }
-                output[lane] = field.load(as: UInt.self)
-                lane += 1
-                if layout.string(i) {
-                    output[lane] = field.load(fromByteOffset: 8, as: UInt.self)
-                    lane += 1
-                }
-            }
-        }
+        readLanes(layout, base, spare, output)
         // The individual fields now own this copy.
     }
 }
@@ -512,36 +528,101 @@ public func appendRecord<T>(_ list: consuming [T], _ shape: Int, _ spare: Int,
     let layout = RecordShape(bits: shape)
     precondition(MemoryLayout<T>.size == layout.size)
     withUnsafeTemporaryAllocation(byteCount: layout.size, alignment: MemoryLayout<T>.alignment) { bytes in
-        var lane = 0
-        for i in 0..<layout.count {
-            let field = bytes.baseAddress! + layout.offset(i)
-            if layout.optional(i) {
-                field.storeBytes(of: input[lane + 1], as: UInt.self)
-                field.storeBytes(of: input[lane] == 0 ? UInt8(1) : 0, toByteOffset: 8, as: UInt8.self)
-                lane += 2
-            } else if layout.byte(i) {
-                var tag = input[lane]
-                if spare >> 16 == i + 1 {
-                    tag = tag == 0 ? UInt(spare & 65535) : input[lane + 1]
-                    lane += 1
-                }
-                field.storeBytes(of: UInt8(truncatingIfNeeded: tag), as: UInt8.self)
-                lane += 1
-            } else {
-                let absent = layout.nullableString(i) && input[lane] == 0
-                if layout.nullableString(i) { lane += 1 }
-                field.storeBytes(of: absent ? 0 : input[lane], as: UInt.self)
-                lane += 1
-                if layout.string(i) {
-                    field.storeBytes(of: absent ? 0 : input[lane], toByteOffset: 8, as: UInt.self)
-                    lane += 1
-                }
-            }
-        }
+        writeLanes(layout, bytes.baseAddress!, spare, input)
         // Input lanes are borrowed. Array.append takes a separate copy.
         list.append(bytes.baseAddress!.assumingMemoryBound(to: T.self).pointee)
     }
     return list
+}
+
+@_cdecl("ftls1_record_readChild")
+public func readChild(_ field: UnsafeRawPointer, _ shape: Int, _ output: UnsafeMutablePointer<UInt>) {
+    let child = RecordShape(bits: shape)
+    if child.present(field) {
+        output[0] = 1
+        readLanes(child, field, 0, output + 1)
+    } else {
+        output.initialize(repeating: 0, count: child.lanes + 1)
+    }
+}
+
+@_cdecl("ftls1_record_writeChild")
+public func writeChild(_ field: UnsafeMutableRawPointer, _ shape: Int, _ input: UnsafePointer<UInt>) {
+    let child = RecordShape(bits: shape)
+    if input[0] == 0 {
+        field.storeBytes(of: 0 as UInt, toByteOffset: child.spareOffset, as: UInt.self)
+    } else {
+        writeLanes(child, field, 0, input + 1)
+    }
+}
+
+private func readLanes(_ layout: RecordShape, _ base: UnsafeRawPointer, _ spare: Int,
+                       _ output: UnsafeMutablePointer<UInt>) {
+    var lane = 0
+    for i in 0..<layout.count {
+        let field = base + layout.offset(i)
+        if let child = layout.child(i) {
+            readChild(field, child.bits, output + lane)
+            lane += 1 + child.lanes
+        } else if layout.optional(i) {
+            let present = field.load(fromByteOffset: 8, as: UInt8.self) == 0
+            output[lane] = present ? 1 : 0
+            output[lane + 1] = present ? field.load(as: UInt.self) : 0
+            lane += 2
+        } else if layout.byte(i) {
+            let tag = UInt(field.load(as: UInt8.self))
+            if spare >> 16 == i + 1 {
+                output[lane] = tag == UInt(spare & 65535) ? 0 : 1
+                lane += 1
+            }
+            output[lane] = tag
+            lane += 1
+        } else {
+            if layout.nullableString(i) {
+                output[lane] = field.load(fromByteOffset: 8, as: UInt.self) == 0 ? 0 : 1
+                lane += 1
+            }
+            output[lane] = field.load(as: UInt.self)
+            lane += 1
+            if layout.string(i) {
+                output[lane] = field.load(fromByteOffset: 8, as: UInt.self)
+                lane += 1
+            }
+        }
+    }
+}
+
+private func writeLanes(_ layout: RecordShape, _ base: UnsafeMutableRawPointer, _ spare: Int,
+                        _ input: UnsafePointer<UInt>) {
+    var lane = 0
+    for i in 0..<layout.count {
+        let field = base + layout.offset(i)
+        if let child = layout.child(i) {
+            writeChild(field, child.bits, input + lane)
+            lane += 1 + child.lanes
+        } else if layout.optional(i) {
+            field.storeBytes(of: input[lane + 1], as: UInt.self)
+            field.storeBytes(of: input[lane] == 0 ? UInt8(1) : 0, toByteOffset: 8, as: UInt8.self)
+            lane += 2
+        } else if layout.byte(i) {
+            var tag = input[lane]
+            if spare >> 16 == i + 1 {
+                tag = tag == 0 ? UInt(spare & 65535) : input[lane + 1]
+                lane += 1
+            }
+            field.storeBytes(of: UInt8(truncatingIfNeeded: tag), as: UInt8.self)
+            lane += 1
+        } else {
+            let absent = layout.nullableString(i) && input[lane] == 0
+            if layout.nullableString(i) { lane += 1 }
+            field.storeBytes(of: absent ? 0 : input[lane], as: UInt.self)
+            lane += 1
+            if layout.string(i) {
+                field.storeBytes(of: absent ? 0 : input[lane], toByteOffset: 8, as: UInt.self)
+                lane += 1
+            }
+        }
+    }
 }
 
 @_silgen_name("ftls1_record_decodeString")
