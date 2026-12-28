@@ -143,7 +143,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             else { return false }
         }
         if let projections {
-            guard extended, !projections.isEmpty, nullableStrings == 0,
+            guard indirect, managed != nil, !projections.isEmpty, internalWords <= 16,
                   projections.allSatisfy({ isIdentifier($0.name) && isIdentifier($0.type) &&
                                           $0.name != "_" && $0.type != "_" }) else { return false }
         }

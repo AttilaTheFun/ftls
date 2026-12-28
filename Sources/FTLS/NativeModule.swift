@@ -419,7 +419,11 @@ extension Index {
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
-                    if fn.isPublic, let info = values?.functions[slot], record.extended,
+                    if !fn.isPublic && (fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?")) {
+                        declarations[slot].linkName = prefix + "local_\(slot)"
+                        continue
+                    }
+                    if fn.isPublic, let info = values?.functions[slot], record.indirect, record.managed != nil,
                        fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?" && labels.count == 1 &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),
                        case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,

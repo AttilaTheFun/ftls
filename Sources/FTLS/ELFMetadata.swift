@@ -695,6 +695,13 @@ extension ELFMetadata {
                         fp += 1
                         continue
                     }
+                    if record.isNullableString(i) {
+                        let reg = gp < 8 ? gp : 9
+                        text.words(0xf9400280 | ((slot + 1) << 10) | reg)
+                        text.words(0xf100001f | (reg << 5), 0x9a9f07e0 | reg)
+                        if gp >= 8 { text.words(0xf90003e9 | ((gp - 8) << 10)) }
+                        gp += 1
+                    }
                     for j in 0..<(record.isString(i) ? 2 : 1) {
                         let reg = gp < 8 ? gp : 9
                         if record.isByte(i) { text.words(0x39400280 | (slot << 13) | reg) }
@@ -752,11 +759,17 @@ extension ELFMetadata {
                 text.words(0x94000000)
             }
             load(8, 21)
-            text.words(0x394003ea, 0x7100015f)
+            text.words(0x394003ea)
+            var lane = 1
             for i in record.fields.indices {
+                if record.isNullableString(i) {
+                    text.words(0x394003eb | (lane << 13), 0x0a0a016b, 0x7100017f) // presence && success
+                    lane += 1
+                } else { text.words(0x7100015f) }
                 for word in 0..<(record.isString(i) ? 2 : 1) {
                     let slot = record.slot(i) + word
-                    load(9, 1 + slot)
+                    load(9, lane)
+                    lane += 1
                     // Zero the first String object word (and all other
                     // fields) for Swift's Optional.none representation.
                     text.words(0x9a9f1129)
