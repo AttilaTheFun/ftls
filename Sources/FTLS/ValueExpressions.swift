@@ -131,6 +131,7 @@ extension ValueChecker {
         case .binary: return try binaryExpr(id, expected)
         case .call, .invoke, .subscriptCall: return try call(id, expected)
         case .tuple: return try tupleExpr(id, expected)
+        case .dictionary: throw error(id, "dictionary literal lowering is unsupported")
         case .array: return try arrayExpr(id, expected)
         case .conditional: return try conditionalExpr(id, expected)
         case .selection: return try selectionExpr(id, expected)

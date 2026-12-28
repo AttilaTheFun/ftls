@@ -14,7 +14,7 @@ private func snapshot(_ tree: FileTree) -> [String] {
         for child in children { visit(child) }
     }
     nodes += tree.publicNamespaces.sorted().map { "namespace " + $0 }
-    for id in tree.moduleImports { visit(id) }
+    for id in tree.moduleImports + tree.inheritances { visit(id) }
     for record in tree.records {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
         for field in record.fields { visit(field) }
@@ -561,4 +561,27 @@ func rejection(_ source: String) {
         }
         public func add(_ n: Int32) -> Int32 { Arithmetic.plus(n, by: 2) }
         """)])
+}
+
+@Test func wireModelSyntax() throws {
+    let source = SourceFile(name: "Wire.swift", source: """
+        public struct Model: Codable, Hashable, Sendable {
+            public enum Mode: String, Codable, Sendable { case local, remote }
+            public var values: [String: [Mode]]
+            public init?(wire: JSONValue) {
+                guard let key = wire["id"].string else { return nil }
+                var result: [String: [Mode]] = [:]
+                result[key] = wire["modes"].array?.compactMap(Mode.init(rawValue:)) ?? []
+                self.values = result
+            }
+        }
+        extension Model {
+            var json: JSONValue { .object(["id": .string("key"), "body": .object([:])]) }
+        }
+        """)
+    let fast = try NativeParser().parse(source)
+    let reference = try SwiftSyntaxParser().parse(source)
+    #expect(snapshot(fast) == snapshot(reference))
+    #expect(fast.functions.first?.result == "Self?")
+    #expect(fast.inheritances.count == 2)
 }

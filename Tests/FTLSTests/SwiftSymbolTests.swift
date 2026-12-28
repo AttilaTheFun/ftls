@@ -98,3 +98,20 @@ import Testing
         #expect(throws: CompilerDiagnostic.self) { try consumer.compile(invalid, to: target) }
     }
 }
+
+@Test func rejectUnimplementedSynthesis() throws {
+    for source in [
+        "struct S: Hashable { let n: Int }",
+        "struct S: Codable, Sendable { let n: Int }",
+        "enum Choice: String, Codable { case a, b }",
+        "struct S { let n: Int; init?(_ n: Int) { self.n = n } }",
+    ] {
+        let file = SourceFile(name: "Shape.swift", source: source)
+        _ = try NativeParser().parse(file)
+        #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
+    }
+    for literal in ["[1, 2: 3]", "[1: 2, 3]", "[1:]", "[: 1]"] {
+        let file = SourceFile(name: "Bad.swift", source: "func f() { let x = \(literal) }")
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(file) }
+    }
+}

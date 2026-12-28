@@ -82,12 +82,15 @@ private struct Adapter: ~Copyable {
             try enumeration(decl, owner: "")
         } else if let record = item.item.as(StructDeclSyntax.self) {
             let name = record.name.text
+            tree.recordInheritance(name, at: record.name.offset,
+                                   record.inheritanceClause?.inheritedTypes.map { (spelling($0.type), $0.type.offset) } ?? [])
             let fields = try members(record.memberBlock, owner: name)
             let inherited = record.inheritanceClause?.inheritedTypes.map { $0.type.trimmedDescription } ?? []
-            guard inherited.allSatisfy({ ["Equatable", "Sendable"].contains($0) }),
+            guard Set(inherited).count == inherited.count,
+                  inherited.allSatisfy({ ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable"].contains($0) }),
                   record.genericParameterClause == nil else { throw error(item, "unsupported struct") }
             tree.records.append(Record(name: name, offset: record.name.offset, fields: fields,
-                equatable: inherited.contains("Equatable"),
+                equatable: inherited.contains("Equatable") || inherited.contains("Hashable"),
                 hasInitializer: record.memberBlock.members.contains { $0.decl.is(InitializerDeclSyntax.self) }))
         } else if let ext = item.item.as(ExtensionDeclSyntax.self) {
             var owner = ext.extendedType.trimmedDescription
@@ -127,9 +130,11 @@ private struct Adapter: ~Copyable {
         var cases: [NodeID] = []
         let inherited = decl.inheritanceClause?.inheritedTypes.map { spelling($0.type) } ?? []
         guard Set(inherited).count == inherited.count,
-              inherited.allSatisfy({ ["String", "CaseIterable", "Sendable", "Equatable"].contains($0) }) else {
+              inherited.allSatisfy({ ["String", "CaseIterable", "Sendable", "Equatable", "Hashable", "Codable"].contains($0) }) else {
             throw error(decl, "unsupported enum inheritance")
         }
+        tree.recordInheritance(name, at: decl.name.offset,
+                               decl.inheritanceClause?.inheritedTypes.map { (spelling($0.type), $0.type.offset) } ?? [])
         let strings = inherited.contains("String")
         var raw: [String] = []
         for item in decl.memberBlock.members {
@@ -189,7 +194,7 @@ private struct Adapter: ~Copyable {
         }
         if strings { tree.stringRawValues[id] = raw }
         if inherited.contains("CaseIterable") { tree.caseIterableEnums.insert(id) }
-        if inherited.contains("Equatable") { tree.equatableEnums.insert(id) }
+        if inherited.contains("Equatable") || inherited.contains("Hashable") { tree.equatableEnums.insert(id) }
     }
 
     mutating func members(_ block: MemberBlockSyntax, owner: String) throws -> [NodeID] {
@@ -203,7 +208,8 @@ private struct Adapter: ~Copyable {
                 let params = try parameters(ctor.signature.parameterClause)
                 let code = try self.block(body)
                 tree.functions.append(Function(name: "init", offset: ctor.initKeyword.offset,
-                    parameters: params, result: "Self", body: code, owner: owner, kind: .initializer,
+                    parameters: params, result: ctor.optionalMark == nil ? "Self" : "Self?",
+                    body: code, owner: owner, kind: .initializer,
                     endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
             } else if let sub = member.decl.as(SubscriptDeclSyntax.self), let accessor = sub.accessorBlock {
                 let params = try parameters(sub.parameterClause, subscripted: true)
@@ -568,7 +574,14 @@ private struct Adapter: ~Copyable {
             tree.needsValues = true
             var parts: [NodeID] = []
             if let parent = m.base { parts.append(try postfix(parent)) }
-            return tree.append(.member, at: base + m.declName.offset, text: m.declName.baseName.text, children: parts)
+            let member = tree.append(.member, at: base + m.declName.offset, text: m.declName.baseName.text, children: parts)
+            if let names = m.declName.argumentNames {
+                guard names.arguments.count == 1, let label = names.arguments.first else {
+                    throw error(names, "expected a single argument label")
+                }
+                return tree.append(.functionReference, at: base + names.offset, text: label.name.text, children: [member])
+            }
+            return member
         }
         return nil
     }
@@ -578,6 +591,17 @@ private struct Adapter: ~Copyable {
             tree.needsValues = true
             let values = try arguments(tuple.elements)
             return tree.append(.tuple, at: base + tuple.offset, children: values)
+        }
+        if let d = e.as(DictionaryExprSyntax.self) {
+            tree.needsValues = true
+            var elements: [NodeID] = []
+            if case .elements(let entries) = d.content {
+                for entry in entries {
+                    elements.append(try expr(entry.key))
+                    elements.append(try expr(entry.value))
+                }
+            }
+            return tree.append(.dictionary, at: base + e.offset, children: elements)
         }
         if let a = e.as(ArrayExprSyntax.self) {
             tree.needsValues = true
