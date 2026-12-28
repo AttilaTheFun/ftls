@@ -240,7 +240,7 @@ struct ELFMetadata {
         for record in records {
             exported = true
             try emit(record, module: module, getTag: getTag, storeTag: getTag + 1, text: &text, strings: &strings)
-            if record.optional != 0 {
+            if record.needsWrapper {
                 guard let slot = initializers[record.name],
                       let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
                     throw SourceFile(name: module, source: "").error(0, "missing record initializer")
@@ -558,6 +558,32 @@ extension ELFMetadata {
                                             text: inout Bytes, strings: inout Bytes) {
         let start = text.count
         var register = 0
+        if record.managed != nil {
+            // The Swift initializer consumes every String parameter. Save
+            // each bridge object while the FTLS body borrows it. The body
+            // writes its independently owned result to the caller's x8.
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            text.words(0xd100c3ff, 0xf90013fe) // reserve 48, save LR
+            var count = 0
+            for i in record.parameters {
+                if record.isString(i) {
+                    text.words(0xf90003e0 | (count << 10) | (register + 1))
+                    count += 1
+                    register += 1
+                }
+                register += 1
+            }
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000)
+            for slot in (0..<count).reversed() {
+                text.words(0xf94003e0 | (slot << 10))
+                textRelocations.quads(text.count, (release << 32) | 283, 0)
+                text.words(0x94000000)
+            }
+            text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         // Swift passes (payload, isNil), FTLS passes (isPresent, payload).
         for i in record.parameters {
             if record.isOptional(i) {

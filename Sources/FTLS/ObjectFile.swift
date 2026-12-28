@@ -122,7 +122,7 @@ struct ObjectFile {
                 return index.values?.records[record.name]?.0.file.name == source
             }
             var initializers: [String: Int] = [:]
-            if records.contains(where: { $0.optional != 0 }) {
+            if records.contains(where: { $0.needsWrapper }) {
                 for slot in definitions {
                     let fn = index.declarations[slot].function
                     if fn.kind == .initializer { initializers[fn.owner] = slot - definitions.lowerBound }

@@ -302,14 +302,14 @@ extension Index {
                           initializers.insert(record.name).inserted else {
                         throw tree.file.error(fn.offset, "expected one supported public record initializer")
                     }
-                    // Only the foreign entry needs the Swift optional layout.
-                    // Internal calls continue to pass presence before payload.
-                    if record.optional != 0 {
+                    // Swift initializers consume arguments. FTLS borrows them.
+                    // Swift and FTLS also use different optional layouts.
+                    declarations[slot].signature.swiftRecord = record.managed != nil
+                    if record.needsWrapper {
                         declarations[slot].linkName = symbol + "_ftls"
                     } else {
                         declarations[slot].linkName = symbol
-                        declarations[slot].signature.swiftTuple = signature.resultCount > 1 && signature.resultCount <= 4
-                        declarations[slot].signature.swiftRecord = record.managed != nil
+                        declarations[slot].signature.swiftTuple = signature.resultCount > 1
                     }
                     continue
                 }

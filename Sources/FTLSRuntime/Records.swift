@@ -40,7 +40,7 @@ private func optionalInt(_ source: UnsafeRawPointer, _ offset: Int) -> Int? {
 // On failure destroy only the already initialized Strings, in reverse
 // coding order. CodingKeys may name fields in a different order from storage.
 @_silgen_name("ftls1_record_decode")
-public func decodeWords(_ decoder: any Decoder, _ destination: UnsafeMutableRawPointer,
+public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeMutableRawPointer,
                         _ keys: UnsafePointer<UInt32>) throws {
     let container = try decoder.container(keyedBy: FieldKey.self)
     var completed = 0

@@ -30,6 +30,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     var strings: UInt8 { managed?.strings ?? 0 }
     var booleans: UInt8 { managed?.booleans ?? 0 }
+    var needsWrapper: Bool { optional != 0 || managed != nil }
     var words: Int { fields.count + (optional | strings).nonzeroBitCount }
     func isString(_ i: Int) -> Bool { strings & (1 << i) != 0 }
     func isBool(_ i: Int) -> Bool { booleans & (1 << i) != 0 }
