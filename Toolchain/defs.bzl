@@ -245,20 +245,64 @@ def _primary_impl(ctx):
     all_files = swift_files + ctx.files.ftls_srcs
     if len({f.basename: True for f in all_files}) != len(all_files):
         fail("Each source basename must occur once across the two partitions")
-    inputs = depset(all_files, transitive = [tools])
+    # Only official Swift imports these dependencies. The FTLS partition
+    # remains independently compilable and declares no implicit fallback.
+    modules = depset(transitive = [dep[SwiftInfo].transitive_modules for dep in ctx.attr.deps])
+    direct = list(all_files)
+    transitive = [tools]
+    search = {}
+    plugins = {}
+    clang = {}
+    for dependency in modules.to_list():
+        if dependency.swift and dependency.swift.swiftmodule:
+            artifact = dependency.swift.swiftmodule
+            direct.append(artifact)
+            search[artifact.dirname] = True
+            for plugin in dependency.swift.plugins:
+                direct.append(plugin.executable)
+                plugins[plugin.executable.path + "#" + ",".join(plugin.module_names.to_list())] = True
+        if dependency.clang and not dependency.is_system:
+            context = dependency.clang.compilation_context
+            transitive.append(context.headers)
+            module_map = dependency.clang.module_map
+            if type(module_map) == "File":
+                direct.append(module_map)
+                clang["-fmodule-map-file=" + module_map.path] = True
+            for path in context.includes.to_list():
+                clang["-I" + path] = True
+            for path in context.system_includes.to_list():
+                clang["-isystem" + path] = True
+            for path in context.quote_includes.to_list():
+                clang["-iquote" + path] = True
+            for define in context.defines.to_list():
+                clang["-D" + define] = True
+    inputs = depset(direct, transitive = transitive)
     base = ctx.label.name + "/"
     binary = ctx.actions.declare_file(base + module + ".swiftmodule")
+    # Match the registered Linux driver's standard macro search path.
+    # Calling swift-frontend directly bypasses the driver's plugin defaults.
+    host = frontend.dirname.removesuffix("/bin") + "/lib/swift/host"
     options = [
+        "-in-process-plugin-server-path",
+        host + "/libSwiftInProcPluginServer.so",
+        "-plugin-path",
+        host + "/plugins",
         "-module-name",
         module,
         "-parse-as-library",
         "-target",
         triple,
         "-swift-version",
-        "6",
+        ctx.attr.swift_version,
         "-O" if ctx.var["COMPILATION_MODE"] == "opt" else "-Onone",
     ]
     args = ctx.actions.args()
+    for directory in search:
+        options.extend(["-I", directory])
+    for plugin in plugins:
+        options.extend(["-load-plugin-executable", plugin])
+    for flag in clang:
+        options.extend(["-Xcc", flag])
     # Give each frontend invocation its own writable Clang module cache.
     # Linux sandboxes may mount the compiler's default home read-only.
     module_cache = ctx.actions.declare_directory(base + "module-cache")
@@ -300,19 +344,21 @@ def _primary_impl(ctx):
 _primary = rule(
     implementation = _primary_impl,
     attrs = {
+        "deps": attr.label_list(providers = [SwiftInfo]),
         "module_name": attr.string(mandatory = True),
+        "swift_version": attr.string(default = "6", values = ["5", "6"]),
         "ftls_srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
         "stock_srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
     },
     toolchains = [_TYPE, _SWIFT],
 )
 
-def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = None, tags = []):
+def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = None, tags = [], deps = [], swift_version = "6"):
     """One Linux ARM64 Swift module, with explicit implementation ownership.
 
     FTLS files must form a self-contained subset. Official Swift reads all
-    files for type information and emits code only for stock_srcs. Supports
-    modules without external package dependencies or special frontend flags.
+    files for type information and emits code only for stock_srcs. The deps
+    supply Swift modules to official Swift and propagate to the linker.
     """
     private = ["//visibility:private"]
     internal = tags + ["manual"]
@@ -326,6 +372,8 @@ def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = No
         module_name = module_name,
         ftls_srcs = ftls_srcs,
         stock_srcs = stock_srcs,
+        swift_version = swift_version,
+        deps = deps,
         visibility = private,
         tags = internal,
     )
@@ -346,7 +394,7 @@ def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = No
         name = name,
         module_name = module_name,
         swiftmodule = ":" + name + "_module",
-        deps = [":" + name + "_stock_objects", ":" + name + "_objects", Label("//:FTLSRuntime")],
+        deps = deps + [":" + name + "_stock_objects", ":" + name + "_objects", Label("//:FTLSRuntime")],
         visibility = visibility,
         tags = tags,
     )

@@ -188,12 +188,17 @@ extension ActionGraph {
             if names.contains(module), args.contains(where: { $0.hasSuffix(".swift") }) {
                 throw Problem(description: "unexpected implementation of \(module) in \(action.mnemonic)")
             }
-            if action.mnemonic == "SwiftCompile" && names == [consumer] { consumers.append(action) }
+            if names == [consumer], ["SwiftCompile", "SwiftMixedPrimaries", "SwiftMixedModule"].contains(action.mnemonic) {
+                consumers.append(action)
+            }
         }
-        guard let implementation, consumers.count == 1,
+        // A mixed consumer must see the same dependency in both the
+        // implementation compile and the separate full module action.
+        let kinds = consumers.map(\.mnemonic).sorted()
+        guard let implementation, kinds == ["SwiftCompile"] || kinds == ["SwiftMixedModule", "SwiftMixedPrimaries"],
               stock.isEmpty || (sawPrimaries && binary != nil),
-              try imports(module, producer: binary ?? implementation, consumer: consumers[0]) else {
-            throw Problem(description: "cannot trace \(module) to one SwiftCompile action for \(consumer)")
+              try consumers.allSatisfy({ try imports(module, producer: binary ?? implementation, consumer: $0) }) else {
+            throw Problem(description: "cannot trace \(module) to the Swift actions for \(consumer)")
         }
         let args = implementation.expanded
         guard args.contains("-c"), args.contains("--compatible"),
