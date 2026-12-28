@@ -457,6 +457,7 @@ final class ValueChecker {
                     throw error(id, "tuple destructuring requires Fast")
                 }
                 if try bindTupleLiteral(parts.dropLast(), initializer: parts.last!) { break }
+                let mark = temporaries.count
                 let tuple = try expr(parts.last!)
                 guard case .tuple(let types) = tuple.type, parts.count == types.count + 1 else {
                     throw error(id, "expected a matching tuple")
@@ -470,6 +471,9 @@ final class ValueChecker {
                     }
                     offset += width
                 }
+                // The selected fields now own their copies. Drop the parent,
+                // including any elements discarded by wildcard bindings.
+                _ = endOperands(mark, preserving: .void)
             case .uninitialized:
                 guard let type = resolve(tree.text(first!)), type != .void, !index.managed(type) else { throw error(id, "invalid local type") }
                 let value = allocate(type)
