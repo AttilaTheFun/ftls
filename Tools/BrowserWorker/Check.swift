@@ -37,7 +37,7 @@ func checkWorker() throws {
     let work = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: work, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: work) }
-    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "Finish.swift", "verify-radius.cjs"] {
+    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "Finish.swift", "FinishInputs.swift", "verify-radius.cjs"] {
         try files.copyItem(at: test.appendingPathComponent(file), to: work.appendingPathComponent(file))
     }
 
@@ -84,7 +84,7 @@ func checkWorker() throws {
                               "-c", "-o", output] + inputs, in: work)
             objects.append(output)
         }
-        try run(native + ["Finish.swift", test.appendingPathComponent("ModifierReference.swift").path,
+        try run(native + ["Finish.swift", "FinishInputs.swift", test.appendingPathComponent("ModifierReference.swift").path,
                           "-o", "modifier-reference"] + objects, in: work)
         try run(["./modifier-reference"], in: work)
     }

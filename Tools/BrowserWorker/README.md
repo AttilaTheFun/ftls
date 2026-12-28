@@ -119,7 +119,7 @@ A trusted host supplies a versioned interface. The edited function
 remains ordinary Swift, including imports. The compiler accepts one
 free function taking and returning the same receiver type. Its body
 returns that argument or a chain of calls with labeled, numeric literal
-arguments. The host declares the visible methods, types and which
+arguments, plus Float expressions over declared inspector inputs. The host declares the visible methods, types and which
 arguments have defaults. Missing imports, ambiguous methods, wrong
 labels and out-of-range literals produce diagnostics.
 
@@ -150,7 +150,8 @@ compiler.close();
 ```
 
 The Swift API is `WasmModifierInterface.compile(_:fuel:parser:)`.
-Both hosts compile the full chain to a constant table. A single
+For the original literal signature, both hosts compile the full chain
+to a constant table. A single
 `ftls_apply1() -> i64` call spends one fuel unit and copies the table
 to offset zero of a fixed page exported as `ftls_ops1`. The high 32
 bits of the return value are the host interface version, the low 32
@@ -169,13 +170,44 @@ The guest has no host imports, pointers to the scene or per-method
 dispatch. This is a specialization for literal chains, with at most
 128 declared methods, six named parameters per method and 64 operations
 subject to parser depth limits. It does not compile the host libraries
-or general protocol witnesses, closures or computed arguments.
+or general protocol witnesses or closures.
 
 See [Finish.swift](Finish.swift) and [the Worker test](test.cjs) for
 Shaker's real API. Set `FTLS_SHAKER_ROOT` to a Shaker checkout when
 running Check.swift to also replay the Chromium operations against
 the five Swift modules and compare the complete Node to stock Swift.
 The optional reference requires a matching API, tested with b63af581.
+
+### Inspector snapshots
+
+List the additional Swift Float argument labels in declaration order.
+Keep the same host interface and version for as long as this list and
+the method table are unchanged.
+
+```js
+import {prepareModifiers} from "./compiler.js";
+
+const program = await prepareModifiers(compiler, source, {
+    ...schema, version: 2, floatInputs: ["weight"],
+});
+// Call again for every slider value without recompiling the source.
+const change = program.evaluate({weight: 1.25});
+```
+
+For the schema in the example above, a matching function would be
+`func finish(_ item: Model, weight: Float) -> Model { item.physical(mass: weight * 0.65) }`.
+[FinishInputs.swift](FinishInputs.swift) shows the equivalent Shaker
+program with two inputs. It compiles directly with stock Swift too.
+
+The guest exports `ftls_apply2` taking up to 16 Float32 parameters
+and returning the same packed version and count. Literal records are
+initialized as before. The guest evaluates scalar expressions and
+writes the computed Float arguments into their slots. The browser
+reuses the compiled module and creates a fresh instance per snapshot.
+Missing or nonfinite inputs, nonfinite results and traps leave the
+previous version under host control. The receiver and arbitrary object
+properties are unavailable inside guest expressions. Inputs work in
+Float arguments. Int arguments still require literals.
 
 ## A SwiftUI screen
 

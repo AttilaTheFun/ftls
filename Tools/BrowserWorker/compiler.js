@@ -86,12 +86,14 @@ export async function compileFloatBatch(compiler, source, {name, arity, fuel = 1
 
 // The schema belongs to the host. Compile and decode against the same
 // snapshot even when a caller changes its configuration during an edit.
-export async function compileModifiers(compiler, source, schema, {fuel = 1} = {}) {
-    const {version, module, receiver, entry, methods} = structuredClone(schema);
+export async function prepareModifiers(compiler, source, schema, {fuel = 1} = {}) {
+    const {version, module, receiver, entry, methods, floatInputs = []} = structuredClone(schema);
     if (!Number.isInteger(version) || version < 1 || version > 0xffffffff ||
         !Array.isArray(methods) || !methods.length || methods.length > 128)
         throw Error("Invalid modifier schema");
     const modifiers = [String(version), module, receiver, entry];
+    if (!Array.isArray(floatInputs) || floatInputs.length > 16) throw Error("Invalid modifier inputs");
+    if (floatInputs.length) modifiers.push("$inputs", String(floatInputs.length), ...floatInputs);
     for (const method of methods) {
         const parameters = method.parameters ?? [];
         if (!Array.isArray(parameters) || parameters.length > 6) throw Error("Invalid modifier parameters");
@@ -104,8 +106,28 @@ export async function compileModifiers(compiler, source, schema, {fuel = 1} = {}
     const {wasm, diagnostic} = await compiler.compile(source, {modifiers, fuel});
     if (diagnostic) throw Error(diagnostic);
     const compiled = await WebAssembly.compile(wasm);
-    const {ftls_ops1, ftls_apply1} = new WebAssembly.Instance(compiled).exports;
-    const header = ftls_apply1();
+    const apply = floatInputs.length ? "ftls_apply2" : "ftls_apply1";
+    const evaluate = (snapshot = {}) => {
+        const values = floatInputs.map(name => {
+            const value = snapshot[name];
+            if (!Object.hasOwn(snapshot, name) || typeof value !== "number" || !Number.isFinite(Math.fround(value)))
+                throw Error("Expected a finite Float for " + name);
+            return value;
+        });
+        const guest = new WebAssembly.Instance(compiled).exports;
+        if (guest[apply]?.length !== values.length) throw Error("Unexpected modifier signature");
+        const header = guest[apply](...values);
+        return {version, operations:decodeModifiers(guest.ftls_ops1, header, version, methods)};
+    };
+    return {version, wasm, evaluate};
+}
+
+export async function compileModifiers(compiler, source, schema, options) {
+    const candidate = await prepareModifiers(compiler, source, schema, options);
+    return {...candidate.evaluate(), wasm:candidate.wasm};
+}
+
+function decodeModifiers(ftls_ops1, header, version, methods) {
     const count = Number(header & 0xffffffffn);
     if (Number(BigInt.asUintN(32, header >> 32n)) !== version || count > 64 ||
         ftls_ops1.buffer.byteLength !== 65536) throw Error("Unexpected modifier interface");
@@ -129,5 +151,5 @@ export async function compileModifiers(compiler, source, schema, {fuel = 1} = {}
         }
         operations.push({name:method.name, module:method.module, arguments:args});
     }
-    return {version, operations, wasm};
+    return operations;
 }

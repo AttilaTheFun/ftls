@@ -126,8 +126,8 @@ async function check() {
         }, source);
         assert.deepEqual(bulk, bits);
         console.log("One Float batch matched 513 Swift results. Capacity, fuel, edits and recovery passed.");
-        const chain = await page.evaluate(async source => {
-            const {FTLSCompiler, compileModifiers} = await import("/compiler.js");
+        const chain = await page.evaluate(async ([source, dynamic]) => {
+            const {FTLSCompiler, compileModifiers, prepareModifiers} = await import("/compiler.js");
             const compiler = new FTLSCompiler();
             const amount = {label:"amount", type:"Float", hasDefault:true};
             const schema = {
@@ -171,9 +171,22 @@ async function check() {
                 const fresh = await compileModifiers(compiler, source, schema);
                 if (!first.wasm.every((b, i) => b === fresh.wasm[i]) || first.wasm.length !== fresh.wasm.length)
                     throw Error("recovery changed the module");
-                return [rejected, first.operations, next.operations, ftls_ops1.buffer.byteLength];
+                const inspector = {...schema, version:2, floatInputs:["weight", "weathering"]};
+                const program = await prepareModifiers(compiler, dynamic, inspector);
+                const a = {weight:1, weathering:0.25};
+                const b = {weight:1.75, weathering:0.7};
+                const snapshots = [program.evaluate(a).operations, program.evaluate(b).operations];
+                for (const invalid of [{weight:1}, {...a, weight:1e50}, {...a, weight:NaN}, {...a, weathering:"1"}]) {
+                    try { program.evaluate(invalid); throw Error("accepted invalid input"); }
+                    catch (error) { if (!error.message.includes("finite Float")) throw error; }
+                }
+                const bad = await prepareModifiers(compiler, dynamic.replace("weight * 0.65", "weight / 0"), inspector);
+                try { bad.evaluate(a); throw Error("accepted infinity"); }
+                catch (error) { if (!error.message.includes("Nonfinite")) throw error; }
+                snapshots.push(program.evaluate(a).operations);
+                return [rejected, first.operations, next.operations, ftls_ops1.buffer.byteLength, snapshots];
             } finally { compiler.close(); }
-        }, fs.readFileSync("Finish.swift", "utf8"));
+        }, ["Finish.swift", "FinishInputs.swift"].map(file => fs.readFileSync(file, "utf8")));
         assert.equal(chain[0], 3);
         assert.deepEqual(chain[1].map(op => [op.name, op.arguments]), [
             ["steel", {}], ["dirty", {}], ["wet", {}], ["physical", {mass:Math.fround(0.65)}],
@@ -185,6 +198,11 @@ async function check() {
         ]);
         assert.equal(chain[3], 65536);
         fs.writeFileSync("operations.json", JSON.stringify(chain[1]));
+        const snapshots = chain[4];
+        assert.deepEqual(snapshots[0], snapshots[2]);
+        assert.equal(snapshots[1][2].arguments.mass, Math.fround(1.75 * Math.fround(0.65)));
+        assert.equal(snapshots[1][1].arguments.amount, Math.fround(0.7));
+        fs.writeFileSync("snapshots.json", JSON.stringify(snapshots));
         console.log("Ordered modifier chains, argument masks, edits and diagnostics passed.");
         const view = await page.evaluate(async () => {
             const {FTLSCompiler} = await import("/compiler.js");

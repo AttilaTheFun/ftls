@@ -276,3 +276,17 @@ extension FileTree {
         return (type, bits)
     }
 }
+
+extension Checker {
+    // Check a subtree of the parsed method chain, with only the scalar
+    // snapshot in scope. The node itself is never a guest binding.
+    static func snapshotExpression(_ expression: NodeID, in tree: FileTree, inputs: [NodeID]) throws -> Body {
+        let fn = Function(name: "$snapshot", offset: 0, parameters: inputs, result: "Float", body: expression)
+        let signature = Signature(parameters: Array(repeating: .f32, count: inputs.count), result: .f32)
+        var checker = Checker(tree: tree, index: try Index([], target: .wasm),
+                              declaration: Declaration(function: fn, signature: signature), configuration: .init())
+        for input in inputs { try checker.bind(input, .f32, mutable: false) }
+        try checker.value(expression, as: .f32)
+        return checker.body
+    }
+}
