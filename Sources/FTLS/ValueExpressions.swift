@@ -162,6 +162,8 @@ extension ValueChecker {
             return try arrayExpr(id, expected)
         case .conditional: return try conditionalExpr(id, expected)
         case .selection: return try selectionExpr(id, expected)
+        case .tryExpr where info.function.isThrowing:
+            throw error(id, "only the first String decode may throw in an enum initializer")
         default: throw error(id, "expected a value expression")
         }
     }

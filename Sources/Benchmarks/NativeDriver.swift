@@ -801,7 +801,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     }
     for (name, count) in [("Almost", 255), ("Full", 256)] {
         let cases = (0..<count).map { "t\($0)" }.joined(separator: ", ")
-        try write(name + ".swift", "public enum \(name): String, Hashable, Sendable { case \(cases) }")
+        let initializer = count == 256 ? """
+            public init?(key: String) {
+                guard key == "t255" else { return nil }
+                self = .t255
+            }
+            """ : ""
+        try write(name + ".swift", """
+            public enum \(name): String, Hashable, Sendable {
+                case \(cases)
+                \(initializer)
+            }
+            """)
     }
     try write("Kind.swift", """
         public enum Kind: String, Codable, CaseIterable, Sendable {
@@ -1329,6 +1340,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
               case .t255? = Full(rawValue: b), case nil = Full(rawValue: bad) else { fatalError("tag") }
         boundary(Almost.t0, Almost.t254, a)
         boundary(Full.t0, Full.t255, b)
+        // Full? needs a second byte. Every one-byte pattern is a case.
+        guard case .t255? = Full(key: b), case nil = Full(key: bad),
+              case nil = Full(key: long) else { fatalError("full failable initializer") }
         try check(Kind.self)
         let swapped = Swapped(x: 21, y: -4)
         precondition(swapped.x == -4 && swapped.y == 21)

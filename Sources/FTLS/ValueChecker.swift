@@ -200,7 +200,7 @@ final class ValueChecker {
                       tree.text(getter) == "singleValueContainer", let decoder = tree.children(getter).first,
                       tree[decoder].kind == .reference, tree.text(decoder) == tree.text(id),
                       let annotation = tree.children(letID).first, ["", "String"].contains(tree.text(annotation))
-                else { throw error(id, "expected single value String decoding") }
+                else { throw error(id, "expected single value String decoding as the first statement") }
                 try bind(letID, allocate(.string), mutable: false)
             } else { try bind(id, allocate(parameter.type), mutable: false) }
         }

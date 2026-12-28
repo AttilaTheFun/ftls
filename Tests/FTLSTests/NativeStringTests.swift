@@ -537,3 +537,28 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
     }
 }
+
+@Test func restrictThrowingEnumInitializer() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Wire", runtime: true))
+    let read = "try input.singleValueContainer().decode(String.self)"
+    for (body, diagnostic) in [
+        ("let unused = 1; let raw = " + read, "expected single value String decoding as the first statement"),
+        ("let raw = " + read + "; let next = " + read, "only the first String decode may throw in an enum initializer"),
+    ] {
+        let source = """
+            public enum Mode: String, Codable {
+                case on, off
+                public init(from input: Decoder) throws {
+                    \(body)
+                    self = Mode(rawValue: raw) ?? .off
+                }
+            }
+            """
+        do {
+            _ = try compiler.compile(source, to: .arm64(.linux))
+            Issue.record("accepted unsupported decoder")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.message == diagnostic)
+        }
+    }
+}
