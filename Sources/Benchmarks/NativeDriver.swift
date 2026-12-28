@@ -1226,6 +1226,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
             public var display: String { title }
             public var filtered: Bool { muted != nil }
+            public func hides(_ name: String) -> Bool { (muted ?? []).contains(name) }
             public func allows(_ kind: Kind) -> Bool {
                 enabled && !(muted ?? []).contains(kind.rawValue) && second != kind
             }
@@ -2160,8 +2161,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         var settings = FilterSettings(title: long, timestamp: 1.25)
         precondition(!settings.favorite && settings.display == long && !settings.filtered && settings.allows(.local))
+        precondition(!settings.hides(long))
         settings.favorite = true
         settings.muted = [Kind.remote.rawValue]
+        precondition(settings.hides(Kind.remote.rawValue) && !settings.hides(long))
         settings.second = .special
         precondition(settings.favorite && settings.filtered && !settings.allows(.remote))
         precondition(settings.allows(.local) && !settings.allows(.special))

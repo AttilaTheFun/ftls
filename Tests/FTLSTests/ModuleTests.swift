@@ -140,3 +140,22 @@ func rejectsInvalidExports(_ source: String) {
         }
     }
 }
+
+@Test func unsupportedRecordMethodNamesItsSignature() throws {
+    let source = """
+        public struct Filter: Equatable, Sendable {
+            public var title: String
+            public var names: [String]?
+            public var note: String?
+            public init(title: String) { self.title = title }
+            public func hides(name: String) -> Bool { (names ?? []).contains(name) }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Filters", runtime: true))
+    do {
+        _ = try compiler.compile(source, to: .arm64(.linux))
+        Issue.record("expected an unsupported method diagnostic")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.message == "unsupported Swift ABI for record method 'Filter.hides(name: String) -> Bool'")
+    }
+}

@@ -168,17 +168,19 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return
             }
             if record.usesTable, record.indirect, record.internalWords <= 240, info.function.isPublic,
-               !info.function.isThrowing, record.lists.contains(where: \.arrayValues) {
+               !info.function.isThrowing {
                 let args = info.parameters
-                if info.function.kind == .getter, case .collection(let type, false) = info.result, records[type] != nil {
+                let unlabeledMethod = info.function.kind == .method && args.first?.label == "_" && args.first?.defaultValue == nil
+                if unlabeledMethod, args.count == 1, info.result == .bool, args[0].type == .string {
+                    form = .testText
+                    return
+                }
+                let hasArrayDictionary = record.lists.contains(where: \.arrayValues)
+                if hasArrayDictionary, info.function.kind == .getter, case .collection(let type, false) = info.result, records[type] != nil {
                     form = .listGetter(type)
                     return
                 }
-                if info.function.kind == .method, args.first?.label == "_", args.first?.defaultValue == nil {
-                    if args.count == 1, info.result == .bool, args[0].type == .string {
-                        form = .testText
-                        return
-                    }
+                if hasArrayDictionary, unlabeledMethod {
                     if args.count == 2, args[1].label != "_" {
                         if info.result == .bool, args[0].type == .string,
                            case .optional(.record(let type)) = args[1].type, records[type]?.rawString == true,

@@ -788,6 +788,13 @@ extension Index {
                         declarations[slot].linkName = member + (record.indirect ? "SSvg_ftls" : "SSvg")
                         continue
                     }
+                    if fn.isPublic, fn.kind == .method || fn.kind == .typeMethod {
+                        let arguments = zip(labels, fn.parameters).map { label, parameter in
+                            label + ": " + tree.text(tree.children(parameter).first!)
+                        }.joined(separator: ", ")
+                        let method = "\(fn.owner).\(fn.name)(\(arguments))\(fn.isThrowing ? " throws" : "") -> \(fn.result)"
+                        throw tree.file.error(fn.offset, "unsupported Swift ABI for record method '\(method)'")
+                    }
                     guard fn.isPublic, fn.kind == .initializer, fn.result == "Self",
                           labels == record.labels,
                           signature.resultCount == record.internalWords,
