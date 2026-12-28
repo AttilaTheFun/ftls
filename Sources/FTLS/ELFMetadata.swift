@@ -137,15 +137,16 @@ struct ELFMetadata {
         if packed { text.words(0x39404009, 0x12001529, 0x39004009) }
         text.words(0xd65f03c0)
         let destroy = text.count
-        recordShape(layout.shape, register: 2, text: &text)
+        if !packed { recordShape(layout.shape, register: 2, text: &text) }
         tailCall(packed ? "ftls1_packed_destroy" : "ftls1_payload_destroy", text: &text, strings: &strings)
         var entries: [Int] = []
         for op in ["copy", "assign", "takeAssign"] {
             entries.append(text.count)
-            recordShape(layout.shape, register: 3, text: &text)
+            if !packed { recordShape(layout.shape, register: 3, text: &text) }
             tailCall((packed ? "ftls1_packed_" : "ftls1_payload_") + op, text: &text, strings: &strings)
         }
-        // Multi-payload enums assign extra inhabitants from 255 down.
+        // Byte-tagged enums assign extra inhabitants from 255 down.
+        // The packed layout rotates the five unused bits instead.
         // Generic iteration writes Optional.none through this witness,
         // then the specialized caller compares its tag directly with 255.
         let limit = layout.cases.count << 10
@@ -459,7 +460,13 @@ struct ELFMetadata {
                     }
                     parts[ro].data.align(4)
                     let nominal = nested == nil ? "AC" : "AE"
-                    let payload = kind == .nested ? "AA" + String(type.union!.nestedType!.utf8.count) + type.union!.nestedType! + "O" : kind.mangling
+                    var payload = kind.mangling
+                    if kind == .nested {
+                        guard let other = type.union?.nestedType,
+                              let encoded = SwiftSymbol.enumPayload(module: module, owner: owner, member: item, type: other)
+                        else { throw SourceFile(name: module, source: "").error(0, "unsupported payload type symbol") }
+                        payload = encoded
+                    }
                     let suffix = kind == .empty ? (nested == nil ? "yA2CmFWC" : "yA2EmFWC")
                         : "y" + nominal + payload + "c" + nominal + "mFWC"
                     globals.words(strings.string(name + suffix), (Section.descriptors.index << 16) | 0x311)

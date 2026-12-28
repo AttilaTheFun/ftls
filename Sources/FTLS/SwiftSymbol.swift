@@ -373,6 +373,13 @@ public enum SwiftSymbol {
         return stem + identifier + "O"
     }
 
+    static func enumPayload(module: String, owner: String, member: String, type: String) -> String? {
+        var words = Words()
+        guard enumContext(module: module, name: owner, words: &words) != nil,
+              words.encode(member) != nil, let label = words.encode(type) else { return nil }
+        return "AA" + label + "O"
+    }
+
     static func enumList(module: String, name: String, property: String, element: String) -> String? {
         var words = Words()
         guard let context = enumContext(module: module, name: name, words: &words),

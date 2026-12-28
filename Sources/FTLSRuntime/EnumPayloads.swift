@@ -182,8 +182,9 @@ public func takePacked(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
 @_silgen_name("ftls1_packed_equal")
 public func equalPacked(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, _ type: Any.Type) -> Bool {
     let tag = a.load(fromByteOffset: 16, as: UInt8.self)
-    guard tag == b.load(fromByteOffset: 16, as: UInt8.self) else { return false }
-    if tag == 0 { return a.load(as: Int.self) == b.load(as: Int.self) }
+    let other = b.load(fromByteOffset: 16, as: UInt8.self)
+    if tag >> 6 == 0 { return other >> 6 == 0 && a.load(as: Int.self) == b.load(as: Int.self) }
+    guard tag == other else { return false }
     if tag >> 6 != 1 { return true }
     // Mask off the two outer bits before indexing the inner case map.
     return equalPayload(a, b, type, 0x65431)
@@ -198,6 +199,7 @@ public func packedExtra(_ value: UnsafeRawPointer) -> UInt32 {
 
 @_cdecl("ftls1_packed_storeExtra")
 public func storePackedExtra(_ value: UnsafeMutableRawPointer, _ extra: UInt32) {
+    guard extra != 0 else { return }
     let bits = 32 - extra
     value.initializeMemory(as: UInt8.self, repeating: 0, count: 16)
     value.storeBytes(of: UInt8(truncatingIfNeeded: ((bits >> 2) | (bits << 3)) << 3), toByteOffset: 16, as: UInt8.self)

@@ -266,7 +266,7 @@ swiftmodule parsing and transitive re-exports remain unsupported.
 
 ## Compiling all of VisorProtocol
 
-This is a separate, in-progress compatibility test. Use a clean, disposable
+Use a clean, disposable
 checkout of Visor at `9472e05e48617c7c168b8e6fbebbc301bba9bd60`.
 The tree at `libraries/visor_protocol/Sources` is
 `3e9bfda3f8b14de134aaca51b8f31e6abb5dd067` (124 Swift files).
@@ -281,21 +281,20 @@ swift run --package-path Reference ApplicationOverlay visor --whole-protocol \
 cd "$VISOR"
 git diff --exit-code -- libraries/visor_protocol/Sources
 bazel build --config=headless --strategy=FTLSCompile=worker \
-  //libraries/visor_protocol:visor_protocol_native \
-  //libraries/visor_protocol:visor_protocol_manifest
+  //applications/visor_headless //libraries/visor_protocol:visor_protocol_manifest
+bazel test --config=headless --strategy=FTLSCompile=worker \
+  //tests/visor_client_proto_tests //tests/feature_map_tests
 bazel aquery --config=headless --include_param_files --include_artifacts --output=jsonproto \
   'mnemonic("FTLSCompile|SwiftCompile.*", deps(//applications/visor_headless))' > /tmp/actions.json
 "$audit" --module VisorProtocol --actions /tmp/actions.json --audit-ftls VisorClient \
+  --manifest "$(bazel info bazel-bin)/libraries/visor_protocol/visor_protocol_native/VisorProtocol.json" \
   libraries/visor_protocol/Sources/*.swift
 ```
 
-The action query and audit can also run before the build. They compare
-the original paths against the planned FTLS inputs, check for a second
-implementation and trace the interface artifact to a Swift compilation
-of VisorClient. After the worker succeeds, add
-`--manifest bazel-bin/libraries/visor_protocol/visor_protocol_native/VisorProtocol.json`
-to the audit to check the recorded source order, profile and object.
-Neither check establishes that the client links or runs.
+The audit checks the planned FTLS inputs against the original paths,
+looks for a second implementation, and traces the interface to VisorClient.
+The worker manifest also records source order, profile and object. The
+feature-map suite launches the linked app and drives it through Isomer.
 
 Only `MODULE.bazel` and `libraries/visor_protocol/BUILD.bazel` change.
 The rule sends the original source glob to one FTLS action in Compatible
@@ -305,14 +304,16 @@ uses rules_swift's `swift_import` to import the generated interface and
 link the object. Official Swift still builds dependencies, the FTLS
 runtime and the rest of Visor.
 
-The whole-module build is expected to fail until FTLS supports the models,
-including protocol synthesis, recursive JSON values, collection operations,
-Foundation types and Swift nominal type metadata. To verify completion,
-compare the manifest with the tracked inputs, inspect the action graph for
-an unexpected Swift compilation of the implementation, then build
-`//applications/visor_headless` and run Visor's protocol and consumer tests
-against that same module. A successful parser pass or a callable static
-method in isolation covers only one part of this test.
+For the stock control, build `//applications/visor_headless` and run
+the same two test targets with `--config=headless` in a fresh checkout
+of that commit. Omit the overlay, FTLS strategy and manifest. The separate
+`//tests/visor_client_tests` target is a macOS XCTest bundle and does
+not run on Linux.
+
+This verifies the ABI exercised by this client on Linux ARM64. The
+generated interface imports FoundationEssentials, which Swift warns
+was built without library evolution support. Repeat the client checks
+when changing toolchains.
 
 ### Testing the two placement enums in isolation
 

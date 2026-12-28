@@ -1972,7 +1972,50 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public init(name: String) { self.name = name }
         }
         """)
-    let names = ["RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    try write("Choices.swift", """
+        public enum Variant: Equatable, Sendable {
+            case empty
+            case flag(Bool)
+            case number(Double)
+            case text(String)
+            case list([Variant])
+            case table([String: Variant])
+        }
+        public struct Choices: Equatable, Sendable {
+            public enum Limit: Equatable, Sendable {
+                case count(Int)
+                case reset
+                case invalid(Variant)
+            }
+            public var label: String?
+            public var active: Bool?
+            public var first: Limit?
+            public var second: Limit?
+            public var third: Limit?
+            public init(label: String? = nil, active: Bool? = nil, first: Limit? = nil,
+                        second: Limit? = nil, third: Limit? = nil) {
+                self.label = label
+                self.active = active
+                self.first = first
+                self.second = second
+                self.third = third
+            }
+            public static func make(_ active: Bool? = nil, first: Limit? = nil, second: Limit? = nil,
+                                    third: Limit? = nil, label: String? = nil) -> Choices {
+                Choices(label: label, active: active, first: first, second: second, third: third)
+            }
+        }
+        extension Choices.Limit {
+            public var value: Variant {
+                switch self {
+                case .count(let n): .number(Double(n))
+                case .reset: .empty
+                case .invalid(let v): v
+                }
+            }
+        }
+        """)
+    let names = ["Choices", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2260,6 +2303,23 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let trip = Itinerary(end: stop, earlier: [stop], note: long)
         precondition(trip.stops == [stop, stop] && Set([trip, trip]).count == 1)
         let ranked = [Ranked("a"), Ranked(key: "abc", value: long), Ranked(key: "abc", value: "tie")]
+        do {
+            typealias Limit = Choices.Limit
+            func genericEqual<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
+            let bad: Variant = .table([long: .list([.text(long), .flag(true)])])
+            let samples: [Limit?] = [nil, .count(-4), .reset, .invalid(.flag(false)), .invalid(.empty),
+                                     .invalid(.text(long)), .invalid(.number(0.5)), .invalid(.list([bad])), .invalid(bad)]
+            for v in samples {
+                let left = Choices(label: long, active: false, first: v, second: .count(2), third: .reset)
+                var right = Choices.make(false, first: v, second: .count(2), third: .reset, label: long)
+                precondition(genericEqual(left, right) && genericEqual(left.first, v))
+                precondition(right.second?.value == .number(2) && right.third?.value == .empty)
+                right.first = .count(42)
+                precondition(left != right && left.first == v)
+            }
+            precondition(Choices.make() == Choices())
+            precondition(Limit.invalid(bad).value == bad)
+        }
         var prefs = RouteOptions(name: long)
         precondition(prefs.routes == nil && prefs.settings.name == "local")
         precondition(prefs.settings.start == 3 && prefs.settings.finish == 19)

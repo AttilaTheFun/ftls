@@ -324,8 +324,16 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                           }) == true else { throw file.error(0, "invalid nested payload") }
                 }
                 for entry in item.entries ?? [] {
+                    if let payload = item.nestedType {
+                        guard entry.form == .getter, entry.result == .value, entry.element == payload else {
+                            throw file.error(0, "unsupported packed enum member")
+                        }
+                    } else if entry.form == .storedList {
+                        guard let element = entry.element, wordRecords?.contains(where: { $0.name == element }) == true else {
+                            throw file.error(0, "invalid stored list element")
+                        }
+                    } else if entry.element != nil { throw file.error(0, "unexpected enum entry element") }
                     guard item.optionalTexts == (entry.form == .initializer || entry.form == .storedList),
-                          entry.element.map({ element in entry.form == .getter ? element == item.nestedType : entry.form == .storedList && wordRecords?.contains { $0.name == element } == true }) ?? (entry.form != .storedList),
                           let symbol = entry.symbol(module: name, owner: item.name), symbols.insert(symbol).inserted else {
                         throw file.error(0, "invalid payload enum entry")
                     }

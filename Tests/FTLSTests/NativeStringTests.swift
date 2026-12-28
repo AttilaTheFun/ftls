@@ -739,6 +739,38 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func validatePackedPayloadLayout() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Choices", runtime: true))
+    let source = """
+        public enum Value: Equatable {
+            case empty, flag(Bool), number(Double), text(String), list([Value]), table([String: Value])
+        }
+        public struct Edit: Equatable {
+            public enum Limit: Equatable { case count(Int), reset, unknown(Value) }
+            public var label: String?
+            public var lower: Limit?
+            public var upper: Limit?
+            public init(label: String? = nil, lower: Limit? = nil, upper: Limit? = nil) {
+                self.label = label
+                self.lower = lower
+                self.upper = upper
+            }
+        }
+        """
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    for (from, to) in [
+        ("flag(Bool), number(Double)", "number(Double), flag(Bool)"),
+        ("count(Int)", "count(Double)"),
+        ("unknown(Value)", "unknown(String)"),
+        ("table([String: Value])", "table(String)"),
+        ("label: String?", "label: Bool?"),
+    ] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
 @Test func rejectCustomPayloadEquality() throws {
     let compiler = Compiler(configuration: .init(typeChecking: .compatible),
                             module: NativeModule("TreeTools", runtime: true))

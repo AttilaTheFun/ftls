@@ -1137,6 +1137,13 @@ struct WordRecord: Codable, Equatable, Sendable {
             guard nested != nil, !additionalTags.isEmpty,
                   Set(tags.map(\.index)).count == tags.count else { return false }
         }
+        if hasPayload {
+            // The witness table uses the first optional String's spare
+            // object word. All packed values share one inner metadata type.
+            guard isNullableString(0), Set(tags.compactMap(\.payload)).count == 1,
+                  fields.indices.allSatisfy({ isNullableString($0) || isOptionalBool($0) || tagField($0)?.payload != nil })
+            else { return false }
+        }
         for nested in tags {
             if let earlier = tags.first(where: { $0.name == nested.name && $0.external == nested.external }) {
                 guard earlier.payload == nested.payload, earlier.cases == nested.cases, earlier.values == nested.values,
@@ -1257,9 +1264,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             let full = tree.text(id)
             let short = String(full.dropFirst(name.count + 1))
             guard tree.publicNominals.contains(full),
-                  let inheritance = tree.inheritances.first(where: { tree.text($0) == full }),
-                  tree.functions.allSatisfy({ $0.owner != full || ($0.kind == .getter && $0.isPublic && $0.result == "Bool") }) else { return nil }
-            let flags = tree.functions.filter { $0.owner == full }.map(\.name)
+                  let inheritance = tree.inheritances.first(where: { tree.text($0) == full }) else { return nil }
+            let methods = tree.functions.filter { $0.owner == full }
             let bases = tree.children(inheritance).map(tree.text)
             let raw = tree.stringRawValues[id]
             var payload: String?
@@ -1271,6 +1277,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                 guard !codable, bases.allSatisfy({ ["Equatable", "Hashable", "Sendable"].contains($0) }),
                       tree.children(id).allSatisfy({ tree.children($0).isEmpty }) else { return nil }
             } else if bases.first != "String" { return nil }
+            guard payload != nil || methods.allSatisfy({ $0.kind == .getter && $0.isPublic && $0.result == "Bool" }) else { return nil }
+            let flags = payload == nil ? methods.map(\.name) : []
             guard !codable || bases.contains("Codable"),
                   bases.allSatisfy({ ["String", "Codable", "Sendable", "Equatable", "Hashable"].contains($0) })
             else { return nil }
