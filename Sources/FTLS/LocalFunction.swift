@@ -1,8 +1,8 @@
 import FTLSCore
 
-/// Nonescaping, nonrecursive local functions with immutable captures and a
-/// single terminal return. Check once at declaration and splice the short
-/// template at direct calls. Parameter slots are assigned only after all
+/// Nonescaping, nonrecursive local functions with immutable local captures
+/// and a terminal return. A range may return early through a guard.
+/// Check once at declaration and splice the short template at direct calls. Parameter slots are assigned only after all
 /// arguments have been evaluated, so nested calls can reuse the same slots.
 struct LocalFunction {
     let parameters: [Value]
@@ -33,7 +33,9 @@ extension ValueChecker {
             forbiddenCaptures.removeAll(keepingCapacity: true)
         }
         scopes.append([:])
-        receiver = nil
+        // Direct local calls share self's slots. Initializers have
+        // additional definite-initialization rules and cannot capture it.
+        if info.initializer { receiver = nil }
         localFunctions = [:]
         var params: [Value] = []
         for p in parts.dropLast(2) {

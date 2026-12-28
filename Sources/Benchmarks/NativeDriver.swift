@@ -345,6 +345,39 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let library = #"""
+        private struct PairReader {
+            let digits: [Unicode.Scalar]
+            var position: Int
+            func current() -> Unicode.Scalar? {
+                position < digits.count ? digits[position] : nil
+            }
+            func digit(_ c: Unicode.Scalar) -> UInt32? {
+                switch c {
+                case "0" ... "9": return c.value - 48
+                default: return nil
+                }
+            }
+            mutating func read() -> UInt32? {
+                func pair() -> UInt32? {
+                    var value: UInt32 = 0
+                    for _ in 0..<2 {
+                        guard let c = current(), let d = digit(c) else { return nil }
+                        value = value * 10 + d
+                        position += 1
+                    }
+                    return value
+                }
+                guard let a = pair(), let b = pair() else { return nil }
+                return a * 100 + b
+            }
+        }
+        public func scanDigits(_ text: String) -> Int {
+            var reader = PairReader(digits: Array(text.unicodeScalars), position: 0)
+            while true {
+                guard let n = reader.read() else { return -1 - reader.position }
+                if n != 0 { return Int(n) }
+            }
+        }
         enum Branch: Equatable {
             case absent
             case count(Int)
@@ -531,6 +564,10 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(value == String(repeating: "λ", count: i + 16) + String(i + 16))
         }
         precondition(matching(97) == "xbd!" && matching(99) == "x!" && matching(0xd800) == "xd?")
+        precondition(scanDigits("") == -1 && scanDigits("a123") == -1)
+        precondition(scanDigits("7") == -2 && scanDigits("12é") == -3)
+        precondition(scanDigits("123") == -4 && scanDigits("1234") == 1234)
+        precondition(scanDigits("000000001234") == 1234)
         precondition(inspect("🌿", 3) == 26)
         precondition(linkNames(false) == ["local", "remote-link"])
         precondition(linkNames(true) == ["local", "remote-link", "older connection type"])

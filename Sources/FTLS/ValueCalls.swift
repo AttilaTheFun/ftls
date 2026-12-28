@@ -216,6 +216,11 @@ extension ValueChecker {
             }
             if let owner = info.owner, let slots = index.overloads[name],
                slots.contains(where: { index.functions[$0].owner == owner }) {
+                if localName != nil, let receiver {
+                    // The local template has no escaping uses, cannot write
+                    // managed fields and never calls mutating methods.
+                    return try invoke(name, owner, snapshot(receiver.value), nil, args, context: context, at: id)
+                }
                 let base = try receiver.map { try read($0, at: id) }
                 return try invoke(name, owner, base, receiver, args, context: context, at: id)
             }
@@ -599,7 +604,7 @@ extension ValueChecker {
         guard matches.count == 1 else { throw error(id, "ambiguous call to '\(name)'") }
         let (slot, bindings) = matches[0]
         let fn = index.functions[slot]
-        if fn.mutates && location?.mutable != true {
+        if fn.mutates && (location?.mutable != true || localName != nil) {
             throw error(id, "mutating method requires mutable storage")
         }
         var inputs: [Value] = []
