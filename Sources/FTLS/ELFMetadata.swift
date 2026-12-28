@@ -138,6 +138,23 @@ struct ELFMetadata {
         globals.quads(start, text.count - start)
     }
 
+    private mutating func rawStrings(_ names: [String], module: String) throws -> Int {
+        let ro = Section.descriptors.rawValue
+        parts[ro].data.align(4)
+        let table = parts[ro].data.count
+        var offset = (names.count + 1) * 4
+        parts[ro].data.words(offset)
+        for name in names {
+            offset += name.utf8.count
+            guard offset <= Int(UInt32.max) else {
+                throw SourceFile(name: module, source: "").error(0, "enum raw values exceed 4 GiB")
+            }
+            parts[ro].data.words(offset)
+        }
+        for name in names { parts[ro].data.data.append(contentsOf: name.utf8) }
+        return table
+    }
+
     private mutating func enumEntries(_ type: EnumDescriptor, module: String, value: Int,
                                       raw: Int, cases: Int, prefix: String, descriptor: Int, typeRef: Int,
                                       text: inout Bytes, strings: inout Bytes) throws {
@@ -149,20 +166,7 @@ struct ELFMetadata {
         var allCases: Int?
         if let names = type.rawValues,
            let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "rawValue") {
-            let ro = Section.descriptors.rawValue
-            parts[ro].data.align(4)
-            let table = parts[ro].data.count
-            var offset = (names.count + 1) * 4
-            parts[ro].data.words(offset)
-            for name in names {
-                offset += name.utf8.count
-                guard offset <= Int(UInt32.max) else {
-                    throw SourceFile(name: module, source: "").error(0, "enum raw values exceed 4 GiB")
-                }
-                parts[ro].data.words(offset)
-            }
-            for name in names { parts[ro].data.data.append(contentsOf: name.utf8) }
-
+            let table = try rawStrings(names, module: module)
             rawTable = table
             let getter = text.count
             address(.descriptors, table, register: 1, text: &text)
@@ -881,17 +885,8 @@ extension ELFMetadata {
             if let key = entry.key { parts[ro].data.data += key.utf8 }
         }
         if let nested = record.nested {
-            parts[ro].data.align(4)
-            var offset = (nested.values.count + 1) * 4
-            parts[ro].data.words(offset)
-            for raw in nested.values {
-                offset += raw.utf8.count
-                guard offset <= Int(UInt32.max) else {
-                    throw SourceFile(name: module, source: "").error(0, "nested enum raw values exceed 4 GiB")
-                }
-                parts[ro].data.words(offset)
-            }
-            for raw in nested.values { parts[ro].data.data += raw.utf8 }
+            let start = try rawStrings(nested.values, module: module)
+            assert(start - keys == tableOffset)
         }
         recordProtocols(record, prefix: prefix, descriptor: descriptor, value: metadata,
                         keys: keys, text: &text, strings: &strings)

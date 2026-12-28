@@ -302,8 +302,8 @@ struct ARM64: ~Copyable {
             code.emit(0x910003e8 | UInt32(offset & 4095) << 10) // add x8,sp,#lo
             if offset >= 4096 { code.emit(0x91400108 | UInt32(offset >> 12) << 10) }
             if callee.swiftRecord {
-                // The callee writes one byte for Bool and nested enum tags. Clear its entire private
-                // spill slot first so later word loads see a zero extension.
+                // Bool and nested enum tags only write one byte. Clear
+                // the spill slot so later word loads see a zero extension.
                 for i in 0..<callee.resultCount where callee.resultType(i) == .bool || callee.resultType(i) == .i32 {
                     code.access(31, .u64, i * 8, load: false, base: 8)
                 }
