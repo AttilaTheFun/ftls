@@ -822,7 +822,6 @@ extension ELFMetadata {
             text.words(0xf9407ffe, 0x910403ff, 0xd65f03c0)
         } else { text.words(0xf9402ffe, 0x910183ff, 0xd65f03c0) }
         recordMethod(symbol, start, text.count, strings: &strings)
-        if getter || entry?.form == .getter { computedProperty(symbol, strings: &strings) }
     }
 
     mutating func integerInitializer(_ name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {

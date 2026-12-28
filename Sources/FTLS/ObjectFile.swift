@@ -143,6 +143,22 @@ struct ObjectFile {
                 }
             }
             let declared = Set(owners.map(\.name))
+            // Extension-only objects can have no descriptor sections.
+            // Emit each property alongside the type it extends.
+            for item in api.unions ?? [] where declared.contains(item.name) {
+                for entry in item.entries ?? [] where entry.form == .getter {
+                    if let getter = entry.symbol(module: api.name, owner: item.name) {
+                        metadata.computedProperty(getter, strings: &table.strings)
+                    }
+                }
+            }
+            for record in records {
+                for entry in record.projections ?? [] where !entry.initializer {
+                    if let getter = SwiftSymbol.projection(module: api.name, owner: record.name, entry: entry) {
+                        metadata.computedProperty(getter, strings: &table.strings)
+                    }
+                }
+            }
             for item in api.rawEnums ?? [] where declared.contains(item.name) {
                 for member in item.members ?? [] where member.getter {
                     if let getter = member.symbol(module: api.name, owner: item.name) {
