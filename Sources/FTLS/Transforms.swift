@@ -74,6 +74,30 @@ extension ValueChecker {
         return try acceptOwned(result, at: id)
     }
 
+    // Evaluate the source before the comparisons. The first element wins
+    // ties, and the comparison never observes an uninitialized payload.
+    private func maximumRecord(_ source: Value, item: String, comparison: NodeID, at id: NodeID) throws -> Value {
+        guard tree.text(id) == "$0" else { throw error(id, "expected shorthand max comparison") }
+        let result = zero(.optional(.record(item)))
+        let best = Value(type: .record(item), first: result.first + 1, count: result.count - 1)
+        let replace = allocate(.bool)
+        try forEachElement(source, item: item, at: id) { candidate in
+            body.code += [.literal(.bool, 1), .set(replace.first), .get(result.first), .branch]
+            let mark = temporaries.count
+            scopes.append(["$0": Place(value: best, mutable: false), "$1": Place(value: candidate, mutable: false)])
+            defer { scopes.removeLast() }
+            let ordered = try require(comparison, .bool)
+            copy(ordered, to: replace.first)
+            _ = endOperands(mark, preserving: .void)
+            body.code += [.end, .get(replace.first), .branch]
+            manage(result, copy: false)
+            copy(candidate, to: best.first)
+            manage(best, copy: true)
+            body.code += [.literal(.bool, 1), .set(result.first), .end]
+        }
+        return try acceptOwned(result, at: id)
+    }
+
     /// A nonescaping, single-expression closure is checked once in the
     /// caller's scopes. Bind the parameter to the borrowed payload or to
     /// the current element. No function object or capture box escapes.
@@ -81,7 +105,8 @@ extension ValueChecker {
         let parts = tree.children(id)
         let member = parts.first!, expression = parts.last!
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
-        if tree.text(member) == "max", tree[base].kind == .transform {
+        if tree.text(member) == "max", tree[base].kind == .transform,
+           let inner = tree.children(base).first, tree.text(inner) == "compactMap" {
             return try maximumPair(base, comparison: expression, at: id)
         }
         if tree[expression].kind == .typedClosure {
@@ -95,6 +120,9 @@ extension ValueChecker {
             return result
         }
         let source = try bound?.source ?? expr(base)
+        if method == "max", case .collection(let item, false) = source.type {
+            return try maximumRecord(source, item: item, comparison: expression, at: id)
+        }
         var mapResult = expected?.payload
         if method == "map", mapResult == nil, case .collection(_, false) = source.type,
            tree[expression].kind == .call, case .record(let target) = hint(expression) {

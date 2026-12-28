@@ -874,8 +874,8 @@ struct Parser: ~Copyable {
 
     func transformArgument(_ arg: NodeID, for method: String) -> (String, NodeID)? {
         let input: NodeID
-        if ["contains", "first", "firstIndex"].contains(method) {
-            guard tree[arg].kind == .argument, tree.text(arg) == "where",
+        if ["contains", "first", "firstIndex", "max"].contains(method) {
+            guard tree[arg].kind == .argument, tree.text(arg) == (method == "max" ? "by" : "where"),
                   let value = tree.children(arg).first else { return nil }
             input = value
         } else {
@@ -883,7 +883,7 @@ struct Parser: ~Copyable {
             input = arg
         }
         switch tree[input].kind {
-        case .keyPath: return ("$0", tree.children(input).first!)
+        case .keyPath where method != "max": return ("$0", tree.children(input).first!)
         case .closureArgument: return (tree.text(input), tree.children(input).first!)
         default: return nil
         }
