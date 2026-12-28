@@ -91,7 +91,7 @@ extension ValueChecker {
 
     private func recordArguments(_ name: String, accessor: Int) {
         let record = index.wordRecords[name]!
-        let spare = record.nested.flatMap { child in
+        let spare = record.tags.first(where: { $0.nullable == true }).flatMap { child in
             child.nullable == true ? (child.index + 1) << 16 | child.cases.count : nil
         } ?? 0
         body.code += [.literal(.nativeUInt, UInt64(record.shape)), .literal(.nativeUInt, UInt64(spare)),

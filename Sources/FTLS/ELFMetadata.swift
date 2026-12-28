@@ -740,7 +740,7 @@ extension ELFMetadata {
             if record.isOptionalTag(i) {
                 let reg = gp < 8 ? gp : 9
                 text.words(0x39400280 | (offset << 10) | reg,
-                           0x7100001f | (record.nested!.cases.count << 10) | (reg << 5),
+                           0x7100001f | (record.nilTag(i) << 10) | (reg << 5),
                            0x1a9f07e0 | reg)
                 if gp >= 8 { text.words(0xf90003e9 | ((gp - 8) << 10)) }
                 gp += 1
@@ -848,7 +848,7 @@ extension ELFMetadata {
             for i in record.fields.indices {
                 if record.isOptionalTag(i) {
                     text.words(0x394003eb | (lane << 13), 0x394003e9 | ((lane + 1) << 13),
-                               0x7100017f, 0x5280000c | (record.nested!.cases.count << 5), 0x1a890189,
+                               0x7100017f, 0x5280000c | (record.nilTag(i) << 5), 0x1a890189,
                                0x39000109 | (record.offset(i) << 10))
                     lane += 2
                     continue
@@ -1209,7 +1209,7 @@ extension ELFMetadata {
             if record.isOptionalTag(i) {
                 let reg = lane < 8 ? lane : 9
                 text.words(0x394003e0 | ((inputs + slot) << 13) | reg,
-                           0x7100001f | (record.nested!.cases.count << 10) | (reg << 5),
+                           0x7100001f | (record.nilTag(i) << 10) | (reg << 5),
                            0x1a9f07e0 | reg)
                 if lane >= 8 { store(reg, lane - 8) }
                 lane += 1
@@ -1257,7 +1257,7 @@ extension ELFMetadata {
             }
             if record.isOptionalTag(i) {
                 text.words(0x394003eb | (lane << 13), 0x394003e9 | ((lane + 1) << 13),
-                           0x7100017f, 0x5280000c | (record.nested!.cases.count << 5), 0x1a890189,
+                           0x7100017f, 0x5280000c | (record.nilTag(i) << 5), 0x1a890189,
                            0x39000109 | (record.offset(i) << 10))
                 lane += 2
                 continue
@@ -1581,7 +1581,7 @@ extension ELFMetadata {
                 member = symbol
                 parts[refs].data.align(2)
                 ref = parts[refs].data.string(String(type.dropFirst(2)))
-            } else if let child = record.nested, child.index == i {
+            } else if let child = record.tagField(i) {
                 guard let symbol = SwiftSymbol.nestedField(module: module, record: record.name,
                                                             field: field, child: child.name) else {
                     throw SourceFile(name: module, source: "").error(0, "unsupported nested property symbol")
@@ -1593,6 +1593,10 @@ extension ELFMetadata {
                 nestedFields[record.name + "." + child.name] = (descriptor, ref + 1)
                 parts[refs].data.zeroes(4)
                 _ = parts[refs].data.string(record.isOptionalTag(i) ? "Sg" : "")
+            } else if record.isOptionalBool(i) {
+                member = base + "SbSg"
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string("SbSg")
             } else if record.isNullableString(i) {
                 member = base + "SSSg"
                 parts[refs].data.align(2)
@@ -1694,7 +1698,7 @@ extension ELFMetadata {
         let keys = parts[ro].data.count
         var cursor = 4 * (1 + count * 5)
         parts[ro].data.words(count)
-        let tableOffset = (cursor + record.coding.reduce(0) { $0 + ($1.key?.utf8.count ?? 0) } + 3) & ~3
+        var localTags: [(offset: Int, values: [String])] = []
         for entry in record.coding {
             var flags = record.offset(entry.index) << 8 // offset in bytes above the flag byte
             if record.isOptional(entry.index) || record.isNullableString(entry.index) || record.isOptionalTag(entry.index) { flags |= 1 }
@@ -1739,7 +1743,8 @@ extension ELFMetadata {
                     parts[ro].pointer(to: symbol)
                     parts[ro].data.words(0)
                 } else {
-                    parts[ro].data.words(flags | 64, start, cursor, tableOffset, nested.values.count)
+                    localTags.append((parts[ro].data.count + 12, nested.values))
+                    parts[ro].data.words(flags | 64, start, cursor, 0, nested.values.count)
                 }
             } else {
                 parts[ro].data.words(flags, start, cursor)
@@ -1749,9 +1754,11 @@ extension ELFMetadata {
         for entry in record.coding {
             if let key = entry.key { parts[ro].data.data += key.utf8 }
         }
-        if let nested = record.nested, nested.external != true || !record.hasCoders {
-            let start = try rawStrings(nested.values, module: module)
-            assert(start - keys == tableOffset)
+        for tag in localTags {
+            let start = try rawStrings(tag.values, module: module)
+            withUnsafeBytes(of: UInt32(start - keys).littleEndian) {
+                parts[ro].data.data.replaceSubrange(tag.offset..<(tag.offset + 4), with: $0)
+            }
         }
         recordProtocols(record, prefix: prefix, descriptor: descriptor, value: metadata,
                         keys: keys, text: &text, strings: &strings)
@@ -1946,7 +1953,7 @@ extension ELFMetadata {
         ], strings: &strings)
         guard record.hashable else { return }
         let hashStart = text.count
-        let hashKeys = record.list == nil && record.nested == nil && record.numeric == nil && record.realMask == nil && record.optionalRealMask == nil ? nil : keys
+        let hashKeys = record.optionalBooleans == nil && record.list == nil && record.nested == nil && record.numeric == nil && record.realMask == nil && record.optionalRealMask == nil ? nil : keys
         let combineName = hashKeys == nil ? "ftls1_record_hash" : "ftls1_record_keyedHash"
         let hashName = hashKeys == nil ? "ftls1_record_hashValue" : "ftls1_record_keyedHashValue"
         wordCall(combineName, first: 1, record: record, keys: hashKeys, text: &text, strings: &strings)

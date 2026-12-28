@@ -141,6 +141,12 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             completed += 1
             continue
         }
+        if entry.boolean && entry.optional {
+            let value = try container.decodeIfPresent(Bool.self, forKey: entry.key)
+            (destination + entry.offset).initializeMemory(as: Bool?.self, to: value)
+            completed += 1
+            continue
+        }
         if entry.boolean {
             let flag = try container.decode(Bool.self, forKey: entry.key)
             destination.storeBytes(of: flag, toByteOffset: entry.offset, as: Bool.self)
@@ -210,6 +216,8 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
             if !entry.optional || Int(source.load(fromByteOffset: entry.offset, as: UInt8.self)) < entry.caseCount {
                 try container.encode(entry.rawValue(source), forKey: entry.key)
             }
+        } else if entry.boolean && entry.optional {
+            try container.encodeIfPresent((source + entry.offset).assumingMemoryBound(to: Bool?.self).pointee, forKey: entry.key)
         } else if entry.boolean {
             try container.encode(source.load(fromByteOffset: entry.offset, as: Bool.self), forKey: entry.key)
         } else if entry.double && !entry.optional {
@@ -251,7 +259,7 @@ private struct RecordShape {
     }
     func list(_ i: Int) -> Bool { packed && code(i) == 7 }
     func real(_ i: Int) -> Bool { packed ? code(i) == 2 : bits & (1 << (32 + i)) != 0 }
-    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 : bits & ((extended ? 256 : 16) << i) != 0 }
+    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 || code(i) == 9 : bits & ((extended ? 256 : 16) << i) != 0 }
     func optional(_ i: Int) -> Bool { packed ? code(i) == 3 || code(i) == 6 : !extended && bits & (256 << i) != 0 && !byte(i) }
     func string(_ i: Int) -> Bool { packed ? code(i) == 4 || code(i) == 5 : bits & ((extended ? 65536 : 4096) << i) != 0 }
     func nullableString(_ i: Int) -> Bool { packed ? code(i) == 5 : bits & (1 << (24 + i)) != 0 }
@@ -406,6 +414,8 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
             hasher.combine(optionalDouble(source, entry.offset))
         } else if entry.int64 {
             hasher.combine(source.load(fromByteOffset: entry.offset, as: Int64.self))
+        } else if entry.boolean && entry.optional {
+            hasher.combine((source + entry.offset).assumingMemoryBound(to: Bool?.self).pointee)
         } else if entry.boolean {
             hasher.combine(source.load(fromByteOffset: entry.offset, as: Bool.self))
         } else {
@@ -590,7 +600,10 @@ private func readLanes(_ layout: RecordShape, _ base: UnsafeRawPointer, _ spare:
             lane += 2
         } else if layout.byte(i) {
             let tag = UInt(field.load(as: UInt8.self))
-            if spare >> 16 == i + 1 {
+            if layout.code(i) == 9 {
+                output[lane] = tag == 2 ? 0 : 1
+                lane += 1
+            } else if spare >> 16 == i + 1 {
                 output[lane] = tag == UInt(spare & 65535) ? 0 : 1
                 lane += 1
             }
@@ -625,7 +638,10 @@ private func writeLanes(_ layout: RecordShape, _ base: UnsafeMutableRawPointer, 
             lane += 2
         } else if layout.byte(i) {
             var tag = input[lane]
-            if spare >> 16 == i + 1 {
+            if layout.code(i) == 9 {
+                tag = tag == 0 ? 2 : input[lane + 1]
+                lane += 1
+            } else if spare >> 16 == i + 1 {
                 tag = tag == 0 ? UInt(spare & 65535) : input[lane + 1]
                 lane += 1
             }

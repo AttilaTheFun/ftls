@@ -392,8 +392,8 @@ struct ValueIndex: Sendable {
 
     func isNestedFieldType(_ name: String) -> Bool {
         guard let dot = name.firstIndex(of: "."),
-              let child = wordRecords[String(name[..<dot])]?.nested, child.external != true else { return false }
-        return name[name.index(after: dot)...] == child.name
+              let owner = wordRecords[String(name[..<dot])] else { return false }
+        return owner.tags.contains { $0.external != true && name[name.index(after: dot)...] == $0.name }
     }
 
     func resolve(_ name: String, owner: ValueType? = nil, file: String? = nil, depth: Int = 0) -> ValueType? {
