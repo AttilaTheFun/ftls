@@ -926,7 +926,39 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree", "Projection", "Log"]
+    try write("Timing.swift", """
+        public struct Timing: Codable, Hashable {
+            public var label: String
+            public var note: String?
+            public var end: Double?
+            public init(label: String, note: String?, end: Double?) {
+                self.label = label
+                self.note = note
+                self.end = end
+            }
+        }
+        """)
+    try write("Span.swift", """
+        public struct Span: Codable, Hashable {
+            public enum Mode: String, Codable { case active, paused }
+            public var label: String
+            public var start: Double
+            public var end: Double?
+            public var mode: Mode
+            public var elapsed: Double?
+            public var reason: String?
+
+            public init(label: String, start: Double, end: Double? = nil, mode: Mode = .active) {
+                self.label = label
+                self.start = start
+                self.end = end
+                self.mode = mode
+            }
+            public var active: Bool { mode == .active }
+        }
+        """)
+    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+                 "Projection", "Log", "Timing", "Span"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -950,6 +982,38 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        struct StockTiming: Hashable {
+            var label: String
+            var note: String?
+            var end: Double?
+        }
+        var leftTiming = Timing(label: long, note: nil, end: 0.0)
+        var rightTiming = Timing(label: long, note: nil, end: -0.0)
+        func checkTiming() {
+            let stock = StockTiming(label: long, note: nil, end: leftTiming.end)
+            precondition(leftTiming == rightTiming && leftTiming.hashValue == rightTiming.hashValue && Set([leftTiming]).contains(rightTiming))
+            precondition(leftTiming.hashValue == stock.hashValue)
+        }
+        checkTiming()
+        leftTiming.end = 3.25
+        rightTiming.end = -4
+        precondition(leftTiming.hashValue == StockTiming(label: long, note: nil, end: 3.25).hashValue)
+        leftTiming.end = nil
+        rightTiming.end = nil
+        checkTiming()
+        var span = Span(label: long, start: -3.5)
+        precondition(span.active && span.elapsed == nil && span.end == nil && span.reason == nil)
+        precondition(MemoryLayout<Span>.offset(of: \Span.mode) == 33)
+        span.mode = .paused
+        span.end = 3.5
+        span.reason = long
+        span.elapsed = 7
+        precondition(!span.active && span.end == 3.5)
+        let serialized = try JSONEncoder().encode(span)
+        let restored = try JSONDecoder().decode(Span.self, from: serialized)
+        precondition(restored == span && restored.hashValue == span.hashValue)
+        span.end = nil
+        precondition(span.mode == .paused && span != restored)
         for note: String? in [nil, long] {
             var row = Log(time: 1.25, state: .on, source: long, target: "dst", note: note)
             row.time += 1

@@ -153,6 +153,11 @@ struct ObjectFile {
                 }
             }
             for record in records {
+                for flag in record.flagGetters ?? [] {
+                    if let base = SwiftSymbol.recordContext(module: api.name, name: record.name, member: flag) {
+                        metadata.computedProperty(base + "Sbvg", strings: &table.strings)
+                    }
+                }
                 for entry in record.projections ?? [] where !entry.initializer {
                     if let getter = SwiftSymbol.projection(module: api.name, owner: record.name, entry: entry) {
                         metadata.computedProperty(getter, strings: &table.strings)
@@ -168,6 +173,10 @@ struct ObjectFile {
             }
             for slot in definitions {
                 let decl = index.declarations[slot]
+                if let name = decl.recordFlag, let record = index.values?.wordRecords[decl.function.owner] {
+                    metadata.recordFlag(record, name: name, slot: slot - definitions.lowerBound,
+                                        text: &table.text, strings: &table.strings)
+                }
                 if let entry = decl.projection, let values = index.values,
                    let record = values.wordRecords[decl.function.owner],
                    let symbol = SwiftSymbol.projection(module: api.name, owner: record.name, entry: entry),

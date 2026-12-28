@@ -666,6 +666,51 @@ extension ELFMetadata {
         globals.quads(start, end - start)
     }
 
+    // Private functions take one lane per scalar. Swift gives us the
+    // receiver by address in x20. Materialize the integer and floating
+    // argument banks independently, spilling excess words to the frame.
+    private func recordArguments(_ record: WordRecord, text: inout Bytes) {
+        var gp = 0, fp = 0
+        func send(_ op: Int, presence: Bool = false, invert: Bool = false) {
+            let reg = gp < 8 ? gp : 9
+            text.words(op | reg)
+            if presence {
+                text.words(0xf100001f | (reg << 5), 0x9a9f07e0 | reg)
+            }
+            if invert { text.words(0x52000000 | (reg << 5) | reg) }
+            if gp >= 8 { text.words(0xf90003e9 | ((gp - 8) << 10)) }
+            gp += 1
+        }
+        for i in record.fields.indices {
+            let offset = record.offset(i)
+            let slot = offset / 8
+            if record.isOptionalDouble(i) {
+                send(0x39400280 | ((offset + 8) << 10), invert: true)
+            }
+            if record.isDouble(i) || record.isOptionalDouble(i) {
+                text.words(0xfd400280 | (slot << 10) | fp)
+                fp += 1
+                continue
+            }
+            if record.isNullableString(i) {
+                send(0xf9400280 | ((slot + 1) << 10), presence: true)
+            }
+            if record.isByte(i) { send(0x39400280 | (offset << 10)) }
+            else { send(0xf9400280 | (slot << 10)) }
+            if record.isString(i) { send(0xf9400280 | ((slot + 1) << 10)) }
+        }
+    }
+
+    mutating func recordFlag(_ record: WordRecord, name: String, slot: Int, text: inout Bytes,
+                             strings: inout Bytes) {
+        let start = text.count
+        text.words(0xd10343ff, 0xf90067fe) // 208 bytes, LR at 200
+        recordArguments(record, text: &text)
+        textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
+        text.words(0x94000000, 0xf94067fe, 0x910343ff, 0xd65f03c0)
+        recordMethod(name, start, text.count, strings: &strings)
+    }
+
     mutating func unionEntry(_ entry: UnionEntry?, symbol: String, slot: Int, layout: UnionLayout,
                              fields: [Field?], record: WordRecord? = nil, consumes: Bool = false,
                              accessor: String = "", text: inout Bytes, strings: inout Bytes) throws {
@@ -683,33 +728,11 @@ extension ELFMetadata {
         if let record {
             // Extra room for an indirect receiver's outgoing stack words
             // or the owned argument and indirect return of an initializer.
-            text.words(0xd10403ff, 0xf9007ffe)
+            text.words(0xd10583ff, 0xf900affe)
             if consumes {
-                text.words(0xa90907e0, 0xf90053e2, 0xf90057e8) // save x0,x1,x2,x8 at slots 18...21
+                text.words(0xa91007e0, 0xf9008be2, 0xf9008fe8) // save x0,x1,x2,x8 at slots 32...35
             } else {
-                var gp = 0, fp = 0
-                for i in record.fields.indices {
-                    let slot = record.slot(i)
-                    if record.isDouble(i) {
-                        text.words(0xfd400280 | (slot << 10) | fp)
-                        fp += 1
-                        continue
-                    }
-                    if record.isNullableString(i) {
-                        let reg = gp < 8 ? gp : 9
-                        text.words(0xf9400280 | ((slot + 1) << 10) | reg)
-                        text.words(0xf100001f | (reg << 5), 0x9a9f07e0 | reg)
-                        if gp >= 8 { text.words(0xf90003e9 | ((gp - 8) << 10)) }
-                        gp += 1
-                    }
-                    for j in 0..<(record.isString(i) ? 2 : 1) {
-                        let reg = gp < 8 ? gp : 9
-                        if record.isByte(i) { text.words(0x39400280 | (slot << 13) | reg) }
-                        else { text.words(0xf9400280 | ((slot + j) << 10) | reg) }
-                        if gp >= 8 { text.words(0xf90003e9 | ((gp - 8) << 10)) }
-                        gp += 1
-                    }
-                }
+                recordArguments(record, text: &text)
             }
         } else { text.words(0xd10183ff, 0xf9002ffe) }
         if consumes || (entry != nil && entry?.form != .parse) {
@@ -741,7 +764,7 @@ extension ELFMetadata {
             if real != nil { text.words(0x9e670120) } // fmov d0,x9
         }
         let getter = record != nil && !consumes
-        text.words(getter ? 0x910103e8 : 0x910003e8)
+        text.words(getter ? 0x910303e8 : 0x910003e8)
         textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
         text.words(0x94000000)
         if let record, consumes {
@@ -751,34 +774,42 @@ extension ELFMetadata {
                 if target == accessor { mov(0, 31) }
                 else {
                     mov(1, 0)
-                    text.words(0x910243e0) // add x0,sp,#144
+                    text.words(0x910403e0) // add x0,sp,#256
                     recordShape(layout.shape, register: 2, text: &text)
                 }
                 let helper = external(target, strings: &strings)
                 textRelocations.quads(text.count, (helper << 32) | 283, 0)
                 text.words(0x94000000)
             }
-            load(8, 21)
+            load(8, 35)
             text.words(0x394003ea)
             var lane = 1
             for i in record.fields.indices {
+                if record.isOptionalDouble(i) {
+                    let offset = record.offset(i)
+                    load(9, lane + 1)
+                    text.words(0xf9000109 | (offset << 7), 0x394003eb | (lane << 13), 0x5200016b,
+                               0x3900010b | ((offset + 8) << 10))
+                    lane += 2
+                    continue
+                }
                 if record.isNullableString(i) {
                     text.words(0x394003eb | (lane << 13), 0x0a0a016b, 0x7100017f) // presence && success
                     lane += 1
                 } else { text.words(0x7100015f) }
                 for word in 0..<(record.isString(i) ? 2 : 1) {
-                    let slot = record.slot(i) + word
+                    let slot = record.offset(i) / 8 + word
                     load(9, lane)
                     lane += 1
                     // Zero the first String object word (and all other
                     // fields) for Swift's Optional.none representation.
                     text.words(0x9a9f1129)
-                    if record.isByte(i) { text.words(0x39000109 | (slot << 13)) }
+                    if record.isByte(i) { text.words(0x39000109 | (record.offset(i) << 10)) }
                     else { text.words(0xf9000109 | (slot << 10)) }
                 }
             }
         }
-        if getter { text.words(0x910103ff) }
+        if getter { text.words(0x910303ff) }
         let result = entry?.result ?? (consumes ? .flag : .value)
         switch result {
         case .flag: break
@@ -818,8 +849,8 @@ extension ELFMetadata {
             }
         }
         if record != nil {
-            if getter { text.words(0xd10103ff) }
-            text.words(0xf9407ffe, 0x910403ff, 0xd65f03c0)
+            if getter { text.words(0xd10303ff) }
+            text.words(0xf940affe, 0x910583ff, 0xd65f03c0)
         } else { text.words(0xf9402ffe, 0x910183ff, 0xd65f03c0) }
         recordMethod(symbol, start, text.count, strings: &strings)
     }
@@ -897,7 +928,7 @@ extension ELFMetadata {
         // Leave them in place and marshal only the integer bank.
         var integer = 0
         for i in record.parameters where !record.isDouble(i) {
-            for word in 0..<(record.isString(i) ? 2 : 1) {
+            for word in 0..<((record.isString(i) || record.isOptionalDouble(i)) ? 2 : 1) {
                 let slot = inputs + record.slot(i) + word
                 if integer < 8 { store(integer, slot) }
                 else {
@@ -919,8 +950,20 @@ extension ELFMetadata {
             if lane >= 8 { store(reg, lane - 8) }
             lane += 1
         }
-        for i in record.parameters where !record.isDouble(i) {
+        var fp = 0
+        for i in record.parameters {
+            if record.isDouble(i) { fp += 1; continue }
             let slot = record.slot(i)
+            if record.isOptionalDouble(i) {
+                text.words(0xfd4003e0 | ((inputs + slot) << 10) | fp)
+                fp += 1
+                let reg = lane < 8 ? lane : 9
+                load(reg, inputs + slot + 1)
+                text.words(0x53000000 | (reg << 5) | reg, 0x52000000 | (reg << 5) | reg)
+                if lane >= 8 { store(reg, lane - 8) }
+                lane += 1
+                continue
+            }
             if record.isNullableString(i) { send(slot + 1, presence: true) }
             send(slot, tag: record.nested?.index == i)
             if record.isString(i) { send(slot + 1) }
@@ -937,14 +980,21 @@ extension ELFMetadata {
         load(8, saved + 1)
         lane = outputs
         for i in record.fields.indices {
-            let slot = record.slot(i)
+            let slot = record.offset(i) / 8
+            if record.isOptionalDouble(i) {
+                load(9, lane + 1)
+                text.words(0xf9000109 | (slot << 10), 0x394003eb | (lane << 13), 0x5200016b,
+                           0x3900010b | ((slot + 1) << 13))
+                lane += 2
+                continue
+            }
             if record.isNullableString(i) {
                 text.words(0x394003e9 | (lane << 13), 0x7100013f) // ldrb w9, cmp w9,#0
                 lane += 1
             }
             for word in 0..<(record.isString(i) ? 2 : 1) {
                 if record.isByte(i) {
-                    text.words(0x394003e9 | (lane << 13), 0x39000109 | (slot << 13))
+                    text.words(0x394003e9 | (lane << 13), 0x39000109 | (record.offset(i) << 10))
                 } else {
                     load(9, lane)
                     if record.isNullableString(i) { text.words(0x9a9f1129) } // csel x9,x9,xzr,ne
@@ -1062,9 +1112,8 @@ extension ELFMetadata {
         for field in 0..<(size / 8) {
             text.words(0xf9400022 | (field << 10), 0xf9000002 | (field << 10)) // copy via x2
         }
-        if size % 8 != 0 {
-            let tail = (size - 1) << 10
-            text.words(0x39400022 | tail, 0x39000002 | tail) // copy the final tag byte only
+        for byte in (size & ~7)..<size {
+            text.words(0x39400022 | (byte << 10), 0x39000002 | (byte << 10))
         }
         let noop = text.count
         text.words(0xd65f03c0)
@@ -1086,7 +1135,7 @@ extension ELFMetadata {
         // Linux ARM64 uses low invalid addresses of the first String's
         // object word for 4096 extra inhabitants. Other tags use the
         // generic runtime's discriminator following the payload.
-        let spare = record.fields.indices.first(where: record.isString).map { record.slot($0) + 1 }
+        let spare = record.fields.indices.first(where: record.isString).map { record.offset($0) / 8 + 1 }
         let get = text.count
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)
@@ -1153,7 +1202,7 @@ extension ELFMetadata {
         parts[rw].pointer(to: Section.metadata.symbol, offset: table, absolute: true)
         parts[rw].data.quads(0x200)
         parts[rw].pointer(to: Section.descriptors.symbol, offset: descriptor, absolute: true)
-        for field in 0..<count { parts[rw].data.words(record.slot(field) * 8) }
+        for field in 0..<count { parts[rw].data.words(record.offset(field)) }
         parts[rw].data.align(8)
         parts[Section.registrations.rawValue].pointer(to: Section.descriptors.symbol, offset: descriptor)
 
@@ -1215,7 +1264,8 @@ extension ELFMetadata {
                 member = base + (string ? "SS" : byte ? "Sb" : optional ? "SiSg" : "Si")
                 ref = string ? stringRef : byte ? boolRef : optional ? optionalRef : intRef
             }
-            let slot = record.slot(i)
+            let offset = record.offset(i)
+            let slot = offset / 8
             let label = parts[ro].data.string(field)
             parts[fields].data.words(writable ? 2 : 0)
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
@@ -1236,7 +1286,7 @@ extension ELFMetadata {
             } else if byte && !record.indirect {
                 text.words(0x53001c00 | (slot << 5), 0xd65f03c0)
             } else if byte {
-                text.words(0x39400280 | (slot << 13), 0xd65f03c0)
+                text.words(0x39400280 | (offset << 10), 0xd65f03c0)
             } else if record.indirect {
                 text.words(0xf9400280 | (slot << 10))
                 if optional { text.words(0x39400281 | ((slot + 1) << 13)) }
@@ -1258,7 +1308,7 @@ extension ELFMetadata {
                     tailCall(setter, text: &text, strings: &strings)
                 } else if byte {
                     if record.isBool(i) { text.words(0x12000000) } // and w0,w0,#1
-                    text.words(0x39000280 | (slot << 13), 0xd65f03c0)
+                    text.words(0x39000280 | (offset << 10), 0xd65f03c0)
                 } else {
                     text.words(0xf9000280 | (slot << 10))
                     if optional { text.words(0x39000281 | ((slot + 1) << 13)) }
@@ -1267,7 +1317,7 @@ extension ELFMetadata {
                 recordMethod(member + "vs", set, text.count, strings: &strings)
                 let modify = text.count
                 // Yield (&resume, &self.field) for in-place mutation.
-                text.words(0x91000281 | (slot << 13), 0x10000040, 0xd65f03c0, 0xd65f03c0)
+                text.words(0x91000281 | (offset << 10), 0x10000040, 0xd65f03c0, 0xd65f03c0)
                 recordMethod(member + "vM", modify, text.count - 4, strings: &strings)
             }
         }
@@ -1278,7 +1328,7 @@ extension ELFMetadata {
         parts[ro].data.words(count)
         let tableOffset = (cursor + record.coding.reduce(0) { $0 + ($1.key?.utf8.count ?? 0) } + 3) & ~3
         for entry in record.coding {
-            var flags = record.slot(entry.index) << 11 // offset in bytes above the flag byte
+            var flags = record.offset(entry.index) << 8 // offset in bytes above the flag byte
             if record.isOptional(entry.index) || record.isNullableString(entry.index) { flags |= 1 }
             if entry.key == nil { flags |= 2 }
             if entry.decodeDefault { flags |= 4 }
@@ -1462,7 +1512,7 @@ extension ELFMetadata {
         ], strings: &strings)
         guard record.hashable else { return }
         let hashStart = text.count
-        let hashKeys = record.nested == nil && record.numeric == nil && record.realMask == nil ? nil : keys
+        let hashKeys = record.nested == nil && record.numeric == nil && record.realMask == nil && record.optionalRealMask == nil ? nil : keys
         let combineName = hashKeys == nil ? "ftls1_record_hash" : "ftls1_record_keyedHash"
         let hashName = hashKeys == nil ? "ftls1_record_hashValue" : "ftls1_record_keyedHashValue"
         wordCall(combineName, first: 1, record: record, keys: hashKeys, text: &text, strings: &strings)

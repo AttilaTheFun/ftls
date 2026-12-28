@@ -212,7 +212,25 @@ final class ValueChecker {
     /// or a partially initialized self. Only independent literal trees are
     /// accepted, so there are no calls into other user initializers here.
     private func initializeDefaults(_ storage: Value) throws {
-        guard let layout = index.layouts[storage.type], !layout.defaults.isEmpty,
+        guard let layout = index.layouts[storage.type] else { return }
+        // Swift gives mutable optional properties without an explicit
+        // initializer a nil value. A delegating initializer instead takes
+        // the whole initialized value from its self.init call.
+        func delegates(_ node: NodeID) -> Bool {
+            if tree[node].kind == .member, tree.text(node) == "init",
+               let base = tree.children(node).first, tree.text(base) == "self" { return true }
+            return tree.children(node).contains(where: delegates)
+        }
+        if !delegates(info.function.body) {
+            for field in layout.fields where field.mutable && field.type != field.type.payload &&
+                !layout.defaults.contains(where: { $0.field.first == field.first }) {
+                let value = project(storage, field)
+                for i in value.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
+                initialized.formUnion(value.slots)
+                possiblyInitialized.formUnion(value.slots)
+            }
+        }
+        guard !layout.defaults.isEmpty,
               let (declaration, _) = index.records[storage.type.name] else { return }
         let saved = (tree, scopes)
         defer { (tree, scopes) = saved }

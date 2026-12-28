@@ -1656,3 +1656,21 @@ nested enum lookup, missing and invalid data, signed zero and NaN.
 Its tracked String returned to one reference after 100 iterations.
 The full worker received all 124 paths and advanced to AdminPlacement
 line 10. The app and its dependent tests are still outstanding.
+
+## Packed stored fields and larger indirect records
+
+For managed records up to 14 fields, FTLS can lay out a byte field
+immediately after an optional Double discriminator. Initializer
+arguments and private scalar lanes have separate offsets from stored
+fields. The Swift interface includes nil and nested case defaults.
+The original smaller layouts still have their own shape encoding.
+
+Nimbus Linux ARM64 verified 9ce4ef8 with SwiftPM, Bazel, both worker
+modes, all 124 parser comparisons and independent Node scalar checks
+in Fast and Compatible. The driver passed again with the Span test
+on 9668044. AdminPlacement matched stock size and stride (136) and
+all ten field offsets (0, 16, 32, 48, 64, 72, 81, 88, 104, 120).
+The official Swift client ran at -Onone and -O. The 33-file Bazel
+action and manifest matched the originals. The split object test
+passed after adding the new output to the probe's file map. The full
+worker still stops at AgentAccount line 3 before building Visor.
