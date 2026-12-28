@@ -33,7 +33,9 @@ private struct PartialDecoder: Decoder {
             if key.stringValue == "sender" { return text }
             throw DecodingError.keyNotFound(key, .init(codingPath: [], debugDescription: "intentional"))
         }
-        func decode<T: Decodable>(_ type: T.Type, forKey key: K) throws -> T { fatalError() }
+        func decode<T: Decodable>(_ type: T.Type, forKey key: K) throws -> T {
+            throw DecodingError.keyNotFound(key, .init(codingPath: [], debugDescription: "intentional"))
+        }
         func nestedContainer<N: CodingKey>(keyedBy: N.Type, forKey: K) throws -> KeyedDecodingContainer<N> { fatalError() }
         func nestedUnkeyedContainer(forKey: K) throws -> any UnkeyedDecodingContainer { fatalError() }
         func superDecoder() throws -> any Decoder { fatalError() }
