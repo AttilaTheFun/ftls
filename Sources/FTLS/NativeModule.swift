@@ -186,6 +186,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.unsigned64Mask != nil }) == true { return 71 }
         if records?.contains(where: { record in
             record.members?.contains { member in
                 member.returnsRecord || member.factoryArguments?.contains { $0.packedTag && !$0.nullable } == true

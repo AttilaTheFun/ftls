@@ -92,6 +92,7 @@ extension ActionGraph {
         let compiler: String
         let module: String
         let profile: String
+        let interfaces: [String]?
         let sources: [Input]
     }
 
@@ -210,7 +211,13 @@ extension ActionGraph {
         }
         if let manifest {
             let report = try JSONDecoder().decode(Manifest.self, from: manifest)
-            guard report.compiler == "FTLS", report.module == module, report.profile == "compatible",
+            let interfaces = try args.indices.filter { args[$0] == "--ftls-import" }.map { i in
+                guard args.indices.contains(i + 1), !args[i + 1].hasPrefix("-") else {
+                    throw Problem(description: "missing FTLS interface path")
+                }
+                return args[i + 1]
+            }
+            guard report.interfaces ?? [] == interfaces, report.compiler == "FTLS", report.module == module, report.profile == "compatible",
                   report.sources.map(\.path) == planned,
                   report.sources.allSatisfy({ $0.object == args[output + 1] }) else {
                 throw Problem(description: "worker manifest does not match the \(module) action")

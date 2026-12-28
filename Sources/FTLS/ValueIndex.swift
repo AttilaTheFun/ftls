@@ -477,7 +477,13 @@ struct ValueIndex: Sendable {
             for node in tree.moduleImports {
                 let name = tree.text(node)
                 guard seen.insert(name).inserted else { continue }
-                let matches = module?.dependencies.filter { $0.name == name } ?? []
+                var matches = module?.dependencies.filter { $0.name == name } ?? []
+                // Linux Swift 6 ships Synchronization in the toolchain.
+                // It is visible to named modules, with no callable API in
+                // this profile. Type lookup and calls still fail closed.
+                if matches.isEmpty, name == "Synchronization", module != nil, target == .arm64(.linux) {
+                    matches.append(ModuleInterface(name: name, platform: .linux, exports: []))
+                }
                 guard matches.count == 1, let dependency = matches.first,
                       dependency.name != module?.name, target == .arm64(dependency.platform) else {
                     throw tree.file.error(Int(tree[node].offset), "expected a unique compatible module '\(name)'")

@@ -159,3 +159,50 @@ func rejectsInvalidExports(_ source: String) {
         #expect(error.message == "unsupported Swift ABI for record method 'Filter.hides(name: String) -> Bool'")
     }
 }
+
+@Test func standardModuleAndUnsignedStorage() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Values", runtime: true))
+    let text = """
+        import Synchronization
+        public struct ProgressValue: Sendable, Equatable {
+            public var path: String
+            public var bytes: UInt64
+            public init(path: String, bytes: UInt64) {
+                self.path = path
+                self.bytes = bytes
+            }
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Values.swift", source: text))
+    _ = try session.compile(to: .arm64(.linux))
+    let module = session.moduleInterface
+    let api = try #require(module)
+    let encoded = try JSONEncoder().encode(api)
+    let recovered = try JSONDecoder().decode(ModuleInterface.self, from: encoded)
+    #expect(try recovered.swiftDeclarations().contains("Swift.UInt64"))
+    var metadata = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    #expect(metadata["version"] as? Int == 71)
+    func checkInvalid(_ value: [String: Any]) throws {
+        let data = try JSONSerialization.data(withJSONObject: value)
+        let module = try JSONDecoder().decode(ModuleInterface.self, from: data)
+        #expect(throws: CompilerDiagnostic.self) { try module.swiftDeclarations() }
+    }
+    var obsolete = metadata
+    obsolete["version"] = 70
+    try checkInvalid(obsolete)
+    var records = try #require(metadata["wordRecords"] as? [[String: Any]])
+    for mask in [0, 1, 3, 4] {
+        records[0]["unsigned64Mask"] = mask
+        metadata["wordRecords"] = records
+        try checkInvalid(metadata)
+    }
+    for invalid in [
+        text.replacingOccurrences(of: "Synchronization", with: "Unknown"),
+        text.replacingOccurrences(of: "Sendable", with: "Codable, Sendable"),
+        "import Synchronization\npublic func bad() -> Int { Mutex(2) }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}

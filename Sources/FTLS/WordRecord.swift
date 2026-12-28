@@ -573,6 +573,8 @@ struct WordRecord: Codable, Equatable, Sendable {
     var realMask: UInt128?
     var optionalRealMask: UInt128?
     var optionalInt64Mask: UInt128?
+    var unsigned64Mask: UInt128?
+    func isUInt64(_ i: Int) -> Bool { (unsigned64Mask ?? 0) & (1 << i) != 0 }
     struct ArrayDefault: Codable, Equatable, Sendable {
         let index: Int
         let values: [String]
@@ -937,6 +939,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let nested = tagField(i) { return nested.name + (isOptionalTag(i) ? "?" : "") }
         if isDate(i) { return isOptional(i) ? "Date?" : "Date" }
         if isDouble(i) { return "Double" }
+        if isUInt64(i) { return "UInt64" }
         if isInt64(i) { return isOptional(i) ? "Int64?" : "Int64" }
         if isOptionalDouble(i) { return "Double?" }
         if isString(i) { return isNullableString(i) ? "String?" : "String" }
@@ -1211,6 +1214,16 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let dateMask {
             guard dateMask != 0, dateMask & ~((realMask ?? 0) | (optionalRealMask ?? 0)) == 0 else { return false }
         }
+        let childMask = children.reduce(UInt128(0)) { $0 | (1 << $1.index) }
+        if let mask = unsigned64Mask {
+            // The managed layout uses one word per UInt64. Equality uses
+            // all bits. Codable needs its own unsigned runtime operations.
+            guard mask != 0, mask >> fields.count == 0, !hasCoders, let managed,
+                  numeric == nil, !hashable, mask & (strings | bytes | optional | childMask | listMask) == 0,
+                  mask & (managed.defaults | (realMask ?? 0)) == 0,
+                  fields.indices.allSatisfy({ !isUInt64($0) || (parameters.contains($0) && spelling($0) == "UInt64") })
+            else { return false }
+        }
         if let mask = optionalInt64Mask {
             guard managed != nil, numeric == nil, mask != 0, mask & ~optional == 0,
                   mask & (optionalRealMask ?? 0) == 0,
@@ -1231,7 +1244,6 @@ struct WordRecord: Codable, Equatable, Sendable {
             var integerMask: UInt128 = defaultIndex.map { 1 << $0 } ?? 0
             if let index = optionalDoubleParameter { integerMask |= 1 << index }
             for i in fields.indices where spelling(i) == "Int" { integerMask |= 1 << i }
-            let childMask = children.reduce(UInt128(0)) { $0 | (1 << $1.index) }
             guard strings != 0 || directTagList, (packed || optional == 0), strings & booleans == 0,
                   managed.defaults & ~(strings | booleans | optional | integerMask | listMask | childMask | (defaultCase == nil && !tags.contains(where: { $0.nullable == true }) ? 0 : bytes)) == 0,
                   managed.trueDefaults & ~(managed.defaults & booleans) == 0,
@@ -1349,7 +1361,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var embedded: Embedded?
         var otherChildren: [Embedded] = []
         var wrapper: Wrapper?
-        var dates: UInt128 = 0, optionalWide: UInt128 = 0
+        var dates: UInt128 = 0, optionalWide: UInt128 = 0, unsignedWide: UInt128 = 0
         var wide: UInt128 = 0, doubles: UInt128 = 0, reals: UInt128 = 0
         var coding: [Coding] = []
         for i in order {
@@ -1387,6 +1399,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 }
                 if embedded == nil { embedded = field } else { otherChildren.append(field) }
             case "Int", "Int?": break
+            case "UInt64" where parts.count == 1 && !codable: unsignedWide |= 1 << i
             case "Int64?" where parts.count == 1: optionalWide |= 1 << i
             case "Int64" where parts.count == 1: wide |= 1 << i
             case "Date?" where tree.importsFoundation && parts.count == 1:
@@ -1576,7 +1589,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
                         parsingOnly: parsingOnly ? true : nil, optionalDoubleParameter: optionalDoubleParameter, dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
                         optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil,
-                        optionalInt64Mask: optionalWide == 0 ? nil : optionalWide, arrayDefault: arrayDefault,
+                        optionalInt64Mask: optionalWide == 0 ? nil : optionalWide,
+                        unsigned64Mask: unsignedWide == 0 ? nil : unsignedWide, arrayDefault: arrayDefault,
                         integerDefault: integerDefault, defaultCase: defaultCase,
                         stringFields: groups.isEmpty ? nil : groups, literalDefault: literalDefault,
                         otherIntegers: others.isEmpty ? nil : others, defaultStrings: texts.isEmpty ? nil : texts,

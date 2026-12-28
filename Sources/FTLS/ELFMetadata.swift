@@ -2163,6 +2163,10 @@ extension ELFMetadata {
                 member = base + "SSSg"
                 parts[refs].data.align(2)
                 ref = parts[refs].data.string("SSSg")
+            } else if record.isUInt64(i) {
+                member = base + "s6UInt64V"
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string("s6UInt64V")
             } else if record.isInt64(i) {
                 member = base + (optional ? "s5Int64VSg" : "s5Int64V")
                 if optional {

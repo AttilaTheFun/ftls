@@ -353,17 +353,17 @@ _primary = rule(
     toolchains = [_TYPE, _SWIFT],
 )
 
-def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = None, tags = [], deps = [], swift_version = "6"):
+def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = None, tags = [], deps = [], swift_version = "6", imports = []):
     """One Linux ARM64 Swift module, with explicit implementation ownership.
 
-    FTLS files must form a self-contained subset. Official Swift reads all
+    List FTLS dependency metadata in imports. Official Swift reads all
     files for type information and emits code only for stock_srcs. The deps
     supply Swift modules to official Swift and propagate to the linker.
     """
     private = ["//visibility:private"]
     internal = tags + ["manual"]
     _native_library(
-        name, ftls_srcs, module_name, [], [], visibility, tags, False,
+        name, ftls_srcs, module_name, deps, imports, visibility, tags, False,
         runtime = True,
         type_checking = "compatible",
     )
