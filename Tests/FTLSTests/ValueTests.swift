@@ -4,6 +4,10 @@ import Testing
 private let fast = Compiler(configuration: .init(typeChecking: .fast))
 
 @Test(arguments: [
+    "func f(_ n: Int) { while n > 0 { switch n { case 1: if n > 1 { break }; continue; default: break } } }",
+    "struct A { private var x: Int }\nfunc f(_ a: A) -> Int { a.x }",
+    "struct A { private var x: Int }\nfunc f() -> A { A(x: 1) }",
+    "struct A { private static func hidden() -> Int { 2 } }\nfunc f() -> Int { A.hidden() }",
     "func f(_ x: Int = true) {}",
     "func f(_ x: Int = unknown) {}",
     "struct A { let x: Int; init(_ b: Bool) { if b { x = 1 }; x = 2 } }",
@@ -295,4 +299,19 @@ func rejectInvalidInitializationOrEffect(_ source: String) {
         func read(_ count: Count?) -> Int32 { count?.n ?? 0 }
         func use(_ n: Int32) -> Int32 { read(Count(n)) }
         """)
+}
+
+@Test func fileBoundaries() throws {
+    let source = SourceFile(name: "A.swift", source: """
+        struct A {
+            private var x: Int
+            fileprivate func value() -> Int { x }
+        }
+        func allowed(_ a: A) -> Int { a.value() }
+        """)
+    _ = try fast.compile(sources: [source], to: .wasm)
+    for body in ["extension A { func leak() -> Int { x } }", "func leak(_ a: A) -> Int { a.value() }"] {
+        let other = SourceFile(name: "B.swift", source: body)
+        #expect(throws: CompilerDiagnostic.self) { try fast.compile(sources: [source, other], to: .wasm) }
+    }
 }

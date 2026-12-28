@@ -7,6 +7,8 @@ enum StringOperation: String, CaseIterable {
     case signed, unsigned, boolean, splitCount, splitContains, dropFirst
     case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty, splitFirst, join
 
+    case firstIndex, indexAfter, before, through, from
+
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
@@ -19,9 +21,10 @@ enum StringOperation: String, CaseIterable {
         case .splitFirst:
             return Signature(parameters: string + string + [.bool] + string, result: .u64,
                              moreResults: [.u64], swiftString: true)
-        case .splitCount: return Signature(parameters: string + string, result: .nativeInt)
+        case .indexAfter: return Signature(parameters: string + [.nativeInt], result: .nativeInt)
+        case .firstIndex, .splitCount: return Signature(parameters: string + string, result: .nativeInt)
         case .splitContains: return Signature(parameters: string + string + string, result: .bool)
-        case .dropFirst: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
+        case .from, .through, .before, .dropFirst: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
         case .release: return Signature(parameters: string, result: .void)
         case .utf8: return Signature(parameters: string, result: .nativeUInt)
         case .join: return Signature(parameters: [.nativeUInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
@@ -146,6 +149,18 @@ extension ValueChecker {
 
     func stringConversion(_ node: NodeID, at id: NodeID) throws -> Value {
         let parts = tree.children(node)
+        // Keep the Substring transient. Only the explicit String
+        // conversion creates an owned result.
+        if tree[node].kind == .subscriptCall, parts.count == 2, let range = parts.last,
+           tree[range].kind == .partialRange, let bound = tree.children(range).first,
+           let operation = StringOperation(rawValue: tree.text(range)) {
+            let text = try require(parts.first!, .string)
+            let position = try require(bound, .stringIndex)
+            stringCall(operation, text, position)
+            let result = allocate(.string)
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
         // Materialize the first component as a String. Restrict the
         // fallback to a plain literal so evaluating it cannot run effects.
         if tree[node].kind == .binary, tree.text(node) == "??", let lhs = parts.first,

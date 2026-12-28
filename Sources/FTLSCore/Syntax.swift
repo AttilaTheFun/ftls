@@ -37,7 +37,7 @@ public enum Operation: UInt8, Sendable {
     case dictionary, functionReference, tryExpr
     case optionalChain, chainInput, casePattern, caseBinding
     case block, parameter, variable, constant, assign, branch, loop, forRange, exit, call
-    case reference, integer, floating, boolean, prefix, binary
+    case reference, integer, floating, boolean, prefix, partialRange, binary
     case tuple, destructure, localFunction, uninitialized
     case member, invoke, argument, array, subscriptCall, unwrap, conditional, guardStmt, selection, arm
     case breakStmt, continueStmt, string, builder, interpolation, optionalBinding, conditions, transform, statementSwitch, keyPath, closureArgument
@@ -130,6 +130,26 @@ public struct FileTree: Sendable {
     public let file: SourceFile
     public var functions: [Function] = []
     public var records: [Record] = []
+    /// Static stored properties require once-only initialization. Their
+    /// expression must never be evaluated on every property read.
+    public struct StaticProperty: Sendable {
+        public let owner: String
+        public let name: String
+        public let isPublic: Bool
+        public let type: String?
+        public let offset: Int
+        public let value: NodeID
+
+        public init(owner: String, name: String, isPublic: Bool, type: String?, offset: Int, value: NodeID) {
+            self.owner = owner
+            self.name = name
+            self.isPublic = isPublic
+            self.type = type
+            self.offset = offset
+            self.value = value
+        }
+    }
+    public var staticProperties: [StaticProperty] = []
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
     public var enumerations: [NodeID] = []
@@ -165,6 +185,15 @@ public struct FileTree: Sendable {
     /// Declared access. Effective access also depends on enclosing types.
     public var publicNominals: Set<String> = []
     public var publicFields: Set<NodeID> = []
+    public enum Restriction: String, Sendable { case lexical, file }
+    /// Indexed by the UTF-8 offset of a member name within its own file.
+    public var restrictions: [Int: Restriction] = [:]
+    public var privateNominals: Set<String> = []
+
+    public mutating func restrict(_ access: Restriction?, from first: Int) {
+        guard let access else { return }
+        for function in functions[first...] { restrictions[function.offset] = access }
+    }
     /// Top-level caseless enums whose public surface consists of static methods.
     public var publicNamespaces: Set<String> = []
     /// Protocol requirements retained for synthesis and interface emission.
@@ -240,13 +269,19 @@ extension FileTree {
         let fallback = arms.last?.patterns.isEmpty == true
         let returns = arms.first.map { self[$0.statement].kind == .exit } ?? false
         let statements = arms.contains { arm in
-            self[arm.statement].kind == .assign || self[arm.statement].kind == .continueStmt || self[arm.statement].kind == .breakStmt ||
+            self[arm.statement].kind == .block || self[arm.statement].kind == .assign || self[arm.statement].kind == .continueStmt || self[arm.statement].kind == .breakStmt ||
                 (self[arm.statement].kind == .exit) != returns
         }
         var parts = [subject]
         for arm in arms {
             let value: NodeID
             if self[arm.statement].kind == .breakStmt { value = append(.block, at: arm.offset) }
+            else if self[arm.statement].kind == .block {
+                let items = children(arm.statement)
+                if let last = items.last, self[last].kind == .breakStmt {
+                    value = append(.block, at: arm.offset, children: Array(items.dropLast()))
+                } else { value = arm.statement }
+            }
             else if statements { value = append(.block, at: arm.offset, children: [arm.statement]) }
             else if returns, let result = children(arm.statement).first { value = result }
             else { value = arm.statement }

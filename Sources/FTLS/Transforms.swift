@@ -80,7 +80,7 @@ extension ValueChecker {
                 throw error(id, flat ? "flatMap requires an optional result" : "expected a nonoptional map result")
             }
             return try finishOptional(value, mark: mark, at: id)
-        case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains", "first"].contains(method):
+        case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex"].contains(method):
             let i = zero(.scalar(.nativeInt))
             arrayCall(element, .count, source)
             let count = scalar(.nativeInt)
@@ -132,6 +132,8 @@ extension ValueChecker {
                     pop(output)
                 } else if method == "first" {
                     output = zero(.optional(element.type))
+                } else if method == "firstIndex" {
+                    output = zero(.optional(.scalar(.nativeInt)))
                 } else {
                     // The initial answer is also the answer for an empty array.
                     body.code.append(.literal(.bool, method == "allSatisfy" ? 1 : 0))
@@ -155,6 +157,8 @@ extension ValueChecker {
                     body.code += [.literal(.bool, 1), .set(output.first)]
                     copy(item, to: output.first + 1)
                     body.code.append(.breakLoop)
+                } else if method == "firstIndex" {
+                    body.code += [.literal(.bool, 1), .set(output.first), .get(i.first), .set(output.first + 1), .breakLoop]
                 } else {
                     body.code += [.get(predicate.first), .set(output.first), .breakLoop]
                 }

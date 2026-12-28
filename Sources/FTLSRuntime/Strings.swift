@@ -90,3 +90,36 @@ public func firstComponent(_ input: String, _ separator: String, _ omit: Bool, _
 public func stringJoin(_ values: [String], _ separator: String) -> String {
     values.joined(separator: separator)
 }
+
+// FTLS-local indices count UTF-8 bytes. Use the standard library for
+// Character traversal, including extended grapheme clusters.
+private func position(_ text: String, _ offset: Int) -> String.Index {
+    text.utf8.index(text.startIndex, offsetBy: offset)
+}
+
+@_silgen_name("ftls1_string_firstIndex")
+public func firstCharacterIndex(_ text: String, _ key: String) -> Int {
+    guard let i = text.firstIndex(of: Character(key)) else { return -1 }
+    return text.utf8.distance(from: text.startIndex, to: i)
+}
+
+@_silgen_name("ftls1_string_indexAfter")
+public func nextCharacterIndex(_ text: String, _ offset: Int) -> Int {
+    let next = text.index(after: position(text, offset))
+    return text.utf8.distance(from: text.startIndex, to: next)
+}
+
+@_silgen_name("ftls1_string_before")
+public func beforeIndex(_ text: String, _ offset: Int) -> String {
+    String(text[..<position(text, offset)])
+}
+
+@_silgen_name("ftls1_string_through")
+public func throughIndex(_ text: String, _ offset: Int) -> String {
+    String(text[...position(text, offset)])
+}
+
+@_silgen_name("ftls1_string_from")
+public func fromIndex(_ text: String, _ offset: Int) -> String {
+    String(text[position(text, offset)...])
+}

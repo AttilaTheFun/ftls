@@ -13,9 +13,17 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
         for child in children { visit(child) }
     }
+    nodes += tree.privateNominals.sorted().map { "restricted type " + $0 }
+    for offset in tree.restrictions.keys.sorted() {
+        nodes.append("\(offset) \(tree.restrictions[offset]!.rawValue)")
+    }
     nodes += tree.publicNominals.sorted().map { "public type " + $0 }
     nodes += tree.publicNamespaces.sorted().map { "namespace " + $0 }
     for id in tree.moduleImports + tree.inheritances { visit(id) }
+    for property in tree.staticProperties {
+        nodes.append("\(property.owner).\(property.name) \(property.isPublic) \(property.type ?? "-") \(property.offset)")
+        visit(property.value)
+    }
     for record in tree.records {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
         for field in record.fields {
@@ -422,6 +430,28 @@ func rejection(_ source: String) {
             }
             return result
         }
+        struct Contact {
+            private let raw: String
+            init(_ text: String) { raw = text }
+            private static func head(_ text: String) -> String {
+                switch text {
+                case "é":
+                    let result = "matched"
+                    return result
+                default:
+                    return text
+                }
+            }
+        }
+        extension Contact {
+            func parts() -> String? {
+                guard let at = raw.firstIndex(of: "@") else { return nil }
+                if at == raw.startIndex { return String(raw[...at]) }
+                let left = Contact.head(String(raw[..<at]))
+                return left + ":" + String(raw[raw.index(after: at)...])
+            }
+        }
+        public func separate(_ text: String) -> String? { Contact(text).parts() }
         struct Catalog {
             static let base = 11
             static let prefix: String = "marker"
@@ -437,6 +467,9 @@ func rejection(_ source: String) {
             let catalog = Catalog(names)
             if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
             return catalog.names.first { $0.count >= minimum }
+        }
+        public func firstWord(_ input: [String]) -> Int {
+            input.firstIndex(where: { !$0.isEmpty }) ?? -1
         }
         public func firstSmall(_ input: [Int]) -> Int {
             input.first(where: { value in 12 / value > 3 }) ?? -1
@@ -673,5 +706,21 @@ func rejection(_ source: String) {
         """)
     let tree = try NativeParser().parse(source)
     #expect(tree.functions.map(\.isThrowing) == [true, false])
+    #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(source)))
+}
+
+@Test func restrictedSyntax() throws {
+    let source = SourceFile(name: "Slice.swift", source: """
+        private struct Storage {
+            private static let initial: Storage = Storage(value: 1)
+            fileprivate let value: Int
+        }
+        private extension Storage {
+            var count: Int { value }
+        }
+        """)
+    let tree = try NativeParser().parse(source)
+    #expect(tree.restrictions.count == 3)
+    #expect(tree.privateNominals == ["Storage"])
     #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(source)))
 }

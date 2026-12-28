@@ -64,6 +64,11 @@ struct Parser: ~Copyable {
         try advance()
         while token.kind != .end {
             let isPublic = try take("public")
+            let limited = !isPublic && (token.text == "private" || token.text == "fileprivate")
+            if limited {
+                try advance()
+                guard ["struct", "extension"].contains(token.text) else { throw error("expected a struct or extension") }
+            }
             if isPublic && token.text != "func" && token.text != "enum" { tree.publicTypeOffset = token.offset }
             switch token.text {
             case "import":
@@ -81,7 +86,7 @@ struct Parser: ~Copyable {
                 try enumeration(owner: "", isPublic: isPublic)
             case "struct", "extension":
                 tree.needsValues = true
-                try record(isPublic: isPublic)
+                try record(isPublic: isPublic, limited: limited)
             case "typealias":
                 tree.needsValues = true
                 try advance()
@@ -163,6 +168,9 @@ struct Parser: ~Copyable {
                 } while try take(",")
             } else {
                 let visible = try take("public")
+                let access = try memberRestriction(visible: visible)
+                let start = tree.functions.count
+                defer { tree.restrict(access, from: start) }
                 let isStatic = try take("static")
                 if !isStatic && token.text == "struct" {
                     try record(isPublic: visible, parent: full)
@@ -181,7 +189,7 @@ struct Parser: ~Copyable {
                     continue
                 }
                 if isStatic, try take("let") {
-                    try literalConstant(owner: full, isPublic: visible)
+                    try literalConstant(owner: full, isPublic: visible, access: access)
                     try separator()
                     continue
                 }
@@ -209,11 +217,29 @@ struct Parser: ~Copyable {
         if equatable { tree.equatableEnums.insert(id) }
     }
 
-    mutating func literalConstant(owner: String, isPublic: Bool) throws {
+    mutating func memberRestriction(visible: Bool, fileDefault: Bool = false) throws -> FileTree.Restriction? {
+        if visible { return nil }
+        let access: FileTree.Restriction?
+        if try take("private") { access = .lexical }
+        else if try take("fileprivate") { access = .file }
+        else { access = fileDefault ? .file : nil }
+        if access != nil && (token.text == "struct" || token.text == "enum") {
+            throw error("restricted nested types are unsupported")
+        }
+        return access
+    }
+
+    mutating func literalConstant(owner: String, isPublic: Bool, access: FileTree.Restriction?) throws {
         let property = try name()
         let type = try take(":") ? try typeName() : nil
         try require("=")
-        guard token.kind == .integer || token.kind == .string else { throw error("expected a literal constant") }
+        guard token.kind == .integer || token.kind == .string else {
+            let value = try expression().id
+            if let access { tree.restrictions[property.offset] = access }
+            tree.staticProperties.append(.init(owner: owner, name: property.text, isPublic: isPublic,
+                                               type: type, offset: property.offset, value: value))
+            return
+        }
         let string = token.kind == .string
         let result = type ?? (string ? "String" : "Int")
         tree.appendLiteralConstant(owner: owner, name: property.text, offset: property.offset,
@@ -222,7 +248,7 @@ struct Parser: ~Copyable {
         try advance()
     }
 
-    mutating func record(isPublic: Bool, parent: String = "") throws {
+    mutating func record(isPublic: Bool, parent: String = "", limited: Bool = false) throws {
         guard parent.split(separator: ".").count < 16 else { throw error("excessive type nesting") }
         let ext = token.text == "extension"
         try advance()
@@ -232,6 +258,7 @@ struct Parser: ~Copyable {
             while try take(".") { owner += "." + (try name().text) }
         }
         if !ext && isPublic { tree.publicNominals.insert(owner) }
+        if !ext && limited { tree.privateNominals.insert(owner) }
         var equatable = false
         if ext, try take("where") {
             guard ["SIMD2", "SIMD3", "SIMD4"].contains(owner) else {
@@ -258,6 +285,9 @@ struct Parser: ~Copyable {
         var hasInitializer = false
         while try !take("}") {
             let visible = try take("public")
+            let access = try memberRestriction(visible: visible, fileDefault: ext && limited)
+            let start = tree.functions.count
+            defer { tree.restrict(access, from: start) }
             if token.text == "struct" {
                 try record(isPublic: visible, parent: owner)
                 try separator()
@@ -270,7 +300,7 @@ struct Parser: ~Copyable {
             }
             let isStatic = try take("static")
             if isStatic, try take("let") {
-                try literalConstant(owner: owner, isPublic: visible)
+                try literalConstant(owner: owner, isPublic: visible, access: access)
                 try separator()
                 continue
             }
@@ -302,6 +332,7 @@ struct Parser: ~Copyable {
                                              text: field.text, children: parts)
                         fields.append(id)
                         if visible { tree.publicFields.insert(id) }
+                        if let access { tree.restrictions[field.offset] = access }
                     }
                 }
             } else {
@@ -426,14 +457,14 @@ struct Parser: ~Copyable {
         return tree.append(.reference, at: offset, text: type)
     }
 
-    mutating func block() throws -> NodeID {
+    mutating func block(caseBody: Bool = false) throws -> NodeID {
         let start = token.offset
         guard nesting < 40 else { throw error("block nesting exceeds 40 levels") }
         nesting += 1
         defer { nesting -= 1 }
-        try require("{")
+        if !caseBody { try require("{") }
         var statements: [NodeID] = []
-        while token.text != "}" {
+        while token.text != "}" && (!caseBody || (token.text != "case" && token.text != "default")) {
             guard token.kind != .end else { throw error("expected '}'") }
             if token.text == "var" || token.text == "let" {
                 let mutable = token.text == "var"
@@ -442,7 +473,16 @@ struct Parser: ~Copyable {
             } else {
                 statements.append(try statement())
             }
+            if caseBody && (token.text == "case" || token.text == "default") { break }
             try separator()
+        }
+        if caseBody {
+            guard let first = statements.first else { throw error("empty case") }
+            if statements.count == 1 && ![Operation.constant, .variable, .uninitialized, .destructure, .localFunction,
+                                         .branch, .loop, .guardStmt, .forRange, .statementSwitch].contains(tree[first].kind) {
+                return first
+            }
+            return tree.append(.block, at: start, children: statements)
         }
         blockEnd = token.offset + 1
         try advance()
@@ -574,14 +614,7 @@ struct Parser: ~Copyable {
                     } while try take(",")
                 } else { try advance() }
                 try require(":")
-                let start = token.offset
-                let statement: NodeID
-                if try take("break") { statement = tree.append(.breakStmt, at: start) }
-                else if try take("continue") { statement = tree.append(.continueStmt, at: start) }
-                else if try take("return") {
-                    let value = try expression().id
-                    statement = tree.append(.exit, at: start, children: [value])
-                } else { statement = try expression().id }
+                let statement = try block(caseBody: true)
                 arms.append((offset, patterns, statement))
                 if patterns.isEmpty { break }
             }
@@ -595,7 +628,7 @@ struct Parser: ~Copyable {
                 return tree.append(.exit, at: first.offset, children: [selected])
             }
             var values: [NodeID] = []
-            if token.text != "}" && token.text != ";" { values.append(try expression().id) }
+            if !["}", ";", "case", "default"].contains(token.text) { values.append(try expression().id) }
             return tree.append(.exit, at: first.offset, children: values)
         case "if", "while":
             try advance()
@@ -708,12 +741,12 @@ struct Parser: ~Copyable {
             repeat {
                 // A keyword may be a label even when it cannot be a
                 // standalone expression, as in String(decoding:as:).
-                if ["as", "in", "for"].contains(token.text) {
+                if ["as", "in", "for", "while", "where"].contains(token.text) {
                     let label = token
                     try advance()
                     try require(":")
                     tree.needsValues = true
-                    let value = try expression()
+                    let value = try argumentExpression()
                     args.append(tree.append(.argument, at: label.offset, text: label.text, children: [value.id]))
                     height = max(height, value.height + 1)
                     continue
@@ -786,7 +819,7 @@ struct Parser: ~Copyable {
 
     func transformArgument(_ arg: NodeID, for method: String) -> (String, NodeID)? {
         let input: NodeID
-        if method == "contains" || method == "first" {
+        if ["contains", "first", "firstIndex"].contains(method) {
             guard tree[arg].kind == .argument, tree.text(arg) == "where",
                   let value = tree.children(arg).first else { return nil }
             input = value
@@ -810,6 +843,10 @@ struct Parser: ~Copyable {
                 tree.needsValues = true
                 let member = try name()
                 e.id = tree.append(.member, at: member.offset, text: member.text, children: [e.id])
+            } else if token.text == "...", !token.leadingSpace, lexer.closesSubscript {
+                tree.needsValues = true
+                try advance()
+                e.id = tree.append(.partialRange, at: whereAt, text: "from", children: [e.id])
             } else if !token.newline && (token.text == "[" || token.text == "(") {
                 tree.needsValues = true
                 let subscripted = token.text == "["
@@ -827,7 +864,7 @@ struct Parser: ~Copyable {
                 }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", tree[e.id].kind == .member,
-                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "mapValues"].contains(tree.text(e.id)) {
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "mapValues"].contains(tree.text(e.id)) {
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
                 e.height = max(e.height, body.height)
@@ -983,6 +1020,15 @@ struct Parser: ~Copyable {
             guard height <= 64 else { throw error("expression exceeds 64 levels") }
             try require(")")
             return Expression(id: tree.append(.tuple, at: first.offset, children: items), height: height)
+        case .oper where first.text == "..." || first.text == "..<":
+            guard !first.trailingSpace else { throw error("unexpected space after range operator") }
+            tree.needsValues = true
+            try advance()
+            let bound = try expression(Int.max)
+            guard bound.height < 64 else { throw error("expression exceeds 64 levels") }
+            return Expression(id: tree.append(.partialRange, at: first.offset,
+                              text: first.text == "..." ? "through" : "before", children: [bound.id]),
+                              height: bound.height + 1)
         case .oper where first.text == "-" || first.text == "!" || first.text == "~":
             if first.text == "~" { tree.needsValues = true }
             guard !first.trailingSpace else { throw error("unexpected space after prefix operator") }

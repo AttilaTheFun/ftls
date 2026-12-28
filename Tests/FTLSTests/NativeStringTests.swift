@@ -181,3 +181,18 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         }
     }
 }
+
+@Test func requireStringDefault() {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Bad", runtime: true))
+    let text = #"public func test(_ x: String) -> Int { switch x { case "a": return 1 } }"#
+    do {
+        _ = try compiler.compile(text, to: .arm64(.linux))
+        Issue.record("accepted non-exhaustive String switch")
+    } catch {
+        #expect(String(describing: error).contains("String switch requires a default case"))
+    }
+    for input in [#"String(x[..<1])"#, #"String(x[0...])"#, #"x.firstIndex(of: "ab")"#] {
+        let source = "public func test(_ x: String) -> String { let result = \(input); return x }"
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+    }
+}

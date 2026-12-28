@@ -282,6 +282,28 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
             return result
         }
+        struct Contact {
+            private let raw: String
+            init(_ text: String) { raw = text }
+            private static func head(_ text: String) -> String {
+                switch text {
+                case "é":
+                    let result = "matched"
+                    return result
+                default:
+                    return text
+                }
+            }
+        }
+        extension Contact {
+            func parts() -> String? {
+                guard let at = raw.firstIndex(of: "@") else { return nil }
+                if at == raw.startIndex { return String(raw[...at]) }
+                let left = Contact.head(String(raw[..<at]))
+                return left + ":" + String(raw[raw.index(after: at)...])
+            }
+        }
+        public func separate(_ text: String) -> String? { Contact(text).parts() }
         struct Catalog {
             static let base = 11
             static let prefix: String = "marker"
@@ -297,6 +319,9 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             let catalog = Catalog(names)
             if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
             return catalog.names.first { $0.count >= minimum }
+        }
+        public func firstWord(_ input: [String]) -> Int {
+            input.firstIndex(where: { !$0.isEmpty }) ?? -1
         }
         public func firstSmall(_ input: [Int]) -> Int {
             input.first(where: { value in 12 / value > 3 }) ?? -1
@@ -437,6 +462,11 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         precondition(positive([0, 1, 0, 2, 255, 0]) == [1, 2, 255])
         precondition(positive([]).isEmpty && positive([0, 0]).isEmpty)
+        precondition(separate("") == nil && separate("missing") == nil)
+        precondition(separate("@host") == "@" && separate("user@") == "user:")
+        precondition(separate("e\\u{301}@host") == "matched:host")
+        precondition(separate("é@host") == "matched:host")
+        precondition(separate("🧑🏽‍💻@" + long) == "🧑🏽‍💻:" + long)
         precondition(parseRoute("local") == "local" && parseRoute("here") == "local")
         precondition(parseRoute("there") == "remote-💻-connection")
         precondition(parseRoute("remote-💻-connection") == "remote-💻-connection")
@@ -444,6 +474,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(parseName("skip") == nil && parseName("") == nil && parseName(long) == long + "!")
         precondition(walk([]) == "" && walk(["", long]) == "")
         precondition(walk([long, "skip", long, "stop", "trailing"]) == long + long)
+        precondition(firstWord(["", "", long, "more"]) == 2 && firstWord([""]) == -1)
         precondition(firstSmall([4, 2, 0]) == 2 && firstSmall([6, 4]) == -1 && firstSmall([]) == -1)
         precondition(firstTrue([false, true]) && !firstTrue([]) && !firstTrue([false]))
         let longName = String(repeating: "台", count: 130)

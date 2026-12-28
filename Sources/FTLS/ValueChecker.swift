@@ -45,6 +45,7 @@ final class ValueChecker {
     var discardedExpression: NodeID?
     // Immutable induction slots with nonnegative literal bounds.
     var loopMaximum: [Int: UInt64] = [:]
+    var switchLoopDepth: Int?
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
@@ -105,12 +106,32 @@ final class ValueChecker {
         scopes[i][name] = Place(value: value, mutable: mutable)
     }
 
+    func permits(_ restriction: FileTree.Restriction?, file: String, owner: String) -> Bool {
+        guard let restriction else { return true }
+        guard file == tree.file.name else { return false }
+        let context = info.function.owner
+        return restriction == .file || context == owner || context.hasPrefix(owner + ".")
+    }
+
+    func visible(_ callee: Callable) -> Bool {
+        let fn = callee.function
+        return permits(callee.tree.restrictions[fn.offset], file: callee.tree.file.name, owner: fn.owner)
+    }
+
+    func visibleField(_ name: String, in type: ValueType) -> Field? {
+        guard let field = index.field(name, in: type) else { return nil }
+        guard let restriction = field.restriction else { return field }
+        guard let (source, _) = index.records[type.name],
+              permits(restriction, file: source.file.name, owner: type.name) else { return nil }
+        return field
+    }
+
     func local(_ name: String) -> Place? {
         for scope in scopes.reversed() {
             if let place = scope[name] { return place }
         }
         if name == "self" { return receiver }
-        if let receiver, let field = index.field(name, in: receiver.value.type) {
+        if let receiver, let field = visibleField(name, in: receiver.value.type) {
             return receiver.projecting(project(receiver.value, field), field)
         }
         return nil
@@ -120,7 +141,7 @@ final class ValueChecker {
         let name = tree.text(id)
         if tree[id].kind == .reference { return local(name) }
         if tree[id].kind == .member, let base = tree.children(id).first,
-           let parent = place(base), let field = index.field(name, in: parent.value.type) {
+           let parent = place(base), let field = visibleField(name, in: parent.value.type) {
             return parent.projecting(project(parent.value, field), field)
         }
         return nil
@@ -518,6 +539,9 @@ final class ValueChecker {
                 initialized = before
                 possiblyInitialized = possibleBefore
             case .breakStmt, .continueStmt:
+                if tree[id].kind == .breakStmt && loopDepth == switchLoopDepth {
+                    throw error(id, "conditional switch break is unsupported")
+                }
                 guard let loop = loopSteps.last else { throw error(id, "expected an enclosing loop") }
                 releaseOwners(from: loop.mark)
                 if tree[id].kind == .continueStmt {

@@ -26,7 +26,7 @@ extension ValueChecker {
         case .member:
             guard let base = parts.first, let type = hint(base) else { return nil }
             if type == .scalar(.unicode), name == "value" { return .scalar(.u32) }
-            return index.field(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
+            return visibleField(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
         case .invoke:
             let member = parts.first!
             if tree[member].kind == .member, let base = tree.children(member).first,
@@ -195,7 +195,7 @@ extension ValueChecker {
             return scalar(.nativeInt)
         }
         let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
-        if let field = index.field(name, in: value.type) { return project(value, field) }
+        if let field = visibleField(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
         }
@@ -220,6 +220,7 @@ extension ValueChecker {
             body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
             return scalar(.bool)
         }
+        if value.type == .string, name == "startIndex" { return zero(.stringIndex) }
         if value.type == .string, name == "count" || name == "isEmpty" {
             let count = name == "count"
             stringCall(count ? .count : .isEmpty, value)
