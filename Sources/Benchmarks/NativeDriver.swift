@@ -892,7 +892,39 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             return value.count
         }
         """)
-    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "Tree"]
+    try write("Log.swift", """
+        public struct Log: Codable, Hashable {
+            public enum State: String, Codable { case off, on }
+            public var time: Double
+            public var state: State
+            public var source: String
+            public var target: String
+            public var note: String?
+            public init(time: Double, state: State, source: String, target: String, note: String? = nil) {
+                self.time = time
+                self.state = state
+                self.source = source
+                self.target = target
+                self.note = note
+            }
+        }
+        """)
+    try write("Projection.swift", """
+        extension Log {
+            public var tree: Tree {
+                var fields: [String: Tree] = ["state": .text(state.rawValue), "time": .number(time),
+                                             "source": .text(source), "target": .text(target)]
+                if let note { fields["note"] = .text(note) }
+                return .fields(fields)
+            }
+            public init?(tree: Tree) {
+                guard let s = tree["state"].text.flatMap(State.init(rawValue:)) else { return nil }
+                self.init(time: tree["time"].number ?? 0, state: s, source: tree["source"].text ?? "",
+                          target: tree["target"].text ?? "", note: tree["note"].text)
+            }
+        }
+        """)
+    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "Tree", "Projection", "Log"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -916,6 +948,17 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        for note: String? in [nil, long] {
+            var row = Log(time: 1.25, state: .on, source: long, target: "dst", note: note)
+            row.time += 1
+            precondition(row.time == 2.25 && Log(tree: row.tree) == row)
+            precondition(Log(tree: .fields(["state": .text("invalid")])) == nil)
+            let data = try JSONEncoder().encode(row)
+            let other = try JSONDecoder().decode(Log.self, from: data)
+            precondition(other == row && Set([row, other]).count == 1)
+            row.time = .nan
+            precondition(row != row)
+        }
         precondition(nested("") == nil)
         let root = nested(long)!
         let items = root["k"]
