@@ -200,7 +200,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 form = .select(label: arg.label, type: type, text: info.result == .optional(.string))
             case .initializer where info.parameters.count == 1:
                 let arg = info.parameters[0]
-                if info.result == optionalSelf, arg.type == .string, arg.label != "_" {
+                if info.result == optionalSelf, arg.type == .string, arg.label != "_" || owner.parsingOnly == true {
                     form = .parse(label: arg.label)
                 } else if owner.indirect, info.result == .record(owner.name), arg.label == "_",
                           case .record(let type) = arg.type, type != owner.name, records[type]?.stringLayout == true,
@@ -305,6 +305,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             let base = "`\(name)`"
             switch form {
             case .convert(let type): return "  public init(_ value: `\(type)`)\n"
+            case .parse("_"): return "  public init?(_ value: Swift.String)\n"
             case .parse(let label): return "  public init?(`\(label)` value: Swift.String)\n"
             case .staticString: return "  public static var \(base): Swift.String { get }\n"
             case .staticUInt16: return "  public static var \(base): Swift.UInt16 { get }\n"
@@ -412,6 +413,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         return additionalTags?.first { $0.index == index }
     }
     var numeric: Numeric?
+    var parsingOnly: Bool?
     var optionalDoubleParameter: Int?
     func inputSlot(_ index: Int) -> Int {
         slot(index) + ((optionalDoubleParameter ?? Int.max) < index ? 1 : 0)
@@ -1045,6 +1047,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                   parameters == Array(fields.indices), coding.map(\.index) == parameters,
                   coding.allSatisfy({ $0.key != nil && !$0.decodeDefault }) else { return false }
         }
+        if let parsingOnly { return parsingOnly && singleString && parameters.isEmpty && !hasCoders }
         return SwiftSymbol.recordInitializer(module: module, type: self) != nil
     }
 
@@ -1255,7 +1258,13 @@ struct WordRecord: Codable, Equatable, Sendable {
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer && $0.result == "Self" }
         // Single-argument conversions delegate to the field initializer.
         let primary = initializers.filter { initializers.count == 1 || $0.parameters.count > 1 }
-        guard primary.count == 1, let initializer = primary.first else { return nil }
+        let parsingOnly = initializers.isEmpty && fields.count == 1 && strings == 1 && nullableStrings == 0 &&
+            tree.functions.contains { fn in
+                guard fn.owner == name, fn.kind == .initializer, fn.isPublic, fn.result == "Self?",
+                      fn.parameters.count == 1, let arg = fn.parameters.first else { return false }
+                return tree.children(arg).map(tree.text) == ["String"]
+            }
+        guard primary.count == 1 || parsingOnly else { return nil }
         var arrayDefault: ArrayDefault?
         var literalDefault: IntDefault?
         var integerDefault: String?
@@ -1264,7 +1273,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var parameters: [Int] = []
         var labels: [String] = []
         var defaults: UInt128 = 0, trueDefaults: UInt128 = 0
-        for param in initializer.parameters {
+        for param in primary.first?.parameters ?? [] {
             let parts = tree.children(param)
             let label = parts.dropFirst().first.map(tree.text) ?? "_"
             labels.append(label)
@@ -1334,7 +1343,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                         presenceFlag: presenceFlag, storedDefaults: storedDefaults == 0 || managed == nil ? nil : storedDefaults,
                         optionalBooleans: optionalBooleans == 0 ? nil : optionalBooleans,
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
-                        optionalDoubleParameter: optionalDoubleParameter, dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
+                        parsingOnly: parsingOnly ? true : nil, optionalDoubleParameter: optionalDoubleParameter, dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
                         optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil,
                         optionalInt64Mask: optionalWide == 0 ? nil : optionalWide, arrayDefault: arrayDefault,
                         integerDefault: integerDefault, defaultCase: defaultCase,
@@ -1427,7 +1436,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             if isString(i) { return parameter + " = \"\"" }
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")
-        source += "  public init(\(labels))\n"
+        if parsingOnly != true { source += "  public init(\(labels))\n" }
         for member in members ?? [] { source += member.declaration(owner: name) }
         for flag in flagGetters ?? [] { source += "  public var \(quoted(flag)): Swift.Bool { get }\n" }
         for projection in projections ?? [] {

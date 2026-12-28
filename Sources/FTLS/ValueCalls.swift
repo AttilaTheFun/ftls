@@ -797,7 +797,7 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
-            if value.type == .string, args.count == 1, args[0].label == "_",
+            if value.type == .string || value.type == .substring, args.count == 1, args[0].label == "_",
                let operation = StringOperation(rawValue: name), [.hasPrefix, .hasSuffix, .contains].contains(operation) {
                 let operand = try expr(args[0].value, expected: .string)
                 guard operand.type == .string || (operation == .contains && operand.type == .character) else {

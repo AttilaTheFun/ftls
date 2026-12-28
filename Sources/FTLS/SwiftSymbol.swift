@@ -102,6 +102,7 @@ public enum SwiftSymbol {
             return stem + "ySbAA" + item + "OF"
         case .recordText, .indirectText, .directText: return stem + "SSvg"
         case .optionalSelf: return stem + "ACSgvg"
+        case .parse("_"): return context + "yACSgSScfC"
         case .parse(let label):
             guard valid(label), let part = words.encode(label) else { return nil }
             return context + part + "ACSgSS_tcfC"

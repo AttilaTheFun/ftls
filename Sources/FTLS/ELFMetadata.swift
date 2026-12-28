@@ -340,7 +340,7 @@ struct ELFMetadata {
             exported = true
             try emit(record, module: module, getTag: getTag, storeTag: getTag + 1,
                      identityGetter: identityGetters[record.name], text: &text, strings: &strings)
-            if record.needsWrapper {
+            if record.needsWrapper && record.parsingOnly != true {
                 guard let slot = initializers[record.name],
                       let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
                     throw SourceFile(name: module, source: "").error(0, "missing record initializer")
@@ -1142,6 +1142,8 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (target << 32) | 283, 0)
             text.words(0x94000000)
         }
+        // One shifted page plus nine bits of eight-byte slots.
+        precondition(frame < 1024)
         if frame >= 512 { text.words(0xd14007ff) }
         text.words(0xd10003ff | ((frame & 511) << 13))
         store(30, saved)

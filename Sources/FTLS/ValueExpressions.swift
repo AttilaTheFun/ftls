@@ -267,6 +267,16 @@ extension ValueChecker {
             body.code.append(.call(index.functions.count + slot))
             return scalar(.f64)
         }
+        if case .tuple(let elements) = value.type {
+            var start = value.first
+            for (i, element) in elements.enumerated() {
+                let count = index.lanes(element.type).count
+                if name == element.label || name == String(i) {
+                    return Value(type: element.type, first: start, count: count)
+                }
+                start += count
+            }
+        }
         if let field = visibleField(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
