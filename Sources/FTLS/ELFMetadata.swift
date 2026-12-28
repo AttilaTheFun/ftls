@@ -1343,7 +1343,17 @@ extension ELFMetadata {
             let byte = record.isByte(i)
             let member: String
             let ref: Int
-            if let list = record.list, list.index == i {
+            if let wrapper = record.wrapper, wrapper.index == i {
+                guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
+                                                            type: wrapper.type),
+                      let type = SwiftSymbol.recordContext(module: module, name: wrapper.type) else {
+                    throw SourceFile(name: module, source: "").error(0, "unsupported wrapper property symbol")
+                }
+                let suffix = record.isNullableString(i) ? "Sg" : ""
+                member = symbol + suffix
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string(String(type.dropFirst(2)) + suffix)
+            } else if let list = record.list, list.index == i {
                 parts[refs].data.align(2)
                 if list.element == "String" {
                     member = base + "SaySSG"
@@ -1470,7 +1480,13 @@ extension ELFMetadata {
             if record.isInt64(entry.index) { flags |= 192 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
-            if let list = record.list, list.index == entry.index {
+            if let wrapper = record.wrapper, wrapper.index == entry.index,
+               let type = SwiftSymbol.recordContext(module: module, name: wrapper.type) {
+                parts[ro].data.words(flags, start, cursor)
+                let symbol = external(type + "N", strings: &strings)
+                parts[ro].pointer(to: symbol)
+                parts[ro].data.words(1) // generic coding through the wrapper's witness
+            } else if let list = record.list, list.index == entry.index {
                 parts[ro].data.words(flags | 48, start, cursor)
                 if list.element == "String" { parts[ro].data.words(0) }
                 else if let name = SwiftSymbol.recordContext(module: module, name: list.element) {

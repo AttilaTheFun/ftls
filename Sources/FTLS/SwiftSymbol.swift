@@ -72,6 +72,13 @@ public enum SwiftSymbol {
         guard let first = type.parameters.first else { return symbol + "ACycfC" }
         var encoder = Types(words: words, next: words.seen.count + 1)
         func parameter(_ i: Int, to encoder: inout Types) -> Bool {
+            if let wrapper = type.wrapper, wrapper.index == i {
+                guard let name = encoder.words.encode(wrapper.type) else { return false }
+                encoder.tokens.append(.reference(0))
+                encoder.tokens.append(.literal(name + (type.isNullableString(i) ? "VSg" : "V")))
+                encoder.next += type.isNullableString(i) ? 3 : 2
+                return true
+            }
             if let list = type.list, list.index == i, list.element != "String" {
                 guard let name = encoder.words.encode(list.element) else { return false }
                 encoder.tokens.append(.literal("SayAA" + name + "VG"))
@@ -120,6 +127,13 @@ public enum SwiftSymbol {
         guard let context = enumContext(module: module, name: name, words: &words),
               let property = words.encode(property) else { return nil }
         return context + property
+    }
+
+    static func wrappedField(module: String, record: String, field: String, type: String) -> String? {
+        var words = Words()
+        guard let module = words.encode(module), let parent = words.encode(record),
+              let member = words.encode(field), let type = words.encode(type) else { return nil }
+        return "$s" + module + parent + "V" + member + "AA" + type + "V"
     }
 
     static func listField(module: String, record: String, field: String, element: String) -> String? {

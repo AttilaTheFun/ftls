@@ -147,6 +147,7 @@ struct ValueIndex: Sendable {
             for operation in CellOperation.allCases { imports.append(ImportedFunction(cell: operation)) }
             for operation in IntegerOperation.allCases { imports.append(ImportedFunction(integer: operation)) }
         }
+        let wrappers = Set(trees.flatMap(\.singleStringCoders))
         for (fileIndex, tree) in trees.enumerated() {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
@@ -169,7 +170,7 @@ struct ValueIndex: Sendable {
             }
             if let module, runtime, target == .arm64(.linux), !module.enumBodies {
                 for record in tree.records {
-                    if let type = WordRecord.candidate(record, in: tree, module: module.name) {
+                    if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers) {
                         wordRecords[record.name] = type
                     }
                 }

@@ -77,6 +77,13 @@ struct WordRecord: Codable, Equatable, Sendable {
         let element: String
     }
     var list: List?
+    // A wrapper shares String storage, but its nominal type must survive
+    // reflection, method mangling and generic keyed coding.
+    struct Wrapper: Codable, Equatable, Sendable {
+        let index: Int
+        let type: String
+    }
+    var wrapper: Wrapper?
     func isList(_ i: Int) -> Bool { list?.index == i }
     var packed: Bool {
         if list != nil { return true }
@@ -165,6 +172,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     func isOptional(_ i: Int) -> Bool { optional & (1 << i) != 0 }
     func isMutable(_ i: Int) -> Bool { mutable & (1 << i) != 0 }
     func spelling(_ i: Int) -> String {
+        if let wrapper, wrapper.index == i { return wrapper.type + (isNullableString(i) ? "?" : "") }
         if let list, list.index == i { return "[" + list.element + "]" }
         if let nested, nested.index == i { return nested.name + (isOptionalTag(i) ? "?" : "") }
         if isDouble(i) { return "Double" }
@@ -195,6 +203,12 @@ struct WordRecord: Codable, Equatable, Sendable {
               parameters.allSatisfy(fields.indices.contains), Set(parameters).count == parameters.count,
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
+        if let wrapper {
+            guard rawString == nil, isIdentifier(wrapper.type), wrapper.type != name, wrapper.type != "_",
+                  fields.indices.contains(wrapper.index), isString(wrapper.index),
+                  identity == nil, isNullableString(wrapper.index) || (managed?.defaults ?? 0) & (1 << wrapper.index) == 0
+            else { return false }
+        }
         if let rawString {
             guard rawString, fields == ["rawValue"], parameters == [0], strings == 1,
                   nullableStrings == 0, mutable == 0, identity == nil, nested == nil, list == nil,
@@ -280,7 +294,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         return nil
     }
 
-    static func candidate(_ record: Record, in tree: FileTree, module: String) -> Self? {
+    static func candidate(_ record: Record, in tree: FileTree, module: String, wrappers: Set<String>) -> Self? {
         let name = record.name
         guard tree.publicNominals.contains(name), (1...14).contains(record.fields.count),
               let inheritance = tree.inheritances.first(where: { tree.text($0) == name }),
@@ -349,6 +363,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var mutable: UInt16 = 0, optional: UInt16 = 0
         var strings: UInt16 = 0, booleans: UInt16 = 0, nullableStrings: UInt16 = 0
         var list: List?
+        var wrapper: Wrapper?
         var wide: UInt16 = 0, doubles: UInt16 = 0, reals: UInt16 = 0
         var coding: [Coding] = []
         for i in order {
@@ -373,6 +388,12 @@ struct WordRecord: Codable, Equatable, Sendable {
                 guard list == nil else { return nil }
                 list = List(index: i, element: String(spelling.dropFirst().dropLast()))
             case _ where child?.index == i && parts.count == 1: break
+            case _ where parts.count == 1:
+                let type = spelling.hasSuffix("?") ? String(spelling.dropLast()) : spelling
+                guard wrapper == nil, wrappers.contains(type) else { return nil }
+                wrapper = Wrapper(index: i, type: type)
+                strings |= 1 << i
+                if spelling.hasSuffix("?") { nullableStrings |= 1 << i }
             default: return nil
             }
             if variable { mutable |= 1 << i }
@@ -427,7 +448,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                         coding: coding, sendable: bases.contains("Sendable"),
                         hashable: bases.contains("Hashable"), equatable: record.equatable, rawString: raw ? true : nil, nested: child, numeric: numeric,
                         realMask: reals == 0 ? nil : reals,
-                        optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil, defaultCase: defaultCase, list: list, identity: identity)
+                        optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil, defaultCase: defaultCase, list: list, wrapper: wrapper, identity: identity)
         return type.valid(module: module) ? type : nil
     }
 
@@ -452,6 +473,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             source += "    public var rawValue: Swift.String { get }\n  }\n"
         }
         func type(_ i: Int) -> String {
+            if let wrapper, wrapper.index == i { return quoted(wrapper.type) + (isNullableString(i) ? "?" : "") }
             if let list, list.index == i {
                 return list.element == "String" ? "[Swift.String]" : "[" + quoted(list.element) + "]"
             }
