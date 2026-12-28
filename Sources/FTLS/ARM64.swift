@@ -285,7 +285,29 @@ struct ARM64: ~Copyable {
         for i in 0..<live {
             code.access(register(i, stack[i]), stack[i], frame.spill(i), load: false)
         }
-        for (i, location) in arguments.locations.enumerated() {
+        if let buffer = callee.recordBuffer {
+            // x0 is the array, followed by an index for reads, then
+            // layout, spare tag, lane pointer and element metadata.
+            let pointer = buffer == .read ? 4 : 3
+            for i in 0...pointer {
+                let reg = read(first + i)
+                code.move(Reg(i == pointer ? i + 1 : i), reg, callee.parameters[i])
+            }
+            let start = buffer == .read ? first : first + pointer + 1
+            if buffer == .append && start < Frame.registers {
+                // Beyond the register window push() has already spilled
+                // each lane. Materialize just the register prefix here.
+                for i in start..<min(stack.count, Frame.registers) {
+                    code.access(register(i, stack[i]), stack[i], frame.spill(i), load: false)
+                }
+            }
+            let offset = frame.spill(start)
+            code.emit(0x910003e0 | UInt32(pointer) | UInt32(offset & 4095) << 10)
+            if offset >= 4096 {
+                code.emit(0x91400000 | UInt32(pointer * 33) | UInt32(offset >> 12) << 10)
+            }
+        }
+        for (i, location) in arguments.locations.enumerated() where callee.recordBuffer == nil {
             let type = callee.parameters[i]
             let reg = read(first + i)
             switch location {
@@ -297,7 +319,7 @@ struct ARM64: ~Copyable {
         stack.removeLast(callee.parameters.count)
         // Private aggregate convention. x8 points to the caller's spill slots
         // for the results. They are disjoint from arguments and live values.
-        if callee.indirectResult {
+        if callee.indirectResult && callee.recordBuffer == nil {
             let offset = frame.spill(first)
             code.emit(0x910003e8 | UInt32(offset & 4095) << 10) // add x8,sp,#lo
             if offset >= 4096 { code.emit(0x91400108 | UInt32(offset >> 12) << 10) }
@@ -349,7 +371,7 @@ struct ARM64: ~Copyable {
             code.move(value, 0, payload)
             code.normalize(value, payload, checked: false)
             push(payload)
-        } else if callee.resultCount > 1 {
+        } else if callee.resultCount > 1 || callee.recordBuffer == .read {
             for i in 0..<callee.resultCount {
                 let type = callee.resultType(i)
                 if first + i < Frame.registers {

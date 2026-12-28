@@ -49,6 +49,10 @@ struct Signature: Hashable, Sendable {
     var swiftOptional = false
     var swiftString = false
     var swiftTuple = false
+    // A native record array operation passes a contiguous slice of the
+    // evaluation stack to a generic Swift helper, before type metadata.
+    enum RecordBuffer: Hashable, Sendable { case read, append }
+    var recordBuffer: RecordBuffer?
     // Indirect frozen record results use the actual field widths. In
     // particular a trailing Bool does not own the stride padding.
     var swiftRecord = false

@@ -1717,3 +1717,23 @@ The full action stops on AgentCatalog line 3 before the app build.
 On 7e2510b the SwiftPM tests and driver also checked a byte following
 an array at offset 24, empty defaults, copy-on-write and a tracked
 heap String's reference count across 32 iterations.
+
+## Array projections and failable initializer references
+
+The ARM64 backend can pass record lanes from the evaluation stack
+to a generic runtime subscript or append helper. A read transfers
+one owned copy. Append borrows the input and copies it into native
+array storage. The new transforms cover mapping a String payload
+constructor, projecting a record with a key path, and compacting
+optional Strings and failable record initializers.
+
+On Nimbus Linux ARM64, 68db039 passed SwiftPM (130 compiler tests),
+Bazel and both worker modes. The 124-source parser comparison and
+Node scalar checks passed. The official client passed at -Onone
+and -O with whole, split and relinked providers. Bazel's isolated
+consumer and manifest matched 39 originals. The additions are the
+internal JSON extensions on AgentModel and AgentAccount. Separate
+test entry points exercised these with 100 model round trips and
+200 account round trips including skipped invalid array elements.
+The full action still stops at AgentCatalog line 3. Visor and its
+tests have yet to build against the complete provider.

@@ -436,3 +436,85 @@ public func takeAssignRecord(_ destination: UnsafeMutableRawPointer, _ source: U
     }
     return destination
 }
+
+// T is the emitted Swift record. Transfer the owned copy returned by
+// Array.subscript to FTLS's private lanes, without an intermediate box.
+// Optional discriminators precede payloads in the private convention.
+@_silgen_name("ftls1_record_at")
+public func readRecord<T>(_ list: [T], _ index: Int, _ shape: Int, _ spare: Int,
+                          _ output: UnsafeMutablePointer<UInt>) {
+    let layout = RecordShape(bits: shape)
+    precondition(MemoryLayout<T>.size == layout.size)
+    withUnsafeTemporaryAllocation(of: T.self, capacity: 1) { storage in
+        storage.initializeElement(at: 0, to: list[index])
+        let base = UnsafeRawPointer(storage.baseAddress!)
+        var lane = 0
+        for i in 0..<layout.count {
+            let field = base + layout.offset(i)
+            if layout.optional(i) {
+                let present = field.load(fromByteOffset: 8, as: UInt8.self) == 0
+                output[lane] = present ? 1 : 0
+                output[lane + 1] = present ? field.load(as: UInt.self) : 0
+                lane += 2
+            } else if layout.byte(i) {
+                let tag = UInt(field.load(as: UInt8.self))
+                if spare >> 16 == i + 1 {
+                    output[lane] = tag == UInt(spare & 65535) ? 0 : 1
+                    lane += 1
+                }
+                output[lane] = tag
+                lane += 1
+            } else {
+                if layout.nullableString(i) {
+                    output[lane] = field.load(fromByteOffset: 8, as: UInt.self) == 0 ? 0 : 1
+                    lane += 1
+                }
+                output[lane] = field.load(as: UInt.self)
+                lane += 1
+                if layout.string(i) {
+                    output[lane] = field.load(fromByteOffset: 8, as: UInt.self)
+                    lane += 1
+                }
+            }
+        }
+        // The individual fields now own this copy.
+    }
+}
+
+@_silgen_name("ftls1_record_append")
+public func appendRecord<T>(_ list: consuming [T], _ shape: Int, _ spare: Int,
+                            _ input: UnsafePointer<UInt>) -> [T] {
+    let layout = RecordShape(bits: shape)
+    precondition(MemoryLayout<T>.size == layout.size)
+    withUnsafeTemporaryAllocation(byteCount: layout.size, alignment: MemoryLayout<T>.alignment) { bytes in
+        var lane = 0
+        for i in 0..<layout.count {
+            let field = bytes.baseAddress! + layout.offset(i)
+            if layout.optional(i) {
+                field.storeBytes(of: input[lane + 1], as: UInt.self)
+                field.storeBytes(of: input[lane] == 0 ? UInt8(1) : 0, toByteOffset: 8, as: UInt8.self)
+                lane += 2
+            } else if layout.byte(i) {
+                var tag = input[lane]
+                if spare >> 16 == i + 1 {
+                    tag = tag == 0 ? UInt(spare & 65535) : input[lane + 1]
+                    lane += 1
+                }
+                field.storeBytes(of: UInt8(truncatingIfNeeded: tag), as: UInt8.self)
+                lane += 1
+            } else {
+                let absent = layout.nullableString(i) && input[lane] == 0
+                if layout.nullableString(i) { lane += 1 }
+                field.storeBytes(of: absent ? 0 : input[lane], as: UInt.self)
+                lane += 1
+                if layout.string(i) {
+                    field.storeBytes(of: absent ? 0 : input[lane], toByteOffset: 8, as: UInt.self)
+                    lane += 1
+                }
+            }
+        }
+        // Input lanes are borrowed. Array.append takes a separate copy.
+        list.append(bytes.baseAddress!.assumingMemoryBound(to: T.self).pointee)
+    }
+    return list
+}
