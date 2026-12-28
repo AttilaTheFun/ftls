@@ -2156,3 +2156,30 @@ paths. SwiftPM ran 145 compiler tests, 9 inventory tests and 32 differential
 tests. Both Bazel targets, both driver builds and both worker modes passed.
 The parsers agreed on all 124 files. Node passed all Unicode scalar values
 and invalid boundaries in Fast and Compatible modes.
+
+## VisorProtocol on Linux ARM64, 115 of 124 originals
+
+The isolated Bazel consumer now adds QueueEntry, RunnerClaim and their
+JSON extensions, ClaudeCredential, SuperCompactStatus and its JSON
+extension, SignInLink, SocketFileURL and ServerAddress. The source pin is
+Visor 9472e05e48617c7c168b8e6fbebbc301bba9bd60.
+
+At fca7d71 the action graph and worker manifest matched all 115 paths,
+and official Swift imported the interface and ran the client with the
+same output as stock. Whole and split FTLS objects passed at -Onone and
+-O, including relinking the same stock-compiled client object against
+each provider. Cases covered expiration and date coding, repeated enum
+types, Unicode, malformed escapes, empty addresses and socket URLs.
+
+The full target delivered all 124 inputs and stopped on SSHAddress's
+static String. At aa55c94 concatenated literal initialization passed the
+driver tests and the SSHAddress probe reached record conformance checking.
+Nine files remain across SSHAddress, SharedFolder, SubSessionCommand,
+ContainerStatus and the server controls. The full Visor build and tests
+against FTLS are still pending.
+
+At aa55c94 SwiftPM passed 145 compiler, 9 inventory and 32 differential
+tests. Both Bazel targets, both driver builds and both worker modes passed.
+The parsers agreed on all 124 files. Node checked all Unicode scalar values
+and invalid boundaries in Fast and Compatible modes. The rebase onto
+a346cfa preserved both tested trees byte for byte.
