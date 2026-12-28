@@ -152,6 +152,12 @@ struct ObjectFile {
             }
             for slot in definitions {
                 let decl = index.declarations[slot]
+                if let (owner, member) = decl.unionEntry, let index = index.values,
+                   let symbol = member.symbol(module: api.name, owner: owner) {
+                    try metadata.unionEntry(member, symbol: symbol, slot: slot - definitions.lowerBound,
+                                            layout: index.nativeUnions[owner]!.layout, fields: index.payloads[.record(owner)]!,
+                                            text: &table.text, strings: &table.strings)
+                }
                 guard let entry = decl.enumEntry else { continue }
                 metadata.enumMember(entry, slot: slot - definitions.lowerBound,
                                     arguments: decl.signature.parameters.count - 1,

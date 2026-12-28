@@ -36,6 +36,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
     let cases: [String]
     let kinds: [Kind]
     let sendable: Bool
+    var entries: [UnionEntry]?
 
     init?(name: String, cases: [String], fields: [Field?], sendable: Bool) {
         self.name = name
@@ -83,6 +84,9 @@ struct UnionLayout: Codable, Equatable, Sendable {
             s += "\n"
         }
         s += "  public static func == (lhs: `\(name)`, rhs: `\(name)`) -> Swift.Bool\n"
-        return s + "}\n"
+        for entry in entries ?? [] where entry.form != .parse { s += entry.declaration(owner: name) }
+        s += "}\n"
+        for entry in entries ?? [] where entry.form == .parse { s += entry.declaration(owner: name) }
+        return s
     }
 }
