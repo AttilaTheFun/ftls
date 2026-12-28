@@ -2386,6 +2386,31 @@ matched the 123 sources at the pin. Node passed the Unicode scalar sweep
 in Fast and Compatible modes. The Chromium Worker test also passed on
 the proposed merge with `837e475`.
 
+### Live scalar replacement in a browser
+
+The Worker takes ordinary Swift and an optional versioned entry contract.
+In Chromium, FTLS compiled the four-Float radius function from
+`Tools/BrowserWorker/Radius.swift` and the host compared all 513 Float
+samples bit for bit with the same function built by official Swift.
+A source error, a changed signature and a fuel trap each left the active
+version intact. The next valid edit replaced it. The test covers the
+function and sample buffer. The scene, inspector and undo stack stay
+with Shaker and are outside this test.
+
+The stripped, size-optimized compiler reactor built with Swift 6.4.2
+measured 9,821,319 bytes raw, 3,023,925 bytes with gzip level 9 and
+2,057,881 bytes with Brotli quality 11. These sizes exclude JavaScript,
+the application and its SDK. The metered radius guest was 100 bytes.
+There are no startup or latency results here. Fuel limits function
+entries and loop visits across an instance. Hosts still need independent
+limits for compilation, memory, stack and time.
+
+Local checks passed 150 compiler, 9 inventory and 32 differential tests,
+both drivers, both Bazel targets and both worker modes. Both parsers
+matched all 123 pinned VisorProtocol sources. Node passed the Unicode
+scalar sweep in Fast and Compatible. The browser checks passed with
+both debug and size-optimized compilers.
+
 ### New VisorProtocol changes
 
 For each subsequent first-parent commit touching the source directory,
