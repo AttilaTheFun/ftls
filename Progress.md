@@ -1379,3 +1379,10 @@ At 9d02ae4, `swift Tools/CI.swift` passed 123 compiler tests,
 both worker modes. Worker outputs agreed. The original 124 source
 snapshots matched. Node ran 1,153 additional Wasm loop and tuple cases
 in each of Fast and Compatible.
+
+The isolated Visor Bazel worker and stock consumer matched the stock
+output. The audit traced the interface to ImportedModels and matched
+the 16 inputs in both action graph and manifest. The independent full
+action passed exactly the 124 tracked paths to FTLS. It still fails at
+AdminAuditEntry.swift line 8 on Codable before it can build or test
+the app.
