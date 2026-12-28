@@ -1794,3 +1794,31 @@ and relinking the same stock client object at -Onone and -O.
 The driver also checks a 256-case failable String initializer with known
 and unknown inputs in both modes. Compiler tests reject a preceding
 statement or a second throwing call in the restricted enum decoder.
+
+## Managed fields in an indirect record
+
+An indirect Linux ARM64 record can now have several arrays, including
+repeated element types, plus one optional indirect child as its last
+initializer parameter. The child uses a nonoptional array buffer as the
+first spare word and fits with its parent in the packed layout. FTLS
+checks the child layout against its declaration when loading a module.
+An external enum field uses the enum's own coding witnesses. An inferred
+array literal can take its element type from a supported record.
+
+On Swift 6.4, source and tests at 81bc1bf passed 135 compiler tests and
+9 inventory and 32 differential tests. Bazel 9.1.1 passed both targets
+and both worker configurations with matching outputs. Both parsers
+matched 124 original files. Independent Node execution covered every
+Unicode scalar in Fast and Compatible. WireABI exercises copies, nested
+mutation, optional payloads in arrays, hashes and legacy enum decoding.
+
+A separate fixture embedded the original AgentKind, AgentAccount and
+UsageLimit from Visor 9472e05e. At -Onone and -O the official client
+imported the FTLS interface, then a client object compiled against
+stock Swift ran unchanged with both providers. The checks included
+nil, a plan and limits, a Double timestamp, and legacy wire names.
+
+The verified Bazel subset remains 43 originals. The focused catalog
+compilation now reaches the public by(_:) method at line 31. The
+124-file compile stops during declaration indexing at AgentHello's
+Codable conformance. A full application build and tests remain open.

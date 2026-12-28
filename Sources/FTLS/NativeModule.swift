@@ -165,6 +165,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.embedded != nil }) == true { return 25 }
+        if records?.contains(where: { $0.nested?.external == true && !$0.directPair }) == true { return 24 }
+        if records?.contains(where: { $0.additionalLists != nil }) == true { return 23 }
         if records?.contains(where: { $0.directPair }) == true { return 22 }
         if records?.contains(where: { !$0.hasCoders }) == true { return 21 }
         if records?.contains(where: { $0.wrapper != nil }) == true { return 20 }
@@ -230,7 +233,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                         throw file.error(0, "missing or incompatible String wrapper")
                     }
                 }
-                if let list = record.list, list.element != "String" {
+                if let field = record.embedded {
+                    guard let child = wordRecords.first(where: { $0.name == field.type }),
+                          child.embedding(at: field.index) == field, child.hasCoders,
+                          !record.sendable || child.sendable, !record.equatable || child.equatable,
+                          !record.hashable || child.hashable else {
+                        throw file.error(0, "missing or incompatible optional record field")
+                    }
+                }
+                for list in record.lists where list.element != "String" {
                     guard let element = wordRecords.first(where: { $0.name == list.element }),
                           !record.hasCoders || element.hasCoders,
                           !record.sendable || element.sendable, !record.equatable || element.equatable,
@@ -239,13 +250,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     }
                 }
                 for flag in record.flagGetters ?? [] {
-                    guard record.indirect, isIdentifier(flag), flag != "_", !record.fields.contains(flag),
+                    guard record.indirect, record.embedded == nil, isIdentifier(flag), flag != "_", !record.fields.contains(flag),
                           let base = SwiftSymbol.recordContext(module: name, name: record.name, member: flag),
                           symbols.insert(base + "Sbvg").inserted else { throw file.error(0, "invalid record getter") }
                 }
                 if let tag = record.nested, tag.external == true {
                     guard rawEnums?.contains(where: {
-                        $0.name == tag.name && $0.values == tag.values && $0.cases == tag.cases && $0.sendable == tag.sendable
+                        $0.name == tag.name && $0.values == tag.values && $0.cases == tag.cases && $0.sendable == tag.sendable &&
+                        (!record.hasCoders || $0.codable)
                     }) == true else { throw file.error(0, "incompatible enum field") }
                 }
                 for member in record.members ?? [] {
@@ -493,14 +505,14 @@ extension Index {
                         declarations[slot].linkName = prefix + "local_\(slot)"
                         continue
                     }
-                    if record.indirect, fn.kind == .getter, fn.isPublic, fn.result == "Bool",
+                    if record.indirect, record.embedded == nil, fn.kind == .getter, fn.isPublic, fn.result == "Bool",
                        let base = SwiftSymbol.recordContext(module: module.name, name: fn.owner, member: fn.name) {
                         declarations[slot].recordFlag = base + "Sbvg"
                         declarations[slot].linkName = base + "Sbvg_ftls"
                         flagGetters[fn.owner, default: []].append(fn.name)
                         continue
                     }
-                    if fn.isPublic, let info = values?.functions[slot], record.indirect, record.managed != nil,
+                    if fn.isPublic, let info = values?.functions[slot], record.indirect, record.managed != nil, record.embedded == nil,
                        fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?" && labels.count == 1 &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),
                        case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,

@@ -628,3 +628,50 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         }
     }
 }
+
+@Test func optionalRecordInterface() throws {
+    let source = """
+        public struct Envelope: Codable, Hashable {
+            public var names: [String]
+            public var label: String
+            public var detail: Detail?
+            public var tags: [String] = []
+            public init(names: [String], label: String, detail: Detail? = nil) {
+                self.names = names
+                self.label = label
+                self.detail = detail
+            }
+        }
+        public struct Detail: Codable, Hashable {
+            public var note: String?
+            public var items: [String]
+            public var title: String
+            public init(note: String?, items: [String], title: String) {
+                self.note = note
+                self.items = items
+                self.title = title
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Envelope.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 25)
+    let bytes = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: bytes)
+    let text = try decoded.swiftDeclarations()
+    #expect(text.contains("public var `detail`: `Detail`?"))
+    #expect(text.contains("`detail`: `Detail`? = nil"))
+    // Reject a stale copy of the child layout even if its new size
+    // would still be representable in the packed parent.
+    let original = String(decoding: bytes, as: UTF8.self)
+    let changed = original.replacingOccurrences(of: #""size":40"#, with: #""size":48"#)
+    #expect(changed != original)
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    let bad = source.replacingOccurrences(of: "tags: [String] = []", with: "tags: [String] = [\"text\"]")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
+}

@@ -160,6 +160,17 @@ struct ValueIndex: Sendable {
                 }
             }
         }
+        // Discover independent layouts before resolving optional child
+        // records, regardless of the order of source files.
+        if let module, runtime, target == .arm64(.linux), !module.enumBodies {
+            for tree in trees {
+                for record in tree.records {
+                    if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers, enums: externalTags) {
+                        wordRecords[record.name] = type
+                    }
+                }
+            }
+        }
         for (fileIndex, tree) in trees.enumerated() {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
@@ -181,8 +192,9 @@ struct ValueIndex: Sendable {
                 throw tree.file.error(property.offset, "lazy static property initialization is unsupported")
             }
             if let module, runtime, target == .arm64(.linux), !module.enumBodies {
-                for record in tree.records {
-                    if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers, enums: externalTags) {
+                for record in tree.records where wordRecords[record.name] == nil {
+                    if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers,
+                                                       enums: externalTags, children: wordRecords) {
                         wordRecords[record.name] = type
                     }
                 }
@@ -294,8 +306,8 @@ struct ValueIndex: Sendable {
                                                     Signature(parameters: [.nativeUInt], result: .nativeUInt)))
                 }
             }
-            let elements = Set(wordRecords.values.compactMap { $0.list?.element })
-                .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair ? $0.name : nil })
+            let elements = Set(wordRecords.values.flatMap { $0.lists.map(\.element) })
+                .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.embedded != nil ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
                 guard wordRecords[element] != nil,
                       let prefix = SwiftSymbol.recordContext(module: module.name, name: element) else {
@@ -403,7 +415,8 @@ struct ValueIndex: Sendable {
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)
             }
-            if !keyed, wordRecords[item] != nil, wordRecords[item]?.rawString == true || wordRecords[item]?.directPair == true || wordRecords.values.contains(where: { $0.list?.element == item }) {
+            if !keyed, let record = wordRecords[item], record.rawString == true || record.directPair ||
+                record.embedded != nil || wordRecords.values.contains(where: { $0.lists.contains { $0.element == item } }) {
                 return .collection(item, keyed: false)
             }
             if let (tree, id) = payloadDefinitions[item] {
