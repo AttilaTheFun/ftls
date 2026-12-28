@@ -382,7 +382,11 @@ extension ValueChecker {
         let comparison = Binary(rawValue: name)?.comparison == true
         let context = comparison ? nil : expected
         let left = try expr(lhs, expected: hint(rhs) ?? context)
-        let right = try expr(rhs, expected: left.type)
+        let right: Value
+        if name == "+", left.type == .string, tree[rhs].kind == .invoke,
+           let method = tree.children(rhs).first, tree.text(method) == "dropFirst" {
+            right = try stringConversion(rhs, at: id)
+        } else { right = try expr(rhs, expected: left.type) }
         if (name == "==" || name == "!="), left.type != right.type, index.overloads[name] == nil {
             if case .optional(let wrapped) = left.type, wrapped == right.type {
                 return try binary(name, left, coerce(right, to: left.type, at: rhs), at: id)

@@ -1021,6 +1021,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 pair[1].level == nil && pair[1].scale == .high && pair[1].peak == 8.75 &&
                 batch.entries[2].level == -2.5 && batch.entries[2].label == value && pair[1].label == value
         }
+        public func formatWords(_ text: String) -> String {
+            let parts = text.split(separator: "-").map(String.init)
+            var words: [String] = []
+            for part in parts {
+                if part.allSatisfy(\.isNumber) {
+                    words.append(part)
+                } else {
+                    words.append(part.prefix(1).uppercased() + part.dropFirst())
+                }
+            }
+            return words.joined(separator: " ")
+        }
         public func inspectBatch(_ value: String) -> Bool {
             var batch = Batch(label: value)
             batch.entries = [Meter(label: value, level: 1), Meter(label: "second"), Meter(label: value, level: 3)]
@@ -1105,6 +1117,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        precondition(formatWords("-hello-ßeta-１２--") == "Hello SSeta １２")
+        precondition(formatWords("---") == "")
+        precondition(formatWords("🦉test-owl") == "🦉test Owl")
         func instances<T: CaseIterable>(_ type: T.Type) -> [T] { Array(T.allCases) }
         precondition(Channel.allCases == [.priority, .normal])
         precondition(instances(Channel.self) == [.priority, .normal])

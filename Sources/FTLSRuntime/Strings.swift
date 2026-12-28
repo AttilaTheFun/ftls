@@ -230,3 +230,18 @@ public func truncateDouble(_ value: Double) -> Double { value.rounded(.towardZer
 
 @_silgen_name("ftls1_string_integerDouble")
 public func integerDouble(_ value: Double) -> Int64 { Int64(value) }
+
+@_silgen_name("ftls1_string_splitStrings")
+public func splitStrings(_ text: String, _ separator: String) -> [String] {
+    text.split(separator: Character(separator)).map(String.init)
+}
+
+@_silgen_name("ftls1_string_allNumbers")
+public func allNumbers(_ text: String) -> Bool {
+    text.allSatisfy(\.isNumber)
+}
+
+@_silgen_name("ftls1_string_uppercasePrefix")
+public func uppercasePrefix(_ text: String, _ count: Int) -> String {
+    text.prefix(count).uppercased()
+}

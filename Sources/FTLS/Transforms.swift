@@ -96,6 +96,12 @@ extension ValueChecker {
         scopes.append([:])
         defer { scopes.removeLast() }
         switch source.type {
+        case .string where method == "allSatisfy" && tree[expression].kind == .member &&
+            tree.text(expression) == "isNumber" && tree.children(expression).first.map({
+                tree[$0].kind == .reference && tree.text($0) == name
+            }) == true:
+            stringCall(.allNumbers, source)
+            return scalar(.bool)
         case .optional(let payload) where method == "map" || flat:
             let input = Value(type: payload, first: source.first + 1, count: source.count - 1)
             scopes[scopes.count - 1][name] = Place(value: input, mutable: false)
