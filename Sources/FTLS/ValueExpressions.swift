@@ -250,7 +250,17 @@ extension ValueChecker {
             return scalar(.bool)
         }
         if value.type == .string, name == "startIndex" { return zero(.stringIndex) }
-        if value.type == .string, name == "count" || name == "isEmpty" {
+        if value.type == .substring, name == "first" || name == "last" {
+            stringCall(name == "first" ? .firstCharacter : .lastCharacter, value)
+            let result = allocate(.optional(.character))
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
+        if value.type == .character, name == "isWhitespace" || name == "isNewline" {
+            stringCall(name == "isWhitespace" ? .whitespace : .newline, value)
+            return scalar(.bool)
+        }
+        if value.type == .string || value.type == .substring, name == "count" || name == "isEmpty" {
             let count = name == "count"
             stringCall(count ? .count : .isEmpty, value)
             return scalar(count ? .nativeInt : .bool)

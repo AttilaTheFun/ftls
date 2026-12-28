@@ -19,6 +19,9 @@ enum ValueType: Hashable, Sendable {
 
     static let void = Self.scalar(.void)
     static let date = Self.record("FoundationEssentials.Date")
+    static let substring = Self.record("$Substring")
+    static let character = Self.record("$Character")
+    static let stringRange = Self.record("$StringRange")
     static let stringIndex = Self.record("String.Index")
     static let bool = Self.scalar(.bool)
 
@@ -138,6 +141,17 @@ struct ValueIndex: Sendable {
             types["String.Index"] = .stringIndex
             let offset = Field(name: "$offset", type: .scalar(.nativeInt), first: 0, mutable: false)
             layouts[.stringIndex] = Layout(fields: [offset], lanes: [.nativeInt], memberwise: false, equatable: true)
+            // Materialize local slices and single graphemes as owned
+            // strings. Neither representation crosses the public ABI.
+            let storage = Field(name: "$text", type: .string, first: 0, mutable: false)
+            for type in [ValueType.substring, .character] {
+                layouts[type] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
+                                       memberwise: false, equatable: false)
+            }
+            layouts[.stringRange] = Layout(fields: [
+                Field(name: "lowerBound", type: .stringIndex, first: 0, mutable: false),
+                Field(name: "upperBound", type: .stringIndex, first: 1, mutable: false)
+            ], lanes: [.nativeInt, .nativeInt], memberwise: false, equatable: false)
             for function in StringOperation.allCases {
                 imports.append(ImportedFunction(string: function))
             }

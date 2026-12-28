@@ -1044,6 +1044,46 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func seconds(_ input: Double) -> Double {
             Date(timeIntervalSince1970: input).timeIntervalSince1970
         }
+        public struct MailRoute: Equatable {
+            public static let prefix = "wire="
+            public var title: String
+            public var subtitle: String
+            public var items: [String]
+            public init(title: String, subtitle: String, items: [String] = []) {
+                self.title = title
+                self.subtitle = subtitle
+                self.items = items
+            }
+            public var label: String { Self.prefix + title }
+            public var preferred: MailRoute? { selecting(.priority) }
+            public func selecting(_ channel: Channel) -> MailRoute? {
+                guard let item = items.first(where: channel.accepts) else { return nil }
+                return MailRoute(title: item, subtitle: subtitle)
+            }
+            public init?(reading text: String) {
+                var value = Substring(text)
+                while let last = value.last, last.isWhitespace { value = value.dropLast() }
+                guard let range = value.range(of: Self.prefix) else { return nil }
+                value = value[range.upperBound...]
+                self.init(title: String(value), subtitle: "")
+            }
+        }
+        public struct RouteLabels: Equatable {
+            public var original: String
+            public var alternative: String?
+            public var other: String?
+            public init(original: String, alternative: String? = nil, other: String? = nil) {
+                self.other = other
+                self.original = original
+                self.alternative = alternative
+            }
+            public init(_ mailRoute: MailRoute) {
+                self.init(original: mailRoute.label, alternative: mailRoute.preferred?.title)
+            }
+            public func text(for channel: Channel) -> String? {
+                channel == .priority ? alternative : original
+            }
+        }
         public struct Poll: Codable, Hashable {
             public struct Answer: Codable, Hashable {
                 public var label: String
@@ -1161,6 +1201,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("Channel.swift", """
         public enum Channel: String, CaseIterable, Codable {
             case normal, priority, retired
+            public func accepts(_ value: String) -> Bool { value == rawValue }
 
             public static var allCases: [Channel] { [.priority, .normal] }
 
@@ -1369,6 +1410,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         let answer = Poll.Answer(label: long)
+        let mailRoute = MailRoute(title: long, subtitle: "two", items: ["normal", "priority"])
+        precondition(mailRoute.label == MailRoute.prefix + long)
+        precondition(mailRoute.preferred?.title == "priority" && mailRoute.selecting(.retired) == nil)
+        precondition(MailRoute(reading: "😀" + mailRoute.label + "  ")?.title == long)
+        precondition(MailRoute(reading: "bad") == nil)
+        let routeLabels = RouteLabels(mailRoute)
+        precondition(routeLabels.original == mailRoute.label && routeLabels.text(for: .priority) == "priority")
+        precondition(RouteLabels(original: long).text(for: .priority) == nil)
         let poll = Poll(title: "How?", answers: [answer])
         let encodedPoll = try JSONEncoder().encode(poll)
         let copyPoll = try JSONDecoder().decode(Poll.self, from: encodedPoll)

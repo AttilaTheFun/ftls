@@ -41,8 +41,22 @@ public enum SwiftSymbol {
         func valid(_ name: String) -> Bool { isIdentifier(name) && name != "_" }
         guard valid(member.name), let parent = words.encode(module), let record = words.encode(owner),
               let name = words.encode(member.name) else { return nil }
-        let stem = "$s" + parent + record + "V" + name
+        let context = "$s" + parent + record + "V"
+        let stem = context + name
         switch member.form {
+        case .staticString: return stem + "SSvgZ"
+        case .indirectText: return stem + "SSvg"
+        case .optionalSelf: return stem + "ACSgvg"
+        case .parse(let label):
+            guard valid(label), let part = words.encode(label) else { return nil }
+            return context + part + "ACSgSS_tcfC"
+        case .convert(let type):
+            guard let child = words.encode(type) else { return nil }
+            return context + "yAcA" + child + "VcfC"
+        case .select(let label, let type, let text):
+            guard label == "_" || valid(label), let part = label == "_" ? "y" : words.encode(label),
+                  let item = words.encode(type) else { return nil }
+            return stem + part + (text ? "SSSgAA" : "ACSgAA") + item + (label == "_" ? "OF" : "O_tF")
         case .constant: return stem + "SivgZ"
         case .staticText: return stem + "yS2SFZ"
         case .transform(let label, let item, let tag):

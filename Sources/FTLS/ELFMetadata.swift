@@ -949,10 +949,79 @@ extension ELFMetadata {
         parts[ro].data.words(0)
     }
 
+    // An indirect receiver is borrowed in x20. An initializer instead
+    // consumes its argument in x0 (and x1 for a String). Save it until
+    // the private call has finished borrowing the argument.
+    private mutating func stringMethod(_ member: WordRecord.Member, owner: WordRecord, records: [String: WordRecord],
+                                       name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
+        let start = text.count
+        let source: WordRecord?
+        if case .convert(let type) = member.form { source = records[type]! } else { source = nil }
+        let input = source ?? owner
+        let saved = max(0, input.internalWords + 1 - 8)
+        let output = saved + 4
+        let frame = (output + owner.internalWords + 2) & ~1
+        func store(_ reg: Int, _ index: Int) { text.words(0xf90003e0 | (index << 10) | reg) }
+        func load(_ reg: Int, _ index: Int) { text.words(0xf94003e0 | (index << 10) | reg) }
+        func call(_ target: Int) {
+            textRelocations.quads(text.count, (target << 32) | 283, 0)
+            text.words(0x94000000)
+        }
+        text.words(0xd10003ff | (frame << 13))
+        store(30, saved)
+        store(8, saved + 1)
+        switch member.form {
+        case .parse: store(1, saved + 2)
+        case .convert:
+            store(20, saved + 2)
+            text.words(0xaa0003f4)
+            recordArguments(input, text: &text)
+        case .select:
+            text.words(0x53001c0a) // uxtb w10,w0
+            recordArguments(owner, text: &text)
+            if owner.internalWords < 8 { text.words(0xaa0a03e0 | owner.internalWords) }
+            else { store(10, owner.internalWords - 8) }
+        default: recordArguments(owner, text: &text)
+        }
+        text.words(0x910003e8 | (output << 13))
+        call(1 + localCount + slot)
+        if case .parse = member.form {
+            load(0, saved + 2)
+            call(external("swift_bridgeObjectRelease", strings: &strings))
+        } else if let source {
+            text.words(0xaa1403e0)
+            load(20, saved + 2)
+            recordShape(source.shape, register: 1, text: &text)
+            call(external("ftls1_record_destroy", strings: &strings))
+        }
+        switch member.form {
+        case .indirectText:
+            load(0, output)
+            load(1, output + 1)
+        case .select(_, _, true):
+            load(9, output)
+            load(0, output + 1)
+            load(1, output + 2)
+            text.words(0x7100013f, 0x9a9f1000, 0x9a9f1021)
+        default:
+            load(0, saved + 1)
+            recordShape(owner.shape, register: 1, text: &text)
+            text.words(0x910003e2 | (output << 13))
+            call(external(source == nil ? "ftls1_record_finishOptional" : "ftls1_record_finish", strings: &strings))
+        }
+        load(30, saved)
+        text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+        recordMethod(name, start, text.count, strings: &strings)
+    }
+
     // Swift passes an indirect receiver in x20. Expand borrowed fields
     // into the private lane order before assigning the two register banks.
     mutating func managedMethod(_ member: WordRecord.Member, owner: WordRecord, records: [String: WordRecord],
                                 name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
+        if member.usesStringLayout {
+            stringMethod(member, owner: owner, records: records, name: name, slot: slot, text: &text, strings: &strings)
+            return
+        }
         let result: WordRecord?
         let count: Int
         let boolean: Bool
@@ -1043,7 +1112,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .applying, .query, .staticText, .transform: preconditionFailure()
+        case .applying, .query, .staticText, .transform, .indirectText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.
@@ -1055,14 +1124,14 @@ extension ELFMetadata {
             text.words(0xf100007f, 0x1a9f07e1) // cmp x3,#0 ; cset w1,ne
             textRelocations.quads(text.count, (symbol << 32) | 282, 0)
             text.words(0x14000000)
-        case .value, .list, .constant:
+        case .value, .list, .constant, .staticString:
             // A client compiled against static let can call the addressor
             // directly. Publish stable storage and once-initialize the owned
             // value even when the first access comes from a different DSO.
             let data = Section.caches.rawValue
             parts[data].data.align(8)
             let token = parts[data].data.count
-            let bytes = member.form == .value ? 16 : 8
+            let bytes = member.form == .value || member.form == .staticString ? 16 : 8
             parts[data].data.zeroes(8 + bytes)
             let property = String(name.dropLast(2)) // ...v
             globals.words(strings.string(property + "pZ"), (Section.caches.index << 16) | 0x311)

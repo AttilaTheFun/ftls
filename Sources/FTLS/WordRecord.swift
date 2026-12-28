@@ -24,7 +24,11 @@ struct WordRecord: Codable, Equatable, Sendable {
     struct Member: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
             case value, list, textGetter
-            case staticText, constant
+            case staticText, constant, staticString
+            case indirectText, optionalSelf
+            case select(label: String, type: String, text: Bool)
+            case parse(label: String)
+            case convert(type: String)
             case transform(label: String, item: String, enumeration: Bool)
             case applying(type: String)
             case query(labels: [String], result: String)
@@ -88,15 +92,55 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
         }
 
+        init?(indirect info: Callable, owner: WordRecord, records: [String: WordRecord]) {
+            guard owner.stringLayout, info.function.isPublic, !info.function.isThrowing,
+                  info.parameters.allSatisfy({ $0.defaultValue == nil }) else { return nil }
+            let fn = info.function
+            name = fn.name
+            let optionalSelf = ValueType.optional(.record(owner.name))
+            switch fn.kind {
+            case .getter where fn.name != "id" || owner.identity == nil:
+                if info.result == .string { form = .indirectText }
+                else if info.result == optionalSelf { form = .optionalSelf }
+                else { return nil }
+            case .typeGetter where info.result == .string && info.tree.storedGetterOffsets.contains(fn.offset):
+                form = .staticString
+            case .method where info.parameters.count == 1:
+                let arg = info.parameters[0]
+                guard case .record(let type) = arg.type,
+                      info.result == optionalSelf || info.result == .optional(.string) else { return nil }
+                form = .select(label: arg.label, type: type, text: info.result == .optional(.string))
+            case .initializer where info.parameters.count == 1:
+                let arg = info.parameters[0]
+                if info.result == optionalSelf, arg.type == .string, arg.label != "_" {
+                    form = .parse(label: arg.label)
+                } else if info.result == .record(owner.name), arg.label == "_",
+                          case .record(let type) = arg.type, records[type]?.stringLayout == true,
+                          owner.labels != ["_"] {
+                    form = .convert(type: type)
+                } else { return nil }
+            default: return nil
+            }
+        }
+
+        var usesStringLayout: Bool {
+            switch form {
+            case .staticString, .indirectText, .optionalSelf, .select, .parse, .convert: true
+            default: false
+            }
+        }
+
         var wrapsReceiver: Bool {
             switch form {
-            case .applying, .query: true
+            case .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
             default: false
             }
         }
 
         func valid(owner: WordRecord, records: [WordRecord], enums: [ModuleInterface.RawEnum]) -> Bool {
             switch form {
+            case .convert(let type): return owner.stringLayout && records.contains { $0.name == type && $0.stringLayout }
+            case .staticString, .indirectText, .optionalSelf, .select, .parse: return owner.stringLayout
             case .constant: return owner.integerDefault == name
             case .staticText: return owner.embedded != nil
             case .transform(_, let type, let tag):
@@ -122,6 +166,8 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         var enumType: String? {
             switch form {
+            case .select(_, let type, _): type
+            case .convert, .indirectText, .optionalSelf, .staticString, .parse: nil
             case .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
@@ -130,6 +176,15 @@ struct WordRecord: Codable, Equatable, Sendable {
         func declaration(owner: String) -> String {
             let base = "`\(name)`"
             switch form {
+            case .convert(let type): return "  public init(_ value: `\(type)`)\n"
+            case .parse(let label): return "  public init?(`\(label)` value: Swift.String)\n"
+            case .staticString: return "  public static var \(base): Swift.String { get }\n"
+            case .indirectText: return "  public var \(base): Swift.String { get }\n"
+            case .optionalSelf: return "  public var \(base): `\(owner)`? { get }\n"
+            case .select(let label, let type, let text):
+                let arg = label == "_" ? "_" : "`\(label)`"
+                let result = text ? "Swift.String" : "`\(owner)`"
+                return "  public func \(base)(\(arg) value: `\(type)`) -> \(result)?\n"
             case .constant: return "  public static var \(base): Swift.Int { get }\n"
             case .staticText: return "  public static func \(base)(_ text: Swift.String) -> Swift.String\n"
             case .transform(let label, let item, _):
@@ -153,6 +208,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                     "(`\(first)`: `\(type)`, `\(second)`: `\(owner)`?)\n"
             }
         }
+    }
+
+    var stringLayout: Bool {
+        indirect && parentName == nil && isString(0) && !isNullableString(0) &&
+            fields.indices.allSatisfy { isString($0) || isList($0) }
     }
 
     var nested: Nested?
@@ -638,7 +698,9 @@ struct WordRecord: Codable, Equatable, Sendable {
             coding.append(Coding(index: i, key: keys[i], decodeDefault: preserve, value: preserve ? value : nil))
         }
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer && $0.result == "Self" }
-        guard initializers.count == 1, let initializer = initializers.first else { return nil }
+        // Single-argument conversions delegate to the field initializer.
+        let primary = initializers.filter { initializers.count == 1 || $0.parameters.count > 1 }
+        guard primary.count == 1, let initializer = primary.first else { return nil }
         var arrayDefault: ArrayDefault?
         var integerDefault: String?
         var defaultCase: String?

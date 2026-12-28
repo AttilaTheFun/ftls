@@ -12,12 +12,17 @@ enum StringOperation: String, CaseIterable {
     case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
+    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
         let string: [Scalar] = [.u64, .u64]
         switch self {
-        case .copy, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .range: return Signature(parameters: string + string, result: .bool, moreResults: [.nativeInt, .nativeInt], swiftTuple: true)
+        case .firstCharacter, .lastCharacter:
+            return Signature(parameters: string, result: .bool, moreResults: string, nullableResult: true)
+        case .whitespace, .newline: return Signature(parameters: string, result: .bool)
+        case .copy, .dropLast, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
         case .roundDouble, .truncateDouble: return Signature(parameters: [.f64], result: .f64)
         case .integerDouble: return Signature(parameters: [.f64], result: .i64)
         case .doubleText:
@@ -242,6 +247,9 @@ extension ValueChecker {
 
     private func formattedString(_ input: NodeID) throws -> Value {
         let value = try expr(input)
+        if value.type == .substring || value.type == .character {
+            return Value(type: .string, first: value.first, count: value.count)
+        }
         if value.type == .string { return value }
         guard case .scalar(let source) = value.type, source.integer || source == .bool || source == .f64 else {
             throw error(input, "expected String, integer, Double or Bool")

@@ -250,3 +250,25 @@ public func allNumbers(_ text: String) -> Bool {
 public func uppercasePrefix(_ text: String, _ count: Int) -> String {
     text.prefix(count).uppercased()
 }
+
+@_silgen_name("ftls1_string_firstCharacter")
+public func firstGrapheme(_ text: String) -> String? { text.first.map(String.init) }
+
+@_silgen_name("ftls1_string_lastCharacter")
+public func lastGrapheme(_ text: String) -> String? { text.last.map(String.init) }
+
+@_silgen_name("ftls1_string_whitespace")
+public func characterWhitespace(_ text: String) -> Bool { Character(text).isWhitespace }
+
+@_silgen_name("ftls1_string_newline")
+public func characterNewline(_ text: String) -> Bool { Character(text).isNewline }
+
+@_silgen_name("ftls1_string_dropLast")
+public func droppingSuffix(_ text: String) -> String { String(text.dropLast()) }
+
+@_silgen_name("ftls1_string_range")
+public func characterRange(_ text: String, _ key: String) -> (Bool, Int, Int) {
+    guard !key.isEmpty, let range = text.firstRange(of: key) else { return (false, 0, 0) }
+    return (true, text.utf8.distance(from: text.startIndex, to: range.lowerBound),
+            text.utf8.distance(from: text.startIndex, to: range.upperBound))
+}
