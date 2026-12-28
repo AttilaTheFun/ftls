@@ -48,7 +48,22 @@ extension ValueChecker {
             if let slots, slots.count == 1 { return index.functions[slots[0]].result }
             return nil
         case .call:
-            if let type = resolve(name) { return type }
+            if let type = resolve(name) {
+                guard case .record = type else { return type }
+                if index.stringRawValues[type] != nil, parts.count == 1,
+                   let argument = parts.first, tree[argument].kind == .argument,
+                   tree.text(argument) == "rawValue" { return .optional(type) }
+                // Initializers can differ in failability. Only hint the
+                // result when all possible constructors agree on it.
+                var result: ValueType? = index.layouts[type]?.memberwise == true ? type : nil
+                for slot in index.overloads["init"] ?? [] {
+                    let candidate = index.functions[slot]
+                    guard candidate.owner == type else { continue }
+                    if let result, result != candidate.result { return nil }
+                    result = candidate.result
+                }
+                return result
+            }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
             if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
                 return item.resultType
@@ -183,6 +198,21 @@ extension ValueChecker {
         if let field = index.field(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
+        }
+        if case .array(let element) = value.type, name == "first" || name == "last" {
+            arrayCall(element, .count, value)
+            let count = scalar(.nativeInt)
+            body.code += [.get(count.first), .literal(.nativeInt, 0), .binary(.ne, .nativeInt), .branch]
+            let mark = temporaries.count
+            let position: Value
+            if name == "first" { position = zero(.scalar(.nativeInt)) }
+            else {
+                body.code += [.get(count.first), .literal(.nativeInt, 1), .binary(.sub, .nativeInt)]
+                position = scalar(.nativeInt)
+            }
+            arrayCall(element, .get, value, position)
+            let item = try arrayItem(element, at: id)
+            return try finishOptional(item, mark: mark, at: id)
         }
         if case .array(let element) = value.type, name == "count" || name == "isEmpty" {
             arrayCall(element, .count, value)

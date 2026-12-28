@@ -104,7 +104,7 @@ import Testing
         "struct S: Hashable { let n: Int }",
         "struct S: Codable, Sendable { let n: Int }",
         "enum Choice: String, Codable { case a, b }",
-        "struct S { let n: Int; init?(_ n: Int) { self.n = n } }",
+        "struct S { let n: Int; init(_ n: Int) throws { self.n = n } }",
     ] {
         let file = SourceFile(name: "Shape.swift", source: source)
         _ = try NativeParser().parse(file)

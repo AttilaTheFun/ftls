@@ -253,12 +253,26 @@ extension ValueChecker {
                 return try rangeContains(base, argument: args[0].value)
             }
             if let type = staticBase(base) {
+                if let child = index.resolve(type.name + "." + name), index.records[child.name] != nil {
+                    return try construct(child, args, at: id)
+                }
                 return try invoke(name, type, nil, nil, args, context: context, at: id)
             }
             if name == "init", tree.text(base) == "self", info.initializer, let receiver {
                 guard possiblyInitialized.isDisjoint(with: receiver.value.slots), loopDepth == 0 else { throw error(id, "self already initialized") }
                 let value = try construct(receiver.value.type, args, at: id)
-                initializeResult(receiver.value, from: value)
+                if case .optional(let payload) = value.type {
+                    guard case .optional = info.result, payload == receiver.value.type else {
+                        throw error(id, "a nonfailable initializer cannot delegate to a failable initializer")
+                    }
+                    body.code += [.get(value.first), .not, .branch]
+                    try failInitializer(at: id)
+                    body.code.append(.end)
+                    guard !index.managed(payload) || consumeTemporary(value) else {
+                        throw error(id, "expected owned initializer result")
+                    }
+                    copy(Value(type: payload, first: value.first + 1, count: value.count - 1), to: receiver.value.first)
+                } else { initializeResult(receiver.value, from: value) }
                 initialized.formUnion(receiver.value.slots)
                 possiblyInitialized.formUnion(receiver.value.slots)
                 return .void
@@ -347,6 +361,24 @@ extension ValueChecker {
     }
 
     private func construct(_ type: ValueType, _ args: [Argument], at id: NodeID) throws -> Value {
+        if let names = index.stringRawValues[type], args.count == 1, args[0].label == "rawValue" {
+            guard index.runtime && names.count <= 64 else {
+                throw error(id, "raw initializer requires FTLSRuntime and up to 64 String cases")
+            }
+            let input = try require(args[0].value, .string)
+            let result = zero(.optional(type))
+            for (tag, name) in names.enumerated() {
+                let mark = temporaries.count
+                let key = try stringValue(name, at: id)
+                stringCall(.equal, input, key)
+                let matched = scalar(.bool)
+                _ = endOperands(mark, preserving: .void)
+                body.code += [.get(matched.first), .branch, .literal(.bool, 1), .set(result.first),
+                              .literal(.i32, UInt64(tag)), .set(result.first + 1), .alternate]
+            }
+            for _ in names { body.code.append(.end) }
+            return result
+        }
         if let layout = index.layouts[type], layout.memberwise,
            args.elementsEqual(layout.fields, by: { $0.label == $1.name }) {
             let result = allocate(type)
@@ -355,7 +387,7 @@ extension ValueChecker {
             }
             return index.managed(type) ? try acceptOwned(result, at: id) : result
         }
-        return try invoke("init", type, nil, nil, args, context: type, at: id)
+        return try invoke("init", type, nil, nil, args, context: nil, at: id)
     }
 
     private func vector(_ n: Int, _ element: Scalar?, _ args: [Argument], at id: NodeID) throws -> Value {
