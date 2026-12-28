@@ -656,6 +656,10 @@ final class ValueChecker {
                 returned = returned || exits
             case .tupleLoop:
                 let nodes = Array(parts)
+                if nodes.count == 4, tree[nodes[2]].kind == .array {
+                    try literalPairs(nodes)
+                    break
+                }
                 guard nodes.count == 4, tree[nodes[2]].kind == .invoke,
                       tree.children(nodes[2]).count == 1, let member = tree.children(nodes[2]).first,
                       tree[member].kind == .member, tree.text(member) == "enumerated",
@@ -709,6 +713,50 @@ final class ValueChecker {
         }
         if !returned { releaseOwners(from: ownerMark) }
         return returned
+    }
+
+    // A small literal sequence of pairs can stay in locals. Capture every
+    // element before running the loop body so mutations cannot change the
+    // subsequent inputs. Keep control transfers out of the unrolled body.
+    private func literalPairs(_ nodes: [NodeID]) throws {
+        let items = tree.children(nodes[2])
+        let names = nodes.prefix(2)
+        guard (1...32).contains(items.count), names.allSatisfy({ tree.text($0) != "_" }) else {
+            throw error(nodes[2], "expected 1...32 pairs with two named bindings")
+        }
+        var work = [nodes[3]]
+        while let node = work.popLast() {
+            switch tree[node].kind {
+            case .continueStmt, .breakStmt, .exit, .tupleLoop:
+                throw error(node, "unsupported control transfer in a literal pair loop")
+            default: work.append(contentsOf: tree.children(node))
+            }
+        }
+        let mark = owners.count
+        var bindings: [[String: Place]] = []
+        for item in items {
+            scopes.append([:])
+            guard tree[item].kind == .tuple, try bindTupleLiteral(names, initializer: item) else {
+                throw error(item, "expected a pair literal")
+            }
+            let scope = scopes.removeLast()
+            if let first = bindings.first {
+                for (name, place) in scope where first[name]?.value.type != place.value.type {
+                    throw error(item, "expected matching tuple element types")
+                }
+            }
+            bindings.append(scope)
+        }
+        _ = endOperands(0, preserving: .void)
+        loopSteps.append(([], owners.count, false))
+        for scope in bindings {
+            scopes.append(scope)
+            _ = try statements(nodes[3])
+            scopes.removeLast()
+        }
+        loopSteps.removeLast()
+        releaseOwners(from: mark)
+        owners.removeLast(owners.count - mark)
     }
 
     /// A destructured literal has no tuple ABI. Evaluate the selected arm

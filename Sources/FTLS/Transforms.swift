@@ -419,7 +419,7 @@ extension ValueChecker {
 
     // A nested traversal must unwind only the current iteration. An
     // outer capture or group array may still be read by the next iteration.
-    private func forEachElement(_ source: Value, item: String, at id: NodeID,
+    func forEachElement(_ source: Value, item: String, at id: NodeID,
                                 visit: (Value) throws -> Void) throws {
         let i = zero(.scalar(.nativeInt))
         cellCall(.countList, source)

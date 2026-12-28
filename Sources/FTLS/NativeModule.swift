@@ -182,8 +182,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { record in
+            (record.dateMask ?? 0) & record.optional != 0 || record.tags.contains { $0.initialCase != nil }
+        }) == true { return 59 }
         for record in records ?? [] {
             for member in record.members ?? [] {
+                if case .datedPredicate = member.form { return 59 }
                 if case .maybeFactory = member.form { return 58 }
                 if member.form == .renderText || (record.directTagList && member.factoryArguments != nil) { return 58 }
             }

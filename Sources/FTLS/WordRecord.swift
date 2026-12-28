@@ -28,6 +28,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case value, list, textGetter
             case factory([FactoryParameter]), maybeFactory([FactoryParameter]), staticUInt16, renderText
             case recordInt, recordText, recordBool, predicate(String)
+            case datedPredicate(first: String, type: String, second: String)
             case recordQuery(first: String, type: String, second: String)
             case staticText, constant, staticString
             case staticInt64, staticIntegers(words: Int)
@@ -117,13 +118,18 @@ struct WordRecord: Codable, Equatable, Sendable {
                     return
                 }
             }
-            if info.function.kind == .method, !info.function.isThrowing, info.result == .optional(.string),
+            if info.function.kind == .method, !info.function.isThrowing,
                info.parameters.count == 2, info.parameters.allSatisfy({ $0.defaultValue == nil && $0.label != "_" }),
-               case .record(let type) = info.parameters[0].type, info.parameters[1].type == .string,
-               let input = records[type], input.usesTable, record.indirect,
+               case .record(let type) = info.parameters[0].type,
+               let input = records[type], input.indirect, record.indirect,
                record.internalWords + input.internalWords <= 244,
                record.tags.allSatisfy({ $0.nullable != true }) {
-                form = .recordQuery(first: info.parameters[0].label, type: type, second: info.parameters[1].label)
+                let first = info.parameters[0].label, second = info.parameters[1].label
+                if info.parameters[1].type == .string && info.result == .optional(.string) && input.usesTable {
+                    form = .recordQuery(first: first, type: type, second: second)
+                } else if info.parameters[1].type == .date && info.result == .bool && record.dateMask != nil && record.usesTable && input.packed {
+                    form = .datedPredicate(first: first, type: type, second: second)
+                } else { return nil }
                 return
             }
             guard record.embedded != nil, info.parameters.allSatisfy({ $0.defaultValue == nil }) else { return nil }
@@ -220,13 +226,13 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         var readsRecord: Bool {
             switch form {
-            case .renderText, .recordText, .recordInt, .recordBool, .predicate: true
+            case .datedPredicate, .renderText, .recordText, .recordInt, .recordBool, .predicate: true
             default: false
             }
         }
         var wrapsReceiver: Bool {
             switch form {
-            case .renderText, .recordQuery, .recordText, .recordInt, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
+            case .datedPredicate, .renderText, .recordQuery, .recordText, .recordInt, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
             default: false
             }
         }
@@ -241,6 +247,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .staticUInt16: return owner.usesTable
             case .factory(let args):
                 return (owner.usesTable || owner.directTagList) && args.count <= 16 && args.allSatisfy { $0.valid(records: records, enums: enums) }
+            case .datedPredicate(_, let type, _):
+                return owner.dateMask != nil && owner.indirect && owner.usesTable && records.contains {
+                    $0.name == type && $0.indirect && $0.packed && owner.internalWords + $0.internalWords <= 244
+                }
             case .recordQuery(_, let type, _):
                 return owner.indirect && owner.tags.allSatisfy({ $0.nullable != true }) && records.contains {
                     $0.name == type && $0.usesTable && owner.internalWords + $0.internalWords <= 244
@@ -280,7 +290,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             switch form {
             case .select(_, let type, _), .predicate(let type): type
             case .convert, .indirectText, .directText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
-            case .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
+            case .datedPredicate, .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
         }
@@ -300,6 +310,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                     return label + " p" + String(index) + ": " + arg.spelling + (arg.fallback.map { " = " + $0.rawValue } ?? "")
                 }
                 return "  public static func \(base)(" + parameters.joined(separator: ", ") + ") -> `\(owner)`" + suffix + "\n"
+            case .datedPredicate(let first, let type, let second):
+                return "  public func \(base)(`\(first)` input: `\(type)`, `\(second)` date: FoundationEssentials.Date) -> Swift.Bool\n"
             case .recordQuery(let first, let type, let second):
                 return "  public func \(base)(`\(first)` input: `\(type)`, `\(second)` text: Swift.String) -> Swift.String?\n"
             case .recordInt: return "  public var \(base): Swift.Int { get }\n"
@@ -610,6 +622,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         let sendable: Bool
         var nullable: Bool?
         var codable: Bool?
+        var initialCase: String?
         var plain: Bool?
         var external: Bool?
     }
@@ -742,7 +755,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let wrapper, wrapper.index == i { return wrapper.type + (isNullableString(i) ? "?" : "") }
         if let list = arrayField(i) { return (list.dictionary == true ? "[String:" : "[") + list.element + (isOptionalList(i) ? "]?" : "]") }
         if let nested = tagField(i) { return nested.name + (isOptionalTag(i) ? "?" : "") }
-        if isDate(i) { return "Date" }
+        if isDate(i) { return isOptional(i) ? "Date?" : "Date" }
         if isDouble(i) { return "Double" }
         if isInt64(i) { return isOptional(i) ? "Int64?" : "Int64" }
         if isOptionalDouble(i) { return "Double?" }
@@ -877,10 +890,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             guard hasCoders, fields.indices.contains(i), child.type != name, isIdentifier(child.type),
                   !isString(i), !isList(i), !isByte(i), !isOptional(i), !isDouble(i),
-                  (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) }),
+                  (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) || ($0.required == true && optionalRealMask == nil && children.count == 1 && ($0.floatingLanes?.count ?? 0) + (realMask ?? 0).nonzeroBitCount <= 8) }),
                   simpleMembers || optional == 0,
                   simpleMembers || !tags.contains(where: { $0.nullable == true }),
-                  projections == nil || (usesTable && internalWords <= 248 && isString(0) && !isNullableString(0)) else { return false }
+                  projections == nil || (usesTable && internalWords <= 248 && ((isString(0) && !isNullableString(0)) || embeddedField(0)?.required == true)) else { return false }
         }
         if !hasCoders && (!equatable || rawString != nil) { return false }
         if let wrapper {
@@ -949,6 +962,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                   Set(tags.map(\.index)).count == tags.count else { return false }
         }
         for nested in tags {
+            if let tag = nested.initialCase {
+                guard nested.nullable != true, nested.cases.contains(tag), self.nested?.index != nested.index,
+                      (managed?.defaults ?? 0) & (1 << nested.index) != 0 else { return false }
+            }
             if nested.plain == true && (nested.codable != false || nested.external == true || nested.values != nested.cases) { return false }
             if nested.external == true && !directPair && !indirect { return false }
             let components = nested.name.split(separator: ".", omittingEmptySubsequences: false)
@@ -967,7 +984,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             bytes |= 1 << nested.index
         }
         if let dateMask {
-            guard dateMask != 0, dateMask & ~(realMask ?? 0) == 0 else { return false }
+            guard dateMask != 0, dateMask & ~((realMask ?? 0) | (optionalRealMask ?? 0)) == 0 else { return false }
         }
         if let mask = optionalInt64Mask {
             guard managed != nil, numeric == nil, mask != 0, mask & ~optional == 0,
@@ -1114,12 +1131,15 @@ struct WordRecord: Codable, Equatable, Sendable {
             // Only array elements currently have nested record metadata.
             let unwrapped = spelling.hasSuffix("?") ? String(spelling.dropLast()) : spelling
             if tree.records.contains(where: { $0.name == name + "." + unwrapped }) { return nil }
-            let nullable = spelling == "Int?" || spelling == "Int64?" || spelling == "Double?"
+            let nullable = spelling == "Int?" || spelling == "Int64?" || spelling == "Double?" || spelling == "Date?"
             let variable = tree[field].kind == .variable
             switch spelling {
             case "Int", "Int?": break
             case "Int64?" where parts.count == 1: optionalWide |= 1 << i
             case "Int64" where parts.count == 1: wide |= 1 << i
+            case "Date?" where tree.importsFoundation && parts.count == 1:
+                dates |= 1 << i
+                doubles |= 1 << i
             case "Date" where tree.importsFoundation && parts.count == 1:
                 dates |= 1 << i
                 reals |= 1 << i
@@ -1245,6 +1265,9 @@ struct WordRecord: Codable, Equatable, Sendable {
                     integerDefault = fields[i]
                 case .member where child?.index == i && tree.children(node).isEmpty:
                     defaultCase = tree.text(node)
+                case .member where tree.children(node).isEmpty:
+                    guard let j = extraTags.firstIndex(where: { $0.index == i }) else { return nil }
+                    extraTags[j].initialCase = tree.text(node)
                 case .integer where tree.text(declared) == "Int" && strings != 0 && tree.text(node) != "0":
                     guard literalDefault == nil, let value = number(node, tree: tree) else { return nil }
                     literalDefault = IntDefault(index: i, value: value)
@@ -1331,7 +1354,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let path = nested.name.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")
                 return path + (isOptionalTag(i) ? "?" : "")
             }
-            if isDate(i) { return "FoundationEssentials.Date" }
+            if isDate(i) { return "FoundationEssentials." + spelling(i) }
             return "Swift." + spelling(i)
         }
         for (i, field) in fields.enumerated() {
@@ -1351,6 +1374,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             guard let managed, managed.defaults & (1 << i) != 0 else { return parameter }
             if let literalDefault, literalDefault.index == i { return parameter + " = " + String(literalDefault.value) }
             if integerDefault == fields[i] { return parameter + " = " + quoted(name) + "." + quoted(fields[i]) }
+            if let value = tagField(i)?.initialCase { return parameter + " = ." + quoted(value) }
             if nested?.index == i, let defaultCase { return parameter + " = ." + quoted(defaultCase) }
             if isEmbedded(i) || isNullableString(i) || isOptional(i) || isOptionalTag(i) { return parameter + " = nil" }
             if let arrayDefault, arrayDefault.index == i {

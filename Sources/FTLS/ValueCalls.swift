@@ -404,6 +404,12 @@ extension ValueChecker {
                 let result: Value
                 if name == "flatMap", label == "rawValue", payload == .string, let names = index.stringRawValues[type], names.count <= 64 {
                     result = try rawEnum(type, names, input, at: id)
+                } else if type == .date, tree.importsFoundation, name == "map", label == "timeIntervalSince1970",
+                          payload == .scalar(.f64), let slot = index.dateInitializer {
+                    push(input)
+                    body.code.append(.call(index.functions.count + slot))
+                    result = allocate(.date)
+                    pop(result)
                 } else {
                     let matches = index.functions.indices.filter { slot in
                         let fn = index.functions[slot]
@@ -435,6 +441,15 @@ extension ValueChecker {
                let (text, separator) = try splitOperands(base) {
                 let part = try require(args[0].value, .string)
                 stringCall(.splitContains, text, separator, part)
+                return scalar(.bool)
+            }
+            if name == "isSubset", args.map(\.label) == ["of"], index.runtime,
+               local("Set") == nil, localFunctions["Set"] == nil, index.overloads["Set"] == nil, resolve("Set") == nil,
+               tree[base].kind == .call, tree.text(base) == "Set", tree.children(base).count == 1,
+               tree[args[0].value].kind == .call, tree.text(args[0].value) == "Set", tree.children(args[0].value).count == 1 {
+                let a = try require(tree.children(base).first!, .array(.string))
+                let b = try require(tree.children(args[0].value).first!, .array(.string))
+                stringCall(.subset, a, b)
                 return scalar(.bool)
             }
             if name == "contains", tree[base].kind == .binary, ["...", "..<"].contains(tree.text(base)),
@@ -607,6 +622,16 @@ extension ValueChecker {
                 let result = allocate(.substring)
                 pop(result)
                 return try acceptOwned(result, at: id)
+            }
+            if case .collection(let item, false) = value.type, name == "contains",
+               args.map(\.label) == ["_"], index.cases[.record(item)] != nil {
+                let needle = try require(args[0].value, .record(item))
+                let found = zero(.bool)
+                try forEachElement(value, item: item, at: id) { element in
+                    let same = try self.binary("==", element, needle, at: id)
+                    self.body.code += [.get(same.first), .branch, .literal(.bool, 1), .set(found.first), .breakLoop, .end]
+                }
+                return found
             }
             if value.type == .array(.string), name == "contains", args.map(\.label) == ["_"] {
                 stringCall(.arrayContains, value, try require(args[0].value, .string))

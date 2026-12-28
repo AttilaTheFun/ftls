@@ -85,6 +85,11 @@ public enum SwiftSymbol {
                 if i == 0 && !single { encoder.tokens.append(.literal("_")) }
             }
             return prefix + encoder.render() + (single ? "FZ" : "tFZ")
+        case .datedPredicate(let first, let type, let second):
+            guard valid(first), valid(second), valid(type), let a = words.encode(first),
+                  let b = words.encode(second), let input = words.encode(type),
+                  let foundation = words.encode("FoundationEssentials"), let date = words.encode("Date") else { return nil }
+            return stem + a + b + "SbAA" + input + "V_" + foundation + date + "VtF"
         case .recordQuery(let first, let type, let second):
             guard valid(first), valid(second), valid(type), let a = words.encode(first),
                   let b = words.encode(second), let input = words.encode(type) else { return nil }
@@ -440,7 +445,7 @@ public enum SwiftSymbol {
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
                 tokens.append(.literal("G"))
-            case "[String:String]?", "Bool?", "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
+            case "Date?", "[String:String]?", "Bool?", "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
                 guard append(String(type.dropLast())) else { return false }
                 tokens.append(.literal("Sg"))
             case "Unicode.Scalar":

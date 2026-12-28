@@ -616,6 +616,12 @@ extension ValueChecker {
         }
         guard let op = Binary(rawValue: name) else { throw error(id, "unknown operator '\(name)'") }
         if op == .shl || op == .shr { return try shift(op == .shl, lhs, by: rhs, at: id) }
+        if op.comparison, lhs.type == .date, rhs.type == .date {
+            push(lhs)
+            push(rhs)
+            body.code.append(.binary(op, .f64))
+            return scalar(.bool)
+        }
         if lhs.type == rhs.type && (op == .eq || op == .ne) {
             if op == .ne, case .record = lhs.type, index.layouts[lhs.type]?.equatable != true {
                 throw error(id, "expected Equatable operands")

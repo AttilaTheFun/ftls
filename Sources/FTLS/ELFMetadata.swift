@@ -1112,7 +1112,7 @@ extension ELFMetadata {
         let count: Int
         let boolean: Bool
         switch member.form {
-        case .recordQuery: result = nil; count = 0; boolean = false
+        case .datedPredicate, .recordQuery: result = nil; count = 0; boolean = false
         case .renderText, .recordInt, .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
@@ -1122,8 +1122,13 @@ extension ELFMetadata {
         }
         let start = text.count
         let input: WordRecord?
-        if case .recordQuery(_, let type, _) = member.form { input = records[type] } else { input = nil }
-        let selfLanes = owner.internalWords + (input.map { $0.internalWords + 2 } ?? 0)
+        let trailing: Int
+        switch member.form {
+        case .recordQuery(_, let type, _): input = records[type]; trailing = 2
+        case .datedPredicate(_, let type, _): input = records[type]; trailing = 1
+        default: input = nil; trailing = 0
+        }
+        let selfLanes = owner.internalWords + (input?.internalWords ?? 0) + trailing
         let scratch = max(0, selfLanes + count * 3 - 8)
         let arguments = scratch + selfLanes
         let saved = arguments + count * 2 + (input == nil ? 0 : 1)
@@ -1141,8 +1146,12 @@ extension ELFMetadata {
         store(8, saved + 1)
         if input != nil {
             store(0, arguments)
-            store(1, arguments - 2)
-            store(2, arguments - 1)
+            if trailing == 1 {
+                text.words(0xfd0003e0 | ((arguments - 1) << 10))
+            } else {
+                store(1, arguments - 2)
+                store(2, arguments - 1)
+            }
         }
         for i in 0..<(member.readsRecord ? count : count * 2) { store(i, arguments + i) }
         text.words(0xaa1403e0)
@@ -1311,7 +1320,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.
@@ -1469,10 +1478,15 @@ extension ELFMetadata {
         func load(_ reg: Int, _ slot: Int) { text.words(0xf94003e0 | (slot << 10) | reg) }
         store(30, saved)
         store(8, saved + 1)
-        // Both ABIs allocate the Double fields independently in d0...d7.
-        // Leave them in place and marshal only the integer bank.
-        var integer = 0
-        for i in record.parameters where !record.isDouble(i) {
+        // A helper expanding an indirect child can clobber d0...d7.
+        // Its contents can also shift later arguments to different banks.
+        var integer = 0, floating = 0
+        for i in record.parameters {
+            if record.isDouble(i) {
+                text.words(0xfd0003e0 | ((inputs + record.slot(i)) << 10) | floating)
+                floating += 1
+                continue
+            }
             let width = record.isEmbedded(i) && record.embedded?.direct == true
                 ? 1 + record.embedded!.lanes : (record.isString(i) || record.isOptional(i)) ? 2 : 1
             for word in 0..<width {
@@ -1515,8 +1529,12 @@ extension ELFMetadata {
         }
         var fp = 0
         for i in record.parameters {
-            if record.isDouble(i) { fp += 1; continue }
             let slot = record.slot(i)
+            if record.isDouble(i) {
+                text.words(0xfd4003e0 | ((inputs + slot) << 10) | fp)
+                fp += 1
+                continue
+            }
             if let group = record.group(i) {
                 // Swift consumes an indirect argument. The private body
                 // borrows each String until it has transferred its result.
@@ -1805,7 +1823,7 @@ extension ELFMetadata {
         // A group contributes its first String object word. Swift breaks
         // ties between equally spare fields in declaration order.
         let spare = record.directPair ? 2 : record.fields.indices.first(where: {
-            record.group($0) != nil || (record.isList($0) && !record.isOptionalList($0)) ||
+            record.group($0) != nil || record.embeddedField($0)?.required == true || (record.isList($0) && !record.isOptionalList($0)) ||
                 (record.isString($0) && !record.isNullableString($0))
         }).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
         let get = text.count
@@ -2004,9 +2022,10 @@ extension ELFMetadata {
                     ref = parts[refs].data.string("s5Int64VSg")
                 } else { ref = int64Ref }
             } else if record.isDate(i) {
-                member = base + "20FoundationEssentials4DateV"
+                let spelling = "20FoundationEssentials4DateV" + (optional ? "Sg" : "")
+                member = base + spelling
                 parts[refs].data.align(2)
-                ref = parts[refs].data.string("20FoundationEssentials4DateV")
+                ref = parts[refs].data.string(spelling)
             } else if record.isDouble(i) {
                 member = base + "Sd"
                 parts[refs].data.align(2)

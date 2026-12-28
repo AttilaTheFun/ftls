@@ -340,3 +340,8 @@ public func stringPrefix(_ text: String, _ count: Int) -> String { String(text.p
 public func replacingText(_ text: String, _ part: String, _ replacement: String) -> String {
     text.replacing(part, with: replacement)
 }
+
+@_silgen_name("ftls1_string_subset")
+public func stringsSubset(_ a: [String], _ b: [String]) -> Bool {
+    Set(a).isSubset(of: Set(b))
+}

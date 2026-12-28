@@ -13,13 +13,14 @@ enum StringOperation: String, CaseIterable {
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
     case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix, arrayContains
-    case splitSlice, splitWhitespace, replacing, prefix
+    case splitSlice, splitWhitespace, replacing, prefix, subset
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
         let string: [Scalar] = [.u64, .u64]
         switch self {
         case .sliceTail, .removeFirstSlice: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .subset: return Signature(parameters: [.nativeUInt, .nativeUInt], result: .bool)
         case .splitSlice: return Signature(parameters: string + string, result: .bool, moreResults: [.u64, .u64, .nativeInt], swiftTuple: true)
         case .splitWhitespace: return Signature(parameters: string, result: .nativeUInt)
         case .replacing: return Signature(parameters: string + string + string, result: .u64, moreResults: [.u64], swiftString: true)
