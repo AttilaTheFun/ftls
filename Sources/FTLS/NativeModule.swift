@@ -136,6 +136,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
     let rawEnums: [RawEnum]?
     let wordRecords: [WordRecord]?
+    let unions: [UnionLayout]?
     let integerLabels: [String]?
 
     public let version: Int
@@ -148,11 +149,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
 
     init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = [],
-         integerLabels: [String] = []) {
+         integerLabels: [String] = [], unions: [UnionLayout] = []) {
+        self.unions = unions.isEmpty ? nil : unions
         self.integerLabels = integerLabels.isEmpty ? nil : integerLabels
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = integerLabels.isEmpty ? Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords) : 11
+        self.version = !unions.isEmpty ? 12 : integerLabels.isEmpty ? Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords) : 11
         self.name = name
         self.platform = platform
         self.exports = exports
@@ -173,7 +175,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        let expected = integerLabels == nil ? Self.format(exports: exports, enums: rawEnums, records: wordRecords) : 11
+        let expected = unions != nil ? 12 : integerLabels == nil ? Self.format(exports: exports, enums: rawEnums, records: wordRecords) : 11
         if let integerLabels {
             guard platform == .linux, !integerLabels.isEmpty, Set(integerLabels).count == integerLabels.count,
                   integerLabels.allSatisfy({ $0 != "exactly" && SwiftSymbol.integerInitializer(module: name, label: $0) != nil }) else {
@@ -185,6 +187,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
         var names = Set<String>(), symbols = Set<String>()
         var owners = Set(exports.compactMap(\.enumOwner))
+        if let unions {
+            guard platform == .linux, !unions.isEmpty else { throw file.error(0, "invalid payload enum interface") }
+            for item in unions {
+                guard item.valid, owners.insert(item.name).inserted else {
+                    throw file.error(0, "invalid or duplicate payload enum")
+                }
+            }
+        }
         if let wordRecords {
             guard platform == .linux, !wordRecords.isEmpty else { throw file.error(0, "invalid record interface") }
             for record in wordRecords {
@@ -236,6 +246,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }
+        for item in unions ?? [] { text += item.declarations }
         for record in wordRecords ?? [] { text += record.declarations }
         for item in rawEnums ?? [] {
             // Interface-only clients can import resiliently. Concrete
@@ -309,6 +320,7 @@ extension Index {
         let prefix = "ftls1_\(module.name.utf8.count)_\(module.name)_"
         var exports: [ModuleInterface.Export] = []
         var rawEnums: [ModuleInterface.RawEnum] = []
+        var unions: [UnionLayout] = []
         var wordRecords: [WordRecord] = []
         var enumMembers: [String: [ModuleInterface.RawEnum.Member]] = [:]
         var initializers: Set<String> = []
@@ -338,6 +350,12 @@ extension Index {
                     let cases = tree.children(id)
                     let nested = values?.isNestedFieldType(name) == true
                     let visible = tree.publicNominals.contains(name) && (nested || !name.contains("."))
+                    if visible, let layout = values?.nativeUnions[name]?.layout {
+                        unions.append(layout)
+                        byteEnums.append(EnumDescriptor(name: name, cases: layout.cases, source: tree.file.name,
+                                                        exported: true, union: layout))
+                        continue
+                    }
                     let raw = tree.stringRawValues[id]
                     guard platform == .linux, module.runtime,
                           (nested || isIdentifier(name)), SwiftSymbol.enumContext(module: module.name, name: name) != nil,
@@ -493,7 +511,7 @@ extension Index {
         }
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports,
                                      rawEnums: rawEnums, wordRecords: wordRecords,
-                                     integerLabels: values?.integerInitializers.keys.sorted() ?? [])
+                                     integerLabels: values?.integerInitializers.keys.sorted() ?? [], unions: unions)
         try result.validate()
         if let values {
             let localSymbols = Set(declarations.map(\.symbol))
