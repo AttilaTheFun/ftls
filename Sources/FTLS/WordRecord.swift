@@ -132,7 +132,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                 } else { return nil }
                 return
             }
-            if info.function.kind == .getter, record.usesTable, record.indirect, record.internalWords <= 248,
+            if info.function.kind == .getter, info.function.name != "id" || record.identity == nil,
+               record.usesTable, record.indirect, record.internalWords <= 248,
                info.parameters.isEmpty, !info.function.isThrowing {
                 if info.result == .scalar(.f64) { form = .recordDouble; return }
                 if info.result == .string { form = .recordText; return }
@@ -1470,12 +1471,27 @@ struct WordRecord: Codable, Equatable, Sendable {
 }
 
 extension FileTree {
+    // Restrict the stored getter to literal leaves. References or calls
+    // would require shared lazy storage for internal reads as well.
+    private func literalText(_ node: NodeID) -> Bool {
+        if self[node].kind == .string { return true }
+        return self[node].kind == .binary && text(node) == "+" && children(node).allSatisfy(literalText)
+    }
+
     // A constructor with a single implicit enum case can supply a
     // stored static value. The record ABI validates its full layout.
     mutating func lowerTagConstants() {
         var lowered: Set<Int> = []
         for property in staticProperties where property.isPublic {
             let call = property.value
+            if (property.type == nil || property.type == "String"), literalText(call) {
+                let body = append(.block, at: property.offset, children: [call])
+                functions.append(Function(name: property.name, offset: property.offset, parameters: [],
+                                          result: "String", body: body, owner: property.owner, kind: .typeGetter, isPublic: true))
+                storedGetterOffsets.insert(property.offset)
+                lowered.insert(property.offset)
+                continue
+            }
             guard self[call].kind == .call, text(call) == property.owner,
                   property.type == nil || property.type == property.owner,
                   children(call).count == 1, let argument = children(call).first,

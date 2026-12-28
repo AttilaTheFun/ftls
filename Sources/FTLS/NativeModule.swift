@@ -187,11 +187,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
         if records?.contains(where: { $0.parsingOnly == true }) == true { return 63 }
+        if exports.contains(where: { SwiftSymbol.optionalStringPair($0.result) != nil }) { return 62 }
         if records?.contains(where: { record in
             record.optionalDoubleParameter != nil || record.tags.contains { $0.flags != nil } ||
                 record.members?.contains { $0.form == .recordDouble } == true
         }) == true { return 61 }
-        if exports.contains(where: { SwiftSymbol.optionalStringPair($0.result) != nil }) { return 62 }
         if exports.contains(where: { $0.storedText != nil }) { return 60 }
         if records?.contains(where: { record in
             (record.dateMask ?? 0) & record.optional != 0 || record.tags.contains { $0.initialCase != nil }

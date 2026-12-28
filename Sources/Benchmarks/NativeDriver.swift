@@ -1499,14 +1499,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var done: Bool?
             public var reason: Reason?
             public var stamp: Date
+            public var expires: Date?
             public init(label: String, state: State, summary: String, done: Bool? = nil,
-                        reason: Reason? = nil, stamp: Date) {
+                        reason: Reason? = nil, stamp: Date, expires: Date? = nil) {
                 self.label = label
                 self.state = state
                 self.summary = summary
                 self.done = done
                 self.reason = reason
                 self.stamp = stamp
+                self.expires = expires
             }
         }
         public func seconds(_ input: Double) -> Double {
@@ -1842,17 +1844,32 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("FieldNames.swift", """
         import Foundation
         public enum FieldNames {
-            public static let defaultName = "a long static name"
+            public static let defaultName = "a long " + "static " + "name"
             public static func accepts(_ name: String) -> Bool {
                 let text = name.trimmingCharacters(in: .whitespacesAndNewlines)
                 return !text.isEmpty && text.allSatisfy { $0.isASCII && ($0.isNumber || $0.isLetter || "-_".contains($0)) }
+            }
+            public static func parts(_ input: String) -> (key: String, rest: String)? {
+                let head = input.prefix { $0 != "/" }
+                guard !head.isEmpty else { return nil }
+                return (String(head), String(input.dropFirst(head.count)))
             }
             public static func covers(_ a: [String], _ b: [String]) -> Bool {
                 Set(b).isSubset(of: Set(a))
             }
         }
         """)
-    let names = ["FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    try write("LinkName.swift", """
+        public struct LinkName: Hashable, Sendable {
+            public let name: String
+            public init?(_ input: String) {
+                guard let pair = FieldNames.parts(input) else { return nil }
+                name = pair.key
+            }
+            public var isLocal: Bool { name.hasPrefix("local") }
+        }
+        """)
+    let names = ["LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2134,6 +2151,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
         contact.label = "new"
         precondition(identity(contact) == "new")
+        let parts = FieldNames.parts(long + "/🇨🇦")
+        precondition(parts?.key == long && parts?.rest == "/🇨🇦")
+        precondition(LinkName("/missing") == nil && LinkName("local/root")?.isLocal == true)
+        precondition(LinkName(long)?.name == long)
         precondition(FieldNames.defaultName == "a long static name")
         precondition(FieldNames.accepts(" \nA_b-1") && !FieldNames.accepts("🇨🇦") && !FieldNames.accepts("a b"))
         precondition(FieldNames.covers(["a", "b"], ["b", "b"]) && !FieldNames.covers([], ["b"]))
@@ -2141,7 +2162,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(seconds(-8.75) == stamp.timeIntervalSince1970)
         for done: Bool? in [nil, true, false] {
             for reason: Notice.Reason? in [nil, .user, .timeout] {
-                let event = Notice(label: long, state: .started, summary: long, done: done, reason: reason, stamp: stamp)
+                let event = Notice(label: long, state: .started, summary: long, done: done, reason: reason, stamp: stamp, expires: done == true ? stamp : nil)
+                precondition(event.expires == (done == true ? stamp : nil))
                 precondition(event.done == done && event.reason == reason && event.stamp == stamp)
                 let writer = JSONEncoder()
                 writer.dateEncodingStrategy = .millisecondsSince1970
