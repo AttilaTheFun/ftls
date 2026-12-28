@@ -13,6 +13,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     let sendable: Bool
     let hashable: Bool
     let equatable: Bool
+    var rawString: Bool?
     var nested: Nested?
     var numeric: Numeric?
     var realMask: UInt16?
@@ -142,6 +143,11 @@ struct WordRecord: Codable, Equatable, Sendable {
               parameters.allSatisfy(fields.indices.contains), Set(parameters).count == parameters.count,
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
+        if let rawString {
+            guard rawString, fields == ["rawValue"], parameters == [0], strings == 1,
+                  nullableStrings == 0, mutable == 0, identity == nil, nested == nil, list == nil,
+                  managed?.defaults == 0 else { return false }
+        }
         if extended {
             // A nonoptional String or an Array supplies 4096 spare values.
             guard indirect, let first = fields.indices.first(where: isString),
@@ -228,8 +234,9 @@ struct WordRecord: Codable, Equatable, Sendable {
               let inheritance = tree.inheritances.first(where: { tree.text($0) == name }),
               !tree.records.contains(where: { $0.name.hasPrefix(name + ".") }) else { return nil }
         let bases = tree.children(inheritance).map(tree.text)
-        guard bases.contains("Codable"),
-              bases.allSatisfy({ ["Codable", "Sendable", "Hashable", "Equatable", "Identifiable"].contains($0) }) else {
+        let raw = bases.contains("RawRepresentable")
+        guard raw == tree.singleStringCoders.contains(name), bases.contains("Codable"),
+              bases.allSatisfy({ ["Codable", "Sendable", "Hashable", "Equatable", "Identifiable", "RawRepresentable"].contains($0) }) else {
             return nil
         }
         let fields = record.fields.map(tree.text)
@@ -366,7 +373,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters, managed: managed,
                         coding: coding, sendable: bases.contains("Sendable"),
-                        hashable: bases.contains("Hashable"), equatable: record.equatable, nested: child, numeric: numeric,
+                        hashable: bases.contains("Hashable"), equatable: record.equatable, rawString: raw ? true : nil, nested: child, numeric: numeric,
                         realMask: reals == 0 ? nil : reals,
                         optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil, defaultCase: defaultCase, list: list, identity: identity)
         return type.valid(module: module) ? type : nil
@@ -374,11 +381,13 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     var declarations: String {
         var source = "@frozen public struct " + quoted(name) + " : Swift.Codable"
+        if rawString == true { source += ", Swift.RawRepresentable" }
         if hashable { source += ", Swift.Hashable" }
         else if equatable { source += ", Swift.Equatable" }
         if sendable { source += ", Swift.Sendable" }
         if identity != nil { source += ", Swift.Identifiable" }
         source += " {\n"
+        if rawString == true { source += "  public typealias RawValue = Swift.String\n" }
         if identity != nil { source += "  public typealias ID = Swift.String\n" }
         if identity == .computed { source += "  public var id: Swift.String { get }\n" }
         if let nested {
@@ -437,4 +446,70 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
 
     private func quoted(_ name: String) -> String { "`\(name)`" }
+}
+
+extension FileTree {
+    // Lower a pair of single-value Codable witnesses as one unit. Only
+    // remove the functions after checking every statement and argument.
+    mutating func lowerStringCoders() {
+        for inheritance in inheritances where children(inheritance).contains(where: { text($0) == "RawRepresentable" }) {
+            let owner = text(inheritance)
+            let members = functions.filter { $0.owner == owner && $0.isThrowing }
+            guard members.count == 2, let decoder = members.first(where: { $0.kind == .initializer }),
+                  let encoder = members.first(where: { $0.kind == .method && $0.name == "encode" }),
+                  decoder.result == "Self", encoder.result == "Void",
+                  let input = coderArgument(decoder, "from", "Decoder"),
+                  let output = coderArgument(encoder, "to", "Encoder"),
+                  matchesDecoder(decoder.body, input), matchesEncoder(encoder.body, output)
+            else { continue }
+            singleStringCoders.insert(owner)
+            functions.removeAll { $0.owner == owner && $0.isThrowing }
+        }
+    }
+
+    private func coderArgument(_ fn: Function, _ label: String, _ type: String) -> String? {
+        guard fn.isPublic, fn.parameters.count == 1, let arg = fn.parameters.first,
+              children(arg).map(text) == [type, label] else { return nil }
+        return text(arg)
+    }
+
+    private func memberBase(_ node: NodeID, _ name: String) -> NodeID? {
+        guard self[node].kind == .member, text(node) == name, children(node).count == 1 else { return nil }
+        return children(node).first
+    }
+
+    private func containerCall(_ node: NodeID, _ input: String) -> Bool {
+        guard self[node].kind == .invoke, children(node).count == 1,
+              let getter = children(node).first, let base = memberBase(getter, "singleValueContainer")
+        else { return false }
+        return self[base].kind == .reference && text(base) == input
+    }
+
+    private func triedCall(_ node: NodeID) -> (NodeID, NodeID)? {
+        guard self[node].kind == .tryExpr, text(node).isEmpty, let call = children(node).first,
+              self[call].kind == .invoke, children(call).count == 2,
+              let fn = children(call).first, let arg = children(call).last else { return nil }
+        return (fn, arg)
+    }
+
+    private func matchesDecoder(_ body: NodeID, _ input: String) -> Bool {
+        guard input != "rawValue", children(body).count == 1, let assignment = children(body).first,
+              self[assignment].kind == .assign, text(assignment) == "=",
+              let field = children(assignment).first, self[field].kind == .reference, text(field) == "rawValue",
+              let rhs = children(assignment).last, let (fn, type) = triedCall(rhs),
+              let container = memberBase(fn, "decode"), containerCall(container, input),
+              let base = memberBase(type, "self") else { return false }
+        return self[base].kind == .reference && text(base) == "String"
+    }
+
+    private func matchesEncoder(_ body: NodeID, _ output: String) -> Bool {
+        guard output != "rawValue", children(body).count == 2, let binding = children(body).first,
+              self[binding].kind == .variable, text(binding) != "rawValue",
+              let type = children(binding).first, text(type).isEmpty,
+              let call = children(binding).last, containerCall(call, output),
+              let statement = children(body).last, let (fn, field) = triedCall(statement),
+              let local = memberBase(fn, "encode"), self[local].kind == .reference, text(local) == text(binding)
+        else { return false }
+        return self[field].kind == .reference && text(field) == "rawValue"
+    }
 }

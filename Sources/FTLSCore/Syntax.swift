@@ -149,6 +149,7 @@ public struct FileTree: Sendable {
             self.value = value
         }
     }
+    public var singleStringCoders: Set<String> = []
     public var staticProperties: [StaticProperty] = []
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []

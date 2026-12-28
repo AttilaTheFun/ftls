@@ -518,3 +518,14 @@ public func appendRecord<T>(_ list: consuming [T], _ shape: Int, _ spare: Int,
     }
     return list
 }
+
+@_silgen_name("ftls1_record_decodeString")
+public func decodeStringRecord(_ decoder: consuming any Decoder, _ destination: UnsafeMutablePointer<String>) throws {
+    destination.initialize(to: try decoder.singleValueContainer().decode(String.self))
+}
+
+@_silgen_name("ftls1_record_encodeString")
+public func encodeStringRecord(_ encoder: any Encoder, _ source: UnsafePointer<String>) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(source.pointee)
+}

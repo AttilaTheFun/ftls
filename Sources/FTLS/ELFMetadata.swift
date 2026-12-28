@@ -1309,6 +1309,7 @@ extension ELFMetadata {
         let doubleRef = parts[refs].data.string("SdSg")
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
         parts[fields].data.words(0, 12 << 16, count)
+        var rawGetter: Int?
         var idGetter = identityGetter
         for (i, field) in record.fields.enumerated() {
             guard let base = SwiftSymbol.recordContext(module: module, name: record.name, member: field) else {
@@ -1399,6 +1400,7 @@ extension ELFMetadata {
                 if optional { text.words(0x53001c01 | ((slot + 1) << 5)) } // uxtb w1, wTag
                 text.words(0xd65f03c0)
             }
+            if record.rawString == true && field == "rawValue" { rawGetter = get }
             if record.identity == .stored && field == "id" { idGetter = get }
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
@@ -1470,6 +1472,21 @@ extension ELFMetadata {
         }
         recordProtocols(record, prefix: prefix, descriptor: descriptor, value: metadata,
                         keys: keys, text: &text, strings: &strings)
+        if let rawGetter {
+            association("RawValue", protocolName: "$sSY", typeRef: typeRef, target: stringRef)
+            // The nonfailable initializer satisfies the generic failable
+            // requirement. A String has the same layout as .some(String).
+            let initialize = text.count
+            text.words(0xa9400400, 0xa9000500, 0xd65f03c0)
+            let getter = text.count
+            text.words(0xa9400680) // ldp x0,x1,[x20]
+            indirectResult(rawGetter, store: 0xa9000500, text: &text)
+            conformance("SY", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("8RawValueSYTl", reference: stringRef),
+                Witness("SY8rawValuexSg03RawB0Qz_tcfCTq", function: initialize),
+                Witness("SY8rawValue03RawB0QzvgTq", function: getter),
+            ], strings: &strings)
+        }
         if record.identity != nil {
             guard let idGetter else {
                 throw SourceFile(name: module, source: "").error(0, "missing public String id getter")
@@ -1557,21 +1574,23 @@ extension ELFMetadata {
                                           keys: Int, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
         let shape = record.shape
+        let decoder = record.rawString == true ? "ftls1_record_decodeString" : "ftls1_record_decode"
+        let encoder = record.rawString == true ? "ftls1_record_encodeString" : "ftls1_record_encode"
         let initStart = text.count
-        wordCall("ftls1_record_decode", first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
+        wordCall(decoder, first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
         recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
         let encodeStart = text.count
-        wordCall("ftls1_record_encode", first: 1, record: record, keys: keys, text: &text, strings: &strings)
+        wordCall(encoder, first: 1, record: record, keys: keys, text: &text, strings: &strings)
         recordMethod(prefix + "6encode2toys7Encoder_p_tKF", encodeStart, text.count, strings: &strings)
 
         let decode = text.count
         text.words(0xaa0803e1) // mov x1, x8
         address(.descriptors, keys, register: 2, text: &text)
-        tailCall("ftls1_record_decode", text: &text, strings: &strings)
+        tailCall(decoder, text: &text, strings: &strings)
         let encode = text.count
         text.words(0xaa1403e1) // mov x1, x20
         address(.descriptors, keys, register: 2, text: &text)
-        tailCall("ftls1_record_encode", text: &text, strings: &strings)
+        tailCall(encoder, text: &text, strings: &strings)
         conformance("Se", prefix: prefix, descriptor: descriptor, requirements: [
             Witness("Se4fromxs7Decoder_p_tKcfCTq", function: decode)
         ], strings: &strings)
