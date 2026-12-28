@@ -103,6 +103,7 @@ struct ValueIndex: Sendable {
     private var operators: Set<String> = []
     private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
     private(set) var nativeUnions: [String: (layout: UnionLayout, accessor: Int)] = [:]
+    private(set) var listReaders: [String: Int] = [:]
     private(set) var listAccessors: [String: Int] = [:]
     private(set) var nativeOperations: [CellOperation: Int] = [:]
     private(set) var payloadBits = 0
@@ -278,6 +279,15 @@ struct ValueIndex: Sendable {
                 listAccessors[element] = imports.count
                 imports.append(ImportedFunction(payload: prefix + "Ma",
                                                 Signature(parameters: [.nativeUInt], result: .nativeUInt)))
+                let words = lanes(.record(element))
+                listReaders[element] = imports.count
+                let address = Scalar.nativeUInt
+                let read = Signature(parameters: [address, .nativeInt, address, address, address],
+                                     result: words[0], moreResults: Array(words.dropFirst()), recordBuffer: .read)
+                let append = Signature(parameters: [address, address, address, address] + words,
+                                       result: address, recordBuffer: .append)
+                imports.append(ImportedFunction(payload: "ftls1_record_at", read))
+                imports.append(ImportedFunction(payload: "ftls1_record_append", append))
             }
             if !nativeUnions.isEmpty || !listAccessors.isEmpty {
                 for op in CellOperation.allCases {
