@@ -5,7 +5,8 @@ private struct CodingEntry {
     let index: Int
 
     private var flags: UInt32 { table[index] }
-    var offset: Int { Int(flags >> 8) }
+    var offset: Int { Int((flags >> 8) & 0xffff) }
+    var defaultTag: UInt8 { UInt8(flags >> 24) }
     var optional: Bool { flags & 1 != 0 }
     var omitted: Bool { flags & 2 != 0 }
     var useDefault: Bool { flags & 4 != 0 }
@@ -100,7 +101,8 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
                     (destination + entry.offset).initializeMemory(as: [T]?.self, to: array)
                     return
                 }
-                let array = try container.decode([T].self, forKey: entry.key)
+                let array = entry.useDefault ? try container.decodeIfPresent([T].self, forKey: entry.key) ?? []
+                                             : try container.decode([T].self, forKey: entry.key)
                 (destination + entry.offset).initializeMemory(as: [T].self, to: array)
             }
             try _openExistential(entry.element as! any Decodable.Type, do: decode)
@@ -128,16 +130,17 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             continue
         }
         if entry.string {
-            let string = try container.decode(String.self, forKey: entry.key)
+            let string = entry.useDefault ? try container.decodeIfPresent(String.self, forKey: entry.key) ?? ""
+                                          : try container.decode(String.self, forKey: entry.key)
             (destination + entry.offset).initializeMemory(as: String.self, to: string)
             completed += 1
             continue
         }
         if entry.enumeration {
-            let input = entry.optional ? try container.decodeIfPresent(String.self, forKey: entry.key)
+            let input = entry.optional || entry.useDefault ? try container.decodeIfPresent(String.self, forKey: entry.key)
                                        : try container.decode(String.self, forKey: entry.key)
             guard let raw = input else {
-                destination.storeBytes(of: UInt8(entry.caseCount), toByteOffset: entry.offset, as: UInt8.self)
+                destination.storeBytes(of: entry.useDefault ? entry.defaultTag : UInt8(entry.caseCount), toByteOffset: entry.offset, as: UInt8.self)
                 completed += 1
                 continue
             }
@@ -268,6 +271,11 @@ private struct RecordShape {
     }
     // An optional child follows the parent codes as a second packed
     // shape. Only children whose first spare word is an array qualify.
+    func inlineWords(_ i: Int) -> Int {
+        guard packed else { return 0 }
+        let kind = code(i)
+        return (11...13).contains(kind) ? kind - 10 : 0
+    }
     func child(_ i: Int) -> RecordShape? {
         guard packed && code(i) == 8 else { return nil }
         return RecordShape(bits: (1 << 62) | ((bits & ~(1 << 62)) >> (4 + count * 4)))
@@ -292,6 +300,7 @@ private struct RecordShape {
             var end = 0
             for j in 0..<i {
                 if !byte(j) { end = (end + 7) & ~7 }
+                if inlineWords(j) > 0 { end += 8 * inlineWords(j) + 1; continue }
                 end += byte(j) ? 1 : string(j) ? 16 : optional(j) ? 9 : child(j)?.size ?? 8
             }
             return i == count || byte(i) ? end : (end + 7) & ~7
@@ -318,7 +327,7 @@ private func equalFields(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ sha
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.child(i) != nil {
+        if layout.child(i) != nil || layout.inlineWords(i) > 0 {
             let entry = CodingEntry(table: keys!, index: 1 + i * 5)
             func equal<T: Equatable>(_ type: T.Type) -> Bool {
                 (lhs + offset).assumingMemoryBound(to: T?.self).pointee ==
@@ -524,6 +533,8 @@ public func copyRecord(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
         } else if layout.string(i) {
             let field = (source + offset).assumingMemoryBound(to: String.self)
             (destination + offset).initializeMemory(as: String.self, to: field.pointee)
+        } else if layout.inlineWords(i) > 0 {
+            (destination + offset).copyMemory(from: source + offset, byteCount: 8 * layout.inlineWords(i) + 1)
         } else if layout.optional(i) {
             (destination + offset).copyMemory(from: source + offset, byteCount: 9)
         } else if layout.byte(i) {
@@ -632,6 +643,12 @@ private func readLanes(_ layout: RecordShape, _ base: UnsafeRawPointer, _ spare:
         if let child = layout.child(i) {
             readChild(field, child.bits, output + lane)
             lane += 1 + child.lanes
+        } else if layout.inlineWords(i) > 0 {
+            let n = layout.inlineWords(i)
+            let present = field.load(fromByteOffset: 8 * n, as: UInt8.self) == 0
+            output[lane] = present ? 1 : 0
+            for j in 0..<n { output[lane + j + 1] = present ? field.load(fromByteOffset: 8 * j, as: UInt.self) : 0 }
+            lane += n + 1
         } else if layout.optional(i) {
             let present = field.load(fromByteOffset: 8, as: UInt8.self) == 0
             output[lane] = present ? 1 : 0
@@ -671,6 +688,11 @@ private func writeLanes(_ layout: RecordShape, _ base: UnsafeMutableRawPointer, 
         if let child = layout.child(i) {
             writeChild(field, child.bits, input + lane)
             lane += 1 + child.lanes
+        } else if layout.inlineWords(i) > 0 {
+            let n = layout.inlineWords(i)
+            for j in 0..<n { field.storeBytes(of: input[lane + j + 1], toByteOffset: 8 * j, as: UInt.self) }
+            field.storeBytes(of: input[lane] == 0 ? UInt8(1) : 0, toByteOffset: 8 * n, as: UInt8.self)
+            lane += n + 1
         } else if layout.optional(i) {
             field.storeBytes(of: input[lane + 1], as: UInt.self)
             field.storeBytes(of: input[lane] == 0 ? UInt8(1) : 0, toByteOffset: 8, as: UInt8.self)

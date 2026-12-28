@@ -224,6 +224,11 @@ struct ValueIndex: Sendable {
                     }
                 }
             }
+            for record in tree.records where tree.keyedDefaultsByOwner[record.name] != nil {
+                guard wordRecords[record.name]?.hasCoders == true else {
+                    throw tree.file.error(record.offset, "keyed initializer requires a supported Codable record")
+                }
+            }
             let rawEnums = Set(tree.stringRawValues.keys.filter { id in
                 runtime && target == .arm64(.linux) && module?.enumBodies == false
                     && (isIdentifier(tree.text(id)) || isNestedFieldType(tree.text(id))) && (2...256).contains(tree.children(id).count)
