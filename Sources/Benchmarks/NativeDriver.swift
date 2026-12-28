@@ -1021,6 +1021,24 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         public func groupCount(_ label: String) -> Int { Contact(label: label).groups.count }
+        public struct Poll: Codable, Hashable {
+            public struct Answer: Codable, Hashable {
+                public var label: String
+                public var detail: String
+                public init(label: String, detail: String = "") {
+                    self.label = label
+                    self.detail = detail
+                }
+            }
+            public var title: String
+            public var subtitle: String
+            public var answers: [Answer]
+            public init(title: String, subtitle: String = "", answers: [Answer]) {
+                self.title = title
+                self.subtitle = subtitle
+                self.answers = answers
+            }
+        }
         public struct Revision: Codable, Hashable {
             public static let version = 7
             public var version: Int
@@ -1300,6 +1318,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
         contact.label = "new"
         precondition(identity(contact) == "new")
+        let answer = Poll.Answer(label: long)
+        let poll = Poll(title: "How?", answers: [answer])
+        let encodedPoll = try JSONEncoder().encode(poll)
+        let copyPoll = try JSONDecoder().decode(Poll.self, from: encodedPoll)
+        precondition(poll == copyPoll && answer == copyPoll.answers.first)
+        precondition(String(reflecting: Poll.Answer.self) == "WireABI.Poll.Answer")
+        precondition(answer[keyPath: \Poll.Answer.label] == long)
         let revision = Revision(name: long, channel: .priority, tags: [long], kind: .special)
         precondition(currentRevision(long) == 7 && revision.version == Revision.version)
         let previous = Revision(name: long, channel: .normal, kind: .local, version: 2)
