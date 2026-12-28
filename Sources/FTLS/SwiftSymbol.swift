@@ -148,15 +148,20 @@ public enum SwiftSymbol {
                 encoder.next += 2
                 return true
             }
-            if let child = type.embedded, child.index == i {
+            if let child = type.embeddedField(i) {
+                let spelling = child.type + "?"
+                if encoder.positions[spelling] != nil { return encoder.append(spelling) }
                 if encoder.positions[child.type] != nil {
                     guard encoder.append(child.type) else { return false }
+                    encoder.positions[spelling] = encoder.next
                     encoder.tokens.append(.literal("Sg"))
                     encoder.next += 1
                     return true
                 }
                 guard let name = encoder.words.encode(child.type) else { return false }
                 encoder.tokens.append(.reference(0))
+                encoder.positions[child.type] = encoder.next + 1
+                encoder.positions[spelling] = encoder.next + 2
                 encoder.tokens.append(.literal(name + "VSg"))
                 encoder.next += 3
                 return true

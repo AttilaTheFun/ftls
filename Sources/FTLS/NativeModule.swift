@@ -178,6 +178,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.additionalEmbedded != nil || ($0.embedded != nil && $0.usesTable) }) == true { return 47 }
         if records?.contains(where: { $0.directTagList }) == true { return 46 }
         if enums?.contains(where: { $0.members?.contains(where: { $0.typeProperty != nil }) == true }) == true { return 45 }
         for record in records ?? [] {
@@ -287,7 +288,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                         throw file.error(0, "missing or incompatible stored String aggregate")
                     }
                 }
-                if let field = record.embedded {
+                for field in record.children {
                     guard let child = wordRecords.first(where: { $0.name == field.type }),
                           child.embedding(at: field.index) == field, child.hasCoders,
                           !record.sendable || child.sendable, !record.equatable || child.equatable,

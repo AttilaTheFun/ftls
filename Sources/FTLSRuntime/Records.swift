@@ -273,8 +273,8 @@ private struct RecordShape {
         if let table { return Int(table[2 + i] & 255) }
         return (bits >> (4 + i * 4)) & 15
     }
-    // An optional child follows the parent codes as a second packed
-    // shape. Only children whose first spare word is an array qualify.
+    // A child shape follows the parent codes, either inline or in
+    // a pair of 32-bit words indexed by the parent field.
     func inlineWords(_ i: Int) -> Int {
         guard packed else { return 0 }
         let kind = code(i)
@@ -282,14 +282,21 @@ private struct RecordShape {
     }
     func child(_ i: Int) -> RecordShape? {
         guard packed && code(i) == 8 else { return nil }
+        if let table {
+            let start = 2 + count + i * 2
+            return RecordShape(bits: Int(table[start]) | (Int(table[start + 1]) << 32))
+        }
         return RecordShape(bits: (1 << 62) | ((bits & ~(1 << 62)) >> (4 + count * 4)))
     }
-    var spareOffset: Int { offset((0..<count).first(where: list)!) }
+    var spareOffset: Int {
+        let i = (0..<count).first { code($0) == 4 || code($0) == 7 }!
+        return offset(i) + (string(i) ? 8 : 0)
+    }
     func present(_ field: UnsafeRawPointer) -> Bool {
         field.load(fromByteOffset: spareOffset, as: UInt.self) != 0
     }
     var lanes: Int {
-        (0..<count).reduce(0) { $0 + (nullableString($1) ? 3 : string($1) || optional($1) ? 2 : 1) }
+        (0..<count).reduce(0) { $0 + (nullableString($1) ? 3 : string($1) || optional($1) || optionalList($1) ? 2 : 1) }
     }
     func list(_ i: Int) -> Bool { packed && (code(i) == 7 || code(i) == 10) }
     func optionalList(_ i: Int) -> Bool { packed && code(i) == 10 }

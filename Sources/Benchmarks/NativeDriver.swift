@@ -1141,6 +1141,42 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public static let blank = Page(.blank)
             public var isBlank: Bool { phase == .blank }
         }
+        public struct Attachment: Codable, Hashable {
+            public var key: String
+            public var label: String
+            public var links: [String]?
+            public init(key: String, label: String, links: [String]? = nil) {
+                self.key = key
+                self.label = label
+                self.links = links
+            }
+        }
+        public struct Bulletin: Codable, Hashable {
+            public var name: String
+            public var page: Page?
+            public var source: BundlePart?
+            public var muted: Bool?
+            public var sequence: Int?
+            public var labels: [String]?
+            public var attachment: Attachment?
+            public init(name: String) { self.name = name }
+        }
+        public struct Packet: Codable, Hashable {
+            public var name: String
+            public var source: BundlePart?
+            public var counter: Int
+            public var attachment: Attachment?
+            public var destination: BundlePart?
+            public var tail: String
+            public init(name: String, source: BundlePart? = nil, counter: Int, attachment: Attachment? = nil, destination: BundlePart? = nil, tail: String) {
+                self.name = name
+                self.source = source
+                self.counter = counter
+                self.attachment = attachment
+                self.destination = destination
+                self.tail = tail
+            }
+        }
         public struct BundlePair: Codable, Hashable {
             public var name: String
             public var first: BundlePart
@@ -1739,6 +1775,38 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let encodedPages = try JSONEncoder().encode(pages)
         let decodedPages = try JSONDecoder().decode([Page?].self, from: encodedPages)
         precondition(decodedPages == pages && Set(decodedPages).count == 4)
+        var bulletin = Bulletin(name: long)
+        precondition(bulletin.source == nil && bulletin.attachment == nil && bulletin.labels == nil)
+        precondition(bulletin.muted == nil && bulletin.sequence == nil)
+        precondition(bulletin.page == nil)
+        bulletin.page = page
+        let savedBulletin = bulletin
+        bulletin.page = nil
+        precondition(savedBulletin.page == page && bulletin.page == nil)
+        bulletin.page = changedPage
+        bulletin.source = leftPart
+        bulletin.attachment = Attachment(key: long, label: "bulletin", links: [long])
+        bulletin.sequence = -19
+        bulletin.labels = [long]
+        bulletin.muted = false
+        let bulletinData = try JSONEncoder().encode(bulletin)
+        let restoredBulletin = try JSONDecoder().decode(Bulletin.self, from: bulletinData)
+        precondition(bulletin == restoredBulletin && Set([bulletin, restoredBulletin]).count == 1)
+        for source: BundlePart? in [nil, leftPart] {
+            for item: Attachment? in [nil, Attachment(key: long, label: "a"), Attachment(key: "key", label: long, links: [long])] {
+                let packet = Packet(name: long, source: source, counter: -27, attachment: item, destination: rightPart, tail: long)
+                precondition(packet.source == source && packet.attachment == item)
+                precondition(packet.counter == -27 && packet.tail == long && packet.destination == rightPart)
+                var changed = packet
+                changed.source = rightPart
+                changed.attachment = nil
+                precondition(changed.source == rightPart && changed.attachment == nil && packet.attachment == item)
+                let data = try JSONEncoder().encode(packet)
+                let restored = try JSONDecoder().decode(Packet.self, from: data)
+                precondition(restored == packet && Set([packet, changed, restored]).count == 2)
+                indirect(packet, changed)
+            }
+        }
         let pair = BundlePair(name: long, first: leftPart, second: rightPart, note: long)
         var edited = pair
         edited.first = rightPart
