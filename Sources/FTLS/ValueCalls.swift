@@ -580,6 +580,28 @@ extension ValueChecker {
                 return try acceptOwned(result, at: id)
             }
             let value = try expr(base)
+            if value.type == .string, name == "split", args.map(\.label) == ["whereSeparator"],
+               tree[args[0].value].kind == .keyPath, let path = tree.children(args[0].value).first,
+               tree[path].kind == .member, tree.text(path) == "isWhitespace",
+               let root = tree.children(path).first, tree[root].kind == .reference, tree.text(root) == "$0" {
+                stringCall(.splitWhitespace, value)
+                let result = allocate(.array(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if value.type == .string, name == "replacing", args.map(\.label) == ["_", "with"] {
+                stringCall(.replacing, value, try require(args[0].value, .string), try require(args[1].value, .string))
+                let result = allocate(.string)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if value.type == .string, name == "prefix", args.map(\.label) == ["_"] {
+                stringCall(.prefix, value, try require(args[0].value, .scalar(.nativeInt)))
+                body.code.append(.literal(.nativeInt, 0))
+                let result = allocate(.substring)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if value.type == .string, name == "dropFirst", args.map(\.label) == ["_"] {
                 stringCall(.dropping, value, try require(args[0].value, .scalar(.nativeInt)))
                 let result = allocate(.substring)

@@ -598,6 +598,13 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             text += b
             return text
         }
+        public func sameStart(_ a: String, _ b: String) -> Bool {
+            a.split(separator: "/").first == b.split(separator: "/").first
+        }
+        public func normalize(_ a: String) -> String {
+            a.replacing("\\n", with: " ").split(whereSeparator: \.isWhitespace).joined(separator: "|")
+        }
+        public func samePrefix(_ a: String, _ b: String) -> Bool { a.prefix(2) == b.prefix(2) }
         public func stripped(_ value: String) -> String {
             var path = value
             while path.count > 1, path.hasSuffix("/") { path.removeLast() }
@@ -706,6 +713,10 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         precondition(unsignedDigits(.max) == "ffffffffffffffff")
         precondition(escaped() == "12345678901234😊\0x\n\t\u{1F30D}more text")
+        precondition(sameStart("///café/path", "cafe\u{301}/other") && sameStart("/", ""))
+        precondition(!sameStart("/a", "") && !sameStart("a/1", "b/1"))
+        precondition(normalize("  one\\ntwo\t three\n") == "one|two|three")
+        precondition(samePrefix("🇨🇦a1", "🇨🇦a2") && !samePrefix("🇨🇦a", "🇨🇦b"))
         precondition(stripped("/") == "/" && stripped("abc///") == "abc")
         precondition(fallback("") == escaped())
         precondition(repaired([255, 97, 128]) == "�a�")
