@@ -154,6 +154,16 @@ extension ValueChecker {
                 }
             }
             if let type = resolve(name) {
+                if args.count == 1 {
+                    let arg = args[0]
+                    if type == .fixedInteger, arg.label == "exactly" {
+                        return try exactInteger(arg.value, at: id)
+                    }
+                    if case .scalar(let scalar) = type, scalar == .nativeInt || scalar == .i64,
+                       let slot = index.integerInitializers[arg.label] {
+                        return try integerInitializer(slot, type: scalar, input: arg.value)
+                    }
+                }
                 switch type {
                 case .scalar(.u8) where args.count == 1 && args[0].label == "ascii":
                     guard let byte = asciiByte(args[0].value) else { throw error(id, "expected a single ASCII literal") }

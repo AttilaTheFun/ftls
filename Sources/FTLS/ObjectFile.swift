@@ -135,6 +135,13 @@ struct ObjectFile {
             try metadata.emit(module: api.name, owners: owners, records: records,
                               initializers: initializers, identityGetters: identityGetters, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count)
+            for label in api.integerLabels ?? [] {
+                if let slot = index.values?.integerInitializers[label], definitions.contains(slot),
+                   let symbol = SwiftSymbol.integerInitializer(module: api.name, label: label) {
+                    metadata.integerInitializer(symbol, slot: slot - definitions.lowerBound,
+                                                text: &table.text, strings: &table.strings)
+                }
+            }
             let declared = Set(owners.map(\.name))
             for item in api.rawEnums ?? [] where declared.contains(item.name) {
                 for member in item.members ?? [] where member.getter {

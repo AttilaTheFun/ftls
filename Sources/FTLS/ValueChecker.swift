@@ -186,6 +186,10 @@ final class ValueChecker {
         for (id, parameter) in zip(fn.parameters, info.parameters) {
             try bind(id, allocate(parameter.type), mutable: false)
         }
+        if info.owner == .fixedInteger {
+            _ = allocate(.scalar(.nativeUInt)) // Self metadata
+            _ = allocate(.scalar(.nativeUInt)) // conformance witness
+        }
         if info.initializer {
             let storage = allocate(info.result.payload)
             try initializeDefaults(storage)
