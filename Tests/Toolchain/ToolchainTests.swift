@@ -67,6 +67,8 @@ extension Channel: HasBoundary {}
     let titles = ["Here", "Somewhere else on the network", "Past"]
     for (i, value) in values.enumerated() {
         #expect(value.title == titles[i])
+        #expect(value.pick(titles[0], titles[1], titles[2], enabled: true) == titles[i])
+        #expect(value.pick(titles[0], titles[1], titles[2], enabled: false).isEmpty)
         #expect(value.matches(titles[i]))
         #expect(!value.matches(titles[(i + 1) % titles.count]))
     }
