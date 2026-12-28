@@ -11,6 +11,7 @@ enum ValueType: Hashable, Sendable {
     case scalar(Scalar)
     case string
     case array(ArrayElement)
+    case collection(String, keyed: Bool)
     case vector(Int, Scalar)
     case tuple([TupleElement])
     case record(String)
@@ -24,6 +25,7 @@ enum ValueType: Hashable, Sendable {
         switch self {
         case .string: "String"
         case .array(let element): element.rawValue
+        case .collection(let name, let keyed): keyed ? "[String:\(name)]" : "[\(name)]"
         case .scalar(let type): type.spelling
         case .tuple(let parts): "(" + parts.map { ($0.label.map { $0 + ":" } ?? "") + $0.type.name }.joined(separator: ",") + ")"
         case .record(let name): name
@@ -132,6 +134,7 @@ struct ValueIndex: Sendable {
             for (element, operation) in ArrayOperation.entries {
                 imports.append(ImportedFunction(array: element, operation))
             }
+            for operation in CellOperation.allCases { imports.append(ImportedFunction(cell: operation)) }
         }
         for (fileIndex, tree) in trees.enumerated() {
             for name in tree.privateNominals.sorted() {
@@ -301,6 +304,19 @@ struct ValueIndex: Sendable {
             }
         }
         if let type = types[name] { return type }
+        if runtime, name.first == "[", name.last == "]" {
+            let keyed = name.hasPrefix("[String:")
+            let item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
+            if let (tree, id) = payloadDefinitions[item] {
+                // A collection is one reference even when its element is
+                // the enclosing enum. Never recurse into the element layout.
+                let supported = ["Bool", "Int", "Double", "String", "[" + item + "]", "[String:" + item + "]"]
+                guard tree.children(id).allSatisfy({ tag in
+                    tree.children(tag).allSatisfy { supported.contains(tree.text($0)) }
+                }) else { return nil }
+                return .collection(item, keyed: keyed)
+            }
+        }
         if name.first == "(", name.last == ")" {
             guard depth < 32 else { return nil }
             let parts = name.dropFirst().dropLast().split(separator: ",", omittingEmptySubsequences: false)
@@ -338,7 +354,7 @@ struct ValueIndex: Sendable {
     func managed(_ type: ValueType) -> Bool {
         guard runtime else { return false }
         switch type.payload {
-        case .string, .array: return true
+        case .string, .array, .collection: return true
         case .tuple(let elements): return elements.contains { managed($0.type) }
         case .record: return layouts[type.payload]?.managed == true
         default: return false
@@ -348,7 +364,7 @@ struct ValueIndex: Sendable {
     func lanes(_ type: ValueType) -> [Scalar] {
         switch type {
         case .string: [.u64, .u64]
-        case .array: [.nativeUInt]
+        case .array, .collection: [.nativeUInt]
         case .scalar(let s): s == .void ? [] : [s]
         case .vector(let n, let s): Array(repeating: s, count: n)
         case .record: layouts[type]!.lanes

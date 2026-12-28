@@ -674,6 +674,18 @@ final class ValueChecker {
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
         if tree[lhs].kind == .subscriptCall {
             let parts = tree.children(lhs)
+            if parts.count == 2, let target = place(parts.first!), case .collection(let item, true) = target.value.type {
+                guard op == "=", target.mutable, !inDefault, localName == nil else {
+                    throw error(lhs, "expected mutable dictionary assignment")
+                }
+                try checkRead(target.value, at: lhs)
+                let mark = temporaries.count
+                let value = try require(rhs, .record(item))
+                let key = try require(parts.last!, .string)
+                try storeCell(target.value, key: key, item: value, unique: false, at: lhs)
+                _ = endOperands(mark, preserving: .void)
+                return
+            }
             if parts.count == 2, let target = place(parts.first!), target.value.type.isArray {
                 try arrayWrite(target, parts.last!, op, rhs, at: lhs)
                 return
