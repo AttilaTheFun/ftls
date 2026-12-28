@@ -26,4 +26,16 @@ import Testing
     let reflected = try #require(Mirror(reflecting: copy).descendant("bytes") as? UInt64)
     #expect(reflected == 1 << 63)
 }
+
+@Test func mixedInternalInitializer() {
+    let path = String(repeating: "session ", count: 10)
+    let choice = selection("A", path)
+    var copy = choice
+    #expect(choice.sessionID == path)
+    #expect(choice.serverID == "A")
+    #expect(Set([choice, selection("A", path)]).count == 1)
+    copy.sessionID += "2"
+    #expect(Set([choice, copy]).count == 2)
+    #expect(choice.sessionID == path)
+}
 #endif

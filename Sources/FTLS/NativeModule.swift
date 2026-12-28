@@ -186,6 +186,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.internalMemberwise != nil }) == true { return 72 }
         if records?.contains(where: { $0.unsigned64Mask != nil }) == true { return 71 }
         if records?.contains(where: { record in
             record.members?.contains { member in
@@ -998,7 +999,7 @@ extension Index {
         guard enumMembers.isEmpty else {
             throw SourceFile(name: module.name, source: "").error(0, "expected a public String enum for exported member")
         }
-        guard wordRecords.count(where: { $0.parsingOnly != true }) == initializers.count else {
+        guard wordRecords.count(where: { $0.parsingOnly != true && $0.internalMemberwise != true }) == initializers.count else {
             throw SourceFile(name: module.name, source: "").error(0, "missing public record initializer")
         }
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports,

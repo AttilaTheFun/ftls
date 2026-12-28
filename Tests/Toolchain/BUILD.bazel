@@ -47,7 +47,8 @@ ftls_mixed_library(
     stock_srcs = ["Service.swift", "Provider.swift"],
     module_name = "Mixed",
     imports = [":Measurements_metadata"],
-    deps = [":Measurements"],
+    mixed_imports = ["HostUnits"],
+    deps = [":Measurements", ":HostUnits"],
     tags = ["manual"],
 )
 

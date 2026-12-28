@@ -1,3 +1,4 @@
+import HostUnits
 import Measurements
 import Synchronization
 
@@ -19,4 +20,9 @@ public struct ProgressValue: Equatable, Sendable {
         self.path = path
         self.bytes = bytes
     }
+}
+
+public struct Selection: Hashable {
+    public var serverID: String
+    public var sessionID: String
 }

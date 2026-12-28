@@ -15,6 +15,7 @@ struct NativeAction: ParsableCommand {
     @Option(name: .customLong("filelist", withSingleDash: true)) var fileLists: [String] = []
     @Option(name: .customShort("D", allowingJoined: true)) var defines: [String] = []
     @Option(name: .customShort("I", allowingJoined: true)) var searchPaths: [String] = []
+    @Option(name: .customLong("ftls-mixed-import")) var mixedImports: [String] = []
     @Option(name: .customLong("ftls-import")) var imports: [String] = []
     @Option(name: .customLong("emit-module-path", withSingleDash: true)) var interface: String?
     @Option(name: .customLong("emit-module-interface-path", withSingleDash: true)) var textual: String?

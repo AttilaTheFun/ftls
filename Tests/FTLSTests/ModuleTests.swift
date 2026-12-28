@@ -206,3 +206,22 @@ func rejectsInvalidExports(_ source: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
     }
 }
+
+@Test func synthesizedInitializerRemainsInternal() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Choice.swift", source: """
+        public struct Choice: Hashable {
+            public var server: String
+            public var session: String
+        }
+        """))
+    _ = try session.compile(to: .arm64(.linux))
+    let module = session.moduleInterface
+    let api = try #require(module)
+    #expect(api.version == 72)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public struct `Choice`"))
+    #expect(!declarations.contains("public init("))
+}
