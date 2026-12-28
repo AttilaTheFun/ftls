@@ -303,11 +303,21 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let allNullable = leading.replacingOccurrences(of: "body: String = \"\"", with: "body: String? = nil")
         .replacingOccurrences(of: "var body: String", with: "var body: String?")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(allNullable, to: .arm64(.linux)) }
+    let literal = source.replacingOccurrences(of: "body: String = \"\"", with: "body: String = \"text\"")
+    session.update(SourceFile(name: "Letter.swift", source: literal))
+    _ = try session.compile(to: .arm64(.linux))
+    let latest = session.moduleInterface
+    let updated = try #require(latest)
+    #expect(updated.version == 68)
+    let revised = try updated.swiftDeclarations()
+    #expect(revised.contains("Swift.String = \"text\""))
+    let stored = source.replacingOccurrences(of: "var body: String", with: "var body: String = \"\"")
+    _ = try compiler.compile(stored, to: .arm64(.linux))
     for (from, to) in [
         ("number: Int", "number: UInt?"),
-        ("body: String = \"\"", "body: String = \"text\""),
+        ("body: String = \"\"", "body: String = \"a\\nb\""),
         ("title: String", "title: UInt"),
-        ("var body: String", "var body: String = \"\""),
+        ("var body: String", "var body: String = 1"),
     ] {
         let bad = source.replacingOccurrences(of: from, with: to)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
