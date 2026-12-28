@@ -21,6 +21,8 @@ struct Lexer: ~Copyable {
     var directives: [Directive] = []
 
     @inline(__always)
+    var closesSubscript: Bool { peek() == 93 }
+
     private func peek(_ distance: Int = 0) -> UInt8 {
         let i = position + distance
         return i < bytes.count ? bytes[i] : 0

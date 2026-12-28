@@ -17,7 +17,7 @@ extension ValueChecker {
     func getter(_ name: String, owner: ValueType, static isStatic: Bool) -> Int? {
         index.overloads[name]?.first {
             let f = index.functions[$0]
-            return f.owner == owner && f.function.kind == (isStatic ? .typeGetter : .getter)
+            return f.owner == owner && visible(f) && f.function.kind == (isStatic ? .typeGetter : .getter)
         }
     }
 
@@ -317,6 +317,23 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if value.type == .string, name == "firstIndex", args.count == 1, args[0].label == "of" {
+                let key = args[0].value
+                guard tree[key].kind == .string, Self.scalarLiteral(tree.text(key)) != nil else {
+                    throw error(key, "expected single-scalar Character literal")
+                }
+                stringCall(.firstIndex, value, try require(key, .string))
+                let result = allocate(.optional(.stringIndex))
+                body.code += [.set(result.first + 1), .get(result.first + 1), .literal(.nativeInt, 0),
+                              .binary(.ge, .nativeInt), .set(result.first)]
+                return result
+            }
+            if value.type == .string, name == "index", args.count == 1, args[0].label == "after" {
+                stringCall(.indexAfter, value, try require(args[0].value, .stringIndex))
+                let result = allocate(.stringIndex)
+                pop(result)
+                return result
+            }
             if value.type == .string, args.isEmpty, name == "uppercased" || name == "lowercased" {
                 stringCall(name == "uppercased" ? .uppercase : .lowercase, value)
                 let result = allocate(.string)
@@ -383,6 +400,9 @@ extension ValueChecker {
            args.elementsEqual(layout.fields, by: { $0.label == $1.name }) {
             let result = allocate(type)
             for (arg, field) in zip(args, layout.fields) {
+                guard visibleField(field.name, in: type) != nil else {
+                    throw error(id, "inaccessible memberwise initializer")
+                }
                 initializeResult(project(result, field), from: try require(arg.value, field.type))
             }
             return index.managed(type) ? try acceptOwned(result, at: id) : result
@@ -465,7 +485,7 @@ extension ValueChecker {
         let searching = configuration.typeChecking == .compatible && candidates.count > 1
         for slot in candidates {
             let fn = index.functions[slot]
-            guard fn.owner == owner, (fn.receiver == nil) == (base == nil),
+            guard fn.owner == owner, visible(fn), (fn.receiver == nil) == (base == nil),
                   fn.function.kind != .getter, fn.function.kind != .typeGetter else { continue }
             var penalty = 0
             if searching {
@@ -551,6 +571,7 @@ extension ValueChecker {
     func emitCall(_ slot: Int, _ base: Value?, _ inputs: [Value], writeback: Value? = nil,
                   at id: NodeID) throws -> Value {
         let callee = index.functions[slot]
+        guard visible(callee) else { throw error(id, "inaccessible member") }
         guard callee.receiver == base?.type,
               inputs.elementsEqual(callee.parameters, by: { $0.type == $1.type }),
               !callee.mutates || writeback?.type == callee.receiver else {

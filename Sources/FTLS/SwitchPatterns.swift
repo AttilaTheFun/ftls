@@ -65,6 +65,7 @@ extension ValueChecker {
         else { throw error(id, "expected integer, Unicode scalar, String or enum switch") }
         var allExit = true
         let exhaustive = tree.text(id) == "exhaustive"
+        if exhaustive && subject.type == .string { throw error(id, "String switch requires a default case") }
         let cases = parts.dropFirst().dropLast(exhaustive ? 0 : 1)
         guard cases.count <= 64 else { throw error(id, "expected at most 64 switch cases") }
         var seen: Set<String> = []

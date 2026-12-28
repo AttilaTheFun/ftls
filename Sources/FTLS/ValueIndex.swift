@@ -12,6 +12,7 @@ enum ValueType: Hashable, Sendable {
     indirect case optional(ValueType)
 
     static let void = Self.scalar(.void)
+    static let stringIndex = Self.record("String.Index")
     static let bool = Self.scalar(.bool)
 
     var name: String {
@@ -44,6 +45,7 @@ struct Field: Sendable {
     let type: ValueType
     let first: Int
     let mutable: Bool
+    var restriction: FileTree.Restriction?
 }
 
 struct Layout: Sendable {
@@ -107,6 +109,11 @@ struct ValueIndex: Sendable {
         self.target = target
         if runtime {
             types["String"] = .string
+            // Internal UTF-8 offset, never interchangeable with an Int or
+            // exported as a Swift standard-library index.
+            types["String.Index"] = .stringIndex
+            let offset = Field(name: "$offset", type: .scalar(.nativeInt), first: 0, mutable: false)
+            layouts[.stringIndex] = Layout(fields: [offset], lanes: [.nativeInt], memberwise: false, equatable: true)
             for function in StringOperation.allCases {
                 imports.append(ImportedFunction(string: function))
             }
@@ -118,6 +125,12 @@ struct ValueIndex: Sendable {
             }
         }
         for tree in trees {
+            if let name = tree.privateNominals.sorted().first {
+                throw tree.file.error(0, "file-scoped type lookup is unsupported for '\(name)'")
+            }
+            if let property = tree.staticProperties.first {
+                throw tree.file.error(property.offset, "lazy static property initialization is unsupported")
+            }
             for inheritance in tree.inheritances {
                 for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(tree.text(base)) {
                     throw tree.file.error(Int(tree[base].offset), "unsupported conformance '\(tree.text(base))' on '\(tree.text(inheritance))'")
@@ -352,7 +365,7 @@ struct ValueIndex: Sendable {
             }
             if managed(fieldType) { layout.managed = true }
             let field = Field(name: fieldName, type: fieldType, first: layout.lanes.count,
-                              mutable: tree[id].kind == .variable)
+                              mutable: tree[id].kind == .variable, restriction: tree.restrictions[Int(tree[id].offset)])
             layout.fields.append(field)
             if let value = tree.children(id).dropFirst().first {
                 guard record.hasInitializer else {

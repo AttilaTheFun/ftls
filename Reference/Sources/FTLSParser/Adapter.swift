@@ -62,6 +62,9 @@ private struct Adapter: ~Copyable {
 
     mutating func declaration(_ item: CodeBlockItemSyntax) throws {
         if let fn = item.item.as(FunctionDeclSyntax.self) {
+            guard !fn.modifiers.contains(where: { ["private", "fileprivate"].contains($0.name.text) }) else {
+                throw error(fn, "restricted top-level functions are unsupported")
+            }
             try function(fn, owner: "")
             return
         }
@@ -91,7 +94,7 @@ private struct Adapter: ~Copyable {
                 }
                 owner += "<" + condition.rightType.trimmedDescription + ">"
             }
-            guard try members(ext.memberBlock, owner: owner).isEmpty else {
+            guard try members(ext.memberBlock, owner: owner, fileDefault: ext.modifiers.contains { ["private", "fileprivate"].contains($0.name.text) }).isEmpty else {
                 throw error(ext, "stored properties in extension")
             }
         } else if let alias = item.item.as(TypeAliasDeclSyntax.self) {
@@ -114,7 +117,7 @@ private struct Adapter: ~Copyable {
         type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
     }
 
-    mutating func literalConstant(_ v: VariableDeclSyntax, owner: String) -> Bool {
+    mutating func literalConstant(_ v: VariableDeclSyntax, owner: String, access: FileTree.Restriction?) throws -> Bool {
         guard v.modifiers.contains(where: { $0.name.text == "static" }),
               v.bindingSpecifier.text == "let", v.bindings.count == 1, let binding = v.bindings.first,
               binding.accessorBlock == nil, let n = binding.pattern.as(IdentifierPatternSyntax.self),
@@ -123,7 +126,15 @@ private struct Adapter: ~Copyable {
         if let text = literal.as(StringLiteralExprSyntax.self) {
             guard text.openingPounds == nil, text.openingQuote.text == "\"",
                   !text.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) else { return false }
-        } else if !literal.is(IntegerLiteralExprSyntax.self) { return false }
+        } else if !literal.is(IntegerLiteralExprSyntax.self) {
+            let value = try expr(literal)
+            if let access { tree.restrictions[n.offset] = access }
+            tree.staticProperties.append(.init(owner: owner, name: n.identifier.text,
+                                               isPublic: v.modifiers.contains { $0.name.text == "public" },
+                                               type: binding.typeAnnotation.map { spelling($0.type) },
+                                               offset: n.offset, value: value))
+            return true
+        }
         let result = binding.typeAnnotation.map { spelling($0.type) } ?? (string ? "String" : "Int")
         tree.appendLiteralConstant(owner: owner, name: n.identifier.text, offset: n.offset,
                                    literal: literal.trimmedDescription, at: literal.offset,
@@ -135,6 +146,7 @@ private struct Adapter: ~Copyable {
     mutating func structure(_ record: StructDeclSyntax, parent: String) throws {
         guard parent.split(separator: ".").count < 16 else { throw error(record, "excessive type nesting") }
         let name = parent.isEmpty ? record.name.text : parent + "." + record.name.text
+        if record.modifiers.contains(where: { ["private", "fileprivate"].contains($0.name.text) }) { tree.privateNominals.insert(name) }
         if record.modifiers.contains(where: { $0.name.text == "public" }) { tree.publicNominals.insert(name) }
         tree.recordInheritance(name, at: record.name.offset,
                                record.inheritanceClause?.inheritedTypes.map { (spelling($0.type), $0.type.offset) } ?? [])
@@ -170,6 +182,20 @@ private struct Adapter: ~Copyable {
         return true
     }
 
+    func restriction(_ member: MemberBlockItemSyntax, fileDefault: Bool = false) throws -> FileTree.Restriction? {
+        let access: FileTree.Restriction?
+        switch member.decl.firstToken(viewMode: .sourceAccurate)?.text {
+        case "private": access = .lexical
+        case "fileprivate": access = .file
+        case "public": access = nil
+        default: access = fileDefault ? .file : nil
+        }
+        if access != nil && (member.decl.is(StructDeclSyntax.self) || member.decl.is(EnumDeclSyntax.self)) {
+            throw error(member, "restricted nested types are unsupported")
+        }
+        return access
+    }
+
     mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
         let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
         let first = tree.functions.count
@@ -184,6 +210,9 @@ private struct Adapter: ~Copyable {
         let strings = inherited.contains("String")
         var raw: [String] = []
         for item in decl.memberBlock.members {
+            let access = try restriction(item)
+            let start = tree.functions.count
+            defer { tree.restrict(access, from: start) }
             if let group = item.decl.as(EnumCaseDeclSyntax.self) {
                 for element in group.elements {
                     var payload: [NodeID] = []
@@ -216,7 +245,7 @@ private struct Adapter: ~Copyable {
                       let b = v.bindings.first, let n = b.pattern.as(IdentifierPatternSyntax.self) {
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
                 let visible = v.modifiers.contains { $0.name.text == "public" }
-                if literalConstant(v, owner: name) { continue }
+                if try literalConstant(v, owner: name, access: access) { continue }
                 guard v.bindingSpecifier.text == "var", let t = b.typeAnnotation?.type,
                       let accessor = b.accessorBlock else { throw error(v, "expected a computed property") }
                 let code = try getter(accessor)
@@ -240,9 +269,12 @@ private struct Adapter: ~Copyable {
         if inherited.contains("Equatable") || inherited.contains("Hashable") { tree.equatableEnums.insert(id) }
     }
 
-    mutating func members(_ block: MemberBlockSyntax, owner: String) throws -> [NodeID] {
+    mutating func members(_ block: MemberBlockSyntax, owner: String, fileDefault: Bool = false) throws -> [NodeID] {
         var fields: [NodeID] = []
         for member in block.members {
+            let access = try restriction(member, fileDefault: fileDefault)
+            let start = tree.functions.count
+            defer { tree.restrict(access, from: start) }
             if let e = member.decl.as(EnumDeclSyntax.self) {
                 try enumeration(e, owner: owner)
             } else if let fn = member.decl.as(FunctionDeclSyntax.self) {
@@ -252,7 +284,7 @@ private struct Adapter: ~Copyable {
             } else if try specialMember(member, owner: owner) {
                 continue
             } else if let v = member.decl.as(VariableDeclSyntax.self) {
-                if literalConstant(v, owner: owner) { continue }
+                if try literalConstant(v, owner: owner, access: access) { continue }
                 guard let t = v.bindings.last?.typeAnnotation?.type else { throw error(v, "expected type") }
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
                 let visible = v.modifiers.contains { $0.name.text == "public" }
@@ -275,6 +307,7 @@ private struct Adapter: ~Copyable {
                                              at: n.offset, text: n.identifier.text, children: parts)
                         fields.append(id)
                         if visible { tree.publicFields.insert(id) }
+                        if let access { tree.restrictions[n.offset] = access }
                     }
                 }
             } else { throw error(member, "unsupported member") }
@@ -319,7 +352,7 @@ private struct Adapter: ~Copyable {
     mutating func function(_ fn: FunctionDeclSyntax, owner: String) throws {
         guard let body = fn.body, fn.genericParameterClause == nil,
               fn.genericWhereClause == nil, fn.attributes.isEmpty,
-              fn.modifiers.allSatisfy({ ["public", "static", "mutating"].contains($0.name.text) }) else {
+              fn.modifiers.allSatisfy({ ["public", "private", "fileprivate", "static", "mutating"].contains($0.name.text) }) else {
             throw error(fn, "expected a synchronous function definition")
         }
         if fn.signature.effectSpecifiers != nil { tree.needsValues = true }
@@ -519,9 +552,9 @@ private struct Adapter: ~Copyable {
             let subject = try expr(s.subject)
             var arms: [(Int, [NodeID], NodeID)] = []
             for element in s.cases {
-                guard let arm = element.as(SwitchCaseSyntax.self), arm.statements.count == 1,
+                guard let arm = element.as(SwitchCaseSyntax.self), !arm.statements.isEmpty,
                       arms.last?.1.isEmpty != true, let item = arm.statements.first?.item else {
-                    throw error(element, "expected one statement per case")
+                    throw error(element, "expected a nonempty switch case")
                 }
                 var patterns: [NodeID] = []
                 if let label = arm.label.as(SwitchCaseLabelSyntax.self) {
@@ -533,7 +566,10 @@ private struct Adapter: ~Copyable {
                     throw error(arm, "unsupported switch case")
                 }
                 let statement: NodeID
-                if let exit = item.as(ReturnStmtSyntax.self), let value = exit.expression {
+                if arm.statements.count > 1 || item.is(VariableDeclSyntax.self) || item.is(ExpressionStmtSyntax.self) ||
+                    item.is(FunctionDeclSyntax.self) || item.is(WhileStmtSyntax.self) || item.is(GuardStmtSyntax.self) || item.is(ForStmtSyntax.self) {
+                    statement = try block(arm.statements, offset: arm.statements.offset)
+                } else if let exit = item.as(ReturnStmtSyntax.self), let value = exit.expression {
                     let result = try expr(value)
                     statement = tree.append(.exit, at: base + exit.offset, children: [result])
                 } else if let stop = item.as(BreakStmtSyntax.self), stop.label == nil {
@@ -746,7 +782,18 @@ private struct Adapter: ~Copyable {
             if compound || ["??", "..<", "...", "&", "|", "^", "<<", ">>"].contains(op) { tree.needsValues = true }
             return tree.append(op == "=" || compound ? .assign : .binary, at: base + i.operator.offset, text: op, children: parts)
         }
+        if let p = e.as(PostfixOperatorExprSyntax.self), p.operator.text == "..." {
+            tree.needsValues = true
+            let value = try expr(p.expression)
+            return tree.append(.partialRange, at: base + p.operator.offset, text: "from", children: [value])
+        }
         if let p = e.as(PrefixOperatorExprSyntax.self) {
+            if p.operator.text == "..." || p.operator.text == "..<" {
+                tree.needsValues = true
+                let value = try expr(p.expression)
+                return tree.append(.partialRange, at: base + e.offset,
+                                   text: p.operator.text == "..." ? "through" : "before", children: [value])
+            }
             if p.operator.text == "~" { tree.needsValues = true }
             let value = try expr(p.expression)
             return tree.append(.prefix, at: base + e.offset, text: p.operator.text, children: [value])
