@@ -24,6 +24,12 @@ extension ValueChecker {
     /// Swift-owned reference. Never release the borrowed pattern first.
     func manage(_ value: Value, copy: Bool) {
         guard index.managed(value.type) else { return }
+        if value.type == .fixedInteger {
+            push(value)
+            integerCall(copy ? .copy : .release)
+            if copy { pop(value) }
+            return
+        }
         switch value.type {
         case .string:
             stringCall(copy ? .copy : .release, value)

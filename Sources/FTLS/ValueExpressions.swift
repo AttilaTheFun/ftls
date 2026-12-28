@@ -140,6 +140,8 @@ extension ValueChecker {
             }
             body.code.append(.literal(.unicode, UInt64(codepoint.value)))
             return scalar(.unicode)
+        case .integer where expected?.payload == .fixedInteger && name == "0":
+            return try integerConstant(0, at: id)
         case .integer, .floating: return try literal(id, expected)
         case .boolean:
             body.code.append(.literal(.bool, name == "true" ? 1 : 0))
@@ -193,6 +195,9 @@ extension ValueChecker {
                 body.code += [.literal(.i32, UInt64(tag)), .set(result.first)]
                 return result
             }
+            if type == .fixedInteger, name == "min" || name == "max" {
+                return try integerConstant(name == "min" ? 1 : 2, at: id)
+            }
             if name == "zero", case .vector = type { return zero(type) }
             if let slot = getter(name, owner: type, static: true) {
                 return try emitCall(slot, nil, [], at: id)
@@ -245,6 +250,12 @@ extension ValueChecker {
         if value.type == .scalar(.unicode), name == "value" {
             push(value)
             return scalar(.u32)
+        }
+        if name == "isNaN", value.type == .scalar(.f64) {
+            push(value)
+            push(value)
+            body.code.append(.binary(.ne, .f64))
+            return scalar(.bool)
         }
         if name == "isFinite", case .scalar(let s) = value.type, s.floating {
             push(value)
