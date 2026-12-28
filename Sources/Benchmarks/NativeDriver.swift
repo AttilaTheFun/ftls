@@ -959,6 +959,41 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var active: Bool { mode == .active }
         }
         """)
+    try write("Tags.swift", """
+        public struct Tags: Codable, Hashable {
+            public var label: String
+            public var names: [String]
+            public var visible: Bool
+            public var title: String
+            public init(label: String, names: [String] = [], visible: Bool, title: String) {
+                self.label = label
+                self.names = names
+                self.visible = visible
+                self.title = title
+            }
+        }
+        """)
+    try write("Map.swift", #"""
+        extension Meter {
+            var tree: Tree { .text(label) }
+            init?(tree: Tree) {
+                guard let value = tree.text else { return nil }
+                self.init(label: value, level: 3.5, scale: .high)
+            }
+        }
+        public func mapBatch(_ value: String) -> Bool {
+            var batch = Batch(label: value)
+            batch.entries.append(Meter(label: value, level: 2.5))
+            let input: [Tree] = [.empty, batch.entries[0].tree, .number(1), .text("last")]
+            batch.entries = input.compactMap(Meter.init(tree:))
+            guard batch.entries.count == 2, batch.entries[0].level == 3.5,
+                  batch.entries[1].scale == .high else { return false }
+            let mapped: [Tree] = batch.entries.map(\.tree)
+            let labels = mapped.compactMap(\.text)
+            let wrapped: [Tree] = labels.map(Tree.text)
+            return labels[0] == value && labels[1] == "last" && wrapped == mapped
+        }
+        """#)
     try write("Batch.swift", """
         public struct Batch: Codable, Hashable {
             public var note: String?
@@ -987,7 +1022,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter", "Batch"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -1001,6 +1036,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("main.swift", #"""
         import Foundation
         import WireABI
+        import Glibc
         @inline(never) func indirect<T: Equatable>(_ item: T, _ other: T) {
             let erased: Any = item
             precondition(erased as? T == item && erased is any Equatable)
@@ -1011,6 +1047,37 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        @inline(never) func references(_ value: String) -> Int {
+            let bits = unsafeBitCast(value, to: (UInt, UInt).self)
+            precondition(bits.1 >> 60 == 0)
+            let count = unsafeBitCast(dlsym(nil, "swift_retainCount")!,
+                                      to: (@convention(c) (UnsafeRawPointer) -> Int).self)
+            return withExtendedLifetime(value) { count(UnsafeRawPointer(bitPattern: bits.1)!) }
+        }
+        @inline(never) func checkTags(_ value: String) throws {
+            let empty = Tags(label: "a", visible: true, title: "b")
+            precondition(empty.names.isEmpty)
+            var row = Tags(label: "a", names: [value], visible: true, title: "b")
+            let snapshot = row
+            row.names.append("second")
+            precondition(row.names == [value, "second"] && snapshot.names == [value])
+            row.visible = false
+            precondition(!row.visible && snapshot.visible && row.title == "b")
+            indirect(row, snapshot)
+            let copy = try JSONDecoder().decode(Tags.self, from: JSONEncoder().encode(row))
+            precondition(copy == row && Set([copy, snapshot, row]).count == 2)
+            row.names = []
+            precondition(copy.names.count == 2 && snapshot.names.count == 1)
+        }
+        precondition(MemoryLayout<Tags>.offset(of: \Tags.names) == 16)
+        precondition(MemoryLayout<Tags>.offset(of: \Tags.visible) == 24)
+        let tracked = String(repeating: "owned", count: 100 + CommandLine.arguments.count)
+        let before = references(tracked)
+        for _ in 0..<32 {
+            try checkTags(tracked)
+            precondition(mapBatch(tracked))
+        }
+        precondition(references(tracked) == before)
         precondition(MemoryLayout<Meter>.offset(of: \Meter.scale) == 25)
         for scale: Meter.Scale? in [nil, .low, .high] {
             var meter = Meter(label: long, level: 2.5, scale: scale)
