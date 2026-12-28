@@ -39,6 +39,7 @@ public enum SwiftSymbol {
               let name = words.encode(member.name) else { return nil }
         let stem = "$s" + parent + record + "V" + name
         switch member.form {
+        case .constant: return stem + "SivgZ"
         case .staticText: return stem + "yS2SFZ"
         case .transform(let label, let item, let tag):
             guard valid(label), let parameter = words.encode(label), let type = words.encode(item) else { return nil }
@@ -141,7 +142,7 @@ public enum SwiftSymbol {
                 encoder.next += 3 // element identifier, nominal type and specialized array
                 return true
             }
-            if let nested = type.nested, nested.index == i {
+            if let nested = type.tagField(i) {
                 guard let child = encoder.words.encode(nested.name) else { return false }
                 encoder.tokens.append(.reference(nested.external == true ? 0 : 2))
                 encoder.tokens.append(.literal(child + (nested.nullable == true ? "OSg" : "O")))

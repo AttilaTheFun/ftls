@@ -1051,14 +1051,14 @@ extension ELFMetadata {
             text.words(0xf100007f, 0x1a9f07e1) // cmp x3,#0 ; cset w1,ne
             textRelocations.quads(text.count, (symbol << 32) | 282, 0)
             text.words(0x14000000)
-        case .value, .list:
+        case .value, .list, .constant:
             // A client compiled against static let can call the addressor
             // directly. Publish stable storage and once-initialize the owned
             // value even when the first access comes from a different DSO.
             let data = Section.caches.rawValue
             parts[data].data.align(8)
             let token = parts[data].data.count
-            let bytes = member.form == .list ? 8 : 16
+            let bytes = member.form == .value ? 16 : 8
             parts[data].data.zeroes(8 + bytes)
             let property = String(name.dropLast(2)) // ...v
             globals.words(strings.string(property + "pZ"), (Section.caches.index << 16) | 0x311)
@@ -1087,7 +1087,8 @@ extension ELFMetadata {
             let delta = UInt32(truncatingIfNeeded: (start - text.count) / 4)
             text.u32(0x94000000 | (delta & 0x03ffffff))
             text.words(0xf84107fe, bytes == 8 ? 0xf9400000 : 0xa9400400)
-            tailCall(bytes == 8 ? "swift_bridgeObjectRetain" : "ftls1_string_copy", text: &text, strings: &strings)
+            if member.form == .constant { text.words(0xd65f03c0) }
+            else { tailCall(bytes == 8 ? "swift_bridgeObjectRetain" : "ftls1_string_copy", text: &text, strings: &strings) }
             recordMethod(name, getter, text.count, strings: &strings)
             return
         case .string:
@@ -1224,7 +1225,7 @@ extension ELFMetadata {
                 continue
             }
             if record.isNullableString(i) { send(slot + 1, presence: true) }
-            send(slot, tag: record.nested?.index == i)
+            send(slot, tag: record.tagField(i) != nil)
             if record.isString(i) { send(slot + 1) }
         }
         text.words(0x910003e8 | (outputs << 13))
@@ -1568,7 +1569,7 @@ extension ELFMetadata {
                     member = symbol
                     ref = parts[refs].data.string("Say" + element.dropFirst(2) + "G")
                 }
-            } else if let child = record.nested, child.index == i, child.external == true {
+            } else if let child = record.tagField(i), child.external == true {
                 guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
                                                             type: child.name, enumeration: true),
                       let type = SwiftSymbol.enumContext(module: module, name: child.name) else {
@@ -1722,7 +1723,7 @@ extension ELFMetadata {
                     parts[ro].pointer(to: symbol)
                 } else { throw SourceFile(name: module, source: "").error(0, "invalid list element") }
                 parts[ro].data.words(0)
-            } else if let nested = record.nested, nested.index == entry.index {
+            } else if let nested = record.tagField(entry.index) {
                 if nested.external == true && record.hasCoders {
                     guard let type = SwiftSymbol.enumContext(module: module, name: nested.name) else {
                         throw SourceFile(name: module, source: "").error(0, "invalid enum element")

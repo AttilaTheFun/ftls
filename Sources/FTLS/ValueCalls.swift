@@ -768,6 +768,13 @@ extension ValueChecker {
             default: false
             }
         }
+        if !inDefault, let node = p.defaultValue, callee.tree[node].kind == .member,
+           let owner = callee.owner, let key = index.wordRecords[owner.name]?.integerDefault,
+           callee.tree.text(node) == key, let base = callee.tree.children(node).first,
+           callee.tree[base].kind == .reference, callee.tree.text(base) == "Self",
+           let slot = getter(key, owner: owner, static: true), index.functions[slot].result == p.type {
+            return try emitCall(slot, nil, [], at: id)
+        }
         guard !inDefault, let node = p.defaultValue, isLiteral(node) else {
             throw error(id, "expected a literal default argument")
         }
