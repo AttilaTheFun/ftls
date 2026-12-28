@@ -1949,3 +1949,39 @@ originals. Node ran all Unicode scalar values and invalid boundaries in
 Fast and Compatible. The 73-field synthetic Swift client covers high
 mask bits, spilled arguments, a far String getter, Int? and JSON
 projection frames.
+
+### Keyed decoding and inline optional records
+
+FTLS recognizes a public Decodable initializer that reads every stored
+variable in order from the matching CodingKey. It checks the decoder,
+container, receiver, labels, destination, payload types, and each
+fallback before replacing the initializer with keyed runtime calls.
+The supported missing or null defaults are an empty String, an empty
+array, and a named local raw enum case. A wrong type or unrecognized
+raw value still throws. Other initializer bodies remain unsupported.
+
+An optional stored record of one to three integer words uses a trailing
+nil byte in Swift storage. Its direct Swift calling convention carries
+the payload first. FTLS moves the presence lane before the payload at
+the boundary. The 127-field limit now applies to both original source
+and imported metadata. A regression accepts a 127-field record with 128
+lanes and rejects 128 fields from both inputs.
+
+TranscriptEntry, SessionContainer and their JSON extensions bring the
+checked subset to 82 originals at Visor 9472e05. Whole and split objects
+passed at -Onone and -O. The same client object compiled with stock
+Swift also passed when linked against either provider. Tests covered
+missing, null and malformed transcript fields, round trips through
+JSONValue, and reading, replacing and modifying a nested ContainerSize.
+
+The code at ca1b794 matches the Sources and Tests trees tested at
+63cc9eb. Local SwiftPM and Bazel checks passed, including 141 compiler,
+9 inventory and 32 differential tests, both driver suites, and the
+worker output comparison. Both parsers matched 124 of 124 originals.
+Node executed the Fast and Compatible Wasm scalar checks.
+
+The pinned Visor archive's Bazel probe matched stock output. Its action
+graph and worker manifest had exactly 82 original paths. The official
+Swift consumer imported the emitted interface. A separate full request
+matched all 124 paths and failed at Envelope.swift line 14 on Codable.
+The complete module, Visor build and application tests remain pending.
