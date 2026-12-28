@@ -554,6 +554,40 @@ extension ELFMetadata {
         globals.quads(start, end - start)
     }
 
+    mutating func computedProperty(_ getter: String, strings: inout Bytes) {
+        // Swift's trivial property descriptor is a zero word. Emit it in
+        // the owning type's file even for a getter in an extension.
+        let ro = Section.descriptors.rawValue
+        parts[ro].data.align(4)
+        globals.words(strings.string(String(getter.dropLast()) + "pMV"), (Section.descriptors.index << 16) | 0x311)
+        globals.quads(parts[ro].data.count, 4)
+        parts[ro].data.words(0)
+    }
+
+    mutating func enumMember(_ name: String, slot: Int, arguments: Int, optional: Bool,
+                             text: inout Bytes, strings: inout Bytes) {
+        // Swift passes the byte-sized receiver after the explicit arguments.
+        // Internal calls use an Int32 tag in the first argument register.
+        let start = text.count
+        let symbol = 1 + localCount + slot
+        text.words(0x53001c09 | (arguments << 5)) // uxtb w9, wSelf
+        for i in (0..<arguments).reversed() {
+            text.words(0xaa0003e0 | (i << 16) | (i + 1)) // mov x(i+1), xi
+        }
+        text.words(0x2a0903e0) // mov w0, w9
+        if optional {
+            // (some, Int) becomes (Int, nil discriminator).
+            text.words(0xf81f0ffe) // str lr, [sp, #-16]!
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0xaa0003e9, 0xaa0103e0, 0x52000121)
+            text.words(0xf84107fe, 0xd65f03c0) // ldr lr, [sp], #16 ; ret
+        } else {
+            textRelocations.quads(text.count, (symbol << 32) | 282, 0)
+            text.words(0x14000000)
+        }
+        recordMethod(name, start, text.count, strings: &strings)
+    }
+
     private mutating func recordInitializer(_ record: WordRecord, symbol: Int, name: String,
                                             text: inout Bytes, strings: inout Bytes) {
         let start = text.count

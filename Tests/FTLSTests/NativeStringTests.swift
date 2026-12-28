@@ -327,3 +327,35 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let compiler = Compiler(module: NativeModule("Values", runtime: true))
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
 }
+
+@Test func publicRawEnumMembers() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Network", runtime: true))
+    let source = """
+        public enum Route: String {
+            case local, remote
+            public var title: String { "Route" }
+            public func accepts(_ text: String, limit: Int) -> Bool { limit > 0 }
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Route.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 6)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
+    let text = try decoded.swiftDeclarations()
+    #expect(text.contains("@frozen public enum `Route`"))
+    #expect(text.contains("public var `title`: Swift.String { get }"))
+    #expect(text.contains("public func `accepts`(_ p0: Swift.String, `limit` p1: Swift.Int) -> Swift.Bool"))
+    for extra in [
+        "public var allCases: Bool { false }",
+        "public var value: Double { 1.0 }",
+        "public func transform(_ x: Int = 1) -> Int { x }",
+        "public func count(_ x: String, b: String, c: String, d: String) -> Int { 1 }",
+    ] {
+        let invalid = "public enum Route: String { case local, remote\n\(extra)\n}"
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}

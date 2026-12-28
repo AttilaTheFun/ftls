@@ -1289,3 +1289,46 @@ tests, 30 differential tests, default Bazel tests and both worker modes
 with matching outputs. The application corpus matched all 124 parser
 snapshots. Node ran 1,153 additional Wasm checks in each of Fast and
 Compatible.
+
+## Calling public String enum members
+
+On a Nimbus Linux ARM64 lease, eba871f compiled 14 original files of Visor 9472e05 together.
+AdminStay, ConnectionPath and ContainerState join the previous 11.
+The stock Swift client read every title, label and optional hour value
+and called matches on each path for 11 addresses, including long and
+Unicode inputs. The output agreed with a stock module for both whole
+and split FTLS objects, each with -Onone and -O clients. The client
+also called title through a generic protocol requirement.
+
+Reading the four layout fields of each value witness table through the
+Swift metadata pointer gave identical values for stock and FTLS. The
+size/stride pairs were DirectorySession 49/56, MigrationFile 41/48,
+SessionBackupItem 49/56, SlashCommand 48/48 and RelayEndpoint 64/64.
+All five had 4,096 extra inhabitants and flags 0x02030007. The high
+bit here is [IsAddressableForDependencies in Swift 6.4.2](https://github.com/swiftlang/swift/blob/swift-6.4.2-RELEASE/include/swift/ABI/MetadataValues.h#L166).
+
+The first Bazel client trapped in ConnectionPath.title. LLDB showed
+that the protocol witness left the receiver in x20 as an address, while
+the new getter read the low byte of x0. The same client using a
+precompiled module had passed. Marking the exported enum @frozen in the
+Swift interface fixed the layout disagreement. A key path also exposed
+a missing Swift property descriptor. FTLS now emits that descriptor on
+the computed getter's owning type.
+
+The corrected Bazel client matched stock. Compatibility verified all
+14 paths in the FTLS action and manifest and traced the interface to
+ImportedModels. A direct text-interface client also checked the getter
+through a generic protocol on all 256 case tags, a key path to an Int?
+and a String-returning method with self in the last argument register.
+A two-file extension compiled and linked with its method file first.
+
+The separate full-module worker received exactly the 124 tracked paths
+and failed at AdminAuditEntry.swift line 8 on Codable. The full app build
+and tests remain open. All 124 parser snapshots matched. Node ran 1,153
+additional Wasm checks in each of Fast and Compatible.
+
+At eba871f SwiftPM passed 122 compiler, 9 inventory and 30 differential
+tests. The default Bazel suite and both sets of ABI and independent
+Wasm checks passed. The lease had only seconds left and the shared
+machine had 12 GB free, so it was released during the first additional
+repository worker build. The PR job runs both worker modes.

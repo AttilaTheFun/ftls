@@ -2,6 +2,33 @@ public enum ReadingSource: String, CaseIterable, Codable, Hashable, Sendable {
     case local
     case remote = "other-device"
     case archive
+
+    public var title: String {
+        switch self {
+        case .local: "Here"
+        case .remote: "Somewhere else on the network"
+        case .archive: "Past"
+        }
+    }
+
+    public var distance: Int? {
+        switch self {
+        case .local: 0
+        case .remote: 5000000000
+        case .archive: nil
+        }
+    }
+
+    public func pick(_ a: String, _ b: String, _ c: String, enabled: Bool) -> String {
+        if !enabled { return "" }
+        switch self {
+        case .local: return a
+        case .remote: return b
+        case .archive: return c
+        }
+    }
+
+    public func matches(_ value: String) -> Bool { value == self.title }
 }
 
 public struct Count: Codable, Sendable, Equatable {

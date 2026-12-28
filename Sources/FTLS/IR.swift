@@ -67,6 +67,7 @@ struct Declaration: Sendable {
     let function: Function
     var signature: Signature
     var linkName: String?
+    var enumEntry: String?
     var symbol: String { linkName ?? function.name }
 }
 

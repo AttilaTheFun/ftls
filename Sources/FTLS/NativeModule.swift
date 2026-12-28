@@ -98,6 +98,41 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         let iterable: Bool
         let codable: Bool
         let sendable: Bool
+        var members: [Member]?
+
+        struct Member: Sendable, Equatable, Codable {
+            let name: String
+            let getter: Bool
+            let labels: [String]
+            let parameters: [String]
+            let result: String
+
+            var arguments: [Scalar] {
+                parameters.flatMap { type -> [Scalar] in
+                    switch type {
+                    case "String": [.u64, .u64]
+                    case "Bool": [.bool]
+                    default: [.nativeInt]
+                    }
+                }
+            }
+
+            func symbol(module: String, owner: String) -> String? {
+                guard isIdentifier(name), name != "_",
+                      !["rawValue", "allCases", "hash", "hashValue", "_rawHashValue", "encode"].contains(name),
+                      labels.count == parameters.count, parameters.count <= 7,
+                      parameters.allSatisfy({ ["String", "Bool", "Int"].contains($0) }),
+                      arguments.count <= 7, ["String", "Bool", "Int", "Int?"].contains(result) else { return nil }
+                if getter {
+                    guard parameters.isEmpty,
+                          let stem = SwiftSymbol.enumProperty(module: module, name: owner, property: name) else { return nil }
+                    let type = ["String": "SS", "Bool": "Sb", "Int": "Si", "Int?": "SiSg"][result]!
+                    return stem + type + "vg"
+                }
+                return SwiftSymbol.encode(module: module, enumOwner: owner, name: name, labels: labels,
+                                          parameters: parameters, result: result, instance: true)
+            }
+        }
     }
     let rawEnums: [RawEnum]?
     let wordRecords: [WordRecord]?
@@ -114,23 +149,24 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = []) {
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = Self.format(exports: exports, hasEnums: !rawEnums.isEmpty, records: self.wordRecords)
+        self.version = Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords)
         self.name = name
         self.platform = platform
         self.exports = exports
     }
 
-    private static func format(exports: [Export], hasEnums: Bool, records: [WordRecord]?) -> Int {
+    private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?) -> Int {
+        if enums?.contains(where: { $0.members != nil }) == true { return 6 }
         // Version 4 readers would discard managed layout information and
         // interpret an owning String field as an Int.
         if let records { return records.contains { $0.managed != nil } ? 5 : 4 }
-        if hasEnums { return 3 }
+        if enums != nil { return 3 }
         return exports.contains { $0.enumOwner != nil } ? 2 : 1
     }
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        let expected = Self.format(exports: exports, hasEnums: rawEnums != nil, records: wordRecords)
+        let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords)
         guard version == expected, isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
             throw file.error(0, "invalid native module name or interface version")
         }
@@ -155,6 +191,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       Set(item.cases).count == item.cases.count, Set(item.values).count == item.values.count else {
                     throw file.error(0, "invalid or duplicate raw enum in \(name)")
                 }
+                var members = Set(item.cases)
+                for member in item.members ?? [] {
+                    guard members.insert(member.name).inserted,
+                          let symbol = member.symbol(module: name, owner: item.name),
+                          symbols.insert(symbol).inserted else {
+                        throw file.error(0, "invalid or duplicate enum member in \(item.name)")
+                    }
+                }
             }
         }
         for fn in exports {
@@ -178,7 +222,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         var text = "// FTLS scalar declarations for \(name)\n"
         for record in wordRecords ?? [] { text += record.declarations }
         for item in rawEnums ?? [] {
-            text += "public enum `\(item.name)` : Swift.String, Swift.Hashable"
+            // Interface-only clients can import resiliently. Concrete
+            // entry points require a direct byte receiver in either mode.
+            text += "@frozen public enum `\(item.name)` : Swift.String, Swift.Hashable"
             if item.sendable { text += ", Swift.Sendable" }
             if item.codable { text += ", Swift.Codable" }
             if item.iterable { text += ", Swift.CaseIterable" }
@@ -191,6 +237,17 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 text += "  public static var allCases: [`\(item.name)`] { get }\n"
             }
             text += "  public var rawValue: Swift.String { get }\n"
+            for member in item.members ?? [] {
+                if member.getter {
+                    text += "  public var `\(member.name)`: \(spelling(member.result)) { get }\n"
+                } else {
+                    let args = member.parameters.enumerated().map { i, type in
+                        let label = member.labels[i] == "_" ? "_" : "`\(member.labels[i])`"
+                        return "\(label) p\(i): \(spelling(type))"
+                    }.joined(separator: ", ")
+                    text += "  public func `\(member.name)`(\(args)) -> \(spelling(member.result))\n"
+                }
+            }
             text += "}\n"
             text += "extension `\(item.name)` : Swift.RawRepresentable {}\n"
         }
@@ -237,6 +294,7 @@ extension Index {
         var exports: [ModuleInterface.Export] = []
         var rawEnums: [ModuleInterface.RawEnum] = []
         var wordRecords: [WordRecord] = []
+        var enumMembers: [String: [ModuleInterface.RawEnum.Member]] = [:]
         var initializers: Set<String> = []
         var slot = 0
         let namespaces = Set(trees.flatMap(\.publicNamespaces))
@@ -322,6 +380,20 @@ extension Index {
                     tree.children(p).dropFirst().first.map(tree.text) ?? "_"
                 }
                 var types = fn.parameters.map { tree.text(tree.children($0).first!) }
+                if !module.enumBodies, fn.kind == .method || fn.kind == .getter {
+                    let member = ModuleInterface.RawEnum.Member(name: fn.name, getter: fn.kind == .getter,
+                                                               labels: labels, parameters: types, result: fn.result)
+                    guard fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
+                          let symbol = member.symbol(module: module.name, owner: fn.owner),
+                          lowered.parameters == [.i32] + member.arguments else {
+                        throw tree.file.error(fn.offset, "unsupported public enum member '\(fn.name)'")
+                    }
+                    declarations[slot].linkName = symbol + "_ftls"
+                    declarations[slot].signature.swiftTuple = lowered.resultCount > 1
+                    declarations[slot].enumEntry = symbol
+                    enumMembers[fn.owner, default: []].append(member)
+                    continue
+                }
                 var name = fn.name
                 if module.enumBodies {
                     // Host metadata and the enum representation stay with
@@ -375,6 +447,13 @@ extension Index {
                     }
                 }
             }
+        }
+        // Extensions may precede the file containing the type.
+        for i in rawEnums.indices {
+            rawEnums[i].members = enumMembers.removeValue(forKey: rawEnums[i].name)
+        }
+        guard enumMembers.isEmpty else {
+            throw SourceFile(name: module.name, source: "").error(0, "expected a public String enum for exported member")
         }
         guard wordRecords.count == initializers.count else {
             throw SourceFile(name: module.name, source: "").error(0, "missing public record initializer")
