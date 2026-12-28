@@ -321,8 +321,12 @@ public enum SwiftSymbol {
                 return true
             }
             if let position = positions[type] {
-                guard position < 26 else { return false }
-                tokens.append(.reference(position))
+                if position < 26 { tokens.append(.reference(position)) }
+                else {
+                    // Extended substitutions are standalone A<index>_
+                    // productions. The first index has no decimal digits.
+                    tokens.append(.literal(position == 26 ? "A_" : "A" + String(position - 27) + "_"))
+                }
                 return true
             }
             switch type {

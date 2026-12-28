@@ -165,6 +165,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.usesTable || $0.internalWords > 28 }) == true { return 39 }
+        if records?.contains(where: { $0.directStringTag || $0.tags.contains { $0.plain == true } }) == true { return 38 }
         if records?.contains(where: { $0.singleString && $0.members != nil }) == true { return 37 }
         if records?.contains(where: { $0.members?.contains(where: { $0.staticWords != nil }) == true }) == true { return 36 }
         if records?.contains(where: { $0.members?.contains(where: { $0.usesStringLayout }) == true }) == true { return 35 }
@@ -467,7 +469,7 @@ extension Index {
                     guard platform == .linux, module.runtime,
                           (nested || isIdentifier(name)), SwiftSymbol.enumContext(module: module.name, name: name) != nil,
                           (2...256).contains(cases.count), cases.allSatisfy({ tree.children($0).isEmpty }),
-                          !visible || raw != nil else {
+                          !visible || raw != nil || nested else {
                         if visible { throw tree.file.error(Int(tree[id].offset), "unsupported public enum '\(name)'") }
                         continue
                     }
@@ -574,7 +576,7 @@ extension Index {
                         flagGetters[fn.owner, default: []].append(fn.name)
                         continue
                     }
-                    if fn.isPublic, let info = values?.functions[slot], record.indirect, record.managed != nil, record.embedded == nil,
+                    if fn.isPublic, let info = values?.functions[slot], record.internalWords <= 28, record.indirect, record.managed != nil, record.embedded == nil,
                        fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?" && labels.count == 1 &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),
                        case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,

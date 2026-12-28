@@ -65,6 +65,7 @@ struct ELFMetadata {
     private var nestedFields: [String: (parent: Int, reference: Int)] = [:]
     private var exported = false
     private var firstGlobal = 0
+    private var recordTables: [String: Int] = [:]
     private var cells: [String: Int] = [:]
     private var helpers: [String: Int] = [:]
     private(set) var locals = Bytes()
@@ -663,6 +664,24 @@ extension ELFMetadata {
                     Witness("SE6encode2toys7Encoder_p_tKFTq", function: encode)
                 ], strings: &strings)
             }
+        }
+        let plain = type.exported && type.union == nil && type.rawValues == nil && type.name.contains(".")
+        if plain {
+            let equal = text.count
+            text.words(0x53001c00, 0x53001c21, 0x6b01001f, 0x1a9f17e0, 0xd65f03c0)
+            // A source client uses the synthesized name. A textual
+            // interface exposes the same function under the operator.
+            recordMethod(prefix + "2eeoiySbAE_AEtFZ", equal, text.count, strings: &strings)
+            recordMethod(prefix + "21__derived_enum_equalsySbAE_AEtFZ", equal, text.count, strings: &strings)
+            let hash = text.count
+            tailCall("ftls1_tag_hashValue", text: &text, strings: &strings)
+            recordMethod(prefix + "9hashValueSivg", hash, text.count, strings: &strings)
+            computedProperty(prefix + "9hashValueSivg", strings: &strings)
+            let combine = text.count
+            tailCall("ftls1_tag_hashInto", text: &text, strings: &strings)
+            recordMethod(prefix + "4hash4intoys6HasherVz_tF", combine, text.count, strings: &strings)
+        }
+        if rawTable != nil || plain {
             let base = accessorRef(text.count)
             address(.descriptors, equality, register: 0, text: &text)
             address(.metadata, value, register: 1, text: &text)
@@ -671,16 +690,16 @@ extension ELFMetadata {
 
             let hash = text.count
             text.words(0x39400280)
-            address(.descriptors, rawTable, register: 1, text: &text)
-            tailCall("ftls1_enum_hashValue", text: &text, strings: &strings)
+            if let rawTable { address(.descriptors, rawTable, register: 1, text: &text) }
+            tailCall(plain ? "ftls1_tag_hashValue" : "ftls1_enum_hashValue", text: &text, strings: &strings)
             let combine = text.count
             text.words(0x39400281)
-            address(.descriptors, rawTable, register: 2, text: &text)
-            tailCall("ftls1_enum_hashInto", text: &text, strings: &strings)
+            if let rawTable { address(.descriptors, rawTable, register: 2, text: &text) }
+            tailCall(plain ? "ftls1_tag_hashInto" : "ftls1_enum_hashInto", text: &text, strings: &strings)
             let seeded = text.count
             text.words(0x39400281)
-            address(.descriptors, rawTable, register: 2, text: &text)
-            tailCall("ftls1_enum_rawHash", text: &text, strings: &strings)
+            if let rawTable { address(.descriptors, rawTable, register: 2, text: &text) }
+            tailCall(plain ? "ftls1_tag_rawHash" : "ftls1_enum_rawHash", text: &text, strings: &strings)
             conformance("SH", prefix: prefix, descriptor: descriptor, requirements: [
                 Witness("SHSQTb", reference: base),
                 Witness("SH9hashValueSivgTq", function: hash),
@@ -722,10 +741,8 @@ extension ELFMetadata {
     // Private functions take one lane per scalar. Swift gives us the
     // receiver by address in x20. Materialize the integer and floating
     // argument banks independently, spilling excess words to the frame.
-    private func recordArguments(_ record: WordRecord, text: inout Bytes) {
-        // Fixed getter frames save LR at word 25. Allow at most 24 spills
-        // beyond x0...x7, even if a future record widens the lane limit.
-        precondition(record.internalWords <= 32)
+    private func recordArguments(_ record: WordRecord, spillWords: Int, text: inout Bytes) {
+        precondition(record.internalWords <= 8 + spillWords)
         var gp = 0, fp = 0
         func send(_ op: Int, presence: Bool = false, invert: Bool = false) {
             let reg = gp < 8 ? gp : 9
@@ -748,7 +765,7 @@ extension ELFMetadata {
                 if gp >= 8 { text.words(0xf90003e9 | ((gp - 8) << 10)) }
                 gp += 1
             }
-            if record.isOptionalDouble(i) {
+            if record.isOptional(i) {
                 send(0x39400280 | ((offset + 8) << 10), invert: true)
             }
             if record.isDouble(i) || record.isOptionalDouble(i) {
@@ -769,10 +786,11 @@ extension ELFMetadata {
     mutating func recordFlag(_ record: WordRecord, name: String, slot: Int, text: inout Bytes,
                              strings: inout Bytes) {
         let start = text.count
-        text.words(0xd10343ff, 0xf90067fe) // 208 bytes, LR at 200
-        recordArguments(record, text: &text)
+        let frame = (max(0, record.internalWords - 8) + 2) & ~1
+        text.words(0xd10003ff | (frame << 13), 0xf90003fe | ((frame - 1) << 10))
+        recordArguments(record, spillWords: frame - 1, text: &text)
         textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
-        text.words(0x94000000, 0xf94067fe, 0x910343ff, 0xd65f03c0)
+        text.words(0x94000000, 0xf94003fe | ((frame - 1) << 10), 0x910003ff | (frame << 13), 0xd65f03c0)
         recordMethod(name, start, text.count, strings: &strings)
     }
 
@@ -797,7 +815,7 @@ extension ELFMetadata {
             if consumes {
                 text.words(0xa91007e0, 0xf9008be2, 0xf9008fe8) // save x0,x1,x2,x8 at slots 32...35
             } else {
-                recordArguments(record, text: &text)
+                recordArguments(record, spillWords: 32, text: &text)
             }
         } else { text.words(0xd10183ff, 0xf9002ffe) }
         if consumes || (entry != nil && entry?.form != .parse) {
@@ -857,7 +875,7 @@ extension ELFMetadata {
                     lane += 2
                     continue
                 }
-                if record.isOptionalDouble(i) {
+                if record.isOptional(i) {
                     let offset = record.offset(i)
                     load(9, lane + 1)
                     text.words(0xf9000109 | (offset << 7), 0x394003eb | (lane << 13), 0x5200016b,
@@ -975,13 +993,13 @@ extension ELFMetadata {
         case .convert:
             store(20, saved + 2)
             text.words(0xaa0003f4)
-            recordArguments(input, text: &text)
+            recordArguments(input, spillWords: saved, text: &text)
         case .select:
             text.words(0x53001c0a) // uxtb w10,w0
-            recordArguments(owner, text: &text)
+            recordArguments(owner, spillWords: saved, text: &text)
             if owner.internalWords < 8 { text.words(0xaa0a03e0 | owner.internalWords) }
             else { store(10, owner.internalWords - 8) }
-        default: recordArguments(owner, text: &text)
+        default: recordArguments(owner, spillWords: saved, text: &text)
         }
         text.words(0x910003e8 | (output << 13))
         call(1 + localCount + slot)
@@ -991,7 +1009,7 @@ extension ELFMetadata {
         } else if let source {
             text.words(0xaa1403e0)
             load(20, saved + 2)
-            recordShape(source.shape, register: 1, text: &text)
+            recordShape(source, register: 1, text: &text)
             call(external("ftls1_record_destroy", strings: &strings))
         }
         switch member.form {
@@ -1005,7 +1023,7 @@ extension ELFMetadata {
             text.words(0x7100013f, 0x9a9f1000, 0x9a9f1021)
         default:
             load(0, saved + 1)
-            recordShape(owner.shape, register: 1, text: &text)
+            recordShape(owner, register: 1, text: &text)
             text.words(0x910003e2 | (output << 13))
             call(external(source == nil ? "ftls1_record_finishOptional" : "ftls1_record_finish", strings: &strings))
         }
@@ -1049,7 +1067,7 @@ extension ELFMetadata {
         store(8, saved + 1)
         for i in 0..<(count * 2) { store(i, arguments + i) }
         text.words(0xaa1403e0)
-        recordShape(owner.shape, register: 1, text: &text)
+        recordShape(owner, register: 1, text: &text)
         text.words(0x910003e2 | (scratch << 13))
         call(external("ftls1_record_borrow", strings: &strings))
 
@@ -1087,7 +1105,7 @@ extension ELFMetadata {
         call(1 + localCount + slot)
         if let result {
             load(0, saved + 1)
-            recordShape(result.shape, register: 1, text: &text)
+            recordShape(result, register: 1, text: &text)
             text.words(0x910003e2 | (output << 13))
             let helper = result.name == owner.name ? "ftls1_record_finish" : "ftls1_record_finishOptional"
             call(external(helper, strings: &strings))
@@ -1208,6 +1226,25 @@ extension ELFMetadata {
         recordMethod(name, start, text.count, strings: &strings)
     }
 
+    private mutating func recordShape(_ record: WordRecord, register: Int, text: inout Bytes) {
+        guard record.usesTable else {
+            recordShape(record.shape, register: register, text: &text)
+            return
+        }
+        let ro = Section.descriptors.rawValue
+        if recordTables[record.name] == nil {
+            parts[ro].data.align(4)
+            recordTables[record.name] = parts[ro].data.count
+            parts[ro].data.words(record.fields.count, record.size)
+            for i in record.fields.indices {
+                parts[ro].data.words((record.offset(i) << 8) | record.storageCode(i))
+            }
+        }
+        address(.descriptors, recordTables[record.name]!, register: register, text: &text)
+        // mvn xN,xN. The runtime reserves negative values for tables.
+        text.words(0xaa2003e0 | (register << 16) | register)
+    }
+
     private func recordShape(_ shape: Int, register: Int, text: inout Bytes) {
         text.words(0xd2800000 | ((shape & 0xffff) << 5) | register)
         for part in 1...3 {
@@ -1235,7 +1272,7 @@ extension ELFMetadata {
         // Leave them in place and marshal only the integer bank.
         var integer = 0
         for i in record.parameters where !record.isDouble(i) {
-            for word in 0..<((record.isString(i) || record.isOptionalDouble(i)) ? 2 : 1) {
+            for word in 0..<((record.isString(i) || record.isOptional(i)) ? 2 : 1) {
                 let slot = inputs + record.slot(i) + word
                 if integer < 8 { store(integer, slot) }
                 else {
@@ -1291,14 +1328,17 @@ extension ELFMetadata {
                 if lane >= 8 { store(reg, lane - 8) }
                 lane += 1
             }
-            if record.isOptionalDouble(i) {
-                text.words(0xfd4003e0 | ((inputs + slot) << 10) | fp)
-                fp += 1
+            if record.isOptional(i) {
+                if record.isOptionalDouble(i) {
+                    text.words(0xfd4003e0 | ((inputs + slot) << 10) | fp)
+                    fp += 1
+                }
                 let reg = lane < 8 ? lane : 9
                 load(reg, inputs + slot + 1)
                 text.words(0x53000000 | (reg << 5) | reg, 0x52000000 | (reg << 5) | reg)
                 if lane >= 8 { store(reg, lane - 8) }
                 lane += 1
+                if !record.isOptionalDouble(i) { send(slot) }
                 continue
             }
             if record.isOptionalList(i) { send(slot, presence: true) }
@@ -1340,7 +1380,7 @@ extension ELFMetadata {
                 lane += 2
                 continue
             }
-            if record.isOptionalDouble(i) {
+            if record.isOptional(i) {
                 load(9, lane + 1)
                 text.words(0xf9000109 | (slot << 10), 0x394003eb | (lane << 13), 0x5200016b,
                            0x3900010b | ((slot + 1) << 13))
@@ -1494,16 +1534,16 @@ extension ELFMetadata {
         var destroy = noop, initialize = copy, assign = copy, takeAssign = copy
         if record.managed != nil {
             destroy = text.count
-            recordShape(record.shape, register: 1, text: &text)
+            recordShape(record, register: 1, text: &text)
             tailCall("ftls1_record_destroy", text: &text, strings: &strings)
             initialize = text.count
-            recordShape(record.shape, register: 2, text: &text)
+            recordShape(record, register: 2, text: &text)
             tailCall("ftls1_record_copy", text: &text, strings: &strings)
             assign = text.count
-            recordShape(record.shape, register: 2, text: &text)
+            recordShape(record, register: 2, text: &text)
             tailCall("ftls1_record_assign", text: &text, strings: &strings)
             takeAssign = text.count
-            recordShape(record.shape, register: 2, text: &text)
+            recordShape(record, register: 2, text: &text)
             tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
         }
         // Linux ARM64 reserves 4096 low object addresses. In a direct
@@ -1725,7 +1765,8 @@ extension ELFMetadata {
                 tailCall("ftls1_record_getOptionalString", text: &text, strings: &strings)
             } else if string {
                 if record.indirect {
-                    text.words(0xa9400680 | (slot << 15)) // ldp x0,x1,[x20,#offset]
+                    if slot < 64 { text.words(0xa9400680 | (slot << 15)) }
+                    else { text.words(0xf9400280 | (slot << 10), 0xf9400281 | ((slot + 1) << 10)) }
                 } else if slot > 0 {
                     text.words(0xaa0003e0 | (slot << 16), 0xaa0003e1 | ((slot + 1) << 16))
                 }
@@ -1880,11 +1921,12 @@ extension ELFMetadata {
                let symbol = SwiftSymbol.recordContext(module: module, name: record.name, member: "id") {
                 if record.indirect {
                     concreteGetter = text.count
-                    text.words(0xd10343ff, 0xf90067fe)
-                    recordArguments(record, text: &text)
+                    let frame = (max(0, record.internalWords - 8) + 2) & ~1
+                    text.words(0xd10003ff | (frame << 13), 0xf90003fe | ((frame - 1) << 10))
+                    recordArguments(record, spillWords: frame - 1, text: &text)
                     let delta = UInt32(truncatingIfNeeded: (idGetter - text.count) / 4)
                     text.u32(0x94000000 | (delta & 0x03ffffff))
-                    text.words(0xf94067fe, 0x910343ff, 0xd65f03c0)
+                    text.words(0xf94003fe | ((frame - 1) << 10), 0x910003ff | (frame << 13), 0xd65f03c0)
                     recordMethod(symbol + "SSvg", concreteGetter, text.count, strings: &strings)
                 }
                 computedProperty(symbol + "SSvg", strings: &strings)
@@ -1935,14 +1977,13 @@ extension ELFMetadata {
     private mutating func wordCall(_ target: String, first: Int, record: WordRecord, keys: Int? = nil,
                                     result: Bool = false, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
-        let shape = record.shape
         if record.indirect {
             // Large concrete results arrive indirectly in x8, and methods
             // receive the address of self in x20 just like their witnesses.
             if result { text.words(0xaa0803e1) }
             else { text.words(0xaa1403e0 | first) }
             if let keys { address(.descriptors, keys, register: first + 1, text: &text) }
-            else { recordShape(shape, register: first + 1, text: &text) }
+            else { recordShape(record, register: first + 1, text: &text) }
             tailCall(target, text: &text, strings: &strings)
             return
         }
@@ -1952,7 +1993,7 @@ extension ELFMetadata {
         }
         text.words(0x910003e0 | first) // add xN, sp, #0
         if let keys { address(.descriptors, keys, register: first + 1, text: &text) }
-        else { recordShape(shape, register: first + 1, text: &text) }
+        else { recordShape(record, register: first + 1, text: &text) }
         let symbol = external(target, strings: &strings)
         textRelocations.quads(text.count, (symbol << 32) | 283, 0)
         text.words(0x94000000)
@@ -1967,7 +2008,6 @@ extension ELFMetadata {
     private mutating func recordProtocols(_ record: WordRecord, prefix: String, descriptor: Int, value: Int,
                                           keys: Int, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
-        let shape = record.shape
         let selfType = record.parentName == nil ? "AC" : "AE"
         if record.hasCoders {
             let decoder = record.rawString == true ? "ftls1_record_decodeString" : "ftls1_record_decode"
@@ -2001,11 +2041,11 @@ extension ELFMetadata {
         let equalityName = record.list != nil ? "ftls1_record_equalLists" : numeric ? "ftls1_record_numericEqual" : "ftls1_record_equal"
         let equal: Int
         if record.indirect {
-            recordShape(shape, register: 2, text: &text)
+            recordShape(record, register: 2, text: &text)
             if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
             equal = text.count
-            recordShape(shape, register: 2, text: &text)
+            recordShape(record, register: 2, text: &text)
             if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
         } else if record.optional != 0 || record.managed != nil {
@@ -2016,12 +2056,12 @@ extension ELFMetadata {
                 text.words(0xf90003e0 | (i << 10) | i, 0xf90013e0 | (i << 10) | (count + i))
             }
             text.words(0x910003e0, 0x910083e1)
-            recordShape(shape, register: 2, text: &text)
+            recordShape(record, register: 2, text: &text)
             let helper = external(equalityName, strings: &strings)
             textRelocations.quads(text.count, (helper << 32) | 283, 0)
             text.words(0x94000000, 0xf94023fe, 0x910143ff, 0xd65f03c0)
             equal = text.count
-            recordShape(shape, register: 2, text: &text)
+            recordShape(record, register: 2, text: &text)
             tailCall(equalityName, text: &text, strings: &strings)
         } else {
             for i in 0..<count {
@@ -2063,12 +2103,12 @@ extension ELFMetadata {
         let hash = text.count
         text.words(0xaa1403e0)
         if let hashKeys { address(.descriptors, hashKeys, register: 1, text: &text) }
-        else { recordShape(shape, register: 1, text: &text) }
+        else { recordShape(record, register: 1, text: &text) }
         tailCall(hashName, text: &text, strings: &strings)
         let combine = text.count
         text.words(0xaa1403e1)
         if let hashKeys { address(.descriptors, hashKeys, register: 2, text: &text) }
-        else { recordShape(shape, register: 2, text: &text) }
+        else { recordShape(record, register: 2, text: &text) }
         tailCall(combineName, text: &text, strings: &strings)
         let seeded = text.count
         tailCall("$sSHsE13_rawHashValue4seedS2i_tF", text: &text, strings: &strings)

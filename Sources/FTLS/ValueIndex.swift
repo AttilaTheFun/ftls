@@ -343,7 +343,7 @@ struct ValueIndex: Sendable {
             let elements = Set(wordRecords.values.flatMap { $0.lists.map(\.element) })
                 .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.embedded != nil ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
-                guard wordRecords[element] != nil,
+                guard let elementRecord = wordRecords[element], !elementRecord.usesTable,
                       let prefix = SwiftSymbol.recordContext(module: module.name, name: element) else {
                     throw SourceFile(name: module.name, source: "").error(0, "unsupported record array element")
                 }

@@ -252,12 +252,20 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
 // stored-property order. Int? and String each use one more aligned word.
 private struct RecordShape {
     let bits: Int
-    var count: Int { bits & 15 }
+    // A complemented address distinguishes an out-of-line table from
+    // the positive bit layouts. The header holds count, then total size.
+    private var table: UnsafePointer<UInt32>? {
+        bits < 0 ? UnsafePointer<UInt32>(bitPattern: ~bits) : nil
+    }
+    var count: Int { table.map { Int($0[0]) } ?? (bits & 15) }
     // Larger managed layouts use three full bytes of masks. String?
     // shares String's width and has a null object word when absent.
     var extended: Bool { bits > 0xffff }
-    var packed: Bool { bits & (1 << 62) != 0 }
-    func code(_ i: Int) -> Int { (bits >> (4 + i * 4)) & 15 }
+    var packed: Bool { bits < 0 || bits & (1 << 62) != 0 }
+    func code(_ i: Int) -> Int {
+        if let table { return Int(table[2 + i] & 255) }
+        return (bits >> (4 + i * 4)) & 15
+    }
     // An optional child follows the parent codes as a second packed
     // shape. Only children whose first spare word is an array qualify.
     func child(_ i: Int) -> RecordShape? {
@@ -279,6 +287,7 @@ private struct RecordShape {
     func string(_ i: Int) -> Bool { packed ? code(i) == 4 || code(i) == 5 : bits & ((extended ? 65536 : 4096) << i) != 0 }
     func nullableString(_ i: Int) -> Bool { packed ? code(i) == 5 : bits & (1 << (24 + i)) != 0 }
     func offset(_ i: Int) -> Int {
+        if let table { return i == count ? Int(table[1]) : Int(table[2 + i] >> 8) }
         if packed {
             var end = 0
             for j in 0..<i {
