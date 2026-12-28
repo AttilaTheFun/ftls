@@ -2,7 +2,10 @@ import FTLSCore
 
 extension ValueChecker {
     func require(_ id: NodeID, _ type: ValueType) throws -> Value {
-        let value = try expr(id, expected: type)
+        try coerce(expr(id, expected: type), to: type, at: id)
+    }
+
+    private func coerce(_ value: Value, to type: ValueType, at id: NodeID) throws -> Value {
         if value.type == type { return value }
         if case .optional(let payload) = type, payload == value.type {
             let result = allocate(type)
@@ -42,6 +45,9 @@ extension ValueChecker {
             return nil
         case .subscriptCall:
             guard let type = hint(parts.first!) else { return nil }
+            if case .collection(let item, let keyed) = type {
+                return keyed ? .optional(.record(item)) : .record(item)
+            }
             if case .array(let element) = type { return element.type }
             if case .vector(_, let s) = type { return .scalar(s) }
             let slots = index.overloads["subscript"]?.filter { index.functions[$0].owner == type }
@@ -146,8 +152,12 @@ extension ValueChecker {
         case .binary: return try binaryExpr(id, expected)
         case .call, .invoke, .subscriptCall: return try call(id, expected)
         case .tuple: return try tupleExpr(id, expected)
-        case .dictionary: throw error(id, "dictionary literal lowering is unsupported")
-        case .array: return try arrayExpr(id, expected)
+        case .dictionary, .array:
+            if case .collection(let item, let keyed) = expected?.payload {
+                return try collectionLiteral(id, item: item, keyed: keyed)
+            }
+            guard tree[id].kind == .array else { throw error(id, "expected a supported dictionary type") }
+            return try arrayExpr(id, expected)
         case .conditional: return try conditionalExpr(id, expected)
         case .selection: return try selectionExpr(id, expected)
         default: throw error(id, "expected a value expression")
@@ -213,6 +223,12 @@ extension ValueChecker {
             arrayCall(element, .get, value, position)
             let item = try arrayItem(element, at: id)
             return try finishOptional(item, mark: mark, at: id)
+        }
+        if case .collection(_, let keyed) = value.type, name == "count" || name == "isEmpty" {
+            cellCall(keyed ? .countMap : .countList, value)
+            if name == "count" { return scalar(.nativeInt) }
+            body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
+            return scalar(.bool)
         }
         if case .array(let element) = value.type, name == "count" || name == "isEmpty" {
             arrayCall(element, .count, value)
@@ -355,6 +371,14 @@ extension ValueChecker {
         let context = comparison ? nil : expected
         let left = try expr(lhs, expected: hint(rhs) ?? context)
         let right = try expr(rhs, expected: left.type)
+        if (name == "==" || name == "!="), left.type != right.type, index.overloads[name] == nil {
+            if case .optional(let wrapped) = left.type, wrapped == right.type {
+                return try binary(name, left, coerce(right, to: left.type, at: rhs), at: id)
+            }
+            if case .optional(let wrapped) = right.type, wrapped == left.type {
+                return try binary(name, coerce(left, to: right.type, at: lhs), right, at: id)
+            }
+        }
         return try binary(name, left, right, at: id)
     }
 
@@ -441,6 +465,14 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .collection(let item, let keyed):
+            let custom = index.overloads["=="]?.contains {
+                index.functions[$0].parameters.map(\.type) == [.record(item), .record(item)]
+            } ?? false
+            guard !custom, index.layouts[.record(item)]?.equatable == true else {
+                throw error(id, "collection equality requires synthesized Equatable elements")
+            }
+            cellCall(keyed ? .equalMap : .equalList, a, b)
         case .array(let element): arrayCall(element, .equal, a, b)
         case .string: stringCall(.equal, a, b)
         case .tuple: throw error(id, "tuple equality is unsupported")

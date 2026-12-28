@@ -344,7 +344,91 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     let dir = temp.appendingPathComponent("StringABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
-    let library = #"""
+    // Compile the same mutations into the FTLS library and into the
+    // stock Swift client. Each state transition appends a decimal digit.
+    let order = """
+        enum Item: Equatable {
+            case number(Int)
+            case nested([String: Item])
+        }
+
+        struct Trace {
+            var log: Int
+            mutating func key() -> String { log = log * 10 + 1; return "k" }
+            mutating func item() -> Item { log = log * 10 + 2; return .number(log) }
+            mutating func index() -> Int { log = log * 10 + 3; return 0 }
+            mutating func value() -> Int { log = log * 10 + 4; return log }
+        }
+        public func traceOrder() -> Int {
+            var t = Trace(log: 0)
+            var dict: [String: Item] = [:]
+            dict[t.key()] = t.item()
+            var array: [Int] = [0]
+            array[t.index()] = t.value()
+            array.append(t.value())
+            var tree: [Item] = []
+            tree.append(t.item())
+            guard let x = dict["k"] else { return -1 }
+            guard case .number(let saved) = x else { return -2 }
+            guard case .number(let last) = tree[0] else { return -3 }
+            // Each stored number is a prefix of the final call sequence.
+            if saved != t.log / 10000 || array[0] != t.log / 100 { return -4 }
+            if array[1] != t.log / 10 || last != t.log { return -5 }
+            return t.log
+        }
+        """
+    let library = order + "\n" + #"""
+        enum Branch: Equatable {
+            case absent
+            case count(Int)
+            case flag(Bool)
+            case ratio(Double)
+            case text(String)
+            case label(String)
+            case list([Branch])
+            case map([String: Branch])
+        }
+
+        func score(_ item: Branch) -> Int {
+            switch item {
+            case .absent: return -1
+            case .flag(let enabled): return enabled ? 8 : 1
+            case .count(let n): return n
+            case .ratio(let n): return n == 3.5 ? 3 : -1
+            case .text(let text): return text.count
+            case .label(let text): return text.count + 2
+            case .list(let list): return list.count + score(list[0])
+            case .map(let map): return map.count + score(map["path"] ?? .absent)
+            }
+        }
+
+        public func inspect(_ text: String, _ n: Int) -> Int {
+            var list: [Branch] = [.text(text), .ratio(3.5), .flag(true), .count(n)]
+            let old = list
+            list.append(.label(text))
+            if old.count != 4 || list == old || list[0] == list[4] { return -10 }
+            var map: [String: Branch] = ["path": .list(list)]
+            let saved = map
+            map["path"] = .map(saved)
+            map["one"] = .absent
+            if saved == map || map["missing"] != nil || saved["path"] != .list(list) { return -11 }
+            let nested = Branch.map(map)
+            let copy = nested
+            if copy != nested { return -12 }
+            return score(nested) + score(list[1]) + score(list[2]) + score(list[3]) + score(list[4])
+        }
+        public func matching(_ c: UInt32) -> String {
+            let scalar = Unicode.Scalar(c)
+            var result = "x"
+            if scalar == "a" { result.append("b") }
+            if "c" != scalar { result.append("d") }
+            switch scalar {
+            case "a", "c": result.append("!")
+            case nil: result.append("?")
+            default: result.append(".")
+            }
+            return result
+        }
         enum Link: String, CaseIterable {
             case local, remote = "remote-link"
             static let legacy = "older connection type"
@@ -471,7 +555,8 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         public func fallback(_ x: String) -> String { possible(x) ?? escaped() }
         """#
-    let host = #"""
+    let host = order.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
+        precondition(stockOrder() == 123442 && traceOrder() == stockOrder())
         @inline(never) func output(_ i: Int) -> String {
             echo(String(repeating: "λ", count: i) + String(i))
         }
@@ -479,6 +564,8 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         for (i, value) in results.enumerated() {
             precondition(value == String(repeating: "λ", count: i + 16) + String(i + 16))
         }
+        precondition(matching(97) == "xbd!" && matching(99) == "x!" && matching(0xd800) == "xd?")
+        precondition(inspect("🌿", 3) == 26)
         precondition(linkNames(false) == ["local", "remote-link"])
         precondition(linkNames(true) == ["local", "remote-link", "older connection type"])
         precondition(raw(true) == "remote-link" && raw(false) == "local")
@@ -534,6 +621,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(fallback("") == escaped())
         precondition(repaired([255, 97, 128]) == "�a�")
         for x in results {
+            precondition(inspect(x, x.count) == 3 * x.count + 21)
             let y = "ß😅" + x
             precondition(roundTrip(y) == y && joined(x, y) == x + "\n\n" + y)
             precondition(fallback(y) == y.lowercased())
@@ -551,6 +639,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
                  "--ftls-declarations", path("API.swift"), "-c", path("Text.swift"), "-o", path("Text.o")])
         try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
+                 root.appendingPathComponent("Sources/FTLSRuntime/PayloadCells.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
         guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
     }

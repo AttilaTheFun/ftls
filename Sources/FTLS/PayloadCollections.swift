@@ -1,0 +1,141 @@
+import FTLSCore
+
+// Private collection helpers use Swift's one-word reference conventions.
+// At a collection boundary, store only the active payload. Locals continue
+// to use the ordinary flat tag and lanes used by switch and if case.
+enum CellOperation: String, CaseIterable {
+    case tag, release, empty
+    case putFlag, putInteger, putReal, putText, putList, putMap
+    case getFlag, getInteger, getReal, getText, getList, getMap
+    case makeList, copyList, dropList, countList, equalList
+    case makeMap, copyMap, dropMap, countMap, equalMap
+    case at, find, append, insert
+
+    var signature: Signature {
+        let ref = Scalar.nativeUInt
+        switch self {
+        case .tag: return Signature(parameters: [ref], result: .i32)
+        case .release, .dropList, .dropMap: return Signature(parameters: [ref], result: .void)
+        case .empty: return Signature(parameters: [.i32], result: ref)
+        case .putFlag: return Signature(parameters: [.i32, .bool], result: ref)
+        case .putInteger: return Signature(parameters: [.i32, .nativeInt], result: ref)
+        case .putReal: return Signature(parameters: [.i32, .f64], result: ref)
+        case .putText: return Signature(parameters: [.i32, .u64, .u64], result: ref)
+        case .putList, .putMap: return Signature(parameters: [.i32, ref], result: ref)
+        case .getFlag: return Signature(parameters: [ref], result: .bool)
+        case .getInteger, .countList, .countMap: return Signature(parameters: [ref], result: .nativeInt)
+        case .getReal: return Signature(parameters: [ref], result: .f64)
+        case .getText: return Signature(parameters: [ref], result: .u64, moreResults: [.u64], swiftString: true)
+        case .getList, .getMap, .copyList, .copyMap: return Signature(parameters: [ref], result: ref)
+        case .makeList, .makeMap: return Signature(parameters: [], result: ref)
+        case .equalList, .equalMap: return Signature(parameters: [ref, ref], result: .bool)
+        case .at: return Signature(parameters: [ref, .nativeInt], result: ref)
+        case .find: return Signature(parameters: [ref, .u64, .u64], result: ref)
+        case .append: return Signature(parameters: [ref, ref], result: ref)
+        case .insert: return Signature(parameters: [ref, .u64, .u64, ref, .bool], result: ref)
+        }
+    }
+
+    var slot: Int {
+        StringOperation.allCases.count + ArrayOperation.entries.count + Self.allCases.firstIndex(of: self)!
+    }
+}
+
+extension ImportedFunction {
+    init(cell: CellOperation) {
+        module = "<runtime>"
+        name = "ftls1_cell_" + cell.rawValue
+        symbol = name
+        labels = []
+        stringParameters = []
+        signature = cell.signature
+    }
+}
+
+extension ValueChecker {
+    func cellCall(_ op: CellOperation, _ inputs: Value...) {
+        for value in inputs { push(value) }
+        body.code.append(.call(index.functions.count + op.slot))
+    }
+
+    private func transferCell(_ type: ValueType, storing: Bool, at id: NodeID) throws -> CellOperation {
+        switch type {
+        case .bool: return storing ? .putFlag : .getFlag
+        case .scalar(.nativeInt): return storing ? .putInteger : .getInteger
+        case .scalar(.f64): return storing ? .putReal : .getReal
+        case .string: return storing ? .putText : .getText
+        case .collection(_, let keyed):
+            return keyed ? (storing ? .putMap : .getMap) : (storing ? .putList : .getList)
+        default: throw error(id, "unsupported collection element payload")
+        }
+    }
+
+    private func packCell(_ item: Value, at id: NodeID) throws -> Value {
+        let result = allocate(.scalar(.nativeUInt))
+        let tag = Value(type: .scalar(.i32), first: item.first, count: 1)
+        let groups = index.layouts[item.type]!.payloadGroups
+        for (field, tags) in groups {
+            testTags(tags, of: item)
+            body.code.append(.branch)
+            cellCall(try transferCell(field.type, storing: true, at: id), tag, project(item, field))
+            pop(result)
+            body.code.append(.alternate)
+        }
+        cellCall(.empty, tag)
+        pop(result)
+        for _ in groups { body.code.append(.end) }
+        return result
+    }
+
+    func readCell(_ base: Value, item: String, keyed: Bool, key: Value, at id: NodeID) throws -> Value {
+        cellCall(keyed ? .find : .at, base, key)
+        let cell = scalar(.nativeUInt)
+        if keyed {
+            body.code += [.get(cell.first), .literal(.nativeUInt, 0), .binary(.ne, .nativeUInt), .branch]
+        }
+        let mark = temporaries.count
+        let result = zero(.record(item))
+        cellCall(.tag, cell)
+        body.code.append(.set(result.first))
+        for (field, tags) in index.layouts[result.type]!.payloadGroups {
+            testTags(tags, of: result)
+            body.code.append(.branch)
+            cellCall(try transferCell(field.type, storing: false, at: id), cell)
+            pop(project(result, field))
+            body.code.append(.end)
+        }
+        cellCall(.release, cell)
+        if index.managed(result.type) { _ = try acceptOwned(result, at: id) }
+        return keyed ? try finishOptional(result, mark: mark, at: id) : result
+    }
+
+    func storeCell(_ target: Value, key: Value?, item: Value, unique: Bool, at id: NodeID) throws {
+        let cell = try packCell(item, at: id)
+        if let key {
+            body.code.append(.literal(.bool, unique ? 1 : 0))
+            cellCall(.insert, target, key, cell, scalar(.bool))
+        } else {
+            cellCall(.append, target, cell)
+        }
+        pop(target)
+    }
+
+    func collectionLiteral(_ id: NodeID, item: String, keyed: Bool) throws -> Value {
+        let parts = Array(tree.children(id))
+        guard (tree[id].kind == .dictionary) == keyed, parts.count <= 512,
+              !keyed || parts.count.isMultiple(of: 2) else {
+            throw error(id, "invalid collection literal or too many elements")
+        }
+        cellCall(keyed ? .makeMap : .makeList)
+        let result = allocate(.collection(item, keyed: keyed))
+        pop(result)
+        for i in stride(from: 0, to: parts.count, by: keyed ? 2 : 1) {
+            let mark = temporaries.count
+            let key = keyed ? try require(parts[i], .string) : nil
+            let element = try require(parts[keyed ? i + 1 : i], .record(item))
+            try storeCell(result, key: key, item: element, unique: true, at: id)
+            _ = endOperands(mark, preserving: .void)
+        }
+        return try acceptOwned(result, at: id)
+    }
+}

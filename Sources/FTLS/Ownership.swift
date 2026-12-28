@@ -28,6 +28,9 @@ extension ValueChecker {
         case .string:
             stringCall(copy ? .copy : .release, value)
             if copy { pop(value) }
+        case .collection(_, let keyed):
+            cellCall(copy ? (keyed ? .copyMap : .copyList) : (keyed ? .dropMap : .dropList), value)
+            if copy { pop(value) }
         case .array(let element):
             arrayCall(element, copy ? .copy : .release, value)
             if copy { pop(value) }

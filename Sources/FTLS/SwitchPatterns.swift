@@ -61,6 +61,9 @@ extension ValueChecker {
         let s: Scalar
         let casesOfType = index.cases[subject.type]
         if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }
+        else if case .optional(.scalar(let scalar)) = subject.type, scalar.integer || scalar == .unicode {
+            s = scalar
+        }
         else if casesOfType != nil || subject.type == .string { s = .i32 }
         else { throw error(id, "expected integer, Unicode scalar, String or enum switch") }
         var allExit = true
@@ -96,6 +99,9 @@ extension ValueChecker {
                     let match = scalar(.bool)
                     _ = endOperands(mark, preserving: .void)
                     push(match)
+                } else if case .optional = subject.type {
+                    let pattern = try require(key, subject.type)
+                    push(try binary("==", subject, pattern, at: key))
                 } else if tree[key].kind == .binary, ["...", "..<"].contains(tree.text(key)) {
                     if s == .u8 { try validateByteRange(key) }
                     let matched = try rangeContains(key, context: subject.type) { type in
