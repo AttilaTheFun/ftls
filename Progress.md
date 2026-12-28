@@ -2024,3 +2024,54 @@ optimization levels matched stock on this word, layout, generic optional
 checks, array copies and dictionary lookups. The two paths calling
 ftls1_record_finishOptional already require a nonoptional first String
 through stringLayout or query result validation.
+
+### String dictionaries and arrays of raw enums
+
+The ARM64 Linux backend now preserves [String: String] and optional
+[String: String] fields in managed records. Dictionary transformations
+support the JSON projection and string extraction used by RunnerHello.
+Arrays can also store raw enums with a custom allCases implementation.
+The reference parser and native parser agree on transforms using key
+paths and trailing closures. Unsupported dictionary key and value types
+remain outside this record layout.
+
+RunnerHello and RunnerHello+JSON brought the stock-client probe to 88
+original files. Whole and split objects passed at -Onone and -O, as did
+relinking the same Swift client object against either implementation.
+The client checked empty and populated dictionaries, long Unicode keys,
+reflection, equality, hashing, Codable, and filtering invalid values in
+the JSON projection. The separate ABI driver also checked absent and
+populated optional dictionaries.
+
+At f1614d5 SwiftPM and Bazel passed locally with 143 compiler tests,
+9 inventory tests, 32 differential tests, both native drivers and both
+worker modes. The parsers agreed on 124 files and Node verified both
+Wasm scalar modes. At Visor 9472e05 the local Bazel action graph and
+worker manifest matched the 88 paths exactly. The official Swift client
+matched stock output. The separate whole-module run matched all 124
+paths and still diagnosed Envelope.swift at 14:25 on Codable. The full
+Visor build and tests remain open.
+
+### Static raw enum properties and key paths
+
+ARM64 Linux raw String enums now publish a stored static String's
+addressor, once-initialized storage, getter and descriptor. A computed
+static [String] property can use the synthesized allCases, project
+raw values and append a legacy spelling. Official Swift clients can
+use a rawValue key path across object boundaries through the raw
+property descriptor. Previously the linker reported a missing
+rawValueSSvpMV when the client used that key path.
+
+The 89-file test adds unmodified PushKind to the RunnerHello subset.
+At 2e713c1 the whole and split builds matched stock at -Onone and -O,
+including an unchanged stock consumer relinked with either provider.
+The client checked the legacy waiting value, computed order, titles
+and independent mutation. Local SwiftPM and Bazel checks passed with
+143 compiler, 9 inventory and 32 differential tests, both drivers and
+both worker modes. Node passed in Fast and Compatible modes, and both
+parsers agreed on all 124 original files.
+
+At 4e6a4ee, including the leading nested field fix, the local Visor
+Bazel worker and action graph matched 89 inputs and the official Swift
+client output matched stock. The separate all-source target matched 124
+paths at 9472e05 and stopped at Envelope.swift line 14 on Codable.
