@@ -54,7 +54,8 @@ public enum SwiftSymbol {
             if let nested = type.nested, nested.index == i {
                 guard let child = encoder.words.encode(nested.name) else { return false }
                 encoder.tokens.append(.reference(2))
-                encoder.tokens.append(.literal(child + "O"))
+                encoder.tokens.append(.literal(child + (nested.nullable == true ? "OSg" : "O")))
+                if nested.nullable == true { encoder.next += 1 }
                 encoder.next += 2 // child identifier and nominal type
                 return true
             }

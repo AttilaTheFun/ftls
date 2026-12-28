@@ -957,8 +957,23 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var active: Bool { mode == .active }
         }
         """)
+    try write("Meter.swift", """
+        public struct Meter: Codable, Hashable {
+            public enum Scale: String, Codable { case low, high }
+            public var label: String
+            public var level: Double?
+            public var scale: Scale?
+            public var peak: Double?
+
+            public init(label: String, level: Double? = nil, scale: Scale? = nil) {
+                self.label = label
+                self.level = level
+                self.scale = scale
+            }
+        }
+        """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span"]
+                 "Projection", "Log", "Timing", "Span", "Meter"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -982,6 +997,17 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        precondition(MemoryLayout<Meter>.offset(of: \Meter.scale) == 25)
+        for scale: Meter.Scale? in [nil, .low, .high] {
+            var meter = Meter(label: long, level: 2.5, scale: scale)
+            precondition(meter.scale == scale && meter.level == 2.5 && meter.peak == nil)
+            let encoded = try JSONEncoder().encode(meter)
+            let decoded = try JSONDecoder().decode(Meter.self, from: encoded)
+            precondition(decoded == meter && decoded.hashValue == meter.hashValue)
+            meter.level = nil
+            precondition(meter.scale == scale && meter != decoded)
+            indirect(meter, decoded)
+        }
         struct StockTiming: Hashable {
             var label: String
             var note: String?

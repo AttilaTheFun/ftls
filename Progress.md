@@ -1674,3 +1674,20 @@ The official Swift client ran at -Onone and -O. The 33-file Bazel
 action and manifest matched the originals. The split object test
 passed after adding the new output to the probe's file map. The full
 worker still stops at AgentAccount line 3 before building Visor.
+
+## Optional nested raw enum fields
+
+A nested raw String enum with at most 255 cases has a spare byte
+value for nil. FTLS now bridges that value to the private presence
+lane in both directions and uses it in Codable and hashing. Direct
+packed returns remain unsupported. A 26-byte test case that Swift
+returns in four registers is rejected before emission.
+
+Nimbus Linux ARM64 ran the 35 original files including UsageLimit
+and its JSON extension on f4226ff. The official client passed with
+whole objects, split objects and a stock object relinked at -Onone
+and -O. It exercised both units and nil, mutation, Codable, equality
+and hashing. The JSON extension is internal. Bazel's action and
+worker manifest matched the same paths. SwiftPM, Bazel, both worker
+modes, 124 parser comparisons and independent Node scalar checks
+passed. The complete build still stopped at AgentAccount line 3.
