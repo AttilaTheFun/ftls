@@ -846,6 +846,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             case children([Tree])
             case fields([String: Tree])
         }
+        """)
+    try write("TreeMembers.swift", """
         extension Tree {
             public var number: Double? {
                 if case .number(let n) = self { return n }
@@ -892,7 +894,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             return value.count
         }
         """)
-    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "Tree"]
+    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
