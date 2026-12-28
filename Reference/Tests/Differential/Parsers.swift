@@ -28,7 +28,7 @@ private func snapshot(_ tree: FileTree) -> [String] {
         visit(id)
     }
     for f in tree.functions {
-        nodes.append("\(f.isPublic) \(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
+        nodes.append("\(f.isPublic) \(f.isThrowing) \(f.owner) \(f.kind) \(f.name) \(f.offset) \(f.endOffset) \(f.result)")
         for p in f.parameters { visit(p) }
         visit(f.body)
     }
@@ -377,6 +377,51 @@ func rejection(_ source: String) {
         public func positive(_ bytes: [UInt8]) -> [Int] {
             bytes.compactMap({ $0 > 0 ? Int($0) : nil })
         }
+        enum RouteKind: String {
+            case local
+            case hosted = "remote-💻-connection"
+            init?(wire: String) {
+                switch wire {
+                case "here": self = .local
+                case "there": self = .hosted
+                default: self.init(rawValue: wire)
+                }
+            }
+        }
+        struct Request {
+            let payload: Payload
+            struct Payload {
+                let name: String
+                let data: [String]
+                init?(text: String, accept: Bool) {
+                    self.name = text + "!"
+                    guard accept else { return nil }
+                    self.data = [text]
+                    if text.isEmpty { return nil }
+                }
+            }
+        }
+        extension Request.Payload {
+            init?(_ text: String) { self.init(text: text, accept: text != "skip") }
+        }
+        public func parseRoute(_ text: String) -> String? {
+            guard let kind = RouteKind(wire: text) else { return nil }
+            return kind.rawValue
+        }
+        public func parseName(_ text: String) -> String? {
+            Request.Payload(text)?.name
+        }
+        public func walk(_ words: [String]) -> String {
+            var pending = words
+            var result = ""
+            while let item = pending.first, !item.isEmpty {
+                pending.removeFirst()
+                if item == "stop" { break }
+                else if item == "skip" { continue }
+                result += item
+            }
+            return result
+        }
         struct Catalog {
             static let base = 11
             static let prefix: String = "marker"
@@ -613,4 +658,20 @@ func rejection(_ source: String) {
     #expect(fast.publicNominals == ["Model", "Model.Mode"])
     #expect(fast.publicFields.map(fast.text) == ["values"])
     #expect(fast.functions.map(\.isPublic) == [true, false])
+}
+
+@Test func decoderSyntax() throws {
+    let source = SourceFile(name: "Wire.swift", source: """
+        public enum Token: String, Codable {
+            case idle, running
+            public init(from decoder: Decoder) throws {
+                let name = try decoder.singleValueContainer().decode(String.self)
+                self = Token(rawValue: name) ?? .idle
+            }
+            public subscript(key: String) -> Bool { key == rawValue }
+        }
+        """)
+    let tree = try NativeParser().parse(source)
+    #expect(tree.functions.map(\.isThrowing) == [true, false])
+    #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(source)))
 }
