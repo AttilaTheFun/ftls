@@ -51,7 +51,7 @@ extension Compiler {
         metrics.filesParsed = trees.count
         start = .now
         let index = try Index(trees, target: target, module: module,
-                              compatible: configuration.typeChecking == .compatible)
+                              checking: configuration.typeChecking)
         let count = index.declarations.count
         metrics.functions = count
         metrics.indexingNS = elapsed(start)

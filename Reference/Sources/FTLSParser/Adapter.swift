@@ -89,7 +89,7 @@ private struct Adapter: ~Copyable {
             var owner = ext.extendedType.trimmedDescription
             if let clause = ext.genericWhereClause {
                 guard let condition = clause.requirements.first?.requirement.as(SameTypeRequirementSyntax.self),
-                      clause.requirements.count == 1, condition.leftType.trimmedDescription == "Scalar" else {
+                      clause.requirements.count == 1, condition.leftType.trimmedDescription == (owner == "Array" ? "Element" : "Scalar") else {
                     throw error(clause, "unsupported extension constraint")
                 }
                 owner += "<" + condition.rightType.trimmedDescription + ">"
@@ -285,10 +285,14 @@ private struct Adapter: ~Copyable {
                 continue
             } else if let v = member.decl.as(VariableDeclSyntax.self) {
                 if try literalConstant(v, owner: owner, access: access) { continue }
-                guard let t = v.bindings.last?.typeAnnotation?.type else { throw error(v, "expected type") }
+                let t = v.bindings.last?.typeAnnotation?.type
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
                 let visible = v.modifiers.contains { $0.name.text == "public" }
-                let type = typeNode(t)
+                let type: NodeID
+                if let t { type = typeNode(t) }
+                else if v.bindings.count == 1, let b = v.bindings.first, b.initializer != nil {
+                    type = tree.append(.reference, at: b.pattern.offset)
+                } else { throw error(v, "expected type") }
                 for b in v.bindings {
                     guard let n = b.pattern.as(IdentifierPatternSyntax.self),
                           b.initializer == nil || v.bindings.count == 1 && b.accessorBlock == nil else {
@@ -297,7 +301,7 @@ private struct Adapter: ~Copyable {
                     if let accessor = b.accessorBlock {
                         let code = try getter(accessor)
                         tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
-                            result: spelling(t), body: code, owner: owner, kind: isStatic ? .typeGetter : .getter,
+                            result: tree.text(type), body: code, owner: owner, kind: isStatic ? .typeGetter : .getter,
                             endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset, isPublic: visible))
                     } else {
                         guard !isStatic else { throw error(b, "expected a computed property") }
@@ -316,8 +320,19 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func getter(_ accessor: AccessorBlockSyntax) throws -> NodeID {
-        guard case .getter(let statements) = accessor.accessors else { throw error(accessor, "expected getter") }
-        return try block(statements, offset: accessor.leftBrace.offset)
+        if case .getter(let statements) = accessor.accessors {
+            return try block(statements, offset: accessor.leftBrace.offset)
+        }
+        guard case .accessors(let list) = accessor.accessors else { throw error(accessor, "expected getter") }
+        var bodies: [NodeID] = []
+        for item in list {
+            guard bodies.count < 2, item.accessorSpecifier.text == (bodies.isEmpty ? "get" : "set"),
+                  item.attributes.isEmpty, item.modifier == nil, item.parameters == nil,
+                  item.effectSpecifiers == nil, let code = item.body else { throw error(item, "expected get or set") }
+            bodies.append(try block(code))
+        }
+        guard let getter = bodies.first else { throw error(accessor, "expected getter") }
+        return bodies.count == 1 ? getter : tree.append(.accessors, at: base + accessor.leftBrace.offset, children: bodies)
     }
 
     mutating func parameters(_ clause: FunctionParameterClauseSyntax, binary: Bool = false,
@@ -412,8 +427,15 @@ private struct Adapter: ~Copyable {
                     else { type = tree.append(.reference, at: base + name.offset) }
                     guard let value = b.initializer?.value else {
                         tree.needsValues = true
-                        items.append(tree.append(.uninitialized, at: base + name.offset, text: name.identifier.text,
-                                                 children: [type]))
+                        if binding.bindingSpecifier.text == "var" {
+                            guard tree.text(type).hasSuffix("?") else { throw error(b, "expected an initializer") }
+                            let empty = tree.append(.reference, at: base + name.offset, text: "nil")
+                            items.append(tree.append(.variable, at: base + name.offset, text: name.identifier.text,
+                                                     children: [type, empty]))
+                        } else {
+                            items.append(tree.append(.uninitialized, at: base + name.offset, text: name.identifier.text,
+                                                     children: [type]))
+                        }
                         continue
                     }
                     let rhs = try expr(value)
@@ -443,12 +465,28 @@ private struct Adapter: ~Copyable {
                 items.append(tree.append(.exit, at: base + r.offset, children: values))
             } else if let loop = item.item.as(ForStmtSyntax.self) {
                 tree.needsValues = true
-                guard loop.pattern.is(IdentifierPatternSyntax.self) || loop.pattern.is(WildcardPatternSyntax.self),
-                      loop.whereClause == nil, loop.typeAnnotation == nil,
+                let tuple = loop.pattern.as(TuplePatternSyntax.self)
+                guard loop.pattern.is(IdentifierPatternSyntax.self) || loop.pattern.is(WildcardPatternSyntax.self) || tuple != nil,
+                      loop.typeAnnotation == nil,
                       loop.tryKeyword == nil, loop.awaitKeyword == nil, loop.caseKeyword == nil else {
                     throw error(loop, "expected a range loop")
                 }
-                let parts = try [expr(loop.sequence), self.block(loop.body)]
+                let sequence = try expr(loop.sequence)
+                let predicate = try loop.whereClause.map { try expr($0.condition) }
+                let body = try self.block(loop.body)
+                let parts = [sequence, tree.filteredLoop(body, predicate: predicate, at: base + (loop.whereClause?.offset ?? 0))]
+                if let tuple {
+                    guard tuple.elements.count >= 2 else { throw error(tuple, "expected tuple pattern") }
+                    var pattern: [NodeID] = []
+                    for part in tuple.elements {
+                        guard part.label == nil, part.pattern.is(IdentifierPatternSyntax.self) || part.pattern.is(WildcardPatternSyntax.self) else {
+                            throw error(part, "expected a name or wildcard")
+                        }
+                        pattern.append(tree.append(.reference, at: base + part.pattern.offset, text: part.pattern.trimmedDescription))
+                    }
+                    items.append(tree.append(.tupleLoop, at: base + loop.offset, children: pattern + parts))
+                    continue
+                }
                 items.append(tree.append(.forRange, at: base + loop.offset, text: loop.pattern.trimmedDescription,
                                          children: parts))
             } else if let w = item.item.as(WhileStmtSyntax.self) {
@@ -559,8 +597,12 @@ private struct Adapter: ~Copyable {
                 var patterns: [NodeID] = []
                 if let label = arm.label.as(SwitchCaseLabelSyntax.self) {
                     for entry in label.caseItems {
-                        guard entry.whereClause == nil, patterns.count < 64 else { throw error(arm, "unsupported switch pattern") }
-                        patterns.append(try casePattern(entry.pattern))
+                        guard patterns.count < 64 else { throw error(arm, "unsupported switch pattern") }
+                        let key = try casePattern(entry.pattern)
+                        if let clause = entry.whereClause {
+                            let predicate = try expr(clause.condition)
+                            patterns.append(tree.append(.guardedPattern, at: base + clause.offset, children: [key, predicate]))
+                        } else { patterns.append(key) }
                     }
                 } else if !arm.label.is(SwitchDefaultLabelSyntax.self) {
                     throw error(arm, "unsupported switch case")
@@ -586,11 +628,14 @@ private struct Adapter: ~Copyable {
     }
 
     func transformClosure(_ call: FunctionCallExprSyntax) -> ClosureExprSyntax? {
-        guard call.additionalTrailingClosures.isEmpty,
-              let member = call.calledExpression.as(MemberAccessExprSyntax.self),
-              member.declName.argumentNames == nil else { return nil }
-        let method = member.declName.baseName.text
-        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "mapValues"].contains(method) else { return nil }
+        guard call.additionalTrailingClosures.isEmpty else { return nil }
+        let method: String
+        if let member = call.calledExpression.as(MemberAccessExprSyntax.self), member.declName.argumentNames == nil {
+            method = member.declName.baseName.text
+        } else if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), call.leftParen == nil {
+            method = ref.baseName.text
+        } else { return nil }
+        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "prefix", "max", "mapValues"].contains(method) else { return nil }
         if call.leftParen == nil { return call.trailingClosure }
         guard call.trailingClosure == nil, call.arguments.count == 1, let argument = call.arguments.first,
               argument.label?.text == (["contains", "first", "firstIndex"].contains(method) ? "where" : nil) else { return nil }
@@ -598,17 +643,36 @@ private struct Adapter: ~Copyable {
     }
 
     mutating func application(_ e: ExprSyntax) throws -> NodeID? {
-        if let c = e.as(FunctionCallExprSyntax.self), let closure = transformClosure(c),
+        if let c = e.as(FunctionCallExprSyntax.self), let paren = c.leftParen,
+           let member = c.calledExpression.as(MemberAccessExprSyntax.self), member.declName.baseName.text == "reduce",
+           let closure = c.trailingClosure, closure.signature == nil, c.additionalTrailingClosures.isEmpty,
+           c.arguments.count == 1, let seed = c.arguments.first, seed.label == nil,
            closure.statements.count == 1, let body = closure.statements.first?.item.as(ExprSyntax.self) {
+            let parts = try [postfix(c.calledExpression), expr(seed.expression), expr(body)]
+            tree.needsValues = true
+            return tree.append(.transform, at: base + paren.offset, text: "$0", children: parts)
+        }
+        if let c = e.as(FunctionCallExprSyntax.self), let closure = transformClosure(c) {
             let name: String
             if let signature = closure.signature {
                 guard signature.capture == nil, signature.attributes.isEmpty, signature.effectSpecifiers == nil,
-                      signature.returnClause == nil,
                       let parameters = signature.parameterClause?.as(ClosureShorthandParameterListSyntax.self),
                       parameters.count == 1, let parameter = parameters.first else { return nil }
                 name = parameter.name.text
             } else { name = "$0" }
-            let parts = try [postfix(c.calledExpression), expr(body)]
+            let callee = try postfix(c.calledExpression)
+            let value: NodeID
+            if let result = closure.signature?.returnClause {
+                let type = typeNode(result.type)
+                let code = try block(closure.statements, offset: closure.statements.offset)
+                value = tree.append(.typedClosure, at: base + result.type.offset, children: [type, code])
+            } else {
+                guard closure.statements.count == 1, let body = closure.statements.first?.item.as(ExprSyntax.self) else {
+                    throw error(closure, "expected an expression")
+                }
+                value = try expr(body)
+            }
+            let parts = [callee, value]
             tree.needsValues = true
             return tree.append(.transform, at: base + (c.leftParen ?? closure.leftBrace).offset, text: name, children: parts)
         }

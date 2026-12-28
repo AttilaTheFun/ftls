@@ -20,9 +20,15 @@ struct Lexer: ~Copyable {
     var position = 0
     var directives: [Directive] = []
 
-    @inline(__always)
+    var followedByBrace: Bool {
+        var distance = 0
+        while space(peek(distance)) { distance += 1 }
+        return peek(distance) == 123
+    }
+
     var closesSubscript: Bool { peek() == 93 }
 
+    @inline(__always)
     private func peek(_ distance: Int = 0) -> UInt8 {
         let i = position + distance
         return i < bytes.count ? bytes[i] : 0
@@ -179,7 +185,7 @@ struct Lexer: ~Copyable {
         if start == bytes.count { return Token(offset: start, newline: newline) }
         let c = peek()
         let kind: Token.Kind
-        if c == 36 && peek(1) == 48 && !digit(peek(2)) && !letter(peek(2)) {
+        if c == 36 && (peek(1) == 48 || peek(1) == 49) && !digit(peek(2)) && !letter(peek(2)) {
             position += 2
             kind = .symbol
         } else if letter(c) {

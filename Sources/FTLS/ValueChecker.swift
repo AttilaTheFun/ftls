@@ -555,6 +555,7 @@ final class ValueChecker {
                  .statementSwitch:
                 let exits = try statementSwitch(id)
                 returned = returned || exits
+            case .tupleLoop: throw error(id, "tuple loop bindings are unsupported")
             case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:
                 let mark = owners.count

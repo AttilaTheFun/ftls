@@ -275,7 +275,7 @@ public struct CompilationSession: ~Copyable {
         let trees = try parseFiles(&metrics)
         let start = ContinuousClock.now
         let index = try Index(trees, target: target, module: compiler.module,
-                              compatible: compiler.configuration.typeChecking == .compatible)
+                              checking: compiler.configuration.typeChecking)
         metrics.functions = index.declarations.count
         // A callee body edit preserves the caller's type check. Only
         // reuse results for the same declarations, checker kind,
@@ -434,7 +434,7 @@ public struct CompilationSession: ~Copyable {
             metrics.declarationsReused = index.declarations.count
         } else {
             index = try Index(trees, target: target, module: compiler.module,
-                              compatible: compiler.configuration.typeChecking == .compatible)
+                              checking: compiler.configuration.typeChecking)
         }
         // Calls encode function indices. Only reuse code when every exported
         // name, slot and signature is unchanged.
