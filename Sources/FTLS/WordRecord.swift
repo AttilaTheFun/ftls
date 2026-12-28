@@ -459,6 +459,22 @@ struct WordRecord: Codable, Equatable, Sendable {
         let nullable = lists.filter { $0.nullable == true }.count + tags.filter { $0.nullable == true }.count
         return words + expanded + child + nullable + nullableStrings.nonzeroBitCount + (optionalBooleans ?? 0).nonzeroBitCount
     }
+    // The initializer only receives its explicit parameters. In particular,
+    // an omitted optional field needs result space but no argument spill.
+    var initializerSpills: Int {
+        var count = 0
+        for i in parameters {
+            if let child = embeddedField(i) { count += child.lanes + 1 }
+            else if isOptional(i) { count += 2 }
+            else {
+                count += payloadWords(i)
+                if isNullableString(i) || isOptionalList(i) || isOptionalTag(i) { count += 1 }
+            }
+        }
+        return max(0, count - 8)
+    }
+    var initializerFrameWords: Int { (initializerSpills + words + internalWords + 3) & ~1 }
+
     func isOptionalBool(_ i: Int) -> Bool { (optionalBooleans ?? 0) & (1 << i) != 0 }
     func isOptionalTag(_ i: Int) -> Bool { isOptionalBool(i) || tagField(i)?.nullable == true }
     func nilTag(_ i: Int) -> Int { isOptionalBool(i) ? 2 : tagField(i)!.cases.count }
@@ -655,7 +671,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                   coding.map(\.index) == Array(fields.indices) else { return false }
             if packed {
                 guard (realMask ?? 0).nonzeroBitCount + (optionalRealMask ?? 0).nonzeroBitCount <= 8,
-                      internalWords <= 128, (optionalRealMask ?? 0) & ~optional == 0, optional & (strings | booleans) == 0,
+                      internalWords <= 256, initializerFrameWords <= 510, (optionalRealMask ?? 0) & ~optional == 0, optional & (strings | booleans) == 0,
                       coding.allSatisfy({ $0.key != nil && !$0.decodeDefault }) else { return false }
             }
         }

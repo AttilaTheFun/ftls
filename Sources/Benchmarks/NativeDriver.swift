@@ -908,6 +908,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     }
     let assignments = slots.map { "self.v\($0) = v\($0)" }
     try write("Wide.swift", """
+        public struct Sparse: Codable, Hashable {
+            public var name: String
+            \((0..<84).map { "public var value\($0): String?" }.joined(separator: "\n"))
+            public var count: Int?
+            public init(name: String) { self.name = name }
+        }
         public struct Wide: Codable, Hashable, Identifiable {
             public var title: String
             \(fields.joined(separator: "\n"))
@@ -1726,6 +1732,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(restored.answers == directory.answers && restored.channels == directory.channels)
             precondition(restored.names == directory.names && Set([directory, restored]).count == 1)
         }
+        var sparseRecord = Sparse(name: long)
+        precondition(sparseRecord.value0 == nil && sparseRecord.value83 == nil && sparseRecord.count == nil)
+        sparseRecord.value83 = long
+        sparseRecord.count = -9
+        let sparseData = try JSONEncoder().encode(sparseRecord)
+        let sparseCopy = try JSONDecoder().decode(Sparse.self, from: sparseData)
+        precondition(sparseCopy == sparseRecord && sparseCopy.value83 == long && sparseCopy.count == -9)
         let leftPart = BundlePart(label: long, source: "one", text: long)
         let rightPart = BundlePart(label: "two", source: long, text: "ok")
         struct StockPart: Codable, Hashable {

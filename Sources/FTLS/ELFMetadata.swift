@@ -1289,10 +1289,10 @@ extension ELFMetadata {
     private mutating func extendedInitializer(_ record: WordRecord, symbol: Int, text: inout Bytes,
                                               strings: inout Bytes) {
         let release = external("swift_bridgeObjectRelease", strings: &strings)
-        let inputs = max(0, record.internalWords - 8)
+        let inputs = record.initializerSpills
         let outputs = inputs + record.words
         let saved = outputs + record.internalWords
-        let frame = (saved + 3) & ~1
+        let frame = record.initializerFrameWords
         text.words(0xd10003ff | (frame << 13))
         func store(_ reg: Int, _ slot: Int) { text.words(0xf90003e0 | (slot << 10) | reg) }
         func load(_ reg: Int, _ slot: Int) { text.words(0xf94003e0 | (slot << 10) | reg) }

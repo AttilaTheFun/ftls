@@ -668,8 +668,9 @@ struct ValueIndex: Sendable {
                 layout.defaults.append((field, value))
             }
             layout.lanes += lanes(fieldType)
-            guard layout.lanes.count <= 128 else {
-                throw tree.file.error(record.offset, "struct exceeds 128 scalar lanes")
+            let limit = wordRecords[name] == nil ? 128 : 256
+            guard layout.lanes.count <= limit else {
+                throw tree.file.error(record.offset, "struct exceeds \(limit) scalar lanes")
             }
         }
         layouts[type] = layout

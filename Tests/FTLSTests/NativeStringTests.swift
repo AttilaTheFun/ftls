@@ -418,6 +418,31 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
 }
 
+@Test func sparseRecordBoundaries() throws {
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    let props = (0..<84).map { "public var v\($0): String?" }.joined(separator: "\n")
+    let source = """
+        public struct Sparse: Codable {
+            public var name: String
+            \(props)
+            public var n: Int?
+            public init(name: String) { self.name = name }
+        }
+        """
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    // One more optional String would make 257 internal result lanes.
+    let tooWide = source.replacingOccurrences(of: "n: Int?", with: "n: String?")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(tooWide, to: .arm64(.linux)) }
+    // The same result with all parameters explicit exceeds the ARM64
+    // wrapper's immediate stack adjustment, despite fitting 256 lanes.
+    let names = (0..<84).map { "v\($0)" }
+    let parameters = names.map { "\($0): String?" }.joined(separator: ", ")
+    let assignments = names.map { "self.\($0) = \($0)" }.joined(separator: "\n")
+    let crowded = source.replacingOccurrences(of: "name: String) { self.name = name }",
+        with: "name: String, \(parameters), n: Int?) { self.name = name\n\(assignments)\nself.n = n }")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(crowded, to: .arm64(.linux)) }
+}
+
 @Test func wideRecordInterfaceRoundTrip() throws {
     let fields = (0..<70).map { "v\($0)" }
     let source = """

@@ -178,6 +178,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.internalWords > 128 }) == true { return 48 }
         if records?.contains(where: { $0.additionalEmbedded != nil || ($0.embedded != nil && $0.usesTable) }) == true { return 47 }
         if records?.contains(where: { $0.directTagList }) == true { return 46 }
         if enums?.contains(where: { $0.members?.contains(where: { $0.typeProperty != nil }) == true }) == true { return 45 }
@@ -237,6 +238,16 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         let file = SourceFile(name: "<module interface>", source: "")
         guard wordRecords?.contains(where: { $0.fields.count > 127 }) != true else {
             throw file.error(0, "record exceeds 127 stored fields")
+        }
+        // Format selection reads aggregate lane counts. Reject invalid
+        // constituent sizes before summing any untrusted interface values.
+        for record in wordRecords ?? [] {
+            guard record.children.count <= record.fields.count,
+                  record.children.allSatisfy({ (1...28).contains($0.lanes) && (1...224).contains($0.size) }),
+                  (record.stringFields ?? []).count <= record.fields.count,
+                  (record.stringFields ?? []).allSatisfy({ (3...14).contains($0.count) }) else {
+                throw file.error(0, "invalid nested layout")
+            }
         }
         let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords,
                                    integers: integerLabels, unions: unions)
