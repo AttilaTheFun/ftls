@@ -267,7 +267,17 @@ extension ValueChecker {
             }
 
             let output: Value
-            if method == "map" || method == "compactMap" {
+            if method == "map", case .collection(let item, false) = expected?.payload,
+               index.nativeUnions[item] != nil || index.listAccessors[item] != nil {
+                output = allocate(.collection(item, keyed: false))
+                collectionCall(.makeList, item: item)
+                pop(output)
+                let input = beginLoop()
+                let value = try require(expression, .record(item))
+                try storeCell(output, key: nil, item: value, unique: false, at: id)
+                _ = endOperands(mark, preserving: .void)
+                manage(input, copy: false)
+            } else if method == "map" || method == "compactMap" {
                 let compact = method == "compactMap"
                 let start = body.code.count
                 let input = beginLoop()

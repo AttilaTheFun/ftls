@@ -769,7 +769,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                   !isString(i), !isList(i), !isByte(i), !isOptional(i), !isDouble(i),
                   (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) }),
                   simpleMembers || optional == 0,
-                  simpleMembers || !tags.contains(where: { $0.nullable == true }), projections == nil else { return false }
+                  simpleMembers || !tags.contains(where: { $0.nullable == true }),
+                  projections == nil || (usesTable && internalWords <= 248 && isString(0) && !isNullableString(0)) else { return false }
         }
         if !hasCoders && (!equatable || rawString != nil) { return false }
         if let wrapper {

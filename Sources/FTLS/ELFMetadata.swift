@@ -283,8 +283,8 @@ struct ELFMetadata {
 
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord],
                        initializers: [String: Int], identityGetters: [String: Int], text: inout Bytes,
-                       strings: inout Bytes, functionCount: Int) throws {
-        guard !owners.isEmpty || !records.isEmpty else {
+                       strings: inout Bytes, functionCount: Int, needsRecordTable: Bool) throws {
+        guard needsRecordTable || !owners.isEmpty || !records.isEmpty else {
             firstGlobal = 1 + functionCount
             return
         }
@@ -816,7 +816,7 @@ extension ELFMetadata {
     }
 
     mutating func unionEntry(_ entry: UnionEntry?, symbol: String, slot: Int, layout: UnionLayout,
-                             fields: [Field?], record: WordRecord? = nil, consumes: Bool = false,
+                             fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false,
                              accessor: String = "", text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
         let ordered = layout.order
@@ -833,11 +833,35 @@ extension ELFMetadata {
         let lanes = record?.internalWords ?? 0
         let spill = consumes ? 0 : max(0, lanes - 7) & ~1
         let saved = consumes ? lanes + 1 : spill + 10
-        let frame = (saved + (consumes ? 6 : 2)) & ~1
+        let scratch = !consumes && record?.embedded != nil ? lanes : 0
+        let frame = (saved + scratch + (consumes ? 6 : 2)) & ~1
+        guard frame <= 510 else { throw error }
         text.words(0xd10003ff | (frame << 13), 0xf90003fe | ((frame - 1) << 10))
         if consumes {
             for (i, reg) in [0, 1, 2, 8].enumerated() {
                 text.words(0xf90003e0 | ((saved + i) << 10) | reg)
+            }
+        } else if let record, scratch != 0 {
+            guard parameters.count == lanes else { throw error }
+            mov(0, 20)
+            recordShape(record, register: 1, text: &text)
+            text.words(0x910003e2 | (saved << 13))
+            let helper = external("ftls1_record_borrow", strings: &strings)
+            textRelocations.quads(text.count, (helper << 32) | 283, 0)
+            text.words(0x94000000)
+            var gp = 0, fp = 0, stack = 0
+            for (i, scalar) in parameters.enumerated() {
+                if scalar.floating && fp < 8 {
+                    text.words(0xfd4003e0 | ((saved + i) << 10) | fp)
+                    fp += 1
+                } else if !scalar.floating && gp < 8 {
+                    load(gp, saved + i)
+                    gp += 1
+                } else {
+                    load(9, saved + i)
+                    text.words(0xf90003e9 | (stack << 10))
+                    stack += 1
+                }
             }
         } else if let record {
             recordArguments(record, spillWords: spill, text: &text)
@@ -893,6 +917,18 @@ extension ELFMetadata {
                 text.words(0x394003ea, 0x394023e0)
                 load(1, 2)
                 text.words(0x7100015f, 0x9a9f1021) // cmp w10,#0 ; csel x1,x1,xzr,ne
+                load(30, frame - 1)
+                text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+                recordMethod(symbol, start, text.count, strings: &strings)
+                return
+            }
+            if record.embedded != nil {
+                load(0, saved + 3)
+                recordShape(record, register: 1, text: &text)
+                text.words(0x910003e2)
+                let helper = external("ftls1_record_finishOptional", strings: &strings)
+                textRelocations.quads(text.count, (helper << 32) | 283, 0)
+                text.words(0x94000000)
                 load(30, frame - 1)
                 text.words(0x910003ff | (frame << 13), 0xd65f03c0)
                 recordMethod(symbol, start, text.count, strings: &strings)

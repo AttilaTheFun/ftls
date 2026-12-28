@@ -177,6 +177,11 @@ extension ValueChecker {
            let slot = getter(name, owner: owner, static: true) {
             return try emitCall(slot, nil, [], at: id)
         }
+        if let receiver, let storage = presenceStorage(name, on: receiver.value) {
+            try checkRead(receiver.value, at: id)
+            body.code += [.get(storage.first), .get(storage.first + 1), .binary(.bitAnd, .bool)]
+            return scalar(.bool)
+        }
         if name == "rawValue", let receiver, index.stringRawValues[receiver.value.type] != nil {
             return try rawValue(read(receiver, at: id), at: id)
         }

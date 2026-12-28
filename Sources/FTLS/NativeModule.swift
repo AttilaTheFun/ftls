@@ -183,6 +183,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
         for record in records ?? [] {
+            if record.embedded != nil && record.projections != nil { return 55 }
             for member in record.members ?? [] {
                 if case .recordQuery = member.form { return 54 }
             }
@@ -670,7 +671,7 @@ extension Index {
                         flagGetters[fn.owner, default: []].append(fn.name)
                         continue
                     }
-                    if fn.isPublic, let info = values?.functions[slot], record.indirect || record.directTagList, record.managed != nil, record.embedded == nil,
+                    if fn.isPublic, let info = values?.functions[slot], record.indirect || record.directTagList, record.managed != nil, record.embedded == nil || record.usesTable,
                        fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?" && labels.count == 1 &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),
                        case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,

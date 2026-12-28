@@ -758,7 +758,25 @@ final class ValueChecker {
         return true
     }
 
+    func presenceStorage(_ name: String, on receiver: Value) -> Value? {
+        guard let record = index.wordRecords[receiver.type.name],
+              let flag = record.presenceFlag, flag.name == name,
+              let field = index.field(record.fields[flag.index], in: receiver.type) else { return nil }
+        return project(receiver, field)
+    }
+
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
+        if tree[lhs].kind == .reference, local(tree.text(lhs)) == nil, let receiver,
+           let storage = presenceStorage(tree.text(lhs), on: receiver.value) {
+            guard op == "=", receiver.mutable, !inDefault, localName == nil else {
+                throw error(lhs, "expected mutable Boolean property")
+            }
+            try checkRead(receiver.value, at: lhs)
+            let value = try require(rhs, .bool)
+            body.code += [.get(value.first), .set(storage.first), .get(value.first), .set(storage.first + 1)]
+            _ = endOperands(0, preserving: .void)
+            return
+        }
         if tree[lhs].kind == .subscriptCall {
             let parts = tree.children(lhs)
             if parts.count == 2, let target = place(parts.first!), case .collection(let item, true) = target.value.type {
