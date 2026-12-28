@@ -1497,3 +1497,32 @@ AdminAuditEntry.swift line 8, ahead of the app build and tests. All
 9 inventory tests, 32 differential tests, default Bazel and both
 worker modes with matching outputs. Node repeated the full scalar
 range check in Fast and Compatible.
+
+## Recursive collections inside native functions
+
+FTLS can now lower internal payload enums containing arrays and
+String-keyed dictionaries of themselves. A collection holds immutable
+runtime cells with a case tag and an active payload. This allows
+recursive storage without recursively expanding the layout. It costs
+a cell allocation per insertion. This private representation cannot
+cross a public Swift signature. Export of these enums still fails.
+Supported payloads here are Bool, Int, Double, String, self arrays
+and String-keyed maps of self. Equality uses synthesized semantics.
+
+On Nimbus Linux ARM64, 8f96bfe passed SwiftPM (128 compiler tests,
+9 inventory tests, 32 differential tests), default Bazel and both
+worker modes. The 124 parser snapshots and worker outputs matched.
+Node passed the full Unicode scalar range in Fast and Compatible.
+At -Onone and -O a client exercised recursive lookup, nested literal
+construction, updates, copy-on-write and equality for 2,000 iterations.
+Two cases had String payloads and distinct tags. The stock client
+object ran against both implementations and a client imported the FTLS
+declarations. The tracked String stayed at reference count one.
+
+A diagnostic probe fed the original JSONValue.swift to the value
+index and checked individual function bodies. 22 of 28 lowered to IR.
+The probe excludes public ABI emission and does not establish that
+JSONValue compiles as a module. The 20-file isolated Visor consumer,
+stock relink and Bazel manifest and graph audit passed. The full worker
+received all 124 tracked originals and still stopped at AdminAuditEntry
+before the app build and tests.
