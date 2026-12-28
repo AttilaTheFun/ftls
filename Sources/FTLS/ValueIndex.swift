@@ -102,6 +102,10 @@ struct ValueIndex: Sendable {
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
     private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
+    private(set) var nativeUnions: [String: (layout: UnionLayout, accessor: Int)] = [:]
+    private(set) var nativeOperations: [CellOperation: Int] = [:]
+    private(set) var payloadBits = 0
+    private(set) var payloadDouble = 0
     private(set) var payloads: [ValueType: [Field?]] = [:]
     private(set) var cases: [ValueType: [String]] = [:]
     private(set) var caseIterableEnums: Set<ValueType> = []
@@ -247,6 +251,34 @@ struct ValueIndex: Sendable {
             for fn in tree.functions {
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
                 try declare(tree, fn)
+            }
+        }
+        if runtime, target == .arm64(.linux), let module, !module.enumBodies {
+            for tree in trees {
+                for id in tree.enumerations where tree.equatableEnums.contains(id) {
+                    let name = tree.text(id)
+                    guard tree.publicNominals.contains(name), !name.contains("."),
+                          let fields = payloads[.record(name)],
+                          let layout = UnionLayout(name: name, cases: tree.children(id).map(tree.text),
+                                                   fields: fields, sendable: tree.inheritances.contains(where: {
+                                                       tree.text($0) == name && tree.children($0).map(tree.text).contains("Sendable")
+                                                   })),
+                          let prefix = SwiftSymbol.enumContext(module: module.name, name: name) else { continue }
+                    nativeUnions[name] = (layout, imports.count)
+                    imports.append(ImportedFunction(payload: prefix + "Ma",
+                                                    Signature(parameters: [.nativeUInt], result: .nativeUInt)))
+                }
+            }
+            if !nativeUnions.isEmpty {
+                for op in CellOperation.allCases {
+                    guard let signature = op.nativeSignature else { continue }
+                    nativeOperations[op] = imports.count
+                    imports.append(ImportedFunction(payload: "ftls1_payload_" + op.rawValue, signature))
+                }
+                payloadBits = imports.count
+                imports.append(ImportedFunction(payload: "ftls1_payload_bits", Signature(parameters: [.f64], result: .nativeUInt)))
+                payloadDouble = imports.count
+                imports.append(ImportedFunction(payload: "ftls1_payload_double", Signature(parameters: [.nativeUInt], result: .f64)))
             }
         }
         var calls: Set<String> = []

@@ -350,12 +350,7 @@ extension Index {
                     let cases = tree.children(id)
                     let nested = values?.isNestedFieldType(name) == true
                     let visible = tree.publicNominals.contains(name) && (nested || !name.contains("."))
-                    if visible, !nested, platform == .linux, module.runtime, tree.equatableEnums.contains(id),
-                       let fields = values?.payloads[.record(name)],
-                       let layout = UnionLayout(name: name, cases: cases.map(tree.text), fields: fields,
-                                                sendable: tree.inheritances.contains(where: {
-                                                    tree.text($0) == name && tree.children($0).map(tree.text).contains("Sendable")
-                                                })) {
+                    if visible, let layout = values?.nativeUnions[name]?.layout {
                         unions.append(layout)
                         byteEnums.append(EnumDescriptor(name: name, cases: layout.cases, source: tree.file.name,
                                                         exported: true, union: layout))
