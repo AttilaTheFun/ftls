@@ -12,14 +12,16 @@ private struct CodingEntry {
     var list: Bool { flags & 48 == 48 }
     var string: Bool { flags & 48 == 16 }
     var embedded: Bool { flags & 0xf0 == 0x60 }
-    var usesWitness: Bool { embedded || (string && table[index + 4] == 1) || (enumeration && caseCount == 0) }
+    var date: Bool { flags & 0xf0 == 0xa0 }
+    var usesWitness: Bool { date || embedded || (string && table[index + 4] == 1) || (enumeration && caseCount == 0) }
     // The relative reference points at the element's Swift metadata.
     // String has a reserved zero offset and needs no relocation.
     var element: Any.Type {
         let ref = table + index + 3
         let delta = Int(Int32(bitPattern: ref.pointee))
         if delta == 0 { return String.self }
-        return unsafeBitCast(UnsafeRawPointer(ref) + delta, to: Any.Type.self)
+        let target = UnsafeRawPointer(ref) + delta
+        return unsafeBitCast(date ? target.load(as: UnsafeRawPointer.self) : target, to: Any.Type.self)
     }
     var boolean: Bool { flags & 32 != 0 }
     var enumeration: Bool { flags & 192 == 64 }
@@ -394,7 +396,7 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
                 hasher.combine((source + entry.offset).assumingMemoryBound(to: T?.self).pointee)
             }
             _openExistential(entry.element as! any Hashable.Type, do: combine)
-        } else if entry.enumeration && entry.usesWitness {
+        } else if entry.date || (entry.enumeration && entry.usesWitness) {
             func combine<T: Hashable>(_ type: T.Type) {
                 hasher.combine((source + entry.offset).assumingMemoryBound(to: T.self).pointee)
             }

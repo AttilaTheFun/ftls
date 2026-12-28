@@ -1604,6 +1604,10 @@ extension ELFMetadata {
             } else if record.isInt64(i) {
                 member = base + "s5Int64V"
                 ref = int64Ref
+            } else if record.isDate(i) {
+                member = base + "20FoundationEssentials4DateV"
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string("20FoundationEssentials4DateV")
             } else if record.isDouble(i) {
                 member = base + "Sd"
                 parts[refs].data.align(2)
@@ -1711,7 +1715,14 @@ extension ELFMetadata {
             if record.isInt64(entry.index) { flags |= 192 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
-            if let child = record.embedded, child.index == entry.index,
+            if record.isDate(entry.index) {
+                // Indirect metadata reference for the external Foundation type.
+                // Use its coding witness so encoder date strategies still apply.
+                let slot = cell("$s20FoundationEssentials4DateVN", strings: &strings)
+                parts[ro].data.words(flags | 32, start, cursor)
+                parts[ro].pointer(to: Section.metadata.symbol, offset: slot)
+                parts[ro].data.words(0)
+            } else if let child = record.embedded, child.index == entry.index,
                let type = SwiftSymbol.recordContext(module: module, name: child.type) {
                 parts[ro].data.words(flags | 0x61, start, cursor)
                 let symbol = external(type + "N", strings: &strings)

@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.dateMask != nil }) == true { return 32 }
         if records?.contains(where: { $0.optionalBooleans != nil || ($0.additionalTags != nil && $0.nested?.external != true) }) == true { return 31 }
         if records?.contains(where: { $0.parentName != nil }) == true { return 30 }
         if records?.contains(where: { $0.arrayDefault != nil || ($0.indirect && $0.identity == .computed) }) == true { return 29 }
@@ -333,6 +334,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             return "Swift." + type
         }
         var text = "// FTLS scalar declarations for \(name)\n"
+        if wordRecords?.contains(where: { $0.dateMask != nil }) == true { text += "import FoundationEssentials\n" }
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }

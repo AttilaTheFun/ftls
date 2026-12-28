@@ -18,6 +18,7 @@ enum ValueType: Hashable, Sendable {
     indirect case optional(ValueType)
 
     static let void = Self.scalar(.void)
+    static let date = Self.record("FoundationEssentials.Date")
     static let stringIndex = Self.record("String.Index")
     static let bool = Self.scalar(.bool)
 
@@ -109,6 +110,8 @@ struct ValueIndex: Sendable {
     private(set) var listAccessors: [String: Int] = [:]
     private(set) var nativeOperations: [CellOperation: Int] = [:]
     private(set) var payloadBits = 0
+    private(set) var dateInitializer: Int?
+    private(set) var dateInterval: Int?
     private(set) var payloadDouble = 0
     private(set) var payloads: [ValueType: [Field?]] = [:]
     private(set) var cases: [ValueType: [String]] = [:]
@@ -267,6 +270,20 @@ struct ValueIndex: Sendable {
                 try reserve(tree.text(alias), tree.file, Int(tree[alias].offset))
                 aliases[tree.text(alias)] = (tree, alias)
             }
+        }
+        if wordRecords.values.contains(where: { $0.dateMask != nil }) {
+            guard types["Date"] == nil, aliases["Date"] == nil else {
+                throw SourceFile(name: "Date", source: "").error(0, "ambiguous Foundation Date type")
+            }
+            types["Date"] = .date
+            let seconds = Field(name: "$seconds", type: .scalar(.f64), first: 0, mutable: false)
+            layouts[.date] = Layout(fields: [seconds], lanes: [.f64], memberwise: false, equatable: true)
+            let signature = Signature(parameters: [.f64], result: .f64)
+            let prefix = "$s20FoundationEssentials4DateV21timeIntervalSince1970"
+            dateInitializer = imports.count
+            imports.append(ImportedFunction(payload: prefix + "ACSd_tcfC", signature))
+            dateInterval = imports.count
+            imports.append(ImportedFunction(payload: prefix + "Sdvg", signature))
         }
         for tree in trees {
             for name in tree.privateNominals where types[name] != nil || aliases[name] != nil {

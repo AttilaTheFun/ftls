@@ -300,6 +300,10 @@ public enum SwiftSymbol {
                 return true
             }
             switch type {
+            case "Date":
+                guard let module = words.encode("FoundationEssentials"), let date = words.encode("Date") else { return false }
+                tokens.append(.literal(module + date + "V"))
+                next += 2
             case "[Int]", "[UInt8]", "[Bool]", "[String]", "[Unicode.Scalar]":
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }

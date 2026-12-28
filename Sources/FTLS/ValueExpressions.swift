@@ -213,6 +213,11 @@ extension ValueChecker {
             return scalar(.nativeInt)
         }
         let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
+        if name == "timeIntervalSince1970", value.type == .date, tree.importsFoundation, let slot = index.dateInterval {
+            push(value)
+            body.code.append(.call(index.functions.count + slot))
+            return scalar(.f64)
+        }
         if let field = visibleField(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)

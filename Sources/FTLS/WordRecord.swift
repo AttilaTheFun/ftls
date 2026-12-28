@@ -164,6 +164,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         return additionalTags?.first { $0.index == index }
     }
     var numeric: Numeric?
+    var dateMask: UInt16?
+    func isDate(_ i: Int) -> Bool { (dateMask ?? 0) & (1 << i) != 0 }
     var realMask: UInt16?
     var optionalRealMask: UInt16?
     struct ArrayDefault: Codable, Equatable, Sendable {
@@ -327,6 +329,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let wrapper, wrapper.index == i { return wrapper.type + (isNullableString(i) ? "?" : "") }
         if let list = arrayField(i) { return "[" + list.element + "]" }
         if let nested = tagField(i) { return nested.name + (isOptionalTag(i) ? "?" : "") }
+        if isDate(i) { return "Date" }
         if isDouble(i) { return "Double" }
         if isInt64(i) { return "Int64" }
         if isOptionalDouble(i) { return "Double?" }
@@ -451,6 +454,9 @@ struct WordRecord: Codable, Equatable, Sendable {
             if nested.nullable == true && (nested.cases.count >= 256 || defaultCase != nil) { return false }
             bytes |= 1 << nested.index
         }
+        if let dateMask {
+            guard dateMask != 0, dateMask & ~(realMask ?? 0) == 0 else { return false }
+        }
         if let realMask {
             guard extended, managed != nil, realMask != 0, Int(realMask) < (1 << fields.count),
                   realMask & (strings | bytes | optional) == 0, coding.allSatisfy({ $0.key != nil && !$0.decodeDefault })
@@ -561,6 +567,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var optionalBooleans: UInt16 = 0
         var embedded: Embedded?
         var wrapper: Wrapper?
+        var dates: UInt16 = 0
         var wide: UInt16 = 0, doubles: UInt16 = 0, reals: UInt16 = 0
         var coding: [Coding] = []
         for i in order {
@@ -574,6 +581,9 @@ struct WordRecord: Codable, Equatable, Sendable {
             switch spelling {
             case "Int", "Int?": break
             case "Int64" where parts.count == 1: wide |= 1 << i
+            case "Date" where tree.importsFoundation && parts.count == 1:
+                dates |= 1 << i
+                reals |= 1 << i
             case "Double" where parts.count == 1: reals |= 1 << i
             case "Double?" where parts.count == 1: doubles |= 1 << i
             case "String?" where parts.count == 1:
@@ -682,7 +692,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                         codable: codable ? nil : false, rawString: raw ? true : nil, nested: child,
                         optionalBooleans: optionalBooleans == 0 ? nil : optionalBooleans,
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
-                        realMask: reals == 0 ? nil : reals,
+                        dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
                         optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil, arrayDefault: arrayDefault,
                         integerDefault: integerDefault, defaultCase: defaultCase,
                         embedded: embedded, list: arrays.first,
@@ -721,6 +731,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return list.element == "String" ? "[Swift.String]" : "[" + list.element.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".") + "]"
             }
             if let nested = tagField(i) { return quoted(nested.name) + (isOptionalTag(i) ? "?" : "") }
+            if isDate(i) { return "FoundationEssentials.Date" }
             return "Swift." + spelling(i)
         }
         for (i, field) in fields.enumerated() {

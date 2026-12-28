@@ -111,6 +111,14 @@ extension ValueChecker {
             let name = tree.text(id)
             guard local(name) == nil else { throw error(id, "'\(name)' is not callable") }
             guard localName != name else { throw error(id, "recursive local functions are unsupported") }
+            if name == "Date", tree.importsFoundation, resolve(name) == .date, let slot = index.dateInitializer,
+               args.count == 1, args[0].label == "timeIntervalSince1970" {
+                push(try require(args[0].value, .scalar(.f64)))
+                body.code.append(.call(index.functions.count + slot))
+                let result = allocate(.date)
+                pop(result)
+                return result
+            }
             if let fn = localFunctions[name], !inDefault {
                 guard args.count == fn.parameters.count, args.allSatisfy({ $0.label == "_" }) else {
                     throw error(id, "expected unlabeled local function arguments")
