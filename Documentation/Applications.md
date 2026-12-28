@@ -315,6 +315,29 @@ generated interface imports FoundationEssentials, which Swift warns
 was built without library evolution support. Repeat the client checks
 when changing toolchains.
 
+### Replaying VisorProtocol edits
+
+From the FTLS root on Linux ARM64, point `VISOR` at the pinned checkout
+above. No overlay is required. Keep the official Swift compiler on PATH.
+
+```sh
+swift build -j 4
+.build/debug/Benchmarks visor --protocol-edits --driver .build/debug/swiftc \
+  --sources "$VISOR/libraries/visor_protocol/Sources"
+```
+
+The replay copies all 124 files into a temporary directory. It changes
+a function body, an initializer default and stored field order, then
+introduces a type-checking error, repairs it and restores both files.
+Each step sends a fresh request and an incremental request to the same
+persistent FTLS worker. Successful requests must agree byte for byte
+on the object, module metadata, Swift interface and worker manifest.
+A new official Swift client imports each incremental result and checks
+the changed values and field offset. The failed requests must produce
+identical diagnostics and no artifacts. The last build must reproduce
+the baseline. This checks compiler correctness without timing the edits
+or invoking Bazel's scheduler.
+
 ### Testing the two placement enums in isolation
 
 Use the same pinned checkout and an empty output directory. These two
