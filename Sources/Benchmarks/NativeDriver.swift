@@ -973,6 +973,42 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
+    try write("Endpoint.swift", """
+        public struct Endpoint: RawRepresentable, Codable, Hashable {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public static let local = Endpoint(rawValue: "here")
+            public static let defaults: [Endpoint] = [.local]
+            public func key(for channel: Channel) -> String { rawValue + ":" + channel.rawValue }
+            public static func resolve(from value: String) -> (channel: Channel, endpoint: Endpoint?) {
+                for item in defaults {
+                    for channel in Channel.allCases where item.key(for: channel) == value {
+                        return (channel, item)
+                    }
+                }
+                return (.retired, nil)
+            }
+            public init(from input: Decoder) throws {
+                rawValue = try input.singleValueContainer().decode(String.self)
+            }
+            public func encode(to output: Encoder) throws {
+                var box = output.singleValueContainer()
+                try box.encode(rawValue)
+            }
+        }
+        """)
+    try write("Inbox.swift", """
+        public struct Inbox: Codable, Hashable {
+            public var endpoint: Endpoint
+            public var entries: [Meter]
+            public var name: String?
+            public init(endpoint: Endpoint, entries: [Meter] = [], name: String? = nil) {
+                self.endpoint = endpoint
+                self.entries = entries
+                self.name = name
+            }
+        }
+        """)
     try write("Channel.swift", """
         public enum Channel: String, CaseIterable, Codable {
             case normal, priority, retired
@@ -1092,7 +1128,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -1120,6 +1156,27 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(formatWords("-hello-ßeta-１２--") == "Hello SSeta １２")
         precondition(formatWords("---") == "")
         precondition(formatWords("🦉test-owl") == "🦉test Owl")
+        @inline(never) func make<T: RawRepresentable>(_ type: T.Type, _ value: T.RawValue) -> T.RawValue {
+            type.init(rawValue: value)!.rawValue
+        }
+        precondition(make(Endpoint.self, long) == long)
+        precondition(Endpoint.defaults == [.local])
+        precondition(Endpoint.local.key(for: .priority) == "here:priority")
+        let match = Endpoint.resolve(from: "here:normal")
+        precondition(match.channel == .normal && match.endpoint == .local)
+        let missing = Endpoint.resolve(from: long)
+        precondition(missing.channel == .retired && missing.endpoint == nil)
+        var inbox = Inbox(endpoint: .local)
+        let saved = inbox
+        inbox.endpoint = Endpoint(rawValue: long)
+        inbox.entries.append(Meter(label: long))
+        precondition(saved.endpoint == .local && saved.entries.isEmpty)
+        precondition(Mirror(reflecting: inbox).children.first?.value is Endpoint)
+        let payload = try JSONEncoder().encode(inbox)
+        let decodedInbox = try JSONDecoder().decode(Inbox.self, from: payload)
+        precondition(inbox == decodedInbox && Set([inbox, decodedInbox]).count == 1)
+        let fields = try JSONSerialization.jsonObject(with: payload) as! [String: Any]
+        precondition(fields["endpoint"] as? String == long)
         func instances<T: CaseIterable>(_ type: T.Type) -> [T] { Array(T.allCases) }
         precondition(Channel.allCases == [.priority, .normal])
         precondition(instances(Channel.self) == [.priority, .normal])

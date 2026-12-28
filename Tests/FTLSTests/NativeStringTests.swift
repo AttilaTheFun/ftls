@@ -537,3 +537,34 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
     }
 }
+
+@Test func validateSingleStringWitnesses() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("TokenWire", runtime: true))
+    let source = """
+        public struct Endpoint: RawRepresentable, Codable, Hashable {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public init(from input: Decoder) throws {
+                rawValue = try input.singleValueContainer().decode(String.self)
+            }
+            public func encode(to output: Encoder) throws {
+                var box = output.singleValueContainer()
+                try box.encode(rawValue)
+            }
+        }
+        """
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    for (from, to) in [
+        ("self.rawValue = rawValue", "self.rawValue = rawValue.uppercased()"),
+        ("decode(String.self)", "decode(Int.self)"),
+        ("try input.", "try other."),
+        ("try box.encode(rawValue)", "try box.encode(rawValue.uppercased())"),
+        ("try box.encode(rawValue)", "try box.encode(rawValue); try box.encode(rawValue)"),
+        ("var box", "var other"),
+        ("let rawValue", "var rawValue"),
+    ] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}

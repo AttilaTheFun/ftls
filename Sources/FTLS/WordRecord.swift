@@ -535,7 +535,8 @@ extension FileTree {
                   decoder.result == "Self", encoder.result == "Void",
                   let input = coderArgument(decoder, "from", "Decoder"),
                   let output = coderArgument(encoder, "to", "Encoder"),
-                  matchesDecoder(decoder.body, input), matchesEncoder(encoder.body, output)
+                  matchesDecoder(decoder.body, input), matchesEncoder(encoder.body, output),
+                  transparentRawInitializer(owner)
             else { continue }
             singleStringCoders.insert(owner)
             lowerRawConstants(owner)
@@ -543,9 +544,9 @@ extension FileTree {
         }
     }
 
-    // Only propagate literal construction through a transparent member
-    // initializer. A call with observable effects still requires once storage.
-    private mutating func lowerRawConstants(_ owner: String) {
+    // Both the generic witness and literal propagation rely on an exact
+    // identity initializer. Do not erase transformations or effects.
+    private func transparentRawInitializer(_ owner: String) -> Bool {
         let initializers = functions.filter { $0.owner == owner && $0.kind == .initializer && !$0.isThrowing }
         guard initializers.count == 1, let fn = initializers.first, fn.result == "Self",
               coderArgument(fn, "rawValue", "String") == "rawValue",
@@ -554,7 +555,11 @@ extension FileTree {
               let lhs = children(assignment).first, let base = memberBase(lhs, "rawValue"),
               self[base].kind == .reference, text(base) == "self",
               let rhs = children(assignment).last, self[rhs].kind == .reference, text(rhs) == "rawValue"
-        else { return }
+        else { return false }
+        return true
+    }
+
+    private mutating func lowerRawConstants(_ owner: String) {
         var literals: Set<String> = []
         var lowered: Set<Int> = []
         for property in staticProperties where property.owner == owner && property.isPublic {
