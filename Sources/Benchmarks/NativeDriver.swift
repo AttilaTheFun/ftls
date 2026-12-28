@@ -1100,6 +1100,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Projection.swift", """
+        public struct PartFirst: Codable, Hashable {
+            public var source: BundlePart
+            public var name: String
+            public init(source: BundlePart, name: String) {
+                self.source = source
+                self.name = name
+            }
+        }
         public struct BundlePair: Codable, Hashable {
             public var name: String
             public var first: BundlePart
@@ -1641,6 +1649,42 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(alternate.volume?.count == 4 && mount.volume?.count == 3)
         let leftPart = BundlePart(label: long, source: "one", text: long)
         let rightPart = BundlePart(label: "two", source: long, text: "ok")
+        struct StockPart: Codable, Hashable {
+            var label, source, text: String
+        }
+        struct StockPartFirst: Codable, Hashable {
+            var source: StockPart
+            var name: String
+        }
+        @inline(never) func isPresent<T>(_ value: T?) -> Bool { value != nil }
+        @inline(never) func checkOptional<T: Equatable>(_ value: T?, _ example: T) -> [Bool] {
+            var array: [T?] = [nil, value, example]
+            let copy = array
+            array[2] = nil
+            var table: [Int: T] = [1: example]
+            table[2] = value
+            return [isPresent(value), isPresent(array[0]), isPresent(array[1]),
+                    isPresent(array[2]), copy[2] == example, table[1] == example,
+                    isPresent(table[2]), isPresent(table[3])]
+        }
+        @inline(never) func outerNil<T>(_: T.Type) -> T?? { nil }
+        let leading = PartFirst(source: leftPart, name: long)
+        let stockLeading = StockPartFirst(source: StockPart(label: long, source: "one", text: long), name: long)
+        precondition(MemoryLayout<PartFirst>.size == MemoryLayout<StockPartFirst>.size)
+        precondition(MemoryLayout<PartFirst?>.stride == MemoryLayout<StockPartFirst?>.stride)
+        precondition(MemoryLayout<PartFirst?>.alignment == MemoryLayout<StockPartFirst?>.alignment)
+        for present in [false, true] {
+            let value: PartFirst? = present ? leading : nil
+            let stockValue: StockPartFirst? = present ? stockLeading : nil
+            let expected = checkOptional(stockValue, stockLeading)
+            precondition(expected == [present, false, present, false, true, true, present, false])
+            precondition(checkOptional(value, leading) == expected)
+        }
+        // The outer nil has a nonzero extra inhabitant. A plain nil can
+        // zero the entire record and conceal a misplaced discriminator.
+        let tagWord = withUnsafeBytes(of: outerNil(PartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
+        let stockWord = withUnsafeBytes(of: outerNil(StockPartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
+        precondition(stockWord == 1 && tagWord == stockWord)
         let pair = BundlePair(name: long, first: leftPart, second: rightPart, note: long)
         var edited = pair
         edited.first = rightPart

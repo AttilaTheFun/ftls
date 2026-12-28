@@ -1585,8 +1585,11 @@ extension ELFMetadata {
         }
         // Linux ARM64 reserves 4096 low object addresses. In a direct
         // pair the optional already uses zero, leaving tags 1...4095.
+        // A group contributes its first String object word. Swift breaks
+        // ties between equally spare fields in declaration order.
         let spare = record.directPair ? 2 : record.fields.indices.first(where: {
-            record.isList($0) && !record.isOptionalList($0) || record.isString($0) && !record.isNullableString($0)
+            record.group($0) != nil || (record.isList($0) && !record.isOptionalList($0)) ||
+                (record.isString($0) && !record.isNullableString($0))
         }).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
         let get = text.count
         text.words(0x10000043)

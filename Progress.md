@@ -2015,3 +2015,12 @@ with an exact 86-input action graph and worker manifest. Client results
 matched stock Swift. The separate whole-module action matched 124 paths
 at Visor 9472e05 and stopped on Envelope.swift line 14, Codable. General
 nested records, full module compilation and app tests remain open.
+
+A follow-up check puts a three-String record first, before a plain
+String. Stock Swift stores the outer nil of the double optional at byte
+8. Before the fix the unoptimized FTLS provider left that word at zero.
+The witnesses now use the first nested String's object word. Both
+optimization levels matched stock on this word, layout, generic optional
+checks, array copies and dictionary lookups. The two paths calling
+ftls1_record_finishOptional already require a nonoptional first String
+through stringLayout or query result validation.
