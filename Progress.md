@@ -2183,3 +2183,27 @@ tests. Both Bazel targets, both driver builds and both worker modes passed.
 The parsers agreed on all 124 files. Node checked all Unicode scalar values
 and invalid boundaries in Fast and Compatible modes. The rebase onto
 a346cfa preserved both tested trees byte for byte.
+
+## VisorProtocol on Linux ARM64, 118 of 124 originals
+
+Using the same Visor pin (9472e05e48617c7c168b8e6fbebbc301bba9bd60),
+FTLS now also compiles SharedFolder, SubSessionCommand and SSHAddress.
+The official Swift client exercised both constrained Array lookups,
+including ties and parent traversal, command menus and absent payloads,
+nested hops, Unicode substrings, port boundaries and socket escapes.
+
+At 23f5da1 the client matched stock using whole and split FTLS objects
+at -Onone and -O. At both levels a client object compiled against stock
+also ran unchanged with the FTLS provider. At c6a045c the Bazel action
+graph and worker manifest contained exactly the same 118 original files.
+The imported client matched stock output.
+
+The full target delivered 124 paths and stopped at ContainerStatus.swift
+line 45 on the optional array of ClaudeAccountStatus. Six files remain
+across ContainerStatus, ServerControls, ServerControlsChange and their
+JSON extensions. Visor itself still awaits the complete module.
+
+Local verification at c6a045c passed 145 compiler, 9 inventory and 32
+differential tests, both Bazel targets, both drivers, both worker modes
+and parser agreement on all 124 originals. Node passed every Unicode
+scalar and the invalid boundaries in Fast and Compatible modes.
