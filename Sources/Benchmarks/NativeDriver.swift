@@ -825,7 +825,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("Flags.swift", """
         public func decide(_ flag: Bool) -> Int { flag ? 83 : 17 }
         """)
-    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags"]
+    try write("Integer.swift", """
+        extension FixedWidthInteger {
+            public init(bounded x: Double) {
+                if x.isNaN { self = 0 }
+                else if let n = Self(exactly: x.rounded(.towardZero)) { self = n }
+                else { self = x < 0 ? .min : .max }
+            }
+        }
+        public func narrow(_ x: Double) -> Int { Int(bounded: x) }
+        public func wide(_ x: Double) -> Int64 { Int64(bounded: x) }
+        """)
+    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -839,6 +850,17 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("main.swift", #"""
         import Foundation
         import WireABI
+        @inline(never) func bounded<T: FixedWidthInteger>(_ type: T.Type, _ x: Double) {
+            let expected = T(exactly: x.rounded(.towardZero)) ?? (x.isNaN ? .zero : x < 0 ? .min : .max)
+            precondition(T(bounded: x) == expected)
+        }
+        for x: Double in [.nan, -.infinity, .infinity, -0.5, -129, -2.75, 255.99, 256, Double(Int.max)] {
+            bounded(Int8.self, x)
+            bounded(UInt8.self, x)
+            bounded(Int128.self, x)
+            bounded(UInt128.self, x)
+            precondition(narrow(x) == Int(bounded: x) && wide(x) == Int64(bounded: x))
+        }
         // Use a wider register argument to exercise both i1 values with
         // nonzero high bits, including within the low byte.
         @_silgen_name("$s7WireABI6decideySiSbF")
@@ -906,7 +928,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         print("ok")
         """#)
-    let runtime = ["Arrays", "Strings", "Records"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+    let runtime = ["Arrays", "Strings", "Records", "IntegerValues"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
     for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects)] {
         try run(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
         guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
