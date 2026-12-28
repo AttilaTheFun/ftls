@@ -344,7 +344,40 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     let dir = temp.appendingPathComponent("StringABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
-    let library = #"""
+    // Compile the same mutations into the FTLS library and into the
+    // stock Swift client. Each state transition appends a decimal digit.
+    let order = """
+        enum Item: Equatable {
+            case number(Int)
+            case nested([String: Item])
+        }
+
+        struct Trace {
+            var log: Int
+            mutating func key() -> String { log = log * 10 + 1; return "k" }
+            mutating func item() -> Item { log = log * 10 + 2; return .number(log) }
+            mutating func index() -> Int { log = log * 10 + 3; return 0 }
+            mutating func value() -> Int { log = log * 10 + 4; return log }
+        }
+        public func traceOrder() -> Int {
+            var t = Trace(log: 0)
+            var dict: [String: Item] = [:]
+            dict[t.key()] = t.item()
+            var array: [Int] = [0]
+            array[t.index()] = t.value()
+            array.append(t.value())
+            var tree: [Item] = []
+            tree.append(t.item())
+            guard let x = dict["k"] else { return -1 }
+            guard case .number(let saved) = x else { return -2 }
+            guard case .number(let last) = tree[0] else { return -3 }
+            // Each stored number is a prefix of the final call sequence.
+            if saved != t.log / 10000 || array[0] != t.log / 100 { return -4 }
+            if array[1] != t.log / 10 || last != t.log { return -5 }
+            return t.log
+        }
+        """
+    let library = order + "\n" + #"""
         private struct PairReader {
             let digits: [Unicode.Scalar]
             var position: Int
@@ -576,7 +609,8 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         public func fallback(_ x: String) -> String { possible(x) ?? escaped() }
         """#
-    let host = #"""
+    let host = order.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
+        precondition(stockOrder() == 123442 && traceOrder() == stockOrder())
         @inline(never) func output(_ i: Int) -> String {
             echo(String(repeating: "λ", count: i) + String(i))
         }
