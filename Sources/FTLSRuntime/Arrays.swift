@@ -230,3 +230,53 @@ public func unsafeEnumCases<Element>(_ count: Int, _ type: Element.Type) -> [Ele
         initialized = count
     }
 }
+
+@_silgen_name("ftls1_scalars_copy")
+public func scalarsCopy(_ input: [Unicode.Scalar]) -> [Unicode.Scalar] { input }
+
+@_silgen_name("ftls1_scalars_release")
+public func scalarsRelease(_ input: consuming [Unicode.Scalar]) {}
+
+@_silgen_name("ftls1_scalars_make")
+public func scalarsMake(_ value: Unicode.Scalar, _ count: Int) -> [Unicode.Scalar] {
+    [Unicode.Scalar](repeating: value, count: count)
+}
+
+@_silgen_name("ftls1_scalars_count")
+public func scalarsCount(_ input: [Unicode.Scalar]) -> Int { input.count }
+
+@_silgen_name("ftls1_scalars_get")
+public func scalarsGet(_ input: [Unicode.Scalar], _ index: Int) -> Unicode.Scalar { input[index] }
+
+@_silgen_name("ftls1_scalars_set")
+public func scalarsSet(_ input: consuming [Unicode.Scalar], _ index: Int, _ value: Unicode.Scalar) -> [Unicode.Scalar] {
+    input[index] = value
+    return input
+}
+
+@_silgen_name("ftls1_scalars_append")
+public func scalarsAppend(_ input: consuming [Unicode.Scalar], _ value: Unicode.Scalar) -> [Unicode.Scalar] {
+    input.append(value)
+    return input
+}
+
+@_silgen_name("ftls1_scalars_removeFirst")
+public func scalarsRemoveFirst(_ input: consuming [Unicode.Scalar]) -> ([Unicode.Scalar], Unicode.Scalar) {
+    let first = input.removeFirst()
+    return (input, first)
+}
+
+@_silgen_name("ftls1_scalars_equal")
+public func scalarsEqual(_ lhs: [Unicode.Scalar], _ rhs: [Unicode.Scalar]) -> Bool { lhs == rhs }
+
+@_silgen_name("ftls1_scalars_concat")
+public func scalarsConcat(_ a: [Unicode.Scalar], _ b: [Unicode.Scalar]) -> [Unicode.Scalar] { a + b }
+
+@_silgen_name("ftls1_scalars_dropFirst")
+public func scalarsDropFirst(_ a: [Unicode.Scalar], _ n: Int) -> [Unicode.Scalar] { Array(a.dropFirst(n)) }
+
+@_silgen_name("ftls1_scalars_insert")
+public func scalarsInsert(_ input: consuming [Unicode.Scalar], _ value: Unicode.Scalar, _ index: Int) -> [Unicode.Scalar] {
+    input.insert(value, at: index)
+    return input
+}

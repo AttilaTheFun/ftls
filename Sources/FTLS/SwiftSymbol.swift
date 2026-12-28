@@ -155,11 +155,11 @@ public enum SwiftSymbol {
                 return true
             }
             switch type {
-            case "[Int]", "[UInt8]", "[Bool]", "[String]":
+            case "[Int]", "[UInt8]", "[Bool]", "[String]", "[Unicode.Scalar]":
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
                 tokens.append(.literal("G"))
-            case "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?":
+            case "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
                 guard append(String(type.dropLast())) else { return false }
                 tokens.append(.literal("Sg"))
             case "Unicode.Scalar":

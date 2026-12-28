@@ -1,10 +1,11 @@
 import FTLSCore
 
 enum ArrayElement: String, CaseIterable {
-    case byte = "[UInt8]", int = "[Int]", bool = "[Bool]", string = "[String]"
+    case byte = "[UInt8]", int = "[Int]", bool = "[Bool]", string = "[String]", unicode = "[Unicode.Scalar]"
 
     var type: ValueType {
         switch self {
+        case .unicode: .scalar(.unicode)
         case .byte: .scalar(.u8)
         case .int: .scalar(.nativeInt)
         case .bool: .bool
@@ -16,6 +17,7 @@ enum ArrayElement: String, CaseIterable {
 
     var prefix: String {
         switch self {
+        case .unicode: "ftls1_scalars_"
         case .byte: "ftls1_bytes_"
         case .int: "ftls1_ints_"
         case .bool: "ftls1_bools_"
@@ -135,10 +137,11 @@ extension ValueChecker {
     /// Materialize a slice without exposing ArraySlice's storage ABI.
     func materializeArray(_ argument: NodeID, at id: NodeID) throws -> Value {
         let parts = tree.children(argument)
-        if tree[argument].kind == .member, tree.text(argument) == "utf8", let base = parts.first {
+        if tree[argument].kind == .member, ["utf8", "unicodeScalars"].contains(tree.text(argument)), let base = parts.first {
             let string = try require(base, .string)
-            stringCall(.utf8, string)
-            let result = allocate(.array(.byte))
+            let bytes = tree.text(argument) == "utf8"
+            stringCall(bytes ? .utf8 : .unicodeScalars, string)
+            let result = allocate(.array(bytes ? .byte : .unicode))
             pop(result)
             return try acceptOwned(result, at: id)
         }

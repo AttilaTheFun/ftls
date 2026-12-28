@@ -39,6 +39,32 @@ extension ValueChecker {
         return Unicode.Scalar(bits)
     }
 
+    // UInt8 construction is total. For wider inputs validate before
+    // narrowing. The unsigned bounds check also rejects negative Ints.
+    func unicodeScalar(_ input: NodeID, expected: ValueType?) throws -> Value {
+        let direct = tree[input].kind == .integer && expected == .scalar(.unicode)
+        let value = try expr(input, expected: direct ? .scalar(.u8) : nil)
+        guard case .scalar(let source) = value.type,
+              [.u8, .u16, .u32, .int, .nativeInt].contains(source) else {
+            throw error(input, "expected UInt8, UInt16, UInt32 or Int")
+        }
+        if source == .u8 {
+            push(value)
+            return scalar(.unicode)
+        }
+        let word: Scalar = source.bits == 64 ? .u64 : .u32
+        let result = zero(.optional(.scalar(.unicode)))
+        // Accept [0, D800) and [E000, 110000) using wrapping subtraction.
+        body.code += [.get(value.first), .literal(word, 0xd800), .binary(.lt, word),
+                      .booleanBranch, .literal(.bool, 1), .alternate,
+                      .get(value.first), .literal(word, 0xe000), .binary(.wrapSub, word),
+                      .literal(word, 0x102000), .binary(.lt, word), .end,
+                      .set(result.first), .get(result.first), .branch, .get(value.first)]
+        if source.bits == 64 { body.code.append(.convert(source, .u32)) }
+        body.code += [.set(result.first + 1), .end]
+        return result
+    }
+
     /// Lower an immediate Range/ClosedRange.contains without constructing
     /// storage. Evaluate bounds once, trap on an invalid range, then evaluate
     /// the argument once. Comparing the upper bound directly avoids overflow.

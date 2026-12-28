@@ -304,6 +304,17 @@ extension ValueChecker {
         let context = expected?.payload ?? hint(rhs)?.payload
         let left = try expr(lhs, expected: context.map(ValueType.optional))
         guard case .optional(let payload) = left.type else { throw error(id, "expected an optional") }
+        if expected == left.type {
+            // A failable fallback can itself be nil. Keep the existing
+            // discriminator and evaluate that fallback only on the nil path.
+            let result = allocate(left.type)
+            body.code += [.get(left.first), .branch]
+            initializeResult(result, from: left)
+            body.code.append(.alternate)
+            initializeResult(result, from: try require(rhs, left.type))
+            body.code.append(.end)
+            return index.managed(left.type) ? try acceptOwned(result, at: id) : result
+        }
         let result = allocate(payload)
         body.code += [.get(left.first), .branch]
         initializeResult(result, from: Value(type: payload, first: left.first + 1, count: left.count - 1))

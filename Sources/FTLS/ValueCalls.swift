@@ -159,6 +159,13 @@ extension ValueChecker {
                     guard let byte = asciiByte(args[0].value) else { throw error(id, "expected a single ASCII literal") }
                     body.code.append(.literal(.u8, byte))
                     return scalar(.u8)
+                case .scalar(.f64) where index.runtime && args.count == 1 && args[0].label == "_" &&
+                    (hint(args[0].value) == .string || tree[args[0].value].kind == .string):
+                    let text = try require(args[0].value, .string)
+                    stringCall(.parseDouble, text)
+                    let result = allocate(.optional(.scalar(.f64)))
+                    pop(result)
+                    return result
                 case .scalar(let s) where (s.integer || s.floating) && args.count == 1 && args[0].label == "_":
                     let child = args[0].value
                     let literalContext = tree[child].kind == .integer || s.floating
@@ -176,6 +183,16 @@ extension ValueChecker {
                     return scalar(s)
                 case .string where args.count == 1 && args[0].label == "_":
                     return try stringConversion(args[0].value, at: id)
+                case .string where args.map(\.label) == ["repeating", "count"]:
+                    let text = try require(args[0].value, .string)
+                    let count = try require(args[1].value, intType)
+                    stringCall(.repeating, text, count)
+                    let result = allocate(.string)
+                    pop(result)
+                    return try acceptOwned(result, at: id)
+                case .string where [["_", "radix"], ["_", "radix", "uppercase"]].contains(args.map(\.label)):
+                    return try integerText(args[0].value, radix: args[1].value,
+                                           uppercase: args.count == 3 ? args[2].value : nil)
                 case .string where args.map(\.label) == ["decoding", "as"]:
                     let encoding = args[1].value
                     guard tree[encoding].kind == .member, tree.text(encoding) == "self",
@@ -234,6 +251,11 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if name == "Scalar", tree[base].kind == .reference, tree.text(base) == "Unicode",
+               local("Unicode") == nil, resolve("Unicode") == nil,
+               args.count == 1, args[0].label == "_" {
+                return try unicodeScalar(args[0].value, expected: context)
+            }
             if let module = moduleQualifier(base) {
                 guard let result = try importedCall(name, args, from: module, at: id) else {
                     throw error(id, "no imported function '\(module).\(name)'")
@@ -275,6 +297,32 @@ extension ValueChecker {
                 } else { initializeResult(receiver.value, from: value) }
                 initialized.formUnion(receiver.value.slots)
                 possiblyInitialized.formUnion(receiver.value.slots)
+                return .void
+            }
+            if name == "append", args.count == 1, ["_", "contentsOf"].contains(args[0].label),
+               tree[base].kind == .member, tree.text(base) == "unicodeScalars",
+               let storage = tree.children(base).first, let target = place(storage), target.value.type == .string {
+                guard discardedExpression == id, target.mutable, !inDefault, localName == nil else {
+                    throw error(id, "unicodeScalars.append requires a mutable String")
+                }
+                try checkRead(target.value, at: id)
+                let input = args[0].value
+                if args[0].label == "contentsOf" {
+                    let parts = tree.children(input)
+                    guard tree[input].kind == .subscriptCall, parts.count == 2, let range = parts.last,
+                          tree[range].kind == .binary, tree.text(range) == "..<" else {
+                        throw error(input, "expected a half-open slice of Unicode scalars")
+                    }
+                    let scalars = try require(parts.first!, .array(.unicode))
+                    let bounds = tree.children(range)
+                    let start = try require(bounds.first!, intType)
+                    let end = try require(bounds.last!, intType)
+                    stringCall(.appendScalars, target.value, scalars, start, end)
+                } else {
+                    let element = try require(input, .scalar(.unicode))
+                    stringCall(.appendScalar, target.value, element)
+                }
+                pop(target.value)
                 return .void
             }
             if let target = place(base), target.value.type == .string, name == "removeLast", args.isEmpty {
