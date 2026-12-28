@@ -1290,10 +1290,17 @@ extension ELFMetadata {
         }
         text.words(0x910003e8 | (inputs << 13))
         call(1 + localCount + slot)
-        load(0, saved + 1)
-        recordShape(owner, register: 1, text: &text)
-        text.words(0x910003e2 | (inputs << 13))
-        call(external(nullable ? "ftls1_record_finishOptional" : "ftls1_record_finish", strings: &strings))
+        if owner.directTagList {
+            // The private callee writes both lanes through x8. Swift returns
+            // the enum tag and the array storage in consecutive registers.
+            load(0, inputs)
+            load(1, inputs + 1)
+        } else {
+            load(0, saved + 1)
+            recordShape(owner, register: 1, text: &text)
+            text.words(0x910003e2 | (inputs << 13))
+            call(external(nullable ? "ftls1_record_finishOptional" : "ftls1_record_finish", strings: &strings))
+        }
         load(30, saved)
         text.words(0x910003ff | (frame << 13), 0xd65f03c0)
         recordMethod(name, start, text.count, strings: &strings)

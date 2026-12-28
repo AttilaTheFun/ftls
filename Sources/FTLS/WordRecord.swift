@@ -99,7 +99,8 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         init?(_ info: Callable, record: WordRecord, records: [String: WordRecord]) {
             name = info.function.name
-            if record.usesTable && !info.function.isThrowing {
+            let directFactory = record.directTagList && info.function.kind == .typeMethod && info.result == .record(record.name)
+            if (record.usesTable || directFactory) && !info.function.isThrowing {
                 if info.function.kind == .typeGetter, info.result == .scalar(.u16),
                    info.tree.storedGetterOffsets.contains(info.function.offset) {
                     form = .staticUInt16
@@ -239,7 +240,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                     args.count <= 16 && args.allSatisfy { $0.valid(records: records, enums: enums) }
             case .staticUInt16: return owner.usesTable
             case .factory(let args):
-                return owner.usesTable && args.count <= 16 && args.allSatisfy { $0.valid(records: records, enums: enums) }
+                return (owner.usesTable || owner.directTagList) && args.count <= 16 && args.allSatisfy { $0.valid(records: records, enums: enums) }
             case .recordQuery(_, let type, _):
                 return owner.indirect && owner.tags.allSatisfy({ $0.nullable != true }) && records.contains {
                     $0.name == type && $0.usesTable && owner.internalWords + $0.internalWords <= 244

@@ -58,6 +58,11 @@ extension ValueChecker {
             return result
         }
         let source = try bound?.source ?? expr(base)
+        var mapResult = expected?.payload
+        if method == "map", mapResult == nil, case .collection(_, false) = source.type,
+           tree[expression].kind == .call, case .record(let target) = hint(expression) {
+            mapResult = .collection(target, keyed: false)
+        }
         if method == "reduce", parts.count == 3 {
 
             let seed = try expr(parts[parts.startIndex + 1], expected: expected?.payload)
@@ -208,8 +213,8 @@ extension ValueChecker {
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]
             return try acceptOwned(output, at: id)
-        case .collection(let item, false) where method == "map" && expected?.payload.isNominalArray == true:
-            guard case .collection(let target, false) = expected?.payload else { throw error(id, "expected a nominal array") }
+        case .collection(let item, false) where method == "map" && mapResult?.isNominalArray == true:
+            guard case .collection(let target, false) = mapResult else { throw error(id, "expected a nominal array") }
             return try mapCollection(source, item: item, target: target, compact: false, at: id) { input in
                 self.scopes[self.scopes.count - 1][name] = Place(value: input, mutable: false)
                 return try self.require(expression, .record(target))

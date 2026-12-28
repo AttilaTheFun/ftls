@@ -185,7 +185,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for record in records ?? [] {
             for member in record.members ?? [] {
                 if case .maybeFactory = member.form { return 58 }
-                if member.form == .renderText { return 58 }
+                if member.form == .renderText || (record.directTagList && member.factoryArguments != nil) { return 58 }
             }
         }
         if records?.contains(where: { ($0.members ?? []).contains(where: \.typeMember) || $0.internalWords > 256 }) == true { return 57 }
@@ -668,7 +668,7 @@ extension Index {
                         }
                         continue
                     }
-                    if !fn.isPublic && (fn.kind == .getter || (fn.kind == .method && tree.restrictions[fn.offset] != nil) || (fn.kind == .initializer && fn.result == "Self?")) {
+                    if !fn.isPublic && (fn.kind == .getter || fn.kind == .typeGetter || fn.kind == .typeMethod || (fn.kind == .method && tree.restrictions[fn.offset] != nil) || (fn.kind == .initializer && fn.result == "Self?")) {
                         declarations[slot].linkName = prefix + "local_\(slot)"
                         continue
                     }

@@ -67,6 +67,10 @@ public enum SwiftSymbol {
             for (i, arg) in args.enumerated() {
                 switch arg.kind {
                 case .tag(let type), .record(let type), .array(let type):
+                    if encoder.positions[arg.spelling] != nil {
+                        guard encoder.append(arg.spelling) else { return nil }
+                        break
+                    }
                     guard valid(type), let name = encoder.words.encode(type) else { return nil }
                     let array = arg.kind == .array(type)
                     if array { encoder.tokens.append(.literal("Say")) }
@@ -75,6 +79,7 @@ public enum SwiftSymbol {
                     encoder.next += 2
                     if array { encoder.tokens.append(.literal("G")); encoder.next += 1 }
                     if arg.nullable { encoder.tokens.append(.literal("Sg")); encoder.next += 1 }
+                    encoder.positions[arg.spelling] = encoder.next - 1
                 default: guard encoder.append(arg.spelling) else { return nil }
                 }
                 if i == 0 && !single { encoder.tokens.append(.literal("_")) }
