@@ -119,7 +119,10 @@ extension ValueChecker {
             }) == true:
             stringCall(.allNumbers, source)
             return scalar(.bool)
-        case .string where method == "allSatisfy" || method == "contains":
+        case .string where method == "allSatisfy" || method == "contains" || method == "prefix",
+             .substring where method == "prefix":
+            let prefix = method == "prefix"
+            let count = prefix ? zero(.scalar(.nativeInt)) : .void
             let all = method == "allSatisfy"
             body.code.append(.literal(.bool, all ? 1 : 0))
             let answer = scalar(.bool)
@@ -136,8 +139,17 @@ extension ValueChecker {
             _ = endOperands(mark, preserving: .void)
             manage(character, copy: false)
             push(predicate)
-            if all { body.code.append(.not) }
-            body.code += [.branch, .get(predicate.first), .set(answer.first), .breakLoop, .end, .repeatLoop]
+            if all || prefix { body.code.append(.not) }
+            body.code += [.branch, .get(predicate.first), .set(answer.first), .breakLoop, .end]
+            if prefix {
+                body.code += [.get(count.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(count.first), .repeatLoop]
+                stringCall(.prefix, source, count)
+                body.code.append(source.type == .substring ? .get(source.first + 2) : .literal(.nativeInt, 0))
+                let result = allocate(.substring)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            body.code.append(.repeatLoop)
             return answer
         case .optional(let payload) where method == "map" || flat:
             let input = Value(type: payload, first: source.first + 1, count: source.count - 1)

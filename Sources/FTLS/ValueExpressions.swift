@@ -143,6 +143,10 @@ extension ValueChecker {
         case .transform: return try transform(id, expected)
         case .interpolation: return try interpolate(id)
         case .string:
+            if index.runtime, expected?.payload == .character, Self.scalarLiteral(name) != nil {
+                let storage = try inlineString(id)
+                return Value(type: .character, first: storage.first, count: 2)
+            }
             if index.runtime, expected == nil || expected?.payload == .string { return try inlineString(id) }
             guard expected?.payload == .scalar(.unicode), let codepoint = Self.scalarLiteral(name) else {
                 throw error(id, "expected a single scalar literal in a Unicode.Scalar context")
@@ -511,16 +515,27 @@ extension ValueChecker {
         push(try require(first!, .bool))
         body.code.append(.branch)
         let thenNode = parts[parts.startIndex + 1]
+        let mark = temporaries.count
         let yes: Value
         if let expected, case .optional = expected {
             // Promote the first arm before choosing the join type so
             // both "flag ? n : nil" and "flag ? nil : n" can typecheck.
             yes = try require(thenNode, expected)
-        } else { yes = try expr(thenNode, expected: expected) }
+        } else {
+            let firstValue = try expr(thenNode, expected: expected)
+            var tail = parts.last!
+            while tree[tail].kind == .conditional { tail = tree.children(tail).last! }
+            if expected == nil, tree[tail].kind == .reference, tree.text(tail) == "nil",
+               firstValue.type != .void, firstValue.type.payload == firstValue.type {
+                yes = try coerce(firstValue, to: .optional(firstValue.type), at: thenNode)
+            } else { yes = firstValue }
+        }
         let result = allocate(yes.type)
         initializeResult(result, from: yes)
+        _ = endOperands(mark, preserving: .void)
         body.code.append(.alternate)
         initializeResult(result, from: try require(parts.last!, result.type))
+        _ = endOperands(mark, preserving: .void)
         body.code.append(.end)
         return index.managed(result.type) ? try acceptOwned(result, at: id) : result
     }

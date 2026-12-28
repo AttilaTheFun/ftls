@@ -542,7 +542,9 @@ final class ValueChecker {
                 body.code += [.literal(.bool, 1), .set(earlyExit.first), .breakLoop, .end]
                 for (name, bound) in bindings {
                     let top = scopes.count - 1
-                    guard scopes[top][name] == nil else { throw error(id, "duplicate guard binding") }
+                    if let previous = scopes[top][name], previous.value.type != .optional(bound.value.type) {
+                        throw error(id, "duplicate guard binding")
+                    }
                     scopes[top][name] = bound
                 }
                 continue
@@ -648,7 +650,9 @@ final class ValueChecker {
                 guard try self.statements(parts.last!) else { throw error(id, "guard must exit") }
                 for (name, bound) in bindings {
                     let top = scopes.count - 1
-                    guard scopes[top][name] == nil else { throw error(id, "duplicate guard binding") }
+                    if let previous = scopes[top][name], previous.value.type != .optional(bound.value.type) {
+                        throw error(id, "duplicate guard binding")
+                    }
                     scopes[top][name] = bound
                 }
                 body.code.append(.end)

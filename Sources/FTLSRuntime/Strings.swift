@@ -366,3 +366,8 @@ public func characterNumber(_ text: String) -> Bool { Character(text).isNumber }
 public func limitedSplit(_ input: String, _ separator: String, _ limit: Int) -> [String] {
     input.split(separator: Character(separator), maxSplits: limit).map(String.init)
 }
+
+@_silgen_name("ftls1_string_characterAt")
+public func characterAt(_ text: String, _ offset: Int) -> String {
+    String(text[text.index(text.startIndex, offsetBy: offset)])
+}

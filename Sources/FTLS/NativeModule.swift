@@ -71,6 +71,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             if args.count(where: { !$0.floating }) - tags.nonzeroBitCount > 8 {
                 guard parameters.count <= 8, parameters.allSatisfy({ $0 == "String" }) else { return nil }
             }
+            if platform == .linux, parameters == ["String"], labels == ["_"], SwiftSymbol.optionalStringPair(result) != nil {
+                return Signature(parameters: args, result: .bool, moreResults: [.u64, .u64, .u64, .u64], nullableResult: true)
+            }
             if payload == "String" || ArrayElement(rawValue: payload) != nil {
                 let words: [Scalar] = payload == "String" ? [.u64, .u64] : [.nativeUInt]
                 if optional {
@@ -187,6 +190,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             record.optionalDoubleParameter != nil || record.tags.contains { $0.flags != nil } ||
                 record.members?.contains { $0.form == .recordDouble } == true
         }) == true { return 61 }
+        if exports.contains(where: { SwiftSymbol.optionalStringPair($0.result) != nil }) { return 62 }
         if exports.contains(where: { $0.storedText != nil }) { return 60 }
         if records?.contains(where: { record in
             (record.dateMask ?? 0) & record.optional != 0 || record.tags.contains { $0.initialCase != nil }
@@ -447,6 +451,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     public func swiftDeclarations() throws -> String {
         try validate()
         func spelling(_ type: String) -> String {
+            if let (first, second) = SwiftSymbol.optionalStringPair(type) {
+                return "(`\(first)`: Swift.String, `\(second)`: Swift.String)?"
+            }
             if type.hasSuffix("?") { return spelling(String(type.dropLast())) + "?" }
             if let element = ArrayElement(rawValue: type) { return "[Swift." + element.type.name + "]" }
             return "Swift." + type

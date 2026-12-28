@@ -364,6 +364,15 @@ public enum SwiftSymbol {
         return "$s" + module + parent + "V" + member + "AC" + type + "O"
     }
 
+    static func optionalStringPair(_ result: String) -> (String, String)? {
+        guard result.hasPrefix("("), result.hasSuffix(")?") else { return nil }
+        let parts = result.dropFirst().dropLast(2).split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ $0.hasSuffix(":String") }) else { return nil }
+        let names = parts.map { String($0.dropLast(7)) }
+        guard names[0] != names[1], names.allSatisfy({ isIdentifier($0) && $0 != "_" }) else { return nil }
+        return (names[0], names[1])
+    }
+
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
                        parameters: [String], result: String, instance: Bool = false) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
@@ -389,6 +398,11 @@ public enum SwiftSymbol {
             }
         }
         var encoder = Types(words: words, next: words.seen.count + (enumOwner == nil ? 0 : 1))
+        if let (first, second) = optionalStringPair(result) {
+            guard parameters == ["String"], labels == ["_"], let a = words.encode(first),
+                  let b = words.encode(second) else { return nil }
+            return text + "SS" + a + "_SS" + b + "tSgSSF" + (enumOwner == nil ? "" : "Z")
+        }
         if result == "Void" { text += "y" }
         else if !encoder.append(result) { return nil }
         if let first = parameters.first {

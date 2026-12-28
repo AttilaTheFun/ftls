@@ -21,6 +21,8 @@ enum ValueType: Hashable, Sendable {
     static let date = Self.record("FoundationEssentials.Date")
     static let substring = Self.record("$Substring")
     static let allowedCharacters = Self.record("$AlphanumericSet")
+    static let characterArray = Self.record("$Characters")
+    static let byteIterator = Self.record("$ByteIterator")
     static let character = Self.record("$Character")
     static let stringRange = Self.record("$StringRange")
     static let stringIndex = Self.record("String.Index")
@@ -151,8 +153,14 @@ struct ValueIndex: Sendable {
             // string of additional characters using ordinary managed slots.
             layouts[.allowedCharacters] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
                                                   memberwise: false, equatable: false)
+            let bytes = Field(name: "$bytes", type: .array(.byte), first: 0, mutable: false)
+            let cursor = Field(name: "$cursor", type: .scalar(.nativeInt), first: 1, mutable: false)
+            layouts[.byteIterator] = Layout(fields: [bytes, cursor], managed: true, lanes: [.nativeUInt, .nativeInt],
+                                             memberwise: false, equatable: false)
+            layouts[.characterArray] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
+                                               memberwise: false, equatable: false)
             layouts[.character] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
-                                         memberwise: false, equatable: false)
+                                         memberwise: false, equatable: true)
             // Materialized bytes start at zero, but Substring indices
             // remain relative to the original String.
             let origin = Field(name: "$origin", type: .scalar(.nativeInt), first: 2, mutable: false)
