@@ -926,6 +926,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
+    try write("Timing.swift", """
+        public struct Timing: Codable, Hashable {
+            public var label: String
+            public var note: String?
+            public var end: Double?
+            public init(label: String, note: String?, end: Double?) {
+                self.label = label
+                self.note = note
+                self.end = end
+            }
+        }
+        """)
     try write("Span.swift", """
         public struct Span: Codable, Hashable {
             public enum Mode: String, Codable { case active, paused }
@@ -946,7 +958,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Span"]
+                 "Projection", "Log", "Timing", "Span"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -970,6 +982,25 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        struct StockTiming: Hashable {
+            var label: String
+            var note: String?
+            var end: Double?
+        }
+        var a = Timing(label: long, note: nil, end: 0.0)
+        var b = Timing(label: long, note: nil, end: -0.0)
+        func checkTiming() {
+            let stock = StockTiming(label: long, note: nil, end: a.end)
+            precondition(a == b && a.hashValue == b.hashValue && Set([a]).contains(b))
+            precondition(a.hashValue == stock.hashValue)
+        }
+        checkTiming()
+        a.end = 3.25
+        b.end = -4
+        precondition(a.hashValue == StockTiming(label: long, note: nil, end: 3.25).hashValue)
+        a.end = nil
+        b.end = nil
+        checkTiming()
         var span = Span(label: long, start: -3.5)
         precondition(span.active && span.elapsed == nil && span.end == nil && span.reason == nil)
         precondition(MemoryLayout<Span>.offset(of: \Span.mode) == 33)
