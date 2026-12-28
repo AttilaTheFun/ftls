@@ -166,7 +166,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
         }
         if let list {
-            guard fields.indices.contains(list.index), isIdentifier(list.element), list.element != "_",
+            // Self arrays use a nominal substitution in both accessor and
+            // initializer symbols. Do not emit a regular element reference.
+            guard list.element != name, fields.indices.contains(list.index),
+                  isIdentifier(list.element), list.element != "_",
                   !isString(list.index), !isByte(list.index), !isDouble(list.index), !isOptional(list.index),
                   managed != nil else { return false }
         }
