@@ -996,3 +996,36 @@ Nimbus Linux arm64 passed `swift Tools/CI.swift` at 5aff5dc. SwiftPM
 ran 107 tests, Reference ran 8 inventory and 23 differential tests,
 and Bazel passed the default and both FTLS worker runs. The two workers
 produced identical artifacts. Node validated and ran Wasm independently.
+
+### Namespace metadata and model defaults
+
+On ARM64 Linux, FTLS now emits metadata for an exported caseless enum
+namespace. An official Swift client linked separately against the stock
+and FTLS objects for the original VersionTitle.swift. Both reported
+`VisorProtocol.VersionTitle`, resolved the mangled name to that same
+type and agreed on size zero and stride one. The four public symbols
+matched, including the descriptor, metadata and accessor. The stock and
+FTLS 30-case output comparisons still passed in both optimization modes.
+The multi-file driver test checks three namespaces against stock symbols
+and exercises both whole and split objects. This is ELF support only.
+Enums with cases and structs still need their own layouts and witnesses.
+
+Both parsers now handle typed stored defaults, static integer and string
+literals on structs, keyword labels and `first(where:)`. The value checker
+initializes literal fields before explicit initializers. Defaults with only
+an implicit memberwise initializer are diagnosed. Supported native arrays
+can short-circuit on a matching item and transfer ownership of a String
+result. Tests include a divisor of zero after a match, long strings,
+overwriting an initialized array, and invalidation on a field edit.
+
+At 80c7d1a on the same Visor pin, the FTLS worker again received exactly
+the 124 tracked sources. The native parser accepted 97 files independently.
+The first failure in the Bazel build moved to AgentKind.swift at line 30,
+the enum's failable initializer. Of the files tried as standalone modules
+only VersionTitle.swift emitted an object. Many inputs depend on other
+files. The whole module and Visor consumers remain unbuilt.
+
+Nimbus Linux arm64 passed `swift Tools/CI.swift` at 80c7d1a with
+109 SwiftPM tests and 8 inventory and 23 differential tests in Reference.
+Bazel's default and both worker runs passed, the worker artifacts matched
+and Node validated and executed the Wasm output.

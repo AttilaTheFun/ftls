@@ -237,6 +237,28 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func positive(_ bytes: [UInt8]) -> [Int] {
             bytes.compactMap({ $0 > 0 ? Int($0) : nil })
         }
+        struct Catalog {
+            static let base = 11
+            static let prefix: String = "marker"
+            var names: [String] = []
+            var revision: Int = 3
+            let seed: Int = 8
+            init(_ list: [String]) {
+                self.names = list
+                revision += seed
+            }
+        }
+        public func match(_ names: [String], for minimum: Int) -> String? {
+            let catalog = Catalog(names)
+            if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
+            return catalog.names.first { $0.count >= minimum }
+        }
+        public func firstSmall(_ input: [Int]) -> Int {
+            input.first(where: { value in 12 / value > 3 }) ?? -1
+        }
+        public func firstTrue(_ input: [Bool]) -> Bool {
+            input.first(where: \\.self) ?? false
+        }
         public func hasSmall(_ input: [Int]) -> Bool {
             if input.contains(where: { value in 12 / value > 3 }) { return true }
             return false
@@ -370,6 +392,11 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         precondition(positive([0, 1, 0, 2, 255, 0]) == [1, 2, 255])
         precondition(positive([]).isEmpty && positive([0, 0]).isEmpty)
+        precondition(firstSmall([4, 2, 0]) == 2 && firstSmall([6, 4]) == -1 && firstSmall([]) == -1)
+        precondition(firstTrue([false, true]) && !firstTrue([]) && !firstTrue([false]))
+        let longName = String(repeating: "台", count: 130)
+        precondition(match(["", "short", longName, "other"], for: 7) == longName)
+        precondition(match([], for: 0) == nil && match(["short"], for: 6) == nil)
         precondition(hasSmall([4, 2, 0]) && !hasSmall([6, 4]) && !hasSmall([]))
         precondition(!allLarge([4, 2, 0]) && allLarge([6, 4]) && allLarge([]))
         precondition(keepUnicode([0, 1, 2, 1], "") == [1, 1])
@@ -465,6 +492,8 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
                 sum &+= selectPayload(item, 1)!.utf8.count
                 sum &+= nestedText(item, 1)!.utf8.count
                 sum &+= firstMatch(texts)!.utf8.count
+                sum &+= match(texts, for: 100)!.utf8.count
+                sum &+= match(texts, for: 65536)?.utf8.count ?? 0
                 sum &+= editWords(texts)[0].count
                 sum &+= suffixed(texts)[0].count
                 sum &+= cleanNames(texts)[0].utf8.count

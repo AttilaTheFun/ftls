@@ -170,13 +170,7 @@ struct Parser: ~Copyable {
                     continue
                 }
                 if isStatic, try take("let") {
-                    let property = try name()
-                    if try take(":") { try require("String") }
-                    try require("=")
-                    guard token.kind == .string else { throw error("expected a String literal") }
-                    tree.appendStringConstant(owner: full, name: property.text, offset: property.offset,
-                                              literal: token.text, at: token.offset, isPublic: visible)
-                    try advance()
+                    try literalConstant(owner: full, isPublic: visible)
                     try separator()
                     continue
                 }
@@ -202,6 +196,19 @@ struct Parser: ~Copyable {
         if hasStrings { tree.stringRawValues[id] = raw }
         if iterable { tree.caseIterableEnums.insert(id) }
         if equatable { tree.equatableEnums.insert(id) }
+    }
+
+    mutating func literalConstant(owner: String, isPublic: Bool) throws {
+        let property = try name()
+        let type = try take(":") ? try typeName() : nil
+        try require("=")
+        guard token.kind == .integer || token.kind == .string else { throw error("expected a literal constant") }
+        let string = token.kind == .string
+        let result = type ?? (string ? "String" : "Int")
+        tree.appendLiteralConstant(owner: owner, name: property.text, offset: property.offset,
+                                   literal: token.text, at: token.offset, kind: string ? .string : .integer,
+                                   type: result, isPublic: isPublic)
+        try advance()
     }
 
     mutating func record(isPublic: Bool) throws {
@@ -242,6 +249,11 @@ struct Parser: ~Copyable {
                 continue
             }
             let isStatic = try take("static")
+            if isStatic, try take("let") {
+                try literalConstant(owner: owner, isPublic: visible)
+                try separator()
+                continue
+            }
             let mutates = !isStatic && token.text == "mutating"
             if mutates { try advance() }
             if token.text == "let" || token.text == "var" {
@@ -260,9 +272,14 @@ struct Parser: ~Copyable {
                         endOffset: blockEnd, isPublic: visible))
                 } else {
                     guard !ext, !isStatic else { throw error("expected a computed property") }
+                    var parts = [fieldType]
+                    if try take("=") {
+                        guard names.count == 1 else { throw error("expected a single initialized property") }
+                        parts.append(try expression().id)
+                    }
                     for field in names {
                         let id = tree.append(mutable ? .variable : .constant, at: field.offset,
-                                             text: field.text, children: [fieldType])
+                                             text: field.text, children: parts)
                         fields.append(id)
                         if visible { tree.publicFields.insert(id) }
                     }
@@ -312,8 +329,13 @@ struct Parser: ~Copyable {
                 if try take("_") {
                     parameter = try name()
                 } else {
-                    _ = try name()
-                    parameter = token.text == ":" ? label : try name()
+                    if ["for", "in", "as"].contains(label.text) {
+                        try advance()
+                        parameter = try name()
+                    } else {
+                        _ = try name()
+                        parameter = token.text == ":" ? label : try name()
+                    }
                 }
                 try require(":")
                 var parts = [try typeNode()]
@@ -725,7 +747,7 @@ struct Parser: ~Copyable {
 
     func transformArgument(_ arg: NodeID, for method: String) -> (String, NodeID)? {
         let input: NodeID
-        if method == "contains" {
+        if method == "contains" || method == "first" {
             guard tree[arg].kind == .argument, tree.text(arg) == "where",
                   let value = tree.children(arg).first else { return nil }
             input = value
@@ -766,7 +788,7 @@ struct Parser: ~Copyable {
                 }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", tree[e.id].kind == .member,
-                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(tree.text(e.id)) {
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "mapValues"].contains(tree.text(e.id)) {
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
                 e.height = max(e.height, body.height)

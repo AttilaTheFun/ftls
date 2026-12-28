@@ -103,16 +103,31 @@ struct ObjectFile {
                 table.entries.append(Entry(offset: 0, size: 0, name: symbol))
             }
         }
+        var metadata = ELFMetadata()
+        if platform == .linux, let api = index.interface, api.version >= 2 {
+            // Emit one descriptor per namespace, including for split-object
+            // builds. The file defining the first exported method owns it.
+            let included = range.map { slots in Set(slots.map { index.declarations[$0].symbol }) }
+            var seen: Set<String> = []
+            var owners: [String] = []
+            for item in api.exports {
+                guard let owner = item.enumOwner, seen.insert(owner).inserted,
+                      included?.contains(item.symbol) != false else { continue }
+                owners.append(owner)
+            }
+            try metadata.emit(module: api.name, owners: owners, text: &table.text,
+                              strings: &table.strings, functionCount: table.entries.count)
+        }
         // Mach-O's r_symbolnum is 24 bits and r_address is signed. Keep
         // every file offset representable, including tables and alignment.
         let bound = table.text.count + table.strings.count + table.calls.count * 24
-            + table.entries.count * 24 + 1024
+            + table.entries.count * 24 + 1024 + metadata.byteBound
         guard bound < Int(Int32.max), table.entries.count < 1 << 24 else {
             throw SourceFile(name: "<module>", source: "").error(0, "object file exceeds format limits")
         }
         let start = platform == .macOS ? Self.machText : Self.elfText
         let offsets = keepOffsets ? table.entries.map { start + $0.offset } : []
-        return Image(bytes: platform == .macOS ? machO(table) : elf(table), offsets: offsets)
+        return Image(bytes: platform == .macOS ? machO(table) : elf(table, metadata), offsets: offsets)
     }
 
     private func machO(_ table: borrowing Table) -> [UInt8] {
@@ -151,7 +166,7 @@ struct ObjectFile {
         return out.data
     }
 
-    private func elf(_ table: borrowing Table) -> [UInt8] {
+    private func elf(_ table: borrowing Table, _ metadata: borrowing ELFMetadata) -> [UInt8] {
         var names = Bytes()
         names.zeroes(1)
         let textName = names.string(".text")
@@ -162,36 +177,45 @@ struct ObjectFile {
         let stackName = names.string(".note.GNU-stack")
         let text = Self.elfText
         let relocations = (text + table.text.count + 7) & ~7
-        let symbols = relocations + table.calls.count * 24
-        let strings = symbols + (table.entries.count + 1) * 24
-        let sectionNames = strings + table.strings.count
+        let symbols = relocations + table.calls.count * 24 + metadata.textRelocations.count
+        let firstGlobal = 1 + metadata.localCount
+        let strings = symbols + (table.entries.count + firstGlobal) * 24 + metadata.globals.count
+        let extra = strings + table.strings.count
+        var contents = Bytes(), sections = Bytes()
+        metadata.layout(at: extra, names: &names, data: &contents, headers: &sections)
+        let sectionNames = extra + contents.count
         let headers = (sectionNames + names.count + 7) & ~7
         var out = Bytes()
         out.words(0x464c457f, 0x00010102, 0, 0) // ELF64, little endian
         out.words(0x00b70001, 1) // ET_REL, EM_AARCH64
         out.quads(0, 0, headers)
-        out.words(0, 64, 64 << 16, 7 | 5 << 16)
+        out.words(0, 64, 64 << 16, (7 + metadata.sectionCount) | 5 << 16)
         out.append(table.text)
         out.align(8)
         for call in table.calls {
-            out.quads(call.offset, ((call.symbol + 1) << 32) | 283, 0) // R_AARCH64_CALL26
+            out.quads(call.offset, ((call.symbol + firstGlobal) << 32) | 283, 0) // R_AARCH64_CALL26
         }
+        out.append(metadata.textRelocations)
         out.zeroes(24) // STN_UNDEF
+        out.append(metadata.locals)
         for (slot, entry) in table.entries.enumerated() {
             out.words(entry.name, slot < table.definitions ? 0x00010012 : 0x12) // STB_GLOBAL, STT_FUNC
             out.quads(entry.offset, entry.size)
         }
+        out.append(metadata.globals)
         out.append(table.strings)
+        out.append(contents)
         out.append(names)
         out.align(8)
         out.zeroes(64)
         out.section(textName, 1, text, table.text.count, flags: 6, alignment: 4)
         out.section(relaName, 4, relocations, symbols - relocations, flags: 0x40, link: 3,
                     info: 1, alignment: 8, stride: 24)
-        out.section(symName, 2, symbols, strings - symbols, link: 4, info: 1, alignment: 8, stride: 24)
+        out.section(symName, 2, symbols, strings - symbols, link: 4, info: firstGlobal, alignment: 8, stride: 24)
         out.section(strName, 3, strings, table.strings.count)
         out.section(shstrName, 3, sectionNames, names.count)
         out.section(stackName, 1, headers, 0)
+        out.append(sections)
         return out.data
     }
 }

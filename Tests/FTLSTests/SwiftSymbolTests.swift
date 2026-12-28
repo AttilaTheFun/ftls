@@ -115,3 +115,34 @@ import Testing
         #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(file) }
     }
 }
+
+@Test func invalidStoredDefaults() {
+    for source in [
+        "struct S { let x: Int = 1; init() { self.x = 2 } }",
+        "struct S { var x: Int = false; init() {} }",
+        "struct S { var x: Int = y; init(_ y: Int) {} }",
+        "struct S { var x: Int = 1 }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
+    }
+}
+
+@Test func storedDefaultEditInvalidatesInitializer() throws {
+    let compiler = Compiler()
+    var session = compiler.makeSession()
+    func source(_ revision: Int) -> SourceFile {
+        SourceFile(name: "State.swift", source: """
+            struct State {
+                var revision: Int32 = \(revision)
+                init() { revision += 1 }
+            }
+            func value() -> Int32 { State().revision }
+            """)
+    }
+    session.update(source(1))
+    let first = try session.compile()
+    session.update(source(2))
+    let second = try session.compile()
+    #expect(first.bytes != second.bytes)
+    #expect(try compiler.compile(sources: [source(2)]).bytes == second.bytes)
+}

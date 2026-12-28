@@ -125,6 +125,24 @@ private struct Adapter: ~Copyable {
         type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
     }
 
+    mutating func literalConstant(_ v: VariableDeclSyntax, owner: String) -> Bool {
+        guard v.modifiers.contains(where: { $0.name.text == "static" }),
+              v.bindingSpecifier.text == "let", v.bindings.count == 1, let binding = v.bindings.first,
+              binding.accessorBlock == nil, let n = binding.pattern.as(IdentifierPatternSyntax.self),
+              let literal = binding.initializer?.value else { return false }
+        let string = literal.is(StringLiteralExprSyntax.self)
+        if let text = literal.as(StringLiteralExprSyntax.self) {
+            guard text.openingPounds == nil, text.openingQuote.text == "\"",
+                  !text.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) else { return false }
+        } else if !literal.is(IntegerLiteralExprSyntax.self) { return false }
+        let result = binding.typeAnnotation.map { spelling($0.type) } ?? (string ? "String" : "Int")
+        tree.appendLiteralConstant(owner: owner, name: n.identifier.text, offset: n.offset,
+                                   literal: literal.trimmedDescription, at: literal.offset,
+                                   kind: string ? .string : .integer, type: result,
+                                   isPublic: v.modifiers.contains { $0.name.text == "public" })
+        return true
+    }
+
     mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
         let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
         let first = tree.functions.count
@@ -167,15 +185,7 @@ private struct Adapter: ~Copyable {
                       let b = v.bindings.first, let n = b.pattern.as(IdentifierPatternSyntax.self) {
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
                 let visible = v.modifiers.contains { $0.name.text == "public" }
-                if isStatic, v.bindingSpecifier.text == "let", b.accessorBlock == nil,
-                   b.typeAnnotation.map({ spelling($0.type) }) ?? "String" == "String",
-                   let literal = b.initializer?.value.as(StringLiteralExprSyntax.self),
-                   literal.openingPounds == nil, literal.openingQuote.text == "\"",
-                   !literal.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) {
-                    tree.appendStringConstant(owner: name, name: n.identifier.text, offset: n.offset,
-                                              literal: literal.trimmedDescription, at: literal.offset, isPublic: visible)
-                    continue
-                }
+                if literalConstant(v, owner: name) { continue }
                 guard v.bindingSpecifier.text == "var", let t = b.typeAnnotation?.type,
                       let accessor = b.accessorBlock else { throw error(v, "expected a computed property") }
                 let code = try getter(accessor)
@@ -223,12 +233,14 @@ private struct Adapter: ~Copyable {
                     endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
                     isPublic: sub.modifiers.contains { $0.name.text == "public" }))
             } else if let v = member.decl.as(VariableDeclSyntax.self) {
+                if literalConstant(v, owner: owner) { continue }
                 guard let t = v.bindings.last?.typeAnnotation?.type else { throw error(v, "expected type") }
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
                 let visible = v.modifiers.contains { $0.name.text == "public" }
                 let type = typeNode(t)
                 for b in v.bindings {
-                    guard let n = b.pattern.as(IdentifierPatternSyntax.self), b.initializer == nil else {
+                    guard let n = b.pattern.as(IdentifierPatternSyntax.self),
+                          b.initializer == nil || v.bindings.count == 1 && b.accessorBlock == nil else {
                         throw error(b, "unsupported property")
                     }
                     if let accessor = b.accessorBlock {
@@ -238,8 +250,10 @@ private struct Adapter: ~Copyable {
                             endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset, isPublic: visible))
                     } else {
                         guard !isStatic else { throw error(b, "expected a computed property") }
+                        var parts = [type]
+                        if let value = b.initializer?.value { parts.append(try expr(value)) }
                         let id = tree.append(v.bindingSpecifier.text == "let" ? .constant : .variable,
-                                             at: n.offset, text: n.identifier.text, children: [type])
+                                             at: n.offset, text: n.identifier.text, children: parts)
                         fields.append(id)
                         if visible { tree.publicFields.insert(id) }
                     }
@@ -511,10 +525,10 @@ private struct Adapter: ~Copyable {
               let member = call.calledExpression.as(MemberAccessExprSyntax.self),
               member.declName.argumentNames == nil else { return nil }
         let method = member.declName.baseName.text
-        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains"].contains(method) else { return nil }
+        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "mapValues"].contains(method) else { return nil }
         if call.leftParen == nil { return call.trailingClosure }
         guard call.trailingClosure == nil, call.arguments.count == 1, let argument = call.arguments.first,
-              argument.label?.text == (method == "contains" ? "where" : nil) else { return nil }
+              argument.label?.text == (method == "contains" || method == "first" ? "where" : nil) else { return nil }
         return argument.expression.as(ClosureExprSyntax.self)
     }
 
@@ -539,7 +553,7 @@ private struct Adapter: ~Copyable {
                c.arguments.count == 1, let argument = c.arguments.first, argument.trailingComma == nil,
                let path = argument.expression.as(KeyPathExprSyntax.self), path.root == nil {
                 let method = member.declName.baseName.text
-                guard (method == "contains" && argument.label?.text == "where") ||
+                guard (["contains", "first"].contains(method) && argument.label?.text == "where") ||
                       (["map", "flatMap", "compactMap", "filter", "allSatisfy"].contains(method) && argument.label == nil),
                       (1...62).contains(path.components.count) else { throw error(path, "unsupported key path transform") }
                 let callee = try postfix(c.calledExpression)

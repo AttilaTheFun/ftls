@@ -165,7 +165,11 @@ final class ValueChecker {
         for (id, parameter) in zip(fn.parameters, info.parameters) {
             try bind(id, allocate(parameter.type), mutable: false)
         }
-        if info.initializer { receiver = Place(value: allocate(info.result), mutable: true) }
+        if info.initializer {
+            let storage = allocate(info.result)
+            try initializeDefaults(storage)
+            receiver = Place(value: storage, mutable: true)
+        }
         let returns = try statements(fn.body)
         if !returns {
             if info.initializer || info.result == .void {
@@ -176,6 +180,37 @@ final class ValueChecker {
         }
         if info.result != .void || info.mutates { body.code.append(.unreachable) }
         return body
+    }
+
+    /// A property initializer belongs to the declaring type's file, even
+    /// when an extension supplies the constructor. It cannot see parameters
+    /// or a partially initialized self. Only independent literal trees are
+    /// accepted, so there are no calls into other user initializers here.
+    private func initializeDefaults(_ storage: Value) throws {
+        guard let layout = index.layouts[storage.type], !layout.defaults.isEmpty,
+              let (declaration, _) = index.records[storage.type.name] else { return }
+        let saved = (tree, scopes)
+        defer { (tree, scopes) = saved }
+        tree = declaration
+        scopes = [[:]]
+        func literal(_ id: NodeID) -> Bool {
+            switch tree[id].kind {
+            case .boolean, .integer, .floating: true
+            case .string: !tree.text(id).utf8.contains(92)
+            case .reference: tree.text(id) == "nil"
+            case .array, .prefix: tree.children(id).allSatisfy(literal)
+            default: false
+            }
+        }
+        for (field, node) in layout.defaults {
+            guard literal(node) else { throw error(node, "expected a literal stored property default") }
+            let value = project(storage, field)
+            let mark = temporaries.count
+            initializeResult(value, from: try require(node, field.type))
+            _ = endOperands(mark, preserving: .void)
+            initialized.formUnion(value.slots)
+            possiblyInitialized.formUnion(value.slots)
+        }
     }
 
     func finish(_ id: NodeID?, at location: NodeID) throws {

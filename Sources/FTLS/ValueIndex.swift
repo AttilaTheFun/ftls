@@ -51,6 +51,7 @@ struct Layout: Sendable {
     var payloadGroups: [(field: Field, tags: [Int])] = []
     var managed = false
     var lanes: [Scalar] = []
+    var defaults: [(field: Field, node: NodeID)] = []
     var memberwise: Bool
     var equatable: Bool
 }
@@ -84,7 +85,7 @@ struct Callable: Sendable {
 struct ValueIndex: Sendable {
     let target: Target
     private var types: [String: ValueType] = [:]
-    private var records: [String: (FileTree, Record)] = [:]
+    private(set) var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
     private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
@@ -343,8 +344,15 @@ struct ValueIndex: Sendable {
                 }
             }
             if managed(fieldType) { layout.managed = true }
-            layout.fields.append(Field(name: fieldName, type: fieldType, first: layout.lanes.count,
-                                       mutable: tree[id].kind == .variable))
+            let field = Field(name: fieldName, type: fieldType, first: layout.lanes.count,
+                              mutable: tree[id].kind == .variable)
+            layout.fields.append(field)
+            if let value = tree.children(id).dropFirst().first {
+                guard record.hasInitializer else {
+                    throw tree.file.error(Int(tree[id].offset), "stored defaults require an explicit initializer")
+                }
+                layout.defaults.append((field, value))
+            }
             layout.lanes += lanes(fieldType)
             guard layout.lanes.count <= 128 else {
                 throw tree.file.error(record.offset, "struct exceeds 128 scalar lanes")

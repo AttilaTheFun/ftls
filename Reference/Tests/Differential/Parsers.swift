@@ -377,6 +377,28 @@ func rejection(_ source: String) {
         public func positive(_ bytes: [UInt8]) -> [Int] {
             bytes.compactMap({ $0 > 0 ? Int($0) : nil })
         }
+        struct Catalog {
+            static let base = 11
+            static let prefix: String = "marker"
+            var names: [String] = []
+            var revision: Int = 3
+            let seed: Int = 8
+            init(_ list: [String]) {
+                self.names = list
+                revision += seed
+            }
+        }
+        public func match(_ names: [String], for minimum: Int) -> String? {
+            let catalog = Catalog(names)
+            if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
+            return catalog.names.first { $0.count >= minimum }
+        }
+        public func firstSmall(_ input: [Int]) -> Int {
+            input.first(where: { value in 12 / value > 3 }) ?? -1
+        }
+        public func firstTrue(_ input: [Bool]) -> Bool {
+            input.first(where: \.self) ?? false
+        }
         public func hasSmall(_ input: [Int]) -> Bool {
             if input.contains(where: { value in 12 / value > 3 }) { return true }
             return false
