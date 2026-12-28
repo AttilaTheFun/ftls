@@ -576,7 +576,7 @@ extension Index {
                         flagGetters[fn.owner, default: []].append(fn.name)
                         continue
                     }
-                    if fn.isPublic, let info = values?.functions[slot], record.internalWords <= 28, record.indirect, record.managed != nil, record.embedded == nil,
+                    if fn.isPublic, let info = values?.functions[slot], record.indirect, record.managed != nil, record.embedded == nil,
                        fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?" && labels.count == 1 &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),
                        case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,

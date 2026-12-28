@@ -806,18 +806,21 @@ extension ELFMetadata {
         func select(_ dst: Int, _ src: Int) {
             text.words(0x9a800000 | (dst << 16) | (src << 5) | dst) // csel dst,src,dst,eq
         }
-        // Ten private result slots plus saved LR. All managed inputs
-        // are borrowed and results transfer the active payload to Swift.
-        if let record {
-            // Extra room for an indirect receiver's outgoing stack words
-            // or the owned argument and indirect return of an initializer.
-            text.words(0xd10583ff, 0xf900affe)
-            if consumes {
-                text.words(0xa91007e0, 0xf9008be2, 0xf9008fe8) // save x0,x1,x2,x8 at slots 32...35
-            } else {
-                recordArguments(record, spillWords: 32, text: &text)
+        // A getter spills its receiver before ten union result slots.
+        // A failable initializer returns a presence lane and the record,
+        // followed by the owned union argument and indirect return address.
+        let lanes = record?.internalWords ?? 0
+        let spill = consumes ? 0 : max(0, lanes - 7) & ~1
+        let saved = consumes ? lanes + 1 : spill + 10
+        let frame = (saved + (consumes ? 6 : 2)) & ~1
+        text.words(0xd10003ff | (frame << 13), 0xf90003fe | ((frame - 1) << 10))
+        if consumes {
+            for (i, reg) in [0, 1, 2, 8].enumerated() {
+                text.words(0xf90003e0 | ((saved + i) << 10) | reg)
             }
-        } else { text.words(0xd10183ff, 0xf9002ffe) }
+        } else if let record {
+            recordArguments(record, spillWords: spill, text: &text)
+        }
         if consumes || (entry != nil && entry?.form != .parse) {
             let parameters = entry?.form == .key ? 2 : entry?.form == .index ? 1 : 0
             mov(9, parameters)
@@ -846,8 +849,7 @@ extension ELFMetadata {
             }
             if real != nil { text.words(0x9e670120) } // fmov d0,x9
         }
-        let getter = record != nil && !consumes
-        text.words(getter ? 0x910303e8 : 0x910003e8)
+        text.words(0x910003e8 | (spill << 13))
         textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
         text.words(0x94000000)
         if let record, consumes {
@@ -857,14 +859,14 @@ extension ELFMetadata {
                 if target == accessor { mov(0, 31) }
                 else {
                     mov(1, 0)
-                    text.words(0x910403e0) // add x0,sp,#256
+                    text.words(0x910003e0 | (saved << 13))
                     recordShape(layout.shape, register: 2, text: &text)
                 }
                 let helper = external(target, strings: &strings)
                 textRelocations.quads(text.count, (helper << 32) | 283, 0)
                 text.words(0x94000000)
             }
-            load(8, 35)
+            load(8, saved + 3)
             text.words(0x394003ea)
             var lane = 1
             for i in record.fields.indices {
@@ -899,7 +901,7 @@ extension ELFMetadata {
                 }
             }
         }
-        if getter { text.words(0x910303ff) }
+        if spill > 0 { text.words(0x910003ff | (spill << 13)) }
         let result = entry?.result ?? (consumes ? .flag : .value)
         switch result {
         case .flag: break
@@ -938,10 +940,8 @@ extension ELFMetadata {
                 select(2, 10)
             }
         }
-        if record != nil {
-            if getter { text.words(0xd10303ff) }
-            text.words(0xf940affe, 0x910583ff, 0xd65f03c0)
-        } else { text.words(0xf9402ffe, 0x910183ff, 0xd65f03c0) }
+        let remaining = frame - spill
+        text.words(0xf94003fe | ((remaining - 1) << 10), 0x910003ff | (remaining << 13), 0xd65f03c0)
         recordMethod(symbol, start, text.count, strings: &strings)
     }
 

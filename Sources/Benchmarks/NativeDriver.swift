@@ -988,6 +988,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Projection.swift", """
+        extension Wide {
+            public var tree: Tree { .text(v67) }
+            public init?(tree: Tree) {
+                guard let long = tree.text else { return nil }
+                self.init(title: long, \(values.joined(separator: ", ")))
+            }
+        }
         extension Log {
             public var tree: Tree {
                 var fields: [String: Tree] = ["state": .text(state.rawValue), "time": .number(time),
@@ -1464,6 +1471,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let large = Wide(title: long, \#(values.joined(separator: ", ")))
         precondition(large.id == long && large.ready && large.v68 && large.v65 == long && large.v70 == nil)
         precondition(large.v67 == long && large.v69 == -17 && large.v66 == 66)
+        precondition(Wide(tree: large.tree) == large && Wide(tree: .number(2)) == nil)
         var changed = large
         changed.v69 = nil
         precondition(changed.v69 == nil)
