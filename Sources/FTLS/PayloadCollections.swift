@@ -55,7 +55,9 @@ extension ImportedFunction {
 extension ValueChecker {
     func cellCall(_ op: CellOperation, _ inputs: Value...) {
         for value in inputs { push(value) }
-        body.code.append(.call(index.functions.count + op.slot))
+        if let base = inputs.first, case .collection(let item, _) = base.type {
+            collectionCall(op, item: item)
+        } else { body.code.append(.call(index.functions.count + op.slot)) }
     }
 
     private func transferCell(_ type: ValueType, storing: Bool, at id: NodeID) throws -> CellOperation {
@@ -88,6 +90,9 @@ extension ValueChecker {
     }
 
     func readCell(_ base: Value, item: String, keyed: Bool, key: Value, at id: NodeID) throws -> Value {
+        if let native = index.nativeUnions[item] {
+            return try nativeRead(base, layout: native.layout, keyed: keyed, key: key, at: id)
+        }
         cellCall(keyed ? .find : .at, base, key)
         let cell = scalar(.nativeUInt)
         if keyed {
@@ -110,6 +115,9 @@ extension ValueChecker {
     }
 
     func storeCell(_ target: Value, key: Value?, item: Value, unique: Bool, at id: NodeID) throws {
+        if case .record(let name) = item.type, let native = index.nativeUnions[name] {
+            return nativeStore(target, key: key, item: item, unique: unique, layout: native.layout)
+        }
         let cell = try packCell(item, at: id)
         if let key {
             body.code.append(.literal(.bool, unique ? 1 : 0))
@@ -126,7 +134,7 @@ extension ValueChecker {
               !keyed || parts.count.isMultiple(of: 2) else {
             throw error(id, "invalid collection literal or too many elements")
         }
-        cellCall(keyed ? .makeMap : .makeList)
+        collectionCall(keyed ? .makeMap : .makeList, item: item)
         let result = allocate(.collection(item, keyed: keyed))
         pop(result)
         for i in stride(from: 0, to: parts.count, by: keyed ? 2 : 1) {
