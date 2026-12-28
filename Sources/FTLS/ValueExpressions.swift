@@ -33,6 +33,11 @@ extension ValueChecker {
                let module = moduleQualifier(base) {
                 return index.imports.first { $0.module == module && $0.name == tree.text(member) }?.resultType
             }
+            if tree[member].kind == .member, let base = tree.children(member).first,
+               let (name, module) = importedMethod(base, name: tree.text(member)),
+               let item = index.imports.first(where: {
+                   $0.name == name && (module == nil || $0.module == module) && $0.visible(in: tree)
+               }) { return item.resultType }
             if tree.text(member) == "squareRoot", let base = tree.children(member).first { return hint(base) }
             return nil
         case .subscriptCall:

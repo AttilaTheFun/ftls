@@ -127,7 +127,10 @@ struct ValueIndex: Sendable {
                 let offset = Int(tree[id].offset)
                 try reserve(name, tree.file, offset)
                 let names = tree.children(id).map(tree.text)
-                guard !names.isEmpty, Set(names).count == names.count else {
+                let namespace = names.isEmpty && tree.stringRawValues[id] == nil &&
+                    !tree.caseIterableEnums.contains(id) && !tree.equatableEnums.contains(id) &&
+                    tree.functions.contains { $0.owner == name && $0.kind == .typeMethod }
+                guard namespace || (!names.isEmpty && Set(names).count == names.count) else {
                     throw tree.file.error(offset, "expected distinct enum cases")
                 }
                 let type = ValueType.record(name)

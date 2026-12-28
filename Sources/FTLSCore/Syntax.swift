@@ -152,6 +152,8 @@ public struct FileTree: Sendable {
     public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []
     public var publicTypeOffset: Int?
+    /// Top-level caseless enums whose public surface consists of static methods.
+    public var publicNamespaces: Set<String> = []
     public var needsValues = false
 
     public var calledNames: Set<String> {

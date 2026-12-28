@@ -29,3 +29,12 @@ import Testing
         #expect(joinedReadings(values) == render(values, offset: 0))
     }
 }
+
+@Test func importedNamespace() {
+    let long = String(repeating: "Swift 🛰", count: 10)
+    for suffix: String? in [nil, "", "2", long] {
+        let expected = suffix.map { $0.isEmpty ? long : "\(long) (\($0))" } ?? long
+        #expect(DisplayName.format(title: long, suffix: suffix) == expected)
+        #expect(caption(long, extra: suffix) == expected)
+    }
+}

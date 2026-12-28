@@ -13,6 +13,7 @@ private func snapshot(_ tree: FileTree) -> [String] {
         nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
         for child in children { visit(child) }
     }
+    nodes += tree.publicNamespaces.sorted().map { "namespace " + $0 }
     for id in tree.moduleImports { visit(id) }
     for record in tree.records {
         nodes.append("\(record.name) \(record.offset) \(record.equatable) \(record.hasInitializer)")
@@ -551,4 +552,13 @@ func rejection(_ source: String) {
         let b = try reference.compile(sources: [source], to: target)
         #expect(a.bytes == b.bytes)
     }
+}
+
+@Test func enumNamespaces() throws {
+    try compare([SourceFile(name: "Enum.swift", source: """
+        public enum Arithmetic {
+            public static func plus(_ a: Int32, by b: Int32) -> Int32 { a + b }
+        }
+        public func add(_ n: Int32) -> Int32 { Arithmetic.plus(n, by: 2) }
+        """)])
 }

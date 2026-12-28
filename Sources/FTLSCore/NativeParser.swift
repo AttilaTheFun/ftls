@@ -64,7 +64,7 @@ struct Parser: ~Copyable {
         try advance()
         while token.kind != .end {
             let isPublic = try take("public")
-            if isPublic && token.text != "func" { tree.publicTypeOffset = token.offset }
+            if isPublic && token.text != "func" && token.text != "enum" { tree.publicTypeOffset = token.offset }
             switch token.text {
             case "import":
                 try advance()
@@ -78,7 +78,7 @@ struct Parser: ~Copyable {
                 tree.needsValues = true
             case "enum":
                 tree.needsValues = true
-                try enumeration(owner: "")
+                try enumeration(owner: "", isPublic: isPublic)
             case "struct", "extension":
                 tree.needsValues = true
                 try record()
@@ -108,12 +108,15 @@ struct Parser: ~Copyable {
         }
     }
 
-    mutating func enumeration(owner: String) throws {
+    mutating func enumeration(owner: String, isPublic: Bool = false) throws {
+        let declaration = token.offset
+        let first = tree.functions.count
         try require("enum")
         let type = try name()
         let full = owner.isEmpty ? type.text : owner + "." + type.text
         var hasStrings = false, iterable = false, equatable = false
-        if try take(":") {
+        let inherits = try take(":")
+        if inherits {
             repeat {
                 if token.text == "Equatable" { equatable = true }
                 if token.text == "CaseIterable" {
@@ -156,12 +159,12 @@ struct Parser: ~Copyable {
                 } while try take(",")
             } else {
                 let visible = try take("public")
+                let isStatic = try take("static")
                 if token.text == "func" {
-                    try function(owner: full, kind: .method, isPublic: visible)
+                    try function(owner: full, kind: isStatic ? .typeMethod : .method, isPublic: visible)
                     try separator()
                     continue
                 }
-                let isStatic = try take("static")
                 if isStatic, try take("let") {
                     let property = try name()
                     if try take(":") { try require("String") }
@@ -186,6 +189,11 @@ struct Parser: ~Copyable {
         }
         let id = tree.append(.reference, at: type.offset, text: full, children: cases)
         tree.enumerations.append(id)
+        if isPublic {
+            if !inherits, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
+                tree.publicNamespaces.insert(full)
+            } else { tree.publicTypeOffset = declaration }
+        }
         if hasStrings { tree.stringRawValues[id] = raw }
         if iterable { tree.caseIterableEnums.insert(id) }
         if equatable { tree.equatableEnums.insert(id) }

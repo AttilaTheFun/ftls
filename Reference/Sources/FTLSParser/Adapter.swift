@@ -66,7 +66,9 @@ private struct Adapter: ~Copyable {
             return
         }
         tree.needsValues = true
-        if item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" { tree.publicTypeOffset = item.offset }
+        if !item.item.is(EnumDeclSyntax.self), item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" {
+            tree.publicTypeOffset = item.offset
+        }
         if let module = item.item.as(ImportDeclSyntax.self) {
             guard module.modifiers.isEmpty, module.attributes.isEmpty, module.importKindSpecifier == nil,
                   module.path.count == 1 else { throw error(module, "expected an unqualified import") }
@@ -121,6 +123,7 @@ private struct Adapter: ~Copyable {
 
     mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
         let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
+        let first = tree.functions.count
         var cases: [NodeID] = []
         let inherited = decl.inheritanceClause?.inheritedTypes.map { spelling($0.type) } ?? []
         guard Set(inherited).count == inherited.count,
@@ -179,6 +182,11 @@ private struct Adapter: ~Copyable {
         }
         let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)
         tree.enumerations.append(id)
+        if owner.isEmpty, decl.modifiers.contains(where: { $0.name.text == "public" }) {
+            if inherited.isEmpty, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
+                tree.publicNamespaces.insert(name)
+            } else { tree.publicTypeOffset = decl.offset }
+        }
         if strings { tree.stringRawValues[id] = raw }
         if inherited.contains("CaseIterable") { tree.caseIterableEnums.insert(id) }
         if inherited.contains("Equatable") { tree.equatableEnums.insert(id) }

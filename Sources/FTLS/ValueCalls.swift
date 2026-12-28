@@ -32,6 +32,20 @@ extension ValueChecker {
         return name
     }
 
+    /// Resolve Namespace.method and Module.Namespace.method without
+    /// leaking methods into the file's unqualified function lookup.
+    func importedMethod(_ base: NodeID, name: String) -> (String, String?)? {
+        guard !tree.moduleImports.isEmpty else { return nil }
+        let owner = tree.text(base)
+        if tree[base].kind == .member, let qualifier = tree.children(base).first,
+           let module = moduleQualifier(qualifier) {
+            return (owner + "." + name, module)
+        }
+        guard tree[base].kind == .reference, local(owner) == nil, resolve(owner) == nil,
+              localFunctions[owner] == nil, index.overloads[owner] == nil else { return nil }
+        return (owner + "." + name, nil)
+    }
+
     private func importedCall(_ name: String, _ args: [Argument], from module: String? = nil,
                               at id: NodeID) throws -> Value? {
         var match: Int?
@@ -226,6 +240,8 @@ extension ValueChecker {
                 }
                 return result
             }
+            if let (qualified, module) = importedMethod(base, name: name),
+               let result = try importedCall(qualified, args, from: module, at: id) { return result }
             if name == "contains", args.count == 1, args[0].label == "_", tree[args[0].value].kind == .string,
                let (text, separator) = try splitOperands(base) {
                 let part = try require(args[0].value, .string)

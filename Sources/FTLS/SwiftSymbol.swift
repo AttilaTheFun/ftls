@@ -4,12 +4,23 @@
 public enum SwiftSymbol {
     public static func function(module: String, name: String, labels: [String],
                                 parameters: [String], result: String) -> String? {
+        encode(module: module, enumOwner: nil, name: name, labels: labels, parameters: parameters, result: result)
+    }
+
+    static func encode(module: String, enumOwner: String?, name: String, labels: [String],
+                       parameters: [String], result: String) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
               labels.allSatisfy(isIdentifier) else { return nil }
         var words = Words()
-        guard let context = words.encode(module), let identifier = words.encode(name) else { return nil }
-        var text = "$s" + context + identifier
+        guard let context = words.encode(module) else { return nil }
+        var text = "$s" + context
+        if let enumOwner {
+            guard isIdentifier(enumOwner), let type = words.encode(enumOwner) else { return nil }
+            text += type + "O"
+        }
+        guard let identifier = words.encode(name) else { return nil }
+        text += identifier
         if !parameters.isEmpty {
             if labels.allSatisfy({ $0 == "_" }) { text += "y" }
             else {
@@ -20,7 +31,7 @@ public enum SwiftSymbol {
                 }
             }
         }
-        var encoder = Types(words: words, next: words.seen.count)
+        var encoder = Types(words: words, next: words.seen.count + (enumOwner == nil ? 0 : 1))
         if result == "Void" { text += "y" }
         else if !encoder.append(result) { return nil }
         if let first = parameters.first {
@@ -34,7 +45,7 @@ public enum SwiftSymbol {
                 encoder.tokens.append(.literal("t"))
             }
         } else { encoder.tokens.append(.literal("y")) }
-        return text + encoder.render() + "F"
+        return text + encoder.render() + (enumOwner == nil ? "F" : "FZ")
     }
 
     private static func standard(_ type: String) -> String? {
