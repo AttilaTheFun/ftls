@@ -555,7 +555,7 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
     print("ARM64 ELF enum value witnesses, reflection and nested optionals passed")
 }
 
-/// Each input has no function slots. The official frontend reads only
+/// Mix inputs with no function slots and records with one each. The frontend reads only
 /// FTLS's textual interface. Check concrete calls and indirect witnesses
 /// separately at the last spare tag and the first two-byte Optional.
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
@@ -574,7 +574,21 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             case local, remote = "on-another-computer", special = "⚠️"
         }
         """)
-    let names = ["Almost", "Full", "Kind"]
+    try write("Swapped.swift", """
+        public struct Swapped: Codable, Hashable {
+            public let x: Int
+            public let y: Int
+            public init(x: Int, y: Int) { self.x = y; self.y = x }
+        }
+        """)
+    try write("Endpoints.swift", """
+        public struct Endpoints: Codable, Hashable {
+            public var start: Int?
+            public var end: Int?
+            public init(start: Int?, end: Int?) { self.start = start; self.end = end }
+        }
+        """)
+    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -628,15 +642,35 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         boundary(Almost.t0, Almost.t254, a)
         boundary(Full.t0, Full.t255, b)
         try check(Kind.self)
+        let swapped = Swapped(x: 21, y: -4)
+        precondition(swapped.x == -4 && swapped.y == 21)
+        // Call the concrete methods as well as the indirect protocol witnesses.
+        struct Envelope: Codable {
+            let value: Endpoints
+            init(_ item: Endpoints) { value = item }
+            init(from decoder: any Decoder) throws { value = try Endpoints(from: decoder) }
+            func encode(to encoder: any Encoder) throws { try value.encode(to: encoder) }
+        }
+        for x: Int? in [nil, 0, Int.min] {
+            for y: Int? in [nil, 0, Int.max] {
+                let range = Endpoints(start: x, end: y)
+                precondition(range.start == x && range.end == y)
+                let bytes = try JSONEncoder().encode(Envelope(range))
+                let decoded = try JSONDecoder().decode(Endpoints.self, from: bytes)
+                let encoded = try JSONEncoder().encode(range)
+                let direct = try JSONDecoder().decode(Envelope.self, from: encoded)
+                precondition(range == direct.value && Set([range, decoded]).count == 1)
+            }
+        }
         print("ok")
         """#)
-    let runtime = ["Arrays", "Strings"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+    let runtime = ["Arrays", "Strings", "Records"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
     for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects)] {
         try run(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
         guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
             throw Failure("public raw enum ABI failed")
         }
     }
-    print("ARM64 ELF public raw enum interface, Codable, Hashable and 255/256 cases passed")
+    print("ARM64 ELF public raw enums and records, Codable, Hashable and 255/256 cases passed")
 }
 #endif
