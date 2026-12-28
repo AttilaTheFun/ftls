@@ -170,7 +170,8 @@ extension ValueChecker {
         let name = tree.text(id)
         if name == "nil", let expected, case .optional = expected { return zero(expected) }
         if let value = local(name) { return try read(value, at: id) }
-        if info.function.kind == .typeGetter, let owner = info.owner, let slot = getter(name, owner: owner, static: true) {
+        if info.function.kind == .typeGetter || info.function.kind == .typeMethod, let owner = info.owner,
+           let slot = getter(name, owner: owner, static: true) {
             return try emitCall(slot, nil, [], at: id)
         }
         if name == "rawValue", let receiver, index.stringRawValues[receiver.value.type] != nil {

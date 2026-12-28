@@ -319,7 +319,7 @@ final class ValueChecker {
         body.code.append(.exit)
     }
 
-    private func arrayLoop(_ id: NodeID, _ sequence: NodeID, _ block: NodeID, _ element: ArrayElement,
+    private func arrayLoop(_ id: NodeID, _ sequence: NodeID, _ block: NodeID,
                            enumerated: (NodeID, NodeID)? = nil) throws {
         // Swift iteration uses a snapshot even if the body mutates the input.
         let mark = owners.count
@@ -332,7 +332,11 @@ final class ValueChecker {
         _ = endOperands(temp, preserving: .void)
         defer { owners.removeLast(owners.count - mark) }
         let i = zero(.scalar(.nativeInt))
-        arrayCall(element, .count, array)
+        switch array.type {
+        case .array(let element): arrayCall(element, .count, array)
+        case .collection(_, false): cellCall(.countList, array)
+        default: throw error(sequence, "expected an array for iteration")
+        }
         let end = scalar(.nativeInt)
         body.code += [.loop, .get(i.first), .get(end.first), .binary(.lt, .nativeInt), .test]
         let step: [Instruction] = [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(i.first)]
@@ -342,12 +346,19 @@ final class ValueChecker {
             scopes.removeLast()
             loopSteps.removeLast()
         }
-        arrayCall(element, .get, array, i)
         // Loop exits unwind to the mark just before the current item.
         // On fallthrough release that item here before the next read.
         let itemMark = owners.count
-        let item = try arrayItem(element, at: id)
-        let bound = element == .string ? try binding(item, at: id) : item
+        let item: Value
+        switch array.type {
+        case .array(let element):
+            arrayCall(element, .get, array, i)
+            item = try arrayItem(element, at: id)
+        case .collection(let name, false):
+            item = try readCell(array, item: name, keyed: false, key: i, at: id)
+        default: throw error(sequence, "unsupported element access")
+        }
+        let bound = index.managed(item.type) ? try binding(item, at: id) : item
         if let (offset, name) = enumerated {
             if tree.text(offset) != "_" { try bind(offset, snapshot(i), mutable: false) }
             if tree.text(name) != "_" { try bind(name, bound, mutable: false) }
@@ -363,11 +374,9 @@ final class ValueChecker {
     private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID,
                            localResult: Value? = nil, earlyExit: Value? = nil) throws {
         if localResult != nil && tree[range].kind != .binary { throw error(range, "expected a local integer range") }
-        if index.runtime, tree[range].kind == .member, ["utf8", "unicodeScalars"].contains(tree.text(range)) {
-            return try arrayLoop(id, range, block, tree.text(range) == "utf8" ? .byte : .unicode)
-        }
-        if tree[range].kind == .reference || tree[range].kind == .member, case .array(let element) = hint(range) {
-            return try arrayLoop(id, range, block, element)
+        if index.runtime && (tree[range].kind == .reference || tree[range].kind == .member ||
+                             tree[range].kind == .transform) {
+            return try arrayLoop(id, range, block)
         }
         let low: NodeID, high: NodeID, inclusive: Bool, descending: Bool
         let bounds = tree.children(range)
@@ -649,10 +658,10 @@ final class ValueChecker {
                 guard nodes.count == 4, tree[nodes[2]].kind == .invoke,
                       tree.children(nodes[2]).count == 1, let member = tree.children(nodes[2]).first,
                       tree[member].kind == .member, tree.text(member) == "enumerated",
-                      let base = tree.children(member).first, case .array(let element) = hint(base) else {
+                      let base = tree.children(member).first, index.runtime else {
                     throw error(id, "expected an enumerated Array")
                 }
-                try arrayLoop(id, base, nodes[3], element, enumerated: (nodes[0], nodes[1]))
+                try arrayLoop(id, base, nodes[3], enumerated: (nodes[0], nodes[1]))
             case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:
                 let mark = owners.count

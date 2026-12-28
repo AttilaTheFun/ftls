@@ -106,6 +106,52 @@ extension ValueChecker {
                 throw error(id, flat ? "flatMap requires an optional result" : "expected a nonoptional map result")
             }
             return try finishOptional(value, mark: mark, at: id)
+        case .collection(let item, false)
+            where ["first", "firstIndex", "contains", "allSatisfy", "filter"].contains(method):
+            let i = zero(.scalar(.nativeInt))
+            cellCall(.countList, source)
+            let count = scalar(.nativeInt)
+            let output: Value
+            switch method {
+            case "first": output = zero(.optional(.record(item)))
+            case "firstIndex": output = zero(.optional(.scalar(.nativeInt)))
+            case "filter":
+                output = allocate(source.type)
+                collectionCall(.makeList, item: item)
+                pop(output)
+            default:
+                body.code.append(.literal(.bool, method == "allSatisfy" ? 1 : 0))
+                output = scalar(.bool)
+            }
+            body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+            let input = try readCell(source, item: item, keyed: false, key: i, at: id)
+            scopes[scopes.count - 1][name] = Place(value: input, mutable: false)
+            let predicate = try require(expression, .bool)
+            // Retain the candidate until the branch decision. A successful
+            // first transfers it to the result and skips the release below.
+            let keep = method == "first" || method == "filter"
+            _ = endOperands(keep && index.managed(input.type) ? mark + 1 : mark, preserving: .void)
+            push(predicate)
+            if method == "allSatisfy" { body.code.append(.not) }
+            body.code.append(.branch)
+            switch method {
+            case "filter":
+                try storeCell(output, key: nil, item: input, unique: false, at: id)
+            case "first":
+                body.code += [.literal(.bool, 1), .set(output.first)]
+                copy(input, to: output.first + 1)
+                body.code.append(.breakLoop)
+            case "firstIndex":
+                body.code += [.literal(.bool, 1), .set(output.first), .get(i.first),
+                              .set(output.first + 1), .breakLoop]
+            default:
+                body.code += [.get(predicate.first), .set(output.first), .breakLoop]
+            }
+            body.code.append(.end)
+            _ = endOperands(mark, preserving: .void)
+            body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
+                          .set(i.first), .repeatLoop]
+            return index.managed(output.type) ? try acceptOwned(output, at: id) : output
         case .collection(let item, false) where method == "compactMap":
             let i = zero(.scalar(.nativeInt))
             cellCall(.countList, source)

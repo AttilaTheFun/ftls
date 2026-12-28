@@ -1021,6 +1021,24 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 pair[1].level == nil && pair[1].scale == .high && pair[1].peak == 8.75 &&
                 batch.entries[2].level == -2.5 && batch.entries[2].label == value && pair[1].label == value
         }
+        public func inspectBatch(_ value: String) -> Bool {
+            var batch = Batch(label: value)
+            batch.entries = [Meter(label: value, level: 1), Meter(label: "second"), Meter(label: value, level: 3)]
+            let chosen = batch.entries.filter { $0.level != nil }
+            guard chosen.count == 2, let first = chosen.first(where: { $0.level == 3 }),
+                  first.label == value, chosen.contains(where: { $0.level == 1 }),
+                  chosen.allSatisfy({ $0.label == value }) else { return false }
+            var total = 0
+            for entry in batch.entries where entry.level != nil {
+                total += 1
+                batch.entries.append(entry)
+            }
+            guard total == 2, batch.entries.count == 5 else { return false }
+            for channel in Channel.allCases where channel.rawValue == "normal" {
+                return Channel.allCases.first { $0.rawValue == "priority" } == .priority
+            }
+            return false
+        }
         public func mapBatch(_ value: String) -> Bool {
             var batch = Batch(label: value)
             batch.entries.append(Meter(label: value, level: 2.5))
@@ -1130,6 +1148,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let before = references(tracked)
         for _ in 0..<32 {
             try checkTags(tracked)
+            precondition(inspectBatch(tracked))
             precondition(appendBatch(tracked))
             precondition(mapBatch(tracked))
         }
