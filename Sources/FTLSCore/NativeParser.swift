@@ -114,7 +114,6 @@ struct Parser: ~Copyable {
     }
 
     mutating func enumeration(owner: String, isPublic: Bool = false) throws {
-        let declaration = token.offset
         let first = tree.functions.count
         try require("enum")
         let type = try name()
@@ -210,7 +209,7 @@ struct Parser: ~Copyable {
         if isPublic && owner.isEmpty {
             if !inherits, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
                 tree.publicNamespaces.insert(full)
-            } else { tree.publicTypeOffset = declaration }
+            }
         }
         if hasStrings { tree.stringRawValues[id] = raw }
         if iterable { tree.caseIterableEnums.insert(id) }

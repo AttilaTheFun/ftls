@@ -6,6 +6,9 @@ struct EnumDescriptor: Sendable {
     let cases: [String]
     var rawValues: [String]?
     var iterable = false
+    var source: String?
+    var exported = false
+    var codable = false
 }
 
 /// Swift ABI records for non-generic, payload-free enums on AArch64 ELF.
@@ -13,7 +16,7 @@ struct EnumDescriptor: Sendable {
 /// sections and its relocation table. No target addresses are known here.
 struct ELFMetadata {
     private enum Section: Int, CaseIterable {
-        case descriptors, metadata, typeRefs, fields, registrations
+        case descriptors, metadata, typeRefs, fields, registrations, conformances, associations, caches
 
         var name: String {
             switch self {
@@ -22,12 +25,15 @@ struct ELFMetadata {
             case .typeRefs: "swift5_typeref"
             case .fields: "swift5_fieldmd"
             case .registrations: "swift5_type_metadata"
+            case .conformances: "swift5_protocol_conformances"
+            case .associations: "swift5_assocty"
+            case .caches: ".data"
             }
         }
 
         var alignment: Int {
             switch self {
-            case .metadata: 8
+            case .metadata, .caches: 8
             case .typeRefs: 2
             default: 4
             }
@@ -51,6 +57,10 @@ struct ELFMetadata {
     }
 
     private var parts = [Part]()
+    private var exported = false
+    private var firstGlobal = 0
+    private var cells: [String: Int] = [:]
+    private var helpers: [String: Int] = [:]
     private(set) var locals = Bytes()
     private(set) var globals = Bytes()
     private(set) var textRelocations = Bytes()
@@ -122,13 +132,18 @@ struct ELFMetadata {
                                   text: inout Bytes, strings: inout Bytes) {
         textRelocations.quads(text.count, (helper << 32) | 282, 0)
         text.words(0x14000000)
-        globals.words(strings.string(symbol), 0x00010212)
+        globals.words(strings.string(symbol), exported ? 0x00010312 : 0x00010212)
         globals.quads(start, text.count - start)
     }
 
     private mutating func enumEntries(_ type: EnumDescriptor, module: String, value: Int,
-                                      raw: Int, cases: Int, text: inout Bytes, strings: inout Bytes) throws {
+                                      raw: Int, cases: Int, prefix: String, descriptor: Int, typeRef: Int,
+                                      text: inout Bytes, strings: inout Bytes) throws {
         let count = type.cases.count
+        var rawGetter: Int?
+        var rawInit: Int?
+        var rawTable: Int?
+        var allCases: Int?
         if let names = type.rawValues,
            let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "rawValue") {
             let ro = Section.descriptors.rawValue
@@ -145,10 +160,13 @@ struct ELFMetadata {
             }
             for name in names { parts[ro].data.data.append(contentsOf: name.utf8) }
 
+            rawTable = table
             let getter = text.count
             address(.descriptors, table, register: 1, text: &text)
             forward(property + "SSvg", start: getter, helper: raw, text: &text, strings: &strings)
+            rawGetter = getter
             let initializer = text.count
+            rawInit = initializer
             address(.descriptors, table, register: 2, text: &text)
             text.words(0xd2800003 | (count << 5)) // mov x3, #count
             forward(property + "ACSgSS_tcfC", start: initializer, helper: raw + 1, text: &text, strings: &strings)
@@ -156,11 +174,15 @@ struct ELFMetadata {
         if type.iterable,
            let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "allCases") {
             let getter = text.count
+            allCases = getter
             text.words(0xd2800000 | (count << 5)) // mov x0, #count
             address(.metadata, value, register: 1, text: &text)
             text.words(0xaa0103e2) // mov x2, x1
             forward(property + "SayACGvgZ", start: getter, helper: cases, text: &text, strings: &strings)
         }
+        guard count > 0 else { return }
+        conformances(type, prefix: prefix, descriptor: descriptor, value: value, typeRef: typeRef,
+                         rawTable: rawTable, rawGetter: rawGetter, rawInit: rawInit, allCases: allCases, text: &text, strings: &strings)
     }
 
     mutating func emit(module: String, owners: [EnumDescriptor], text: inout Bytes,
@@ -178,6 +200,7 @@ struct ELFMetadata {
             locals.quads(0, 0)
         }
         let first = 1 + localCount + functionCount
+        firstGlobal = first
         let empty = owners.contains { $0.cases.isEmpty }
         if empty {
             globals.words(strings.string("$sytWV"), 0x10)
@@ -214,6 +237,7 @@ struct ELFMetadata {
         parts[ro].data.words(0, 0, 4)
         _ = parts[ro].data.string(module)
         for type in owners {
+            exported = type.exported
             let owner = type.name
             let count = type.cases.count
             if count != 0 && tables[count] == nil {
@@ -230,7 +254,7 @@ struct ELFMetadata {
             let value = parts[rw].data.count + 16
             let accessor = first + globals.count / 24
             // STV_HIDDEN for internal types, STV_PROTECTED for public namespaces.
-            let visibility = count == 0 ? 0x300 : 0x200
+            let visibility = count == 0 || type.exported ? 0x300 : 0x200
             globals.words(strings.string(prefix + "Ma"), 0x00010012 | visibility)
             globals.quads(text.count, 16)
             globals.words(strings.string(prefix + "Mn"), (Section.descriptors.index << 16) | visibility | 0x11)
@@ -263,19 +287,32 @@ struct ELFMetadata {
 
             // Symbolic reference to a context descriptor, then a field
             // descriptor with one empty-payload record per case.
+            parts[refs].data.align(2)
             let typeRef = parts[refs].data.count
             parts[refs].data.data.append(1)
             parts[refs].pointer(to: Section.descriptors.symbol, offset: descriptor)
             parts[refs].data.zeroes(1)
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
             parts[fields].data.words(0, (12 << 16) | 2, count)
-            for item in type.cases {
+            for (tag, item) in type.cases.enumerated() {
+                // Resilient Swift consumers load each case's tag from a
+                // protected UInt32. The payload-free order is declaration order.
+                if type.exported {
+                    guard let name = SwiftSymbol.enumProperty(module: module, name: type.name, property: item) else {
+                        throw SourceFile(name: module, source: "").error(0, "unsupported enum case symbol '\(item)'")
+                    }
+                    parts[ro].data.align(4)
+                    globals.words(strings.string(name + "yA2CmFWC"), (Section.descriptors.index << 16) | 0x311)
+                    globals.quads(parts[ro].data.count, 4)
+                    parts[ro].data.words(tag)
+                }
                 let fieldName = parts[ro].data.string(item)
                 parts[fields].data.words(0, 0)
                 parts[fields].pointer(to: Section.descriptors.symbol, offset: fieldName)
             }
             parts[registrations].pointer(to: Section.descriptors.symbol, offset: descriptor)
-            try enumEntries(type, module: module, value: value, raw: raw, cases: cases, text: &text, strings: &strings)
+            try enumEntries(type, module: module, value: value, raw: raw, cases: cases,
+                            prefix: prefix, descriptor: descriptor, typeRef: typeRef, text: &text, strings: &strings)
         }
     }
 
@@ -285,7 +322,7 @@ struct ELFMetadata {
         for section in Section.allCases {
             let part = parts[section.rawValue]
             data.zeroes((-(start + data.count)) & (section.alignment - 1))
-            let flags = section == .metadata ? 3 : 2
+            let flags = section == .metadata || section == .caches ? 3 : 2
             headers.section(names.string(section.name), 1, start + data.count, part.data.count,
                             flags: flags, alignment: section.alignment)
             data.append(part.data)
@@ -293,6 +330,208 @@ struct ELFMetadata {
             headers.section(names.string(".rela" + section.name), 4, start + data.count, part.relocations.count,
                             flags: 0x40, link: 3, info: section.index, alignment: 8, stride: 24)
             data.append(part.relocations)
+        }
+    }
+}
+
+// Swift's resilient protocols describe each requirement by its address.
+// Use relative indirect pointers through local relocation cells for symbols
+// owned by libswiftCore. Local witnesses and type records use direct offsets.
+extension ELFMetadata {
+    private struct Witness {
+        let requirement: String
+        let isReference: Bool
+        let offset: Int
+
+        init(_ name: String, function: Int) {
+            requirement = name
+            isReference = false
+            offset = function
+        }
+
+        init(_ name: String, reference: Int) {
+            requirement = name
+            isReference = true
+            offset = reference + 1
+        }
+    }
+
+    private mutating func external(_ name: String, strings: inout Bytes) -> Int {
+        if let index = helpers[name] { return index }
+        let index = firstGlobal + globals.count / 24
+        globals.words(strings.string(name), 0x10)
+        globals.quads(0, 0)
+        helpers[name] = index
+        return index
+    }
+
+    private mutating func cell(_ name: String, strings: inout Bytes) -> Int {
+        if let offset = cells[name] { return offset }
+        let target = external(name, strings: &strings)
+        let section = Section.metadata.rawValue
+        let offset = parts[section].data.count
+        parts[section].pointer(to: target, absolute: true)
+        cells[name] = offset
+        return offset
+    }
+
+    // A resilient witness table is instantiated and cached by the runtime.
+    // Only its private cache is writable. The descriptor and its registration
+    // in swift5_protocol_conformances must outlive the process's first cast.
+    @discardableResult
+    private mutating func conformance(_ name: String, prefix: String, descriptor: Int,
+                                      requirements: [Witness], strings: inout Bytes) -> Int {
+        let ro = Section.descriptors.rawValue
+        let cache = Section.caches.rawValue
+        let proto = cell("$s" + name + "Mp", strings: &strings)
+        parts[ro].data.align(4)
+        let start = parts[ro].data.count
+        parts[ro].pointer(to: Section.metadata.symbol, offset: proto + 1)
+        parts[ro].pointer(to: Section.descriptors.symbol, offset: descriptor)
+        // No fixed pattern. HasResilientWitnesses | HasGenericWitnessTable.
+        parts[ro].data.words(0, 0x30000, requirements.count)
+        for witness in requirements {
+            let requirement = cell("$s" + witness.requirement, strings: &strings)
+            parts[ro].pointer(to: Section.metadata.symbol, offset: requirement + 1)
+            let symbol = witness.isReference ? Section.typeRefs.symbol : localCount
+            parts[ro].pointer(to: symbol, offset: witness.offset)
+        }
+        // Two UInt16 fields, an absent instantiator, then private storage.
+        parts[ro].data.words(0x10000, 0)
+        parts[ro].pointer(to: Section.caches.symbol, offset: parts[cache].data.count)
+        parts[cache].data.zeroes(16 * 8)
+        parts[Section.conformances.rawValue].pointer(to: Section.descriptors.symbol, offset: start)
+        globals.words(strings.string(prefix + name + "AAMc"), (Section.descriptors.index << 16) | (exported ? 0x311 : 0x211))
+        globals.quads(start, parts[ro].data.count - start)
+        return start
+    }
+
+    private mutating func association(_ name: String, protocolName: String, typeRef: Int, target: Int) {
+        let section = Section.associations.rawValue
+        let refs = Section.typeRefs.rawValue
+        parts[refs].data.align(2)
+        let proto = parts[refs].data.string(protocolName)
+        let field = parts[Section.descriptors.rawValue].data.string(name)
+        parts[section].pointer(to: Section.typeRefs.symbol, offset: typeRef)
+        parts[section].pointer(to: Section.typeRefs.symbol, offset: proto)
+        parts[section].data.words(1, 8)
+        parts[section].pointer(to: Section.descriptors.symbol, offset: field)
+        parts[section].pointer(to: Section.typeRefs.symbol, offset: target)
+    }
+
+    private mutating func accessorRef(_ function: Int) -> Int {
+        let refs = Section.typeRefs.rawValue
+        parts[refs].data.align(2)
+        let start = parts[refs].data.count
+        parts[refs].data.data += [0xff, 7] // symbolic reference to a witness accessor
+        parts[refs].pointer(to: localCount, offset: function)
+        parts[refs].data.zeroes(1)
+        return start
+    }
+
+    private mutating func tailCall(_ name: String, text: inout Bytes, strings: inout Bytes) {
+        let symbol = external(name, strings: &strings)
+        textRelocations.quads(text.count, (symbol << 32) | 282, 0)
+        text.words(0x14000000)
+    }
+
+    // Generic Swift results arrive indirectly in x8. Preserve the destination
+    // and LR around a concrete call and transfer ownership into that buffer.
+    private func indirectResult(_ callee: Int, store: Int, text: inout Bytes) {
+        text.words(0xa9bf7be8) // stp x8, x30, [sp, #-16]!
+        let delta = UInt32(truncatingIfNeeded: (callee - text.count) / 4)
+        text.u32(0x94000000 | (delta & 0x03ffffff))
+        text.words(0xa8c17be8, store, 0xd65f03c0) // ldp x8, x30, [sp], #16 ; store ; ret
+    }
+
+    private mutating func conformances(_ type: EnumDescriptor, prefix: String, descriptor: Int, value: Int,
+                                        typeRef: Int, rawTable: Int?, rawGetter: Int?, rawInit: Int?,
+                                        allCases: Int?, text: inout Bytes, strings: inout Bytes) {
+        // All no-payload enums are Equatable. Generic arguments are addresses.
+        let equal = text.count
+        text.words(0x39400000, 0x39400021, 0x6b01001f, 0x1a9f17e0, 0xd65f03c0)
+        let equality = conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
+            Witness("SQ2eeoiySbx_xtFZTq", function: equal)
+        ], strings: &strings)
+        let refs = Section.typeRefs.rawValue
+        if let rawTable, let rawGetter, let rawInit {
+            parts[refs].data.align(2)
+            let string = parts[refs].data.string("SS")
+            association("RawValue", protocolName: "$sSY", typeRef: typeRef, target: string)
+            let initialize = text.count
+            text.words(0xa9400400) // ldp x0, x1, [x0] (consumed String)
+            indirectResult(rawInit, store: type.cases.count == 256 ? 0x79000100 : 0x39000100, text: &text)
+            let getter = text.count
+            text.words(0x39400280) // ldrb w0, [x20] (swiftself)
+            indirectResult(rawGetter, store: 0xa9000500, text: &text) // stp x0, x1, [x8]
+            conformance("SY", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("8RawValueSYTl", reference: string),
+                Witness("SY8rawValuexSg03RawB0Qz_tcfCTq", function: initialize),
+                Witness("SY8rawValue03RawB0QzvgTq", function: getter),
+            ], strings: &strings)
+            if type.codable {
+                let decode = text.count
+                text.words(0xaa0803e1) // mov x1, x8 (uninitialized result)
+                address(.descriptors, rawTable, register: 2, text: &text)
+                text.words(0xd2800003 | (type.cases.count << 5))
+                tailCall("ftls1_enum_decode", text: &text, strings: &strings)
+                let encode = text.count
+                text.words(0x39400281) // ldrb w1, [x20]
+                address(.descriptors, rawTable, register: 2, text: &text)
+                tailCall("ftls1_enum_encode", text: &text, strings: &strings)
+                conformance("Se", prefix: prefix, descriptor: descriptor, requirements: [
+                    Witness("Se4fromxs7Decoder_p_tKcfCTq", function: decode)
+                ], strings: &strings)
+                conformance("SE", prefix: prefix, descriptor: descriptor, requirements: [
+                    Witness("SE6encode2toys7Encoder_p_tKFTq", function: encode)
+                ], strings: &strings)
+            }
+            let base = accessorRef(text.count)
+            address(.descriptors, equality, register: 0, text: &text)
+            address(.metadata, value, register: 1, text: &text)
+            text.words(0xaa1f03e2) // mov x2, xzr
+            tailCall("swift_getWitnessTable", text: &text, strings: &strings)
+
+            let hash = text.count
+            text.words(0x39400280)
+            address(.descriptors, rawTable, register: 1, text: &text)
+            tailCall("ftls1_enum_hashValue", text: &text, strings: &strings)
+            let combine = text.count
+            text.words(0x39400281)
+            address(.descriptors, rawTable, register: 2, text: &text)
+            tailCall("ftls1_enum_hashInto", text: &text, strings: &strings)
+            let seeded = text.count
+            text.words(0x39400281)
+            address(.descriptors, rawTable, register: 2, text: &text)
+            tailCall("ftls1_enum_rawHash", text: &text, strings: &strings)
+            conformance("SH", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("SHSQTb", reference: base),
+                Witness("SH9hashValueSivgTq", function: hash),
+                Witness("SH4hash4intoys6HasherVz_tFTq", function: combine),
+                Witness("SH13_rawHashValue4seedS2i_tFTq", function: seeded),
+            ], strings: &strings)
+        }
+        if let allCases {
+            parts[refs].data.align(2)
+            let array = parts[refs].data.count
+            parts[refs].data.data += [83, 97, 121, 1] // Say + symbolic context
+            parts[refs].pointer(to: Section.descriptors.symbol, offset: descriptor)
+            parts[refs].data.data += [71, 0] // G
+            association("AllCases", protocolName: "$ss12CaseIterableP", typeRef: typeRef, target: array)
+            let collection = accessorRef(text.count)
+            // The associated type metadata in x0 is already Array<Self>.
+            text.words(0xaa0003e1)
+            let slot = cell("$sSayxGSlsMc", strings: &strings)
+            address(.metadata, slot, register: 0, text: &text)
+            text.words(0xf9400000, 0xaa1f03e2) // ldr x0, [x0] ; mov x2, xzr
+            tailCall("swift_getWitnessTable", text: &text, strings: &strings)
+            let list = text.count
+            indirectResult(allCases, store: 0xf9000100, text: &text)
+            conformance("s12CaseIterable", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("s12CaseIterableP8AllCasesAB_SlTn", reference: collection),
+                Witness("8AllCasess12CaseIterablePTl", reference: array),
+                Witness("s12CaseIterableP8allCases03AllD0QzvgZTq", function: list),
+            ], strings: &strings)
         }
     }
 }

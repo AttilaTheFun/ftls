@@ -58,7 +58,7 @@ struct ObjectFile {
         }
     }
 
-    func emit(_ platform: ARM64Platform, keepOffsets: Bool = false, range: Range<Int>? = nil) throws -> Image {
+    func emit(_ platform: ARM64Platform, keepOffsets: Bool = false, range: Range<Int>? = nil, source: String? = nil) throws -> Image {
         let definitions = range ?? bodies.indices
         var table = Table()
         table.definitions = definitions.count
@@ -104,14 +104,14 @@ struct ObjectFile {
             }
         }
         var metadata = ELFMetadata()
-        if platform == .linux, let api = index.interface, api.version >= 2 || !index.internalEnums.isEmpty {
+        if platform == .linux, let api = index.interface, api.version >= 2 || !index.byteEnums.isEmpty {
             // Emit one descriptor per namespace, including for split-object
             // builds. The file defining the first exported method owns it.
             let included = range.map { slots in Set(slots.map { index.declarations[$0].symbol }) }
             var seen: Set<String> = []
-            // The first nonempty split owns module-local type records,
-            // including declarations from files without function bodies.
-            var owners = definitions.contains(0) || range == nil ? index.internalEnums : []
+            // A file can consist entirely of enum declarations with no
+            // function slots. Give each record to its defining source.
+            var owners = index.byteEnums.filter { source == nil || $0.source == source }
             for item in api.exports {
                 guard let owner = item.enumOwner, seen.insert(owner).inserted,
                       included?.contains(item.symbol) != false else { continue }

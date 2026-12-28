@@ -1146,3 +1146,54 @@ SwiftPM tests, 9 inventory tests and 29 differential tests. Bazel
 passed the default tests and both worker runs with matching outputs.
 Node validated and executed Wasm. The application corpus test ran
 separately with the pinned sources.
+
+## Importing String enums from VisorProtocol
+
+On Nimbus Linux ARM64 at 3949006, FTLS compiled the original
+AgentPlace, SessionPlacement, AgentState and SessionOrigin files together
+from Visor 9472e05. The official Swift frontend compiled the resulting
+textual interface. The test client linked the FTLS object and runtime.
+A separate stock build used the same sources and client. At -Onone and
+-O the clients agreed byte for byte on JSON, decoded each other's output,
+and agreed on the DecodingError category and coding path for a wrong type,
+null and an unknown case under a dictionary key and array index. Each
+client also checked type lookup, Set uniqueness, Dictionary lookup and
+equal values with equal hashes. Hash values were compared only within
+one process. See [the two-file import](Documentation/Applications.md#testing-the-two-placement-enums-in-isolation).
+
+The implementation covers top-level, payload-free String enums of
+2 through 256 cases. FTLS emits raw accessors, metadata, protocol
+descriptors and witness functions. The runtime uses single-value containers
+for synthesized Codable. This requires the Linux ARM64 runtime path.
+FTLS module metadata version 3 records these declarations. The textual
+interface exposes rawValue, init(rawValue:) and, when applicable, allCases.
+Split objects carry the records of their source even if it contains no
+functions. The manifest's per-file symbols and declarations arrays still
+enumerate functions only, so these arrays can be empty for an enum file.
+
+The pinned census parsed 124 files and emitted five standalone objects,
+the four enum files plus VersionTitle. Whole-module compilation still
+stops at AdminAuditEntry.swift line 8. Struct Codable synthesis, nested
+types, custom protocol implementations and public instance methods remain
+outside this test. The complete module and Visor application are pending.
+
+A separate Bazel rule in the disposable Visor checkout used the original
+AgentPlace and SessionPlacement paths. The first link exposed missing
+case tag symbols under library evolution. After exporting the protected
+32-bit tag constants at 3949006, an official Swift binary linked through
+rules_swift, read the stock JSON and matched the stock client's output.
+The full worker independently received exactly 124 tracked paths and
+reached the same struct diagnostic as the standalone compiler.
+
+An official Swift consumer exercised a 255-case and a 256-case String
+enum through the FTLS interface. At -Onone with a whole object and -O
+with split objects, the first and last cases initialized and an unknown
+raw value produced nil. This includes the second-byte discriminator of
+the 256-case optional. Generic calls also exercised the raw initializer,
+equality, hashing, collection conformance of AllCases and Codable.
+
+At 3949006 Nimbus Linux ARM64 passed `swift Tools/CI.swift` with 118
+SwiftPM tests, 9 inventory and 29 differential tests. Both Bazel modes
+passed, including the new WireValues client and both worker settings.
+The separate corpus test matched 124 of 124, and Node ran 1,153 additional
+loop and tuple checks per profile.

@@ -262,7 +262,7 @@ private struct Adapter: ~Copyable {
         if owner.isEmpty && tree.publicNominals.contains(name) {
             if inherited.isEmpty, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
                 tree.publicNamespaces.insert(name)
-            } else { tree.publicTypeOffset = decl.offset }
+            }
         }
         if strings { tree.stringRawValues[id] = raw }
         if inherited.contains("CaseIterable") { tree.caseIterableEnums.insert(id) }

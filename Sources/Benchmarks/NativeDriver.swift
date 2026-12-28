@@ -472,6 +472,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     print("String ABI, Unicode and owned return checks passed")
     #if os(Linux)
     try verifyEnumWitnesses(root, temp, driver)
+    try verifyRawEnums(root, temp, driver)
     #endif
 }
 
@@ -552,5 +553,90 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
         guard try run([path("client")]) == "ok" else { throw Failure("enum value witnesses failed") }
     }
     print("ARM64 ELF enum value witnesses, reflection and nested optionals passed")
+}
+
+/// Each input has no function slots. The official frontend reads only
+/// FTLS's textual interface. Check concrete calls and indirect witnesses
+/// separately at the last spare tag and the first two-byte Optional.
+private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("WireABI")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    func write(_ name: String, _ source: String) throws {
+        try source.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    for (name, count) in [("Almost", 255), ("Full", 256)] {
+        let cases = (0..<count).map { "t\($0)" }.joined(separator: ", ")
+        try write(name + ".swift", "public enum \(name): String, Hashable, Sendable { case \(cases) }")
+    }
+    try write("Kind.swift", """
+        public enum Kind: String, Codable, CaseIterable, Sendable {
+            case local, remote = "on-another-computer", special = "⚠️"
+        }
+        """)
+    let names = ["Almost", "Full", "Kind"]
+    let inputs = names.map { path($0 + ".swift") }
+    let objects = names.map { path($0 + ".o") }
+    let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
+    try JSONEncoder().encode(outputs).write(to: dir.appendingPathComponent("split.json"))
+    let interface = path("WireABI.swiftinterface")
+    let compile = [driver, "-module-name", "WireABI", "-parse-as-library", "--compatible", "--ftls-runtime", "-c"]
+    try run(compile + ["-emit-module-interface-path", interface, "-o", path("Whole.o")] + inputs)
+    try run(compile + ["-output-file-map", path("split.json")] + inputs)
+    try run(["swiftc", "-frontend", "-compile-module-from-interface", interface, "-module-name", "WireABI",
+             "-o", path("WireABI.swiftmodule")])
+    try write("main.swift", #"""
+        import Foundation
+        import WireABI
+        @inline(never) func boundary<T: RawRepresentable & Hashable>(_ first: T, _ last: T, _ end: String)
+            where T.RawValue == String {
+            precondition(first.rawValue == "t0" && last.rawValue == end)
+            precondition(T(rawValue: "t0") == first && T(rawValue: end) == last)
+            precondition(T(rawValue: "unknown") == nil)
+            precondition(Set([first, last, first]).count == 2)
+        }
+        @inline(never) func check<T: CaseIterable & Codable & RawRepresentable & Hashable>(_ type: T.Type) throws
+            where T.RawValue == String {
+            let values = Array(type.allCases)
+            let names = ["local", "on-another-computer", "⚠️"]
+            precondition(values.map(\.rawValue) == names)
+            for (item, name) in zip(values, names) {
+                guard let other = T(rawValue: name) else { fatalError("missing enum case") }
+                precondition(item.hashValue == other.hashValue && [item: 1][other] == 1)
+                precondition(item._rawHashValue(seed: 17) == other._rawHashValue(seed: 17))
+                var a = Hasher(), b = Hasher()
+                item.hash(into: &a)
+                other.hash(into: &b)
+                precondition(a.finalize() == b.finalize())
+                let erased: Any = item
+                precondition(erased is any Encodable && erased is any Hashable)
+            }
+            let bytes = try JSONEncoder().encode(values)
+            let wire = try JSONDecoder().decode([String].self, from: bytes)
+            let decoded = try JSONDecoder().decode([T].self, from: bytes)
+            precondition(wire == names && decoded == values)
+            do {
+                _ = try JSONDecoder().decode(T.self, from: Data("\"unknown\"".utf8))
+                fatalError("accepted an invalid raw value")
+            } catch DecodingError.dataCorrupted { }
+        }
+        let first = CommandLine.arguments[1], a = CommandLine.arguments[2]
+        let b = CommandLine.arguments[3], bad = CommandLine.arguments[4]
+        guard case .t0? = Almost(rawValue: first), case .t254? = Almost(rawValue: a),
+              case nil = Almost(rawValue: bad), case .t0? = Full(rawValue: first),
+              case .t255? = Full(rawValue: b), case nil = Full(rawValue: bad) else { fatalError("tag") }
+        boundary(Almost.t0, Almost.t254, a)
+        boundary(Full.t0, Full.t255, b)
+        try check(Kind.self)
+        print("ok")
+        """#)
+    let runtime = ["Arrays", "Strings"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+    for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects)] {
+        try run(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
+        guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
+            throw Failure("public raw enum ABI failed")
+        }
+    }
+    print("ARM64 ELF public raw enum interface, Codable, Hashable and 255/256 cases passed")
 }
 #endif

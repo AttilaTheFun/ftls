@@ -196,3 +196,38 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
     }
 }
+
+@Test func exportedRawEnumsWithoutFunctionSlots() throws {
+    let source = #"public enum Place: String, Codable, Sendable { case local, remote = "remote-machine" }"#
+    let module = NativeModule("Network", runtime: true)
+    let compiler = Compiler(module: module)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Place.swift", source: source))
+    let target = Target.arm64(.linux)
+    let first = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 3)
+    #expect(api.exports.isEmpty)
+    let text = try api.swiftDeclarations()
+    #expect(text.contains("Swift.Codable"))
+    #expect(text.contains("public init?(rawValue: Swift.String)"))
+    #expect(!text.contains("remote-machine"))
+    let data = try JSONEncoder().encode(api)
+    #expect(try JSONDecoder().decode(ModuleInterface.self, from: data).swiftDeclarations() == text)
+    let changed = source.replacingOccurrences(of: "remote-machine", with: "other-machine")
+    session.update(SourceFile(name: "Place.swift", source: changed))
+    let second = try session.compile(to: target)
+    #expect(first.bytes != second.bytes)
+    #expect(try compiler.compile(changed, to: target) == second.bytes)
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source + "\npublic typealias X = Int", to: target) }
+    for invalid in [
+        "public enum Phase: String, Codable { case only }",
+        "public enum Phase: Codable, String { case one, two }",
+        "enum Phase: String, Hashable { case one, two; var hashValue: Int { 0 } }",
+        "enum Phase: String { case one, two }; extension Phase { var hashValue: Int { 0 } }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+}

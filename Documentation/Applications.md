@@ -314,6 +314,44 @@ an unexpected Swift compilation of the implementation, then build
 against that same module. A successful parser pass or a callable static
 method in isolation covers only one part of this test.
 
+### Testing the two placement enums in isolation
+
+Use the same pinned checkout and an empty output directory. These two
+files have no dependencies on the rest of VisorProtocol. This test
+checks a small part of its public ABI. Keep the resulting interface out
+of the full application's import paths.
+
+```sh
+swift build --product swiftc
+compiler="$PWD/.build/debug/swiftc"
+runtime="$PWD/Sources/FTLSRuntime"
+sources="$VISOR/libraries/visor_protocol/Sources"
+out="$(mktemp -d)"
+cd "$out"
+"$compiler" --compatible --ftls-runtime -module-name VisorProtocol \
+    -parse-as-library -c -o Protocol.o \
+    -emit-module-interface-path VisorProtocol.swiftinterface \
+    --ftls-manifest coverage.json \
+    "$sources/AgentPlace.swift" "$sources/SessionPlacement.swift"
+swiftc -frontend -compile-module-from-interface VisorProtocol.swiftinterface \
+    -module-name VisorProtocol -o VisorProtocol.swiftmodule
+cat > main.swift <<'SWIFT'
+import Foundation
+import VisorProtocol
+let encoded = try JSONEncoder().encode([AgentPlace.native, .container, .macosVM])
+let places = try JSONDecoder().decode([AgentPlace].self, from: encoded)
+precondition(Set(places).count == 3 && places.last?.rawValue == "macos-vm")
+precondition(SessionPlacement(rawValue: "runner") == .runner)
+print(String(decoding: encoded, as: UTF8.self))
+SWIFT
+swiftc -I . main.swift Protocol.o "$runtime/Strings.swift" "$runtime/Arrays.swift" -o client
+./client
+```
+
+Only FTLS reads the two implementation files in this sequence. The
+official compiler reads the emitted interface to build the importable
+module. Link the object and FTLSRuntime when running a client.
+
 ## Reproducing the headless overlays
 
 Work on a disposable Linux ARM64 lease. Start with clean checkouts at
