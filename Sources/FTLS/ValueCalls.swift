@@ -109,6 +109,12 @@ extension ValueChecker {
         switch tree[id].kind {
         case .call:
             let name = tree.text(id)
+            if name == "Array", info.function.kind == .typeGetter,
+               tree.storedGetterOffsets.contains(info.function.offset),
+               index.overloads[name] != nil || resolve(name) != nil ||
+                index.imports.contains(where: { $0.name == name }) {
+                throw error(id, "shadowed Array in a static initializer")
+            }
             guard local(name) == nil else { throw error(id, "'\(name)' is not callable") }
             guard localName != name else { throw error(id, "recursive local functions are unsupported") }
             if name == "Date", tree.importsFoundation, resolve(name) == .date, let slot = index.dateInitializer,

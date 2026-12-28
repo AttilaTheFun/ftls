@@ -707,3 +707,33 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
     #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
 }
+
+@Test func literalByteTables() throws {
+    let code = #"""
+        enum Table {
+            private static let bytes = Array("Aé😀".utf8)
+            static func lookup(_ i: Int) -> UInt8 { bytes[i] }
+        }
+        public func lookup(_ i: Int) -> UInt8 { Table.lookup(i) }
+        """#
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Bytes", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Bytes.swift", source: code))
+    let first = try session.compile(to: target)
+    let changed = code.replacingOccurrences(of: "Aé", with: "Bé")
+    session.update(SourceFile(name: "Bytes.swift", source: changed))
+    let updated = try session.compile(to: target)
+    #expect(first.bytes != updated.bytes)
+    let clean = try compiler.compile(changed, to: target)
+    #expect(updated.bytes == clean)
+    for invalid in [
+        code.replacingOccurrences(of: "Table.lookup(i)", with: "Table.bytes[i]"),
+        code.replacingOccurrences(of: "Array(\"Aé😀\".utf8)", with: "makeBytes()") +
+            "\nfunc makeBytes() -> [UInt8] { [1] }",
+        code + "\nfunc Array(_ value: Int) -> [UInt8] { [1] }",
+    ] {
+        #expect(throws: (any Error).self) { try compiler.compile(invalid, to: target) }
+    }
+}
