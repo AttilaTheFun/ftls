@@ -1001,6 +1001,26 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.init(label: value, level: 3.5, scale: .high)
             }
         }
+        // Each Meter has eight private lanes. The array, layout and spare
+        // discriminator are live across the metadata call. With metadata
+        // on the stack only the first lane still fits a register.
+        public func appendBatch(_ value: String) -> Bool {
+            var first = Meter(label: value, level: -2.5, scale: .low)
+            first.peak = 5.25
+            var batch = Batch(entries: [first], label: value)
+            let previous = batch.entries
+            var next = previous[0]
+            next.scale = .high
+            next.level = nil
+            next.peak = 8.75
+            batch.entries.append(next)
+            let pair = batch.entries
+            batch.entries.append(previous[0])
+            return previous.count == 1 && pair.count == 2 && batch.entries.count == 3 &&
+                previous[0].peak == 5.25 && previous[0].scale == .low && previous[0].level == -2.5 &&
+                pair[1].level == nil && pair[1].scale == .high && pair[1].peak == 8.75 &&
+                batch.entries[2].level == -2.5 && batch.entries[2].label == value && pair[1].label == value
+        }
         public func mapBatch(_ value: String) -> Bool {
             var batch = Batch(label: value)
             batch.entries.append(Meter(label: value, level: 2.5))
@@ -1110,6 +1130,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let before = references(tracked)
         for _ in 0..<32 {
             try checkTags(tracked)
+            precondition(appendBatch(tracked))
             precondition(mapBatch(tracked))
         }
         // Measure outside precondition's autoclosure, which can retain tracked.
