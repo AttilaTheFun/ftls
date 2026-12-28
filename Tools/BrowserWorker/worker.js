@@ -62,7 +62,7 @@ async function boot() {
 }
 
 self.onmessage = ({data}) => {
-    const {id, source, entry, floatBatch = false, liveView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
+    const {id, source, entry, modifiers, floatBatch = false, liveView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
     if (typeof source !== "string" || !Number.isInteger(fuel) || fuel < 0 || fuel > 0xffffffff) {
         self.postMessage({id, diagnostic: "Expected Swift source text and a UInt32 fuel limit"});
         return;
@@ -73,6 +73,14 @@ self.onmessage = ({data}) => {
         return;
     }
     let contract = "";
+    if (modifiers != null) {
+        if (entry != null || liveView || !Array.isArray(modifiers) ||
+            modifiers.some(x => typeof x !== "string" || !x || x.includes("\0"))) {
+            self.postMessage({id, diagnostic: "Invalid Wasm modifier contract"});
+            return;
+        }
+        contract = "\0\0" + modifiers.join("\0");
+    }
     if (entry != null) {
         const fields = [entry.name, entry.result, ...(Array.isArray(entry.parameters) ? entry.parameters : [])];
         if (!Array.isArray(entry.parameters) || fields.some(x => typeof x !== "string" || !x || x.includes("\0"))) {

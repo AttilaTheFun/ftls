@@ -2484,6 +2484,26 @@ and 32 reference tests. Both parsers matched 123 pinned sources. Both
 drivers, both Bazel targets, both worker modes and the independent Node
 Unicode sweeps passed. The rebase left compiler and Worker sources unchanged.
 
+### Ordered modifier operations
+
+At c17e558 (identical tree to tested bacb8c1), debug and optimized
+Chromium Workers compiled [Finish.swift](Tools/BrowserWorker/Finish.swift)
+against a versioned host schema. Replaying the five operations with
+Shaker b63af58 matched the complete Node returned by stock Swift on the
+same source. The reference compiled ShakerGeometry, ShakerMaterials,
+ShakerScene, Physics and Destruction with Swift 6. Editing the chain,
+skipping default arguments, failed imports, invalid arguments, fuel
+exhaustion and recovery were also tested in the browser.
+
+The guest specializes one chain of literal arguments into a fixed
+table. The host applies those methods and owns the scene. This does
+not establish general protocol or generic support, editor undo or
+state migration. See [scope and ABI](Tools/BrowserWorker/README.md#specialize-a-chain-of-value-returning-methods).
+
+SwiftPM passed 157 compiler, 10 inventory and 32 reference tests.
+Both parsers matched 123 pinned sources. Both drivers, both Bazel
+targets, both worker modes and Node Unicode sweeps passed.
+
 ### New VisorProtocol changes
 
 For each subsequent first-parent commit touching the source directory,

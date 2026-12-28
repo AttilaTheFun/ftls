@@ -61,11 +61,13 @@ new language frontends.
    and state migration. Check the same source with official Swift.
    Compare compressed downloads, startup, memory and edit-to-render time.
    Use the [Float batch adapter](Tools/BrowserWorker/README.md#batch-an-ordinary-swift-function)
-   for geometry. Extend live editing to material and system modifiers
-   through versioned host interfaces that preserve ordinary Swift source.
-   Test edits between evaluations with the host retaining
-   scene identity, inspector values and undo history. Investigate
-   specialization of generic modifier chains and opt-in native replacement.
+   for geometry. The [literal modifier interface](Tools/BrowserWorker/README.md#specialize-a-chain-of-value-returning-methods)
+   specializes ordinary Swift calls into a versioned command table.
+   Extend it to computed arguments and generic protocol witnesses.
+   Test scene identity, inspector values and undo across replacements.
+   Validate new state layouts before migrating a copy, then commit
+   the whole edit or keep the prior version. Evaluate opt-in native
+   replacement on hosts that permit executable code.
    Track each new VisorProtocol revision before compiler changes. Use
    [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
    to bring more of VisorServices across the ABI boundary. Prioritize

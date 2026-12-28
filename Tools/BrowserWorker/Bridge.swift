@@ -19,6 +19,13 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
             // Host contract follows the exact source bytes in the same allocation.
             let contract = UnsafeBufferPointer(start: source + Int(count), count: Int(contractSize))
             var fields = String(decoding: contract, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
+            if fields.count >= 2, fields[0].isEmpty, fields[1].isEmpty {
+                let surface = try modifiers(fields.dropFirst(2))
+                let input = SourceFile(name: "Input.swift", source: String(decoding: bytes, as: UTF8.self))
+                let wasm = try surface.compile(input, fuel: fuel)
+                wasm.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
+                return 0
+            }
             let batch = fields.first?.isEmpty == true
             if batch { fields.removeFirst() }
             guard fields.count >= 2, !fields[0].isEmpty else { throw ContractError.invalid }
@@ -41,6 +48,34 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
         message.withUTF8 { send($0.baseAddress!, Int32($0.count)) }
         return 1
     }
+}
+
+// Two empty fields distinguish a host modifier schema from the scalar
+// and batch contracts. Only the trusted host supplies this description.
+private func modifiers(_ fields: ArraySlice<Substring>) throws -> WasmModifierInterface {
+    var rest = fields
+    func next() throws -> String {
+        guard let field = rest.popFirst(), !field.isEmpty else { throw ContractError.invalid }
+        return String(field)
+    }
+    guard let version = UInt32(try next()) else { throw ContractError.invalid }
+    let module = try next(), receiver = try next(), entry = try next()
+    var methods: [WasmModifierInterface.Method] = []
+    while !rest.isEmpty {
+        let owner = try next(), name = try next()
+        guard methods.count < 128, let count = Int(try next()), (0...6).contains(count) else {
+            throw ContractError.invalid
+        }
+        var parameters: [WasmModifierInterface.Parameter] = []
+        for _ in 0..<count {
+            let label = try next()
+            guard let kind = WasmModifierInterface.Parameter.Kind(rawValue: try next()),
+                  let optional = Bool(try next()) else { throw ContractError.invalid }
+            parameters.append(.init(label, kind, hasDefault: optional))
+        }
+        methods.append(.init(owner, name, parameters))
+    }
+    return .init(version: version, module: module, receiver: receiver, entry: entry, methods: methods)
 }
 
 private enum ContractError: Error { case invalid }
