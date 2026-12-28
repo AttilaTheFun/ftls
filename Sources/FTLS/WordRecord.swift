@@ -134,7 +134,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 if info.result == optionalSelf, arg.type == .string, arg.label != "_" {
                     form = .parse(label: arg.label)
                 } else if owner.indirect, info.result == .record(owner.name), arg.label == "_",
-                          case .record(let type) = arg.type, records[type]?.stringLayout == true,
+                          case .record(let type) = arg.type, type != owner.name, records[type]?.stringLayout == true,
                           owner.labels != ["_"] {
                     form = .convert(type: type)
                 } else { return nil }
@@ -158,7 +158,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         func valid(owner: WordRecord, records: [WordRecord], enums: [ModuleInterface.RawEnum]) -> Bool {
             switch form {
-            case .convert(let type): return owner.stringLayout && records.contains { $0.name == type && $0.stringLayout }
+            case .convert(let type): return type != owner.name && owner.stringLayout && records.contains { $0.name == type && $0.stringLayout }
             case .directText: return owner.singleString
             case .parse: return owner.stringLayout || owner.singleString
             case .staticString, .indirectText, .optionalSelf, .select: return owner.stringLayout
@@ -449,7 +449,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     func valid(module: String) -> Bool {
         if let parentName {
-            guard isIdentifier(parentName), parentName != "_", nested == nil, list == nil, wrapper == nil,
+            guard name == parentName + "." + leafName, isIdentifier(parentName), parentName != "_", nested == nil, list == nil, wrapper == nil,
                   rawString == nil, identity == nil, embedded == nil, projections == nil, members == nil else { return false }
         }
         guard isIdentifier(leafName), leafName != "_", (1...14).contains(fields.count),
@@ -675,6 +675,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             guard tree.publicFields.contains(field), (1...2).contains(parts.count),
                   tree.restrictions[Int(tree[field].offset)] == nil else { return nil }
             let spelling = tree.text(parts.first!)
+            // Nested nominal lookup precedes standard and module types.
+            // Only array elements currently have nested record metadata.
+            let unwrapped = spelling.hasSuffix("?") ? String(spelling.dropLast()) : spelling
+            if tree.records.contains(where: { $0.name == name + "." + unwrapped }) { return nil }
             let nullable = spelling == "Int?" || spelling == "Double?"
             let variable = tree[field].kind == .variable
             switch spelling {

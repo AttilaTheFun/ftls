@@ -142,7 +142,9 @@ extension ValueChecker {
             if index.runtime, name == "Substring", index.overloads[name] == nil, resolve(name) == nil,
                args.count == 1, args[0].label == "_" {
                 let value = try require(args[0].value, .string)
-                return Value(type: .substring, first: value.first, count: value.count)
+                let slice = zero(.substring)
+                initializeResult(Value(type: .string, first: slice.first, count: 2), from: value)
+                return try acceptOwned(slice, at: id)
             }
             if index.runtime, name == "Array", index.overloads[name] == nil, resolve(name) == nil,
                args.count == 1, args[0].label == "_" {
@@ -542,18 +544,25 @@ extension ValueChecker {
                 return try acceptOwned(result, at: id)
             }
             if value.type == .substring, args.isEmpty, name == "dropFirst" || name == "dropLast" {
-                if name == "dropFirst" {
-                    body.code.append(.literal(.nativeInt, 1))
-                    stringCall(.dropFirst, value, scalar(.nativeInt))
-                } else { stringCall(.dropLast, value) }
                 let result = allocate(.substring)
-                pop(result)
+                if name == "dropFirst" {
+                    stringCall(.sliceTail, value)
+                    pop(result)
+                    body.code += [.get(result.first + 2), .get(value.first + 2), .binary(.add, .nativeInt), .set(result.first + 2)]
+                } else {
+                    stringCall(.dropLast, value)
+                    pop(Value(type: .string, first: result.first, count: 2))
+                    body.code += [.get(value.first + 2), .set(result.first + 2)]
+                }
                 return try acceptOwned(result, at: id)
             }
             if value.type == .substring, name == "range", args.count == 1, args[0].label == "of" {
                 stringCall(.range, value, try require(args[0].value, .string))
                 let result = allocate(.optional(.stringRange))
                 pop(result)
+                for slot in [result.first + 1, result.first + 2] {
+                    body.code += [.get(slot), .get(value.first + 2), .binary(.add, .nativeInt), .set(slot)]
+                }
                 return result
             }
             if value.type == .string || value.type == .substring, name == "firstIndex", args.count == 1, args[0].label == "of" {
@@ -565,6 +574,9 @@ extension ValueChecker {
                 let result = allocate(.optional(.stringIndex))
                 body.code += [.set(result.first + 1), .get(result.first + 1), .literal(.nativeInt, 0),
                               .binary(.ge, .nativeInt), .set(result.first)]
+                if value.type == .substring {
+                    body.code += [.get(result.first + 1), .get(value.first + 2), .binary(.add, .nativeInt), .set(result.first + 1)]
+                }
                 return result
             }
             if index.runtime, value.type == .scalar(.f64), name == "rounded" {
@@ -612,12 +624,17 @@ extension ValueChecker {
             return try invoke(name, value.type, value, place(base), args, context: context, at: id)
         case .subscriptCall:
             let base = try scalarReceiver(parts.first!)
-            if base.type == .substring, args.count == 1, tree[args[0].value].kind == .partialRange,
+            if base.type == .substring || base.type == .string, args.count == 1, tree[args[0].value].kind == .partialRange,
                let bound = tree.children(args[0].value).first,
                let op = StringOperation(rawValue: tree.text(args[0].value)), [.from, .before, .through].contains(op) {
-                stringCall(op, base, try require(bound, .stringIndex))
-                let result = allocate(.substring)
-                pop(result)
+                let position = try require(bound, .stringIndex)
+                let result = zero(.substring)
+                let origin = result.first + 2
+                if base.type == .substring { body.code += [.get(base.first + 2), .set(origin)] }
+                body.code += [.get(position.first), .get(origin), .binary(.sub, .nativeInt)]
+                stringCall(op, base, scalar(.nativeInt))
+                pop(Value(type: .string, first: result.first, count: 2))
+                if op == .from { body.code += [.get(position.first), .set(origin)] }
                 return try acceptOwned(result, at: id)
             }
             if case .collection(let item, let keyed) = base.type, args.count == 1, args[0].label == "_" {

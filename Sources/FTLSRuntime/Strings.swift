@@ -272,3 +272,10 @@ public func characterRange(_ text: String, _ key: String) -> (Bool, Int, Int) {
     return (true, text.utf8.distance(from: text.startIndex, to: range.lowerBound),
             text.utf8.distance(from: text.startIndex, to: range.upperBound))
 }
+
+@_silgen_name("ftls1_string_sliceTail")
+public func sliceTail(_ text: String) -> (String, Int) {
+    guard !text.isEmpty else { return ("", 0) }
+    let start = text.index(after: text.startIndex)
+    return (String(text[start...]), text.utf8.distance(from: text.startIndex, to: start))
+}

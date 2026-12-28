@@ -737,3 +737,40 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: (any Error).self) { try compiler.compile(invalid, to: target) }
     }
 }
+
+@Test func rejectAmbiguousRecordMetadata() {
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    let shadow = """
+        public struct Event: Codable {
+            public struct Item: Codable {
+                public var text: String
+                public init(text: String) { self.text = text }
+            }
+            public var label: String
+            public var item: Item
+            public init(label: String, item: Item) { self.label = label; self.item = item }
+        }
+        """
+    let deep = """
+        public struct A: Codable {
+            public struct B: Codable {
+                public struct C: Codable {
+                    public var name: String
+                    public init(name: String) { self.name = name }
+                }
+                public var name: String
+                public init(name: String) { self.name = name }
+            }
+            public var name: String
+            public init(name: String) { self.name = name }
+        }
+        """
+    for invalid in [
+        "import Foundation\n" + shadow.replacingOccurrences(of: "Item", with: "Date"),
+        "public enum State: String, Codable { case open, closed }\n" +
+            shadow.replacingOccurrences(of: "Item", with: "State"),
+        deep,
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}

@@ -144,10 +144,13 @@ struct ValueIndex: Sendable {
             // Materialize local slices and single graphemes as owned
             // strings. Neither representation crosses the public ABI.
             let storage = Field(name: "$text", type: .string, first: 0, mutable: false)
-            for type in [ValueType.substring, .character] {
-                layouts[type] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
-                                       memberwise: false, equatable: false)
-            }
+            layouts[.character] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
+                                         memberwise: false, equatable: false)
+            // Materialized bytes start at zero, but Substring indices
+            // remain relative to the original String.
+            let origin = Field(name: "$origin", type: .scalar(.nativeInt), first: 2, mutable: false)
+            layouts[.substring] = Layout(fields: [storage, origin], managed: true, lanes: [.u64, .u64, .nativeInt],
+                                         memberwise: false, equatable: false)
             layouts[.stringRange] = Layout(fields: [
                 Field(name: "lowerBound", type: .stringIndex, first: 0, mutable: false),
                 Field(name: "upperBound", type: .stringIndex, first: 1, mutable: false)

@@ -347,6 +347,29 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Compile the same mutations into the FTLS library and into the
     // stock Swift client. Each state transition appends a decimal digit.
     let order = """
+        public func traceOrderSlice(_ text: String) -> String {
+            var value = Substring(text)
+            guard let marker = value.range(of: "=") else { return "" }
+            value = value.dropFirst()
+            return String(value[marker.upperBound...])
+        }
+        public func traceOrderBase(_ text: String) -> String {
+            guard let marker = text.firstIndex(of: "=") else { return "" }
+            let value = Substring(text).dropFirst()
+            return String(value[..<marker])
+        }
+        public func traceOrderBack(_ text: String) -> String {
+            let value = Substring(text).dropFirst()
+            guard let marker = value.firstIndex(of: "=") else { return "" }
+            return String(text[marker...])
+        }
+        public func traceOrderReslice(_ text: String) -> String {
+            var value = Substring(text).dropFirst()
+            guard let marker = value.range(of: "=") else { return "" }
+            value = value[marker.upperBound...]
+            guard let last = value.firstIndex(of: "&") else { return "" }
+            return String(text[...last])
+        }
         enum Item: Equatable {
             case number(Int)
             case nested([String: Item])
@@ -610,6 +633,13 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func fallback(_ x: String) -> String { possible(x) ?? escaped() }
         """#
     let host = order.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
+        import Foundation
+        for input in ["😀pré=雪&fin", "👨‍👧é=答案&", "e\u{301}β=result&more", "😀missing"] {
+            precondition(traceOrderSlice(input) == stockOrderSlice(input))
+            precondition(traceOrderBase(input) == stockOrderBase(input))
+            precondition(traceOrderBack(input) == stockOrderBack(input))
+            precondition(traceOrderReslice(input) == stockOrderReslice(input))
+        }
         precondition(stockOrder() == 123442 && traceOrder() == stockOrder())
         @inline(never) func output(_ i: Int) -> String {
             echo(String(repeating: "λ", count: i) + String(i))
