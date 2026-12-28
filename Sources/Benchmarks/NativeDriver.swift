@@ -1041,6 +1041,30 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.pending = pending
                 self.batch = batch
             }
+            public func via(_ target: Endpoint?) -> Inbox {
+                guard let target else { return self }
+                return Inbox(channel: channel, endpoint: target, batch: batch)
+            }
+            public func tags(for text: String?) -> Tags? {
+                guard let text else { return nil }
+                return Tags(label: text, names: flags, visible: true, title: endpoint.rawValue)
+            }
+            public func equal(_ left: String?, to right: String?) -> Bool? {
+                guard let left, let right else { return nil }
+                return left == right
+            }
+            public func lookup(key: String?) -> String? {
+                guard let key else { return batch?.note }
+                func prefix(_ label: String) -> String { label.split(separator: "-").first.map(String.init) ?? label }
+                return prefix(key) + prefix(key)
+            }
+            public static func channels(in boxes: [Inbox]) -> [Channel] {
+                Channel.allCases.filter { value in boxes.contains { $0.channel == value } }
+            }
+            public static func formatted(_ text: String) -> String { text + "!" }
+        }
+        public func selectedChannel(_ key: String?) -> String? {
+            key.flatMap(Channel.init(key:))?.rawValue
         }
         public func storedBatch(_ text: String) -> String {
             let batch = Batch(note: text, label: text)
@@ -1255,6 +1279,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         inbox.pending.append(Meter(label: "later"))
         precondition(saved.endpoint == .local && saved.entries.isEmpty)
         precondition(saved.flags.isEmpty && saved.pending.isEmpty)
+        precondition(inbox.via(nil) == inbox && inbox.via(.local).batch == nestedBatch)
+        precondition(inbox.tags(for: long)?.names == [long] && inbox.tags(for: nil) == nil)
+        precondition(inbox.equal(long, to: long) == true && inbox.equal(long, to: "different") == false)
+        precondition(inbox.equal(nil, to: long) == nil && saved.lookup(key: nil) == nil)
+        precondition(inbox.lookup(key: nil) == long && inbox.lookup(key: "abc-123") == "abcabc")
+        precondition(Inbox.channels(in: [saved, inbox]) == [.normal])
+        precondition(Inbox.formatted(long) == long + "!")
+        precondition(selectedChannel("urgent") == "priority" && selectedChannel(nil) == nil)
         var revised = inbox
         revised.pending.removeAll()
         precondition(revised != inbox && inbox.pending.count == 1)
