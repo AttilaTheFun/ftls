@@ -37,3 +37,18 @@ func invalidScalarOperands(_ body: String) {
         try Compiler().compile("func bad(_ c: Unicode.Scalar) -> Bool { \(body) }")
     }
 }
+
+@Test(arguments: [
+    #"func f(_ s: String) { s.unicodeScalars.append("a") }"#,
+    #"func f() { var s = ""; s.unicodeScalars.append("xy") }"#,
+    #"func f(_ x: UInt32) -> Unicode.Scalar { Unicode.Scalar(x) }"#,
+    #"func f(_ x: UInt64) -> Unicode.Scalar? { Unicode.Scalar(x) }"#,
+    #"func f() -> String { String(1.5, radix: 10) }"#,
+    #"func f() -> String { String(true, radix: 2) }"#,
+    #"func f(_ a: [Int]) { var s = ""; s.unicodeScalars.append(contentsOf: a[0..<1]) }"#,
+    #"func f(_ a: [Int]) { for (x, y) in a { } }"#,
+])
+func invalidScalarViewOperations(_ source: String) {
+    let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Views", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+}

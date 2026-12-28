@@ -348,3 +348,39 @@ func invalidWhereConditions(_ source: String) {
 func rejectInvalidTuples(_ source: String) {
     #expect(throws: CompilerDiagnostic.self) { try fast.compile(source) }
 }
+
+@Test func privateStructLookup() throws {
+    let a = SourceFile(name: "A.swift", source: """
+        private struct Cursor {
+            var n: Int
+            mutating func step() { n += 1 }
+        }
+        func one(_ i: Int) -> Int {
+            var cursor = Cursor(n: i)
+            cursor.step()
+            return cursor.n
+        }
+        """)
+    let b = SourceFile(name: "B.swift", source: """
+        fileprivate struct Cursor {
+            var valid: Bool
+            func read() -> Int { valid ? 7 : 2 }
+        }
+        func two(_ i: Int) -> Int {
+            let c = Cursor(valid: i > 0)
+            return c.read()
+        }
+        """)
+    for sources in [[a,b], [b,a]] {
+        _ = try fast.compile(sources: sources, to: .wasm)
+    }
+    for body in [
+        "func leak() -> Int { Cursor(n: 2).n }",
+        "extension Cursor { func leak() -> Int { n } }",
+        "struct Leak { var c: Cursor }",
+        "func leak(_ c: Cursor?) -> Int { 1 }",
+    ] {
+        let other = SourceFile(name: "Other.swift", source: body)
+        #expect(throws: CompilerDiagnostic.self) { try fast.compile(sources: [a,other], to: .wasm) }
+    }
+}

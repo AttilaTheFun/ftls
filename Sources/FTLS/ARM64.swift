@@ -327,7 +327,10 @@ struct ARM64: ~Copyable {
             for i in 0..<callee.resultCount {
                 let type = callee.resultType(i)
                 let dest = register(first + i, type)
-                code.move(dest, Reg(i), type)
+                // Runtime tuples use integer registers exclusively. Floating
+                // elements are returned as their UInt64 bit patterns.
+                if type == .f64 { code.rr(0x9e670000, dest, Reg(i)) } // fmov Dd, Xn
+                else { code.move(dest, Reg(i), type) }
                 if type == .bool { code.rr(0x12000000, dest, dest) }
                 else { code.normalize(dest, type, checked: false) }
                 push(type)

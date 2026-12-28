@@ -64,7 +64,7 @@ final class ValueChecker {
         tree.file.error(Int(tree[id].offset), message)
     }
 
-    func resolve(_ name: String) -> ValueType? { index.resolve(name, owner: info.owner) }
+    func resolve(_ name: String) -> ValueType? { index.resolve(name, owner: info.owner, file: tree.file.name) }
 
     func allocate(_ type: ValueType) -> Value {
         let first = body.locals.count
@@ -121,8 +121,8 @@ final class ValueChecker {
     func visibleField(_ name: String, in type: ValueType) -> Field? {
         guard let field = index.field(name, in: type) else { return nil }
         guard let restriction = field.restriction else { return field }
-        guard let (source, _) = index.records[type.name],
-              permits(restriction, file: source.file.name, owner: type.name) else { return nil }
+        guard let (source, record) = index.records[type.name],
+              permits(restriction, file: source.file.name, owner: record.name) else { return nil }
         return field
     }
 
@@ -279,12 +279,13 @@ final class ValueChecker {
         body.code.append(.exit)
     }
 
-    private func arrayLoop(_ id: NodeID, _ sequence: NodeID, _ block: NodeID, _ element: ArrayElement) throws {
+    private func arrayLoop(_ id: NodeID, _ sequence: NodeID, _ block: NodeID, _ element: ArrayElement,
+                           enumerated: (NodeID, NodeID)? = nil) throws {
         // Swift iteration uses a snapshot even if the body mutates the input.
         let mark = owners.count
         let temp = temporaries.count
         let source: Value
-        if tree[sequence].kind == .member, tree.text(sequence) == "utf8" {
+        if tree[sequence].kind == .member, ["utf8", "unicodeScalars"].contains(tree.text(sequence)) {
             source = try materializeArray(sequence, at: id)
         } else { source = try expr(sequence) }
         let array = try binding(source, at: id)
@@ -306,7 +307,11 @@ final class ValueChecker {
         // On fallthrough release that item here before the next read.
         let itemMark = owners.count
         let item = try arrayItem(element, at: id)
-        try bind(id, element == .string ? binding(item, at: id) : item, mutable: false)
+        let bound = element == .string ? try binding(item, at: id) : item
+        if let (offset, name) = enumerated {
+            if tree.text(offset) != "_" { try bind(offset, snapshot(i), mutable: false) }
+            if tree.text(name) != "_" { try bind(name, bound, mutable: false) }
+        } else { try bind(id, bound, mutable: false) }
         let exits = try statements(block)
         if !exits { releaseOwners(from: itemMark) }
         owners.removeLast(owners.count - itemMark)
@@ -316,8 +321,8 @@ final class ValueChecker {
     }
 
     private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID) throws {
-        if index.runtime, tree[range].kind == .member, tree.text(range) == "utf8" {
-            return try arrayLoop(id, range, block, .byte)
+        if index.runtime, tree[range].kind == .member, ["utf8", "unicodeScalars"].contains(tree.text(range)) {
+            return try arrayLoop(id, range, block, tree.text(range) == "utf8" ? .byte : .unicode)
         }
         if tree[range].kind == .reference || tree[range].kind == .member, case .array(let element) = hint(range) {
             return try arrayLoop(id, range, block, element)
@@ -564,7 +569,15 @@ final class ValueChecker {
                  .statementSwitch:
                 let exits = try statementSwitch(id)
                 returned = returned || exits
-            case .tupleLoop: throw error(id, "tuple loop bindings are unsupported")
+            case .tupleLoop:
+                let nodes = Array(parts)
+                guard nodes.count == 4, tree[nodes[2]].kind == .invoke,
+                      tree.children(nodes[2]).count == 1, let member = tree.children(nodes[2]).first,
+                      tree[member].kind == .member, tree.text(member) == "enumerated",
+                      let base = tree.children(member).first, case .array(let element) = hint(base) else {
+                    throw error(id, "expected an enumerated Array")
+                }
+                try arrayLoop(id, base, nodes[3], element, enumerated: (nodes[0], nodes[1]))
             case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:
                 let mark = owners.count

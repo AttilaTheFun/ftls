@@ -1448,3 +1448,22 @@ The isolated Bazel client matched stock. Its graph and manifest matched
 the 18 original inputs and the interface reached ImportedModels. The
 full worker received exactly the 124 tracked paths and still stopped
 at AdminAuditEntry.swift line 8. The app and its tests remain pending.
+
+## Unicode scalar views and file-scoped parser types
+
+At 50347b8 on Nimbus Linux ARM64, the native client exercised scalar
+iteration, escaping, appending slices, enumerated matching, repeated
+strings, radix formatting and Double parsing. Separate files can use
+different private structs with the same name. Tests cover both file
+orders and reject cross-file references. The original JSONValue.swift
+now reaches its recursive array payload at line 13. The parser and
+its file-private helper have yet to compile together.
+
+In Node, Fast and Compatible checked every integer from -2 through
+0x110002 as a candidate Unicode scalar, including the surrogate range.
+Repository CI passed 127 compiler tests, 9 inventory tests, 32
+differential tests, default Bazel tests and both worker modes with
+matching outputs. The 124 parser snapshots matched. As in the preceding
+run, the isolated 18-source Swift consumer, relinks and Bazel audit
+passed. The full worker received all 124 original paths and still
+stopped on AdminAuditEntry.swift before the app build and tests.
