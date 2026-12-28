@@ -112,7 +112,7 @@ struct ValueIndex: Sendable {
     private(set) var payloadDouble = 0
     private(set) var payloads: [ValueType: [Field?]] = [:]
     private(set) var cases: [ValueType: [String]] = [:]
-    private var treesWithCustomCases: Set<String> = []
+    private var customCaseOwners: Set<String> = []
     private(set) var caseIterableEnums: Set<ValueType> = []
     private(set) var stringRawValues: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
@@ -151,7 +151,7 @@ struct ValueIndex: Sendable {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
                     fn.isPublic && tree.publicNominals.contains(fn.owner) && fn.result == "[" + fn.owner + "]" {
-                    treesWithCustomCases.insert(fn.owner)
+                    customCaseOwners.insert(fn.owner)
                 }
             }
             for name in tree.privateNominals.sorted() {
@@ -299,9 +299,7 @@ struct ValueIndex: Sendable {
                 imports.append(ImportedFunction(payload: "ftls1_record_append", append))
             }
             for owner in caseIterableEnums.sorted(by: { $0.name < $1.name })
-                where stringRawValues[owner] != nil && functions.contains(where: {
-                    $0.owner == owner && $0.function.kind == .typeGetter && $0.function.name == "allCases"
-                }) {
+                where stringRawValues[owner] != nil && customCaseOwners.contains(owner.name) {
                 guard let prefix = SwiftSymbol.enumContext(module: module.name, name: owner.name) else { continue }
                 enumAccessors[owner.name] = imports.count
                 imports.append(ImportedFunction(payload: prefix + "Ma", Signature(parameters: [.nativeUInt], result: .nativeUInt)))
@@ -386,7 +384,7 @@ struct ValueIndex: Sendable {
             let keyed = name.hasPrefix("[String:")
             let item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
             if !keyed, caseIterableEnums.contains(.record(item)), stringRawValues[.record(item)] != nil,
-               target == .arm64(.linux), treesWithCustomCases.contains(item) {
+               target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)
             }
             if !keyed, wordRecords[item] != nil, wordRecords.values.contains(where: { $0.list?.element == item }) {
@@ -596,7 +594,8 @@ struct ValueIndex: Sendable {
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
         if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }
         if fn.kind == .free && resolve(fn.name, file: tree.file.name) != nil { throw error("reserved function name '\(fn.name)'") }
-        let decoder = fn.isThrowing && fn.kind == .initializer && fn.isPublic && fn.result == "Self" &&
+        let decoder = fn.isThrowing && runtime && target == .arm64(.linux) && !fn.owner.contains(".") &&
+            fn.kind == .initializer && fn.isPublic && fn.result == "Self" && tree.publicNominals.contains(fn.owner) &&
             fn.parameters.count == 1 && owner.map { stringRawValues[$0] != nil } == true &&
             tree.children(fn.parameters[0]).map(tree.text) == ["Decoder", "from"] &&
             tree.inheritances.contains { tree.text($0) == fn.owner && tree.children($0).map(tree.text).contains("Codable") }
@@ -605,7 +604,7 @@ struct ValueIndex: Sendable {
             throw error("expected an inhabited nominal initializer")
         }
         if fn.kind == .typeGetter, let owner, let names = cases[owner],
-           names.contains(fn.name) || (fn.name == "allCases" && caseIterableEnums.contains(owner) && !treesWithCustomCases.contains(fn.owner)) {
+           names.contains(fn.name) || (fn.name == "allCases" && caseIterableEnums.contains(owner) && !customCaseOwners.contains(fn.owner)) {
             throw error("enum case name conflict or custom allCases implementation")
         }
         if fn.kind == .getter, fn.name == "rawValue", let owner, stringRawValues[owner] != nil {

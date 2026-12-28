@@ -973,6 +973,26 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
+    try write("Channel.swift", """
+        public enum Channel: String, CaseIterable, Codable {
+            case normal, priority, retired
+
+            public static var allCases: [Channel] { [.priority, .normal] }
+
+            public init?(key: String) {
+                switch key {
+                case "default": self = .normal
+                case "urgent": self = .priority
+                default: self.init(rawValue: key)
+                }
+            }
+
+            public init(from input: Decoder) throws {
+                let raw = try input.singleValueContainer().decode(String.self)
+                self = Channel(key: raw) ?? .retired
+            }
+        }
+        """)
     try write("Map.swift", #"""
         extension Meter {
             var tree: Tree { .text(label) }
@@ -1022,7 +1042,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -1047,6 +1067,21 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        func instances<T: CaseIterable>(_ type: T.Type) -> [T] { Array(T.allCases) }
+        precondition(Channel.allCases == [.priority, .normal])
+        precondition(instances(Channel.self) == [.priority, .normal])
+        precondition(Channel(rawValue: "default") == nil)
+        for (key, expected): (String, Channel?) in [("default", .normal), ("urgent", .priority),
+                                                    ("normal", .normal), ("retired", .retired), (long, nil)] {
+            precondition(Channel(key: key) == expected)
+            let raw = try JSONEncoder().encode(key)
+            let value = try JSONDecoder().decode(Channel.self, from: raw)
+            precondition(value == expected ?? .retired)
+        }
+        do {
+            _ = try JSONDecoder().decode(Channel.self, from: Data("42".utf8))
+            fatalError("expected decoder type mismatch")
+        } catch DecodingError.typeMismatch { }
         @inline(never) func references(_ value: String) -> Int {
             let bits = unsafeBitCast(value, to: (UInt, UInt).self)
             precondition(bits.1 >> 60 == 0)
