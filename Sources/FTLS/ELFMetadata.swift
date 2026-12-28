@@ -1272,7 +1272,9 @@ extension ELFMetadata {
         // Leave them in place and marshal only the integer bank.
         var integer = 0
         for i in record.parameters where !record.isDouble(i) {
-            for word in 0..<((record.isString(i) || record.isOptional(i)) ? 2 : 1) {
+            let width = record.isEmbedded(i) && record.embedded?.direct == true
+                ? 1 + record.embedded!.lanes : (record.isString(i) || record.isOptional(i)) ? 2 : 1
+            for word in 0..<width {
                 let slot = inputs + record.slot(i) + word
                 if integer < 8 { store(integer, slot) }
                 else {
@@ -1289,7 +1291,7 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (target << 32) | 283, 0)
             text.words(0x94000000)
         }
-        if let child = record.embedded {
+        if let child = record.embedded, !child.direct {
             load(0, inputs + record.slot(child.index))
             recordShape(child.shape, register: 1, text: &text)
             text.words(0x910003e2 | (outputs << 13))
@@ -1312,6 +1314,15 @@ extension ELFMetadata {
             if record.isDouble(i) { fp += 1; continue }
             let slot = record.slot(i)
             if let child = record.embedded, child.index == i {
+                if child.direct {
+                    let reg = lane < 8 ? lane : 9
+                    load(reg, inputs + slot + child.lanes)
+                    text.words(0x53000000 | (reg << 5) | reg, 0x52000000 | (reg << 5) | reg)
+                    if lane >= 8 { store(reg, lane - 8) }
+                    lane += 1
+                    for n in 0..<child.lanes { send(slot + n) }
+                    continue
+                }
                 for n in 0...child.lanes {
                     if child.floating(n) {
                         text.words(0xfd4003e0 | ((outputs + n) << 10) | fp)
@@ -1349,7 +1360,7 @@ extension ELFMetadata {
         text.words(0x910003e8 | (outputs << 13))
         textRelocations.quads(text.count, (symbol << 32) | 283, 0)
         text.words(0x94000000)
-        if let child = record.embedded {
+        if let child = record.embedded, !child.direct {
             load(0, inputs + record.slot(child.index))
             recordShape(child.optionalShape, register: 1, text: &text)
             callHelper("ftls1_record_destroy")
@@ -1365,6 +1376,15 @@ extension ELFMetadata {
         for i in record.fields.indices {
             let slot = record.offset(i) / 8
             if let child = record.embedded, child.index == i {
+                if child.direct {
+                    for n in 0..<child.lanes {
+                        load(9, lane + 1 + n)
+                        text.words(0xf9000109 | ((slot + n) << 10))
+                    }
+                    text.words(0x394003eb | (lane << 13), 0x5200016b, 0x3900010b | ((slot + child.lanes) << 13))
+                    lane += child.lanes + 1
+                    continue
+                }
                 text.words(0x91000100 | (slot << 13))
                 recordShape(child.shape, register: 1, text: &text)
                 text.words(0x910003e2 | (lane << 13))
@@ -1746,7 +1766,10 @@ extension ELFMetadata {
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
-            if let child = record.embedded, child.index == i {
+            if let child = record.embedded, child.index == i, child.direct {
+                for n in 0..<child.lanes { text.words(0xf9400280 | ((slot + n) << 10) | n) }
+                text.words(0x39400280 | ((slot + child.lanes) << 13) | child.lanes, 0xd65f03c0)
+            } else if let child = record.embedded, child.index == i {
                 text.words(0xaa0803e0, 0x91000281 | (offset << 10))
                 recordShape(child.optionalShape, register: 2, text: &text)
                 tailCall("ftls1_record_copy", text: &text, strings: &strings)
@@ -1791,7 +1814,10 @@ extension ELFMetadata {
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
                 let set = text.count
-                if let child = record.embedded, child.index == i {
+                if let child = record.embedded, child.index == i, child.direct {
+                    for n in 0..<child.lanes { text.words(0xf9000280 | ((slot + n) << 10) | n) }
+                    text.words(0x39000280 | ((slot + child.lanes) << 13) | child.lanes, 0xd65f03c0)
+                } else if let child = record.embedded, child.index == i {
                     text.words(0xaa0003e1, 0x91000280 | (offset << 10))
                     recordShape(child.optionalShape, register: 2, text: &text)
                     tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
@@ -1833,6 +1859,7 @@ extension ELFMetadata {
             if record.isOptionalList(entry.index) || record.isOptional(entry.index) || record.isNullableString(entry.index) || record.isOptionalTag(entry.index) { flags |= 1 }
             if entry.key == nil { flags |= 2 }
             if entry.decodeDefault { flags |= 4 }
+            if let fallback = entry.fallback { flags |= 4 | (fallback << 24) }
             if entry.value == nil { flags |= 8 }
             if record.isString(entry.index) { flags |= 16 }
             if record.isBool(entry.index) { flags |= 32 }
@@ -2039,15 +2066,15 @@ extension ELFMetadata {
         guard record.equatable else { return }
         let compare = text.count
         let numeric = (record.numeric?.doubles ?? 0) != 0
-        let equalityName = record.list != nil ? "ftls1_record_equalLists" : numeric ? "ftls1_record_numericEqual" : "ftls1_record_equal"
+        let equalityName = record.list != nil || record.embedded != nil ? "ftls1_record_equalLists" : numeric ? "ftls1_record_numericEqual" : "ftls1_record_equal"
         let equal: Int
         if record.indirect {
             recordShape(record, register: 2, text: &text)
-            if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
+            if record.list != nil || record.embedded != nil { address(.descriptors, keys, register: 3, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
             equal = text.count
             recordShape(record, register: 2, text: &text)
-            if record.list != nil { address(.descriptors, keys, register: 3, text: &text) }
+            if record.list != nil || record.embedded != nil { address(.descriptors, keys, register: 3, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
         } else if record.optional != 0 || record.managed != nil {
             // Never compare the unspecified payload of nil or alignment
@@ -2088,7 +2115,7 @@ extension ELFMetadata {
         ], strings: &strings)
         guard record.hashable else { return }
         let hashStart = text.count
-        let hashKeys = record.optionalBooleans == nil && record.list == nil && record.nested == nil && record.numeric == nil && record.realMask == nil && record.optionalRealMask == nil ? nil : keys
+        let hashKeys = record.embedded == nil && record.optionalBooleans == nil && record.list == nil && record.nested == nil && record.numeric == nil && record.realMask == nil && record.optionalRealMask == nil ? nil : keys
         let combineName = hashKeys == nil ? "ftls1_record_hash" : "ftls1_record_keyedHash"
         let hashName = hashKeys == nil ? "ftls1_record_hashValue" : "ftls1_record_keyedHashValue"
         wordCall(combineName, first: 1, record: record, keys: hashKeys, text: &text, strings: &strings)

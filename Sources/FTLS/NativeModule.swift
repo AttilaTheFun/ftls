@@ -165,6 +165,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.embedded?.direct == true }) == true { return 42 }
+        if records?.contains(where: { $0.coding.contains { $0.fallback != nil } }) == true { return 41 }
         for record in records ?? [] {
             for tag in record.tags where tag.external == true {
                 if tag.nullable == true || tag.name.utf8.contains(46) { return 40 }
@@ -213,6 +215,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
+        guard wordRecords?.contains(where: { $0.fields.count > 127 }) != true else {
+            throw file.error(0, "record exceeds 127 stored fields")
+        }
         let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords,
                                    integers: integerLabels, unions: unions)
         if let integerLabels {

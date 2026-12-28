@@ -252,6 +252,7 @@ public struct CompilationSession: ~Copyable {
                 var tree = try compiler.parser.parse(sources[name]!)
                 if compiler.module?.runtime == true {
                     tree.lowerStringCoders()
+                    tree.lowerKeyedDecoders()
                     tree.lowerLiteralByteArrays()
                     tree.lowerIntegerRecords()
                 }

@@ -971,6 +971,53 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Log.swift", """
+        public struct Volume: Codable, Hashable {
+            public var count: Int
+            public var start: Int64
+            public var end: Int64
+            public init(count: Int, start: Int64, end: Int64) {
+                self.count = count
+                self.start = start
+                self.end = end
+            }
+        }
+        public struct Mount: Codable, Hashable {
+            public var name: String
+            public var label: String?
+            public var volume: Volume?
+            public var path: String?
+            public init(name: String, label: String? = nil, volume: Volume? = nil, path: String? = nil) {
+                self.name = name
+                self.label = label
+                self.volume = volume
+                self.path = path
+            }
+        }
+        public struct Entry: Codable, Hashable {
+            public enum Level: String, Codable { case verbose, info, warn }
+            public var key: String
+            public var level: Level
+            public var label: String
+            public var notes: [String]
+            public var author: String?
+
+            public init(key: String, level: Level, label: String, notes: [String] = [], author: String? = nil) {
+                self.key = key
+                self.level = level
+                self.label = label
+                self.notes = notes
+                self.author = author
+            }
+
+            public init(from decoder: Decoder) throws {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                key = try values.decode(String.self, forKey: .key)
+                level = try values.decodeIfPresent(Level.self, forKey: .level) ?? .info
+                label = try values.decodeIfPresent(String.self, forKey: .label) ?? ""
+                notes = try values.decodeIfPresent([String].self, forKey: .notes) ?? []
+                author = try values.decodeIfPresent(String.self, forKey: .author)
+            }
+        }
         public struct Log: Codable, Hashable {
             public enum State: String, Codable { case off, on }
             public var time: Double
@@ -1481,6 +1528,33 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(a != clone && a[0] != a[1] && a[1] != a[2] && a[2] != a[3])
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
+        let volume = Volume(count: 3, start: 1 << 34, end: 1 << 42)
+        let mount = Mount(name: long, label: long, volume: volume, path: long)
+        var alternate = mount
+        alternate.volume = nil
+        precondition(alternate.volume == nil && mount.volume == volume && alternate.path == long)
+        for value in [mount, alternate] {
+            let data = try JSONEncoder().encode(value)
+            let decoded = try JSONDecoder().decode(Mount.self, from: data)
+            precondition(decoded.volume == value.volume && Set([value, decoded]).count == 1)
+        }
+        alternate.volume = volume
+        alternate.volume?.count = 4
+        precondition(alternate.volume?.count == 4 && mount.volume?.count == 3)
+        let sparse = Entry(key: long, level: .info, label: "")
+        for record: [String: Any] in [["key": long], ["key": long, "level": NSNull(), "label": NSNull(), "notes": NSNull()]] {
+            let bytes = try JSONSerialization.data(withJSONObject: record)
+            let value = try JSONDecoder().decode(Entry.self, from: bytes)
+            precondition(value == sparse)
+        }
+        let rich = Entry(key: long, level: .warn, label: long, notes: [long], author: long)
+        let richBytes = try JSONEncoder().encode(rich)
+        let restoredEntry = try JSONDecoder().decode(Entry.self, from: richBytes)
+        precondition(restoredEntry == rich)
+        for invalid: [String: Any] in [[:], ["key": long, "level": "unknown"], ["key": long, "notes": [4]]] {
+            let bytes = try JSONSerialization.data(withJSONObject: invalid)
+            precondition((try? JSONDecoder().decode(Entry.self, from: bytes)) == nil)
+        }
         var transition = Transition(state: .start, label: long, title: long)
         for prior in [nil, Log.State.off, .on] {
             transition.prior = prior

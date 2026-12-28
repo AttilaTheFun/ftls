@@ -150,6 +150,7 @@ public struct FileTree: Sendable {
         }
     }
     public var storedGetterOffsets: Set<Int> = []
+    public var keyedDefaultsByOwner: [String: [String: String]] = [:]
     public var singleStringCoders: Set<String> = []
     public var staticProperties: [StaticProperty] = []
     public var aliases: [NodeID] = []

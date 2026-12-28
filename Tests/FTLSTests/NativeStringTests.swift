@@ -309,6 +309,72 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func keyedDecoderRequiresMatchingReads() throws {
+    let code = """
+        public struct Row: Codable {
+            public var key: String
+            public var label: String
+            public var items: [String]
+            public init(key: String, label: String, items: [String]) {
+                self.key = key
+                self.label = label
+                self.items = items
+            }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                key = try c.decode(String.self, forKey: .key)
+                label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+                items = try c.decodeIfPresent([String].self, forKey: .items) ?? []
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    _ = try compiler.compile(code, to: .arm64(.linux))
+    for (from, to) in [
+        ("forKey: .key", "forKey: .label"), ("let c =", "let label ="),
+        ("[String].self", "[Int].self"), ("CodingKeys.self", "OtherKeys.self"),
+        ("?? \"\"", "?? \"default\""), ("try c.decode(", "try? c.decode("),
+        ("label = try c", "key = try c"), ("?? []", "?? [key]"),
+    ] {
+        let invalid = code.replacingOccurrences(of: from, with: to)
+        #expect(invalid != code)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
+@Test func recordFieldLimit() throws {
+    func source(_ count: Int) -> String {
+        let fields = (1..<count).map { "v\($0)" }
+        return """
+            public struct Limit: Codable {
+                public let title: String
+                \(fields.map { "public let \($0): Int" }.joined(separator: "\n"))
+                public init(title: String, \(fields.map { "\($0): Int" }.joined(separator: ", "))) {
+                    self.title = title
+                    \(fields.map { "self.\($0) = \($0)" }.joined(separator: "\n"))
+                }
+            }
+            """
+    }
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source(128), to: .arm64(.linux)) }
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Limit.swift", source: source(127)))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    _ = try api.swiftDeclarations()
+    let data = try JSONEncoder().encode(api)
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var records = try #require(object["wordRecords"] as? [[String: Any]])
+    var fields = try #require(records[0]["fields"] as? [String])
+    fields.append("v127")
+    records[0]["fields"] = fields
+    object["wordRecords"] = records
+    let invalid = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
+    #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+}
+
 @Test func wideRecordInterfaceRoundTrip() throws {
     let fields = (0..<70).map { "v\($0)" }
     let source = """
