@@ -63,8 +63,10 @@ new language frontends.
    Use the [Float batch adapter](Tools/BrowserWorker/README.md#batch-an-ordinary-swift-function)
    for geometry. The [literal modifier interface](Tools/BrowserWorker/README.md#specialize-a-chain-of-value-returning-methods)
    specializes ordinary Swift calls into a versioned command table.
-   Extend it to computed arguments and generic protocol witnesses.
-   Test scene identity, inspector values and undo across replacements.
+   Float inspector snapshots can now drive numeric arguments across
+   edits. Next support conditional operations and generic protocol
+   witnesses. Test scene identity, inspector values and undo across
+   replacements.
    Validate new state layouts before migrating a copy, then commit
    the whole edit or keep the prior version. Evaluate opt-in native
    replacement on hosts that permit executable code.
