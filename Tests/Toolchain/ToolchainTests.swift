@@ -378,4 +378,27 @@ extension Channel: HasBoundary {}
     #expect(try JSONDecoder().decode(Header.self, from: encoded) == header)
     #expect(header.active && header.key == long)
 }
+
+@Test func importedNullableStrings() throws {
+    let long = String(repeating: "count 🥝", count: 40)
+    var values: [DispatchNote] = []
+    for a in [nil, "", long] as [String?] {
+        for b in [nil, "", long] as [String?] {
+            var item = DispatchNote(owner: long, name: "item", stage: .active, path: a, message: b)
+            #expect(item.path == a && item.message == b && item.owner == long)
+            #expect(item[keyPath: \.message] == b)
+            values.append(item)
+            item.path = b
+            item.message = nil
+            #expect(item.path == b && item.message == nil)
+        }
+    }
+    #expect(Set(values).count == 9)
+    #expect(MemoryLayout<DispatchNote>.size == 72)
+    let data = try JSONEncoder().encode(values)
+    #expect(try JSONDecoder().decode([DispatchNote].self, from: data) == values)
+    let first = try JSONEncoder().encode(DispatchNote(owner: long, name: "item", stage: .active))
+    let object = try JSONSerialization.jsonObject(with: first) as? [String: Any]
+    #expect(object?["path"] == nil && object?["message"] == nil)
+}
 #endif

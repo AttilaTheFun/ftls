@@ -1467,3 +1467,33 @@ matching outputs. The 124 parser snapshots matched. As in the preceding
 run, the isolated 18-source Swift consumer, relinks and Bazel audit
 passed. The full worker received all 124 original paths and still
 stopped on AdminAuditEntry.swift before the app build and tests.
+
+## Managed records with stack arguments
+
+At e07dcbb on Nimbus Linux ARM64, FTLS compiled 20 original sources
+from Visor 9472e05 including RunnerUpdate and SubagentInfo. Both have
+size and stride 72, flags 0x2030007 and 4096 extra inhabitants. The
+last argument splits across x7 and the stack. Swift stores an optional
+String in two words. The initializer wrapper expands it to FTLS's
+presence and payload lanes, then packs its owned result back into
+Swift storage. Format 10 supports indirect managed layouts with up to
+eight fields, a required first String, nonadjacent byte fields and
+initializer parameters in field order. This still excludes mixed
+Double layouts and records containing arrays.
+
+The consumer tried every pairing of absent, empty and long Strings
+in the last two fields. Both optimization settings agreed with stock
+for whole and split objects, including a relink of the same stock
+consumer object. An eight-String fixture with seven nullable fields
+ran 2,000 cycles including mutation, erasure, hashing, coding and
+failed decoding. Its tracked String finished at reference count one
+with each provider and with a client importing the FTLS interface.
+
+The isolated Bazel client matched stock. The graph and manifest
+matched 20 original inputs and the interface reached ImportedModels.
+The full worker received exactly the 124 tracked paths and failed on
+AdminAuditEntry.swift line 8, ahead of the app build and tests. All
+124 parser snapshots matched. Repository CI passed 127 compiler tests,
+9 inventory tests, 32 differential tests, default Bazel and both
+worker modes with matching outputs. Node repeated the full scalar
+range check in Fast and Compatible.
