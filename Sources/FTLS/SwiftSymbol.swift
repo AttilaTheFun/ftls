@@ -146,13 +146,23 @@ public enum SwiftSymbol {
             if let list = type.arrayField(i), list.element != "String" {
                 let spelling = type.spelling(i)
                 if encoder.positions[spelling] != nil { return encoder.append(spelling) }
-                let local = list.element.hasPrefix(type.name + ".")
-                let item = local ? String(list.element.dropFirst(type.name.count + 1)) : list.element
-                guard let name = encoder.words.encode(item) else { return false }
-                encoder.tokens.append(.literal((local ? "SayAC" : "SayAA") + name + "VG"))
-                encoder.positions[list.element] = encoder.next + 1
-                encoder.positions[spelling] = encoder.next + 2
-                encoder.next += 3 // element identifier, nominal type and specialized array
+                let array = "[" + list.element + "]"
+                if encoder.positions[array] != nil {
+                    guard encoder.append(array) else { return false }
+                } else {
+                    let local = list.element.hasPrefix(type.name + ".")
+                    let item = local ? String(list.element.dropFirst(type.name.count + 1)) : list.element
+                    guard let name = encoder.words.encode(item) else { return false }
+                    encoder.tokens.append(.literal((local ? "SayAC" : "SayAA") + name + "VG"))
+                    encoder.positions[list.element] = encoder.next + 1
+                    encoder.positions[array] = encoder.next + 2
+                    encoder.next += 3 // element identifier, nominal type and specialized array
+                }
+                if list.nullable == true {
+                    encoder.tokens.append(.literal("Sg"))
+                    encoder.positions[spelling] = encoder.next
+                    encoder.next += 1
+                }
                 return true
             }
             if let nested = type.tagField(i) {

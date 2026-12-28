@@ -1062,6 +1062,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.answers = answers
             }
         }
+        public struct Survey: Codable, Hashable {
+            public var title: String
+            public var subtitle: String
+            public var polls: [Poll]?
+            public init(title: String, subtitle: String, polls: [Poll]? = nil) {
+                self.title = title
+                self.subtitle = subtitle
+                self.polls = polls
+            }
+        }
         public struct Revision: Codable, Hashable {
             public static let version = 7
             public var version: Int
@@ -1365,6 +1375,21 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(poll == copyPoll && answer == copyPoll.answers.first)
         precondition(String(reflecting: Poll.Answer.self) == "WireABI.Poll.Answer")
         precondition(answer[keyPath: \Poll.Answer.label] == long)
+        var survey = Survey(title: long, subtitle: "")
+        let absentSurvey = survey
+        survey.polls = []
+        let emptySurvey = survey
+        survey.polls = [poll]
+        let fullSurvey = survey
+        survey.polls?[0].answers[0].label = "changed"
+        precondition(survey != fullSurvey && fullSurvey.polls == [poll])
+        survey.polls = nil
+        precondition(survey == absentSurvey && absentSurvey != emptySurvey)
+        for original in [absentSurvey, emptySurvey, fullSurvey] {
+            let bytes = try JSONEncoder().encode(original)
+            let copy = try JSONDecoder().decode(Survey.self, from: bytes)
+            precondition(Set([original, copy]).count == 1 && copy.polls == original.polls)
+        }
         let revision = Revision(name: long, channel: .priority, tags: [long], kind: .special)
         precondition(currentRevision(long) == 7 && revision.version == Revision.version)
         let previous = Revision(name: long, channel: .normal, kind: .local, version: 2)

@@ -723,6 +723,9 @@ extension ELFMetadata {
     // receiver by address in x20. Materialize the integer and floating
     // argument banks independently, spilling excess words to the frame.
     private func recordArguments(_ record: WordRecord, text: inout Bytes) {
+        // Fixed getter frames save LR at word 25. Allow at most 24 spills
+        // beyond x0...x7, even if a future record widens the lane limit.
+        precondition(record.internalWords <= 32)
         var gp = 0, fp = 0
         func send(_ op: Int, presence: Bool = false, invert: Bool = false) {
             let reg = gp < 8 ? gp : 9
@@ -753,6 +756,7 @@ extension ELFMetadata {
                 fp += 1
                 continue
             }
+            if record.isOptionalList(i) { send(0xf9400280 | (slot << 10), presence: true) }
             if record.isNullableString(i) {
                 send(0xf9400280 | ((slot + 1) << 10), presence: true)
             }
@@ -861,7 +865,7 @@ extension ELFMetadata {
                     lane += 2
                     continue
                 }
-                if record.isNullableString(i) {
+                if record.isNullableString(i) || record.isOptionalList(i) {
                     text.words(0x394003eb | (lane << 13), 0x0a0a016b, 0x7100017f) // presence && success
                     lane += 1
                 } else { text.words(0x7100015f) }
@@ -999,7 +1003,7 @@ extension ELFMetadata {
                     lane += 1
                 }
             } else {
-                for _ in 0..<(owner.isNullableString(i) ? 3 : owner.isString(i) ? 2 : 1) {
+                for _ in 0..<(owner.isNullableString(i) ? 3 : owner.isString(i) || owner.isOptionalList(i) || owner.isOptionalTag(i) ? 2 : 1) {
                     send(lane)
                     lane += 1
                 }
@@ -1224,6 +1228,7 @@ extension ELFMetadata {
                 lane += 1
                 continue
             }
+            if record.isOptionalList(i) { send(slot, presence: true) }
             if record.isNullableString(i) { send(slot + 1, presence: true) }
             send(slot, tag: record.tagField(i) != nil)
             if record.isString(i) { send(slot + 1) }
@@ -1238,7 +1243,7 @@ extension ELFMetadata {
         }
         for i in record.parameters.reversed() where record.isString(i) || record.isList(i) {
             load(0, inputs + record.slot(i) + (record.isList(i) ? 0 : 1))
-            if record.isNullableString(i) { text.words(0xb4000040) } // cbz x0, skip
+            if record.isNullableString(i) || record.isOptionalList(i) { text.words(0xb4000040) } // cbz x0, skip
             textRelocations.quads(text.count, (release << 32) | 283, 0)
             text.words(0x94000000)
         }
@@ -1269,7 +1274,7 @@ extension ELFMetadata {
                 lane += 2
                 continue
             }
-            if record.isNullableString(i) {
+            if record.isNullableString(i) || record.isOptionalList(i) {
                 text.words(0x394003e9 | (lane << 13), 0x7100013f) // ldrb w9, cmp w9,#0
                 lane += 1
             }
@@ -1278,7 +1283,7 @@ extension ELFMetadata {
                     text.words(0x394003e9 | (lane << 13), 0x39000109 | (record.offset(i) << 10))
                 } else {
                     load(9, lane)
-                    if record.isNullableString(i) { text.words(0x9a9f1129) } // csel x9,x9,xzr,ne
+                    if record.isNullableString(i) || record.isOptionalList(i) { text.words(0x9a9f1129) } // csel x9,x9,xzr,ne
                     text.words(0xf9000109 | ((slot + word) << 10))
                 }
                 lane += 1
@@ -1431,7 +1436,7 @@ extension ELFMetadata {
         // Linux ARM64 reserves 4096 low object addresses. In a direct
         // pair the optional already uses zero, leaving tags 1...4095.
         let spare = record.directPair ? 2 : record.fields.indices.first(where: {
-            record.isList($0) || record.isString($0) && !record.isNullableString($0)
+            record.isList($0) && !record.isOptionalList($0) || record.isString($0) && !record.isNullableString($0)
         }).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
         let get = text.count
         text.words(0x10000043)
@@ -1560,17 +1565,18 @@ extension ELFMetadata {
                 ref = parts[refs].data.string(String(type.dropFirst(2)) + suffix)
             } else if let list = record.arrayField(i) {
                 parts[refs].data.align(2)
+                let suffix = record.isOptionalList(i) ? "Sg" : ""
                 if list.element == "String" {
-                    member = base + "SaySSG"
-                    ref = parts[refs].data.string("SaySSG")
+                    member = base + "SaySSG" + suffix
+                    ref = parts[refs].data.string("SaySSG" + suffix)
                 } else {
                     guard let symbol = SwiftSymbol.listField(module: module, record: record.name, field: field,
                                                              element: list.element),
                           let element = SwiftSymbol.recordContext(module: module, name: list.element) else {
                         throw SourceFile(name: module, source: "").error(0, "unsupported list property symbol")
                     }
-                    member = symbol
-                    ref = parts[refs].data.string("Say" + element.dropFirst(2) + "G")
+                    member = symbol + suffix
+                    ref = parts[refs].data.string("Say" + element.dropFirst(2) + "G" + suffix)
                 }
             } else if let child = record.tagField(i), child.external == true {
                 guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
@@ -1632,7 +1638,9 @@ extension ELFMetadata {
                 tailCall("ftls1_record_copy", text: &text, strings: &strings)
             } else if record.isList(i) {
                 text.words(0xf9400280 | (slot << 10))
+                if record.isOptionalList(i) { text.words(0xb4000040) }
                 tailCall("swift_bridgeObjectRetain", text: &text, strings: &strings)
+                if record.isOptionalList(i) { text.words(0xd65f03c0) }
             } else if record.isDouble(i) {
                 text.words(0xfd400280 | (slot << 10), 0xd65f03c0)
             } else if record.directPair && record.isNullableString(i) {
@@ -1675,7 +1683,9 @@ extension ELFMetadata {
                 } else if record.isList(i) {
                     // Exchange the owned array buffer, then consume the old reference.
                     text.words(0xf9400289 | (slot << 10), 0xf9000280 | (slot << 10), 0xaa0903e0)
+                    if record.isOptionalList(i) { text.words(0xb4000040) }
                     tailCall("swift_bridgeObjectRelease", text: &text, strings: &strings)
+                    if record.isOptionalList(i) { text.words(0xd65f03c0) }
                 } else if record.isDouble(i) {
                     text.words(0xfd000280 | (slot << 10), 0xd65f03c0)
                 } else if string {
@@ -1705,7 +1715,7 @@ extension ELFMetadata {
         var localTags: [(offset: Int, values: [String])] = []
         for entry in record.coding {
             var flags = record.offset(entry.index) << 8 // offset in bytes above the flag byte
-            if record.isOptional(entry.index) || record.isNullableString(entry.index) || record.isOptionalTag(entry.index) { flags |= 1 }
+            if record.isOptionalList(entry.index) || record.isOptional(entry.index) || record.isNullableString(entry.index) || record.isOptionalTag(entry.index) { flags |= 1 }
             if entry.key == nil { flags |= 2 }
             if entry.decodeDefault { flags |= 4 }
             if entry.value == nil { flags |= 8 }

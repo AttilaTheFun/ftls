@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.lists.contains { $0.nullable == true } }) == true { return 33 }
         if records?.contains(where: { $0.dateMask != nil }) == true { return 32 }
         if records?.contains(where: { $0.optionalBooleans != nil || ($0.additionalTags != nil && $0.nested?.external != true) }) == true { return 31 }
         if records?.contains(where: { $0.parentName != nil }) == true { return 30 }
