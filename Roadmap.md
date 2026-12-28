@@ -60,8 +60,10 @@ new language frontends.
    verified subset to multiple properties, conditional view identity
    and state migration. Check the same source with official Swift.
    Compare compressed downloads, startup, memory and edit-to-render time.
-   Expand the versioned scalar interface to batched geometry, materials
-   and systems. Test edits between evaluations with the host retaining
+   Use the [Float batch adapter](Tools/BrowserWorker/README.md#batch-an-ordinary-swift-function)
+   for geometry. Extend live editing to material and system modifiers
+   through versioned host interfaces that preserve ordinary Swift source.
+   Test edits between evaluations with the host retaining
    scene identity, inspector values and undo history. Investigate
    specialization of generic modifier chains and opt-in native replacement.
    Track each new VisorProtocol revision before compiler changes. Use

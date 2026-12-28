@@ -62,12 +62,13 @@ async function boot() {
 }
 
 self.onmessage = ({data}) => {
-    const {id, source, entry, liveView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
+    const {id, source, entry, floatBatch = false, liveView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
     if (typeof source !== "string" || !Number.isInteger(fuel) || fuel < 0 || fuel > 0xffffffff) {
         self.postMessage({id, diagnostic: "Expected Swift source text and a UInt32 fuel limit"});
         return;
     }
-    if (typeof liveView !== "boolean" || (liveView && entry != null)) {
+    if (typeof liveView !== "boolean" || typeof floatBatch !== "boolean" ||
+        (liveView && entry != null) || (floatBatch && entry == null)) {
         self.postMessage({id, diagnostic: "Expected a live view or a scalar entry contract"});
         return;
     }
@@ -78,6 +79,7 @@ self.onmessage = ({data}) => {
             self.postMessage({id, diagnostic: "Invalid Wasm entry contract"});
             return;
         }
+        if (floatBatch) fields.unshift("");
         contract = fields.join("\0");
     }
     try {

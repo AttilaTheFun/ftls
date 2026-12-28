@@ -16,9 +16,12 @@ public struct PluginContext: Sendable {
 
 extension Compiler {
     func validate(_ trees: [FileTree], _ index: Index, _ metrics: inout Metrics) throws {
-        guard !plugins.isEmpty else { return }
+        guard !plugins.isEmpty || configuration.wasmFloatBatch != nil else { return }
         let start = ContinuousClock.now
         let context = PluginContext(trees: trees, configuration: configuration, index: index)
+        if let entry = configuration.wasmFloatBatch {
+            metrics.pluginChecks += try entry.validateBatch(context)
+        }
         for plugin in plugins {
             try Task.checkCancellation()
             metrics.pluginChecks += try plugin.validate(context)

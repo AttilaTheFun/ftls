@@ -62,7 +62,7 @@ extension Compiler {
         }
         start = .now
         let chunks = try await batches(count: count, jobs: jobs) { range -> Chunk in
-            var encoder = ModuleEncoder(index, wasmFuel: configuration.wasmFuel, chunkSize: range.count)
+            var encoder = ModuleEncoder(index, configuration: configuration, chunkSize: range.count)
             var first = 0, checking = 0, encoding = 0
             for tree in trees {
                 let end = first + tree.functions.count
@@ -84,7 +84,7 @@ extension Compiler {
         }
         metrics.parallelBodyWallNS = elapsed(start)
         start = .now
-        var output = ModuleEncoder(index, wasmFuel: configuration.wasmFuel)
+        var output = ModuleEncoder(index, configuration: configuration)
         for chunk in chunks {
             output.reuse(chunk.code)
             metrics.checkingAndIRNS += chunk.checking

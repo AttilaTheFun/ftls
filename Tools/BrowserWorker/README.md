@@ -74,6 +74,45 @@ Fuel bounds control flow. It does not bound compilation, stack depth,
 memory consumption, host imports or wall time. Use separate host limits
 for those resources.
 
+## Batch an ordinary Swift function
+
+Use the same [radius source](Radius.swift) in a stock Swift app and in
+the live editor. The adapter adds a batch call without changing the
+source or the original scalar export.
+
+```js
+import {FTLSCompiler, compileFloatBatch} from "./compiler.js";
+
+const compiler = new FTLSCompiler();
+const candidate = await compileFloatBatch(compiler, source, {
+    name: "radiusV1", arity: 4, fuel: 4096,
+});
+const rows = Float32Array.of(0, 2, 1, 1, 0.5, 2, 1, 1, 1, 2, 1, 1);
+const radii = candidate.evaluate(rows); // [2, 2.5, 1]
+compiler.close();
+```
+
+In Swift, use `Configuration(wasmFuel: 4096, wasmFloatBatch: entry)`
+with the entry above. Version 1 accepts a standalone nonthrowing
+function taking 1 through 16 Floats and returning one Float.
+
+* Write rows of little-endian Float32 parameters in declaration order
+  at byte zero of the exported memory `ftls_io1`. Its size is fixed at
+  two pages (131,072 bytes) per instance.
+* Call `ftls_map1(count: i32) -> i32` once. Its return value is the
+  byte offset of the consecutive Float32 results immediately after
+  the inputs. Zero rows are valid. Negative counts and counts beyond
+  `floor(32768 / (arity + 1))` trap before the first write.
+* The adapter spends one unit of fuel on entry and one per loop
+  header including the last. Including a leaf function with no loop,
+  513 samples cost 1,028 units. Extra calls and loops consume more.
+* Discard the entire candidate on failure. Raw memory can contain a
+  partial result after a trap. The JavaScript helper instantiates the
+  compiled module with fresh memory and fuel on each evaluation and
+  returns a copy only on success. Validate application constraints
+  such as finite, positive radii before replacing a mesh. Keep
+  persistent state and undo history in the host.
+
 ## A SwiftUI screen
 
 `Compiler.liveView(configuration:)` compiles one ordinary Swift source
