@@ -973,6 +973,27 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
+    try write("Map.swift", #"""
+        extension Meter {
+            var tree: Tree { .text(label) }
+            init?(tree: Tree) {
+                guard let value = tree.text else { return nil }
+                self.init(label: value, level: 3.5, scale: .high)
+            }
+        }
+        public func mapBatch(_ value: String) -> Bool {
+            var batch = Batch(label: value)
+            batch.entries.append(Meter(label: value, level: 2.5))
+            let input: [Tree] = [.empty, batch.entries[0].tree, .number(1), .text("last")]
+            batch.entries = input.compactMap(Meter.init(tree:))
+            guard batch.entries.count == 2, batch.entries[0].level == 3.5,
+                  batch.entries[1].scale == .high else { return false }
+            let mapped: [Tree] = batch.entries.map(\.tree)
+            let labels = mapped.compactMap(\.text)
+            let wrapped: [Tree] = labels.map(Tree.text)
+            return labels[0] == value && labels[1] == "last" && wrapped == mapped
+        }
+        """#)
     try write("Batch.swift", """
         public struct Batch: Codable, Hashable {
             public var note: String?
@@ -1001,7 +1022,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -1052,7 +1073,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(MemoryLayout<Tags>.offset(of: \Tags.visible) == 24)
         let tracked = String(repeating: "owned", count: 100 + CommandLine.arguments.count)
         let before = references(tracked)
-        for _ in 0..<32 { try checkTags(tracked) }
+        for _ in 0..<32 {
+            try checkTags(tracked)
+            precondition(mapBatch(tracked))
+        }
         // Measure outside precondition's autoclosure, which can retain tracked.
         let after = references(tracked)
         precondition(after == before)

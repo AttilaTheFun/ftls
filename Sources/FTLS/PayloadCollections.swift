@@ -89,8 +89,25 @@ extension ValueChecker {
         return result
     }
 
+    private func recordArguments(_ name: String, accessor: Int) {
+        let record = index.wordRecords[name]!
+        let spare = record.nested.flatMap { child in
+            child.nullable == true ? (child.index + 1) << 16 | child.cases.count : nil
+        } ?? 0
+        body.code += [.literal(.nativeUInt, UInt64(record.shape)), .literal(.nativeUInt, UInt64(spare)),
+                      .literal(.nativeUInt, 0), .call(index.functions.count + accessor)]
+    }
+
     func readCell(_ base: Value, item: String, keyed: Bool, key: Value, at id: NodeID) throws -> Value {
-        if index.listAccessors[item] != nil { throw error(id, "record array subscript unsupported") }
+        if let accessor = index.listAccessors[item], let slot = index.listReaders[item] {
+            push(base)
+            push(key)
+            recordArguments(item, accessor: accessor)
+            body.code.append(.call(index.functions.count + slot))
+            let result = allocate(.record(item))
+            pop(result)
+            return index.managed(result.type) ? try acceptOwned(result, at: id) : result
+        }
         if let native = index.nativeUnions[item] {
             return try nativeRead(base, layout: native.layout, keyed: keyed, key: key, at: id)
         }
@@ -119,7 +136,14 @@ extension ValueChecker {
         if case .record(let name) = item.type, let native = index.nativeUnions[name] {
             return nativeStore(target, key: key, item: item, unique: unique, layout: native.layout)
         }
-        if index.listAccessors[item.type.name] != nil { throw error(id, "record array append unsupported") }
+        if let accessor = index.listAccessors[item.type.name], let slot = index.listReaders[item.type.name] {
+            push(target)
+            recordArguments(item.type.name, accessor: accessor)
+            push(item)
+            body.code.append(.call(index.functions.count + slot + 1))
+            pop(target)
+            return
+        }
         let cell = try packCell(item, at: id)
         if let key {
             body.code.append(.literal(.bool, unique ? 1 : 0))
