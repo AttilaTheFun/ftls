@@ -1605,3 +1605,28 @@ helpers and none referenced the cell API.
 Public methods and free functions returning these types are separate
 work. The full Bazel worker still stopped at AdminAuditEntry.swift
 line 8 after receiving all 124 originals. Visor has yet to build.
+
+## Importing the JSON parser
+
+The ARM64 Linux bridge now maps Swift's register triples to the active
+payload and the compiler's scalar lanes. It supports borrowed String
+and Int subscripts, selected getters, zero-argument methods and a free
+String-to-optional-enum function. The declaration format advances to
+13. Custom equality on public payload enums is rejected in both the
+type declaration and extensions.
+
+On Nimbus, FTLS compiled the original JSONValue.swift together with
+FixedWidthInteger+Whole.swift. Swift clients parsed, edited, compared
+and re-encoded nested trees at -Onone and -O, including a stock object
+relinked against FTLS and a separate client importing its interface.
+After 100 rounds the tracked String was back at one reference.
+The parser matched stock on 194 prefixes including malformed numbers,
+escapes and surrogate pairs. The corpus compares the original Swift
+parser's behavior, including its handling of trailing input.
+
+The isolated Visor consumer passed with 22 tracked originals in the
+Bazel action graph and manifest. Whole and split FTLS objects, stock
+relink, 124 parser comparisons and independent Node scalar tests
+passed. The complete 124-source action stopped at AdminAuditEntry
+line 8 before the app build. Repository CI passed on d014504, with
+the extra custom equality tests on 80d280b.
