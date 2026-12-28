@@ -391,7 +391,7 @@ extension ValueChecker {
                     try self.emitCall(slot, nil, [input], at: id)
                 }
             }
-            if name == "flatMap", args.count == 1, args[0].label == "_",
+            if name == "flatMap" || name == "map", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .functionReference,
                let initializer = tree.children(args[0].value).first, tree.text(initializer) == "init",
                let qualifier = tree.children(initializer).first, let type = staticBase(qualifier), index.runtime {
@@ -402,17 +402,17 @@ extension ValueChecker {
                 let input = Value(type: payload, first: value.first + 1, count: value.count - 1)
                 let label = tree.text(args[0].value)
                 let result: Value
-                if label == "rawValue", payload == .string, let names = index.stringRawValues[type], names.count <= 64 {
+                if name == "flatMap", label == "rawValue", payload == .string, let names = index.stringRawValues[type], names.count <= 64 {
                     result = try rawEnum(type, names, input, at: id)
                 } else {
                     let matches = index.functions.indices.filter { slot in
                         let fn = index.functions[slot]
-                        return fn.initializer && fn.owner == type && fn.result == .optional(type) &&
+                        return fn.initializer && fn.owner == type && fn.result == (name == "map" ? type : .optional(type)) &&
                             fn.parameters.count == 1 && fn.parameters[0].label == label &&
                             fn.parameters[0].type == payload && visible(fn)
                     }
                     guard matches.count == 1, let slot = matches.first else {
-                        throw error(id, "expected an unambiguous failable initializer")
+                        throw error(id, "expected an unambiguous initializer for \(name)")
                     }
                     result = try emitCall(slot, nil, [input], at: id)
                 }

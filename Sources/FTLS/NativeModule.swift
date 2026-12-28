@@ -182,6 +182,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        for record in records ?? [] {
+            for member in record.members ?? [] {
+                if case .recordQuery = member.form { return 54 }
+            }
+        }
         if records?.contains(where: { $0.presenceFlag != nil || $0.storedDefaults != nil ||
             ($0.usesTable && $0.tags.contains(where: { $0.nullable == true })) }) == true { return 53 }
         if records?.contains(where: { $0.optionalInt64Mask != nil || $0.children.contains(where: { $0.needsStoredInitialization }) }) == true { return 52 }
@@ -627,7 +632,7 @@ extension Index {
                         declarations[slot].recordMember = member
                         continue
                     }
-                    if record.embedded != nil, fn.isPublic, let values,
+                    if fn.isPublic, let values,
                        let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)

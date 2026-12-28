@@ -27,6 +27,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
             case value, list, textGetter
             case recordText, recordBool, predicate(String)
+            case recordQuery(first: String, type: String, second: String)
             case staticText, constant, staticString
             case staticInt64, staticIntegers(words: Int)
             case indirectText, directText, optionalSelf
@@ -97,6 +98,15 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         init?(_ info: Callable, record: WordRecord, records: [String: WordRecord]) {
             name = info.function.name
+            if info.function.kind == .method, !info.function.isThrowing, info.result == .optional(.string),
+               info.parameters.count == 2, info.parameters.allSatisfy({ $0.defaultValue == nil && $0.label != "_" }),
+               case .record(let type) = info.parameters[0].type, info.parameters[1].type == .string,
+               let input = records[type], input.usesTable, record.indirect,
+               record.internalWords + input.internalWords <= 244,
+               record.tags.allSatisfy({ $0.nullable != true }) {
+                form = .recordQuery(first: info.parameters[0].label, type: type, second: info.parameters[1].label)
+                return
+            }
             guard record.embedded != nil, info.parameters.allSatisfy({ $0.defaultValue == nil }) else { return nil }
             if record.indirect && record.usesTable && !info.function.isThrowing {
                 if info.function.kind == .getter && info.result == .string {
@@ -181,7 +191,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         var wrapsReceiver: Bool {
             switch form {
-            case .recordText, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
+            case .recordQuery, .recordText, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
             default: false
             }
         }
@@ -189,6 +199,10 @@ struct WordRecord: Codable, Equatable, Sendable {
         func valid(owner: WordRecord, records: [WordRecord], enums: [ModuleInterface.RawEnum]) -> Bool {
             switch form {
             case .convert(let type): return type != owner.name && owner.stringLayout && records.contains { $0.name == type && $0.stringLayout }
+            case .recordQuery(_, let type, _):
+                return owner.indirect && owner.tags.allSatisfy({ $0.nullable != true }) && records.contains {
+                    $0.name == type && $0.usesTable && owner.internalWords + $0.internalWords <= 244
+                }
             case .recordText, .recordBool, .predicate: return owner.usesTable && owner.indirect && owner.embedded != nil
             case .directText: return owner.singleString
             case .parse: return owner.stringLayout || owner.singleString
@@ -223,7 +237,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             switch form {
             case .select(_, let type, _), .predicate(let type): type
             case .convert, .indirectText, .directText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
-            case .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
+            case .recordQuery, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
         }
@@ -234,6 +248,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .convert(let type): return "  public init(_ value: `\(type)`)\n"
             case .parse(let label): return "  public init?(`\(label)` value: Swift.String)\n"
             case .staticString: return "  public static var \(base): Swift.String { get }\n"
+            case .recordQuery(let first, let type, let second):
+                return "  public func \(base)(`\(first)` input: `\(type)`, `\(second)` text: Swift.String) -> Swift.String?\n"
             case .recordBool: return "  public var \(base): Swift.Bool { get }\n"
             case .predicate(let type): return "  public func \(base)(_ value: `\(type)`) -> Swift.Bool\n"
             case .recordText, .indirectText, .directText: return "  public var \(base): Swift.String { get }\n"

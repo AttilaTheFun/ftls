@@ -1076,6 +1076,7 @@ extension ELFMetadata {
         let count: Int
         let boolean: Bool
         switch member.form {
+        case .recordQuery: result = nil; count = 0; boolean = false
         case .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
@@ -1084,10 +1085,12 @@ extension ELFMetadata {
         default: preconditionFailure()
         }
         let start = text.count
-        let selfLanes = owner.internalWords
+        let input: WordRecord?
+        if case .recordQuery(_, let type, _) = member.form { input = records[type] } else { input = nil }
+        let selfLanes = owner.internalWords + (input.map { $0.internalWords + 2 } ?? 0)
         let scratch = max(0, selfLanes + count * 3 - 8)
         let arguments = scratch + selfLanes
-        let saved = arguments + count * 2
+        let saved = arguments + count * 2 + (input == nil ? 0 : 1)
         let output = saved + 2
         let frame = (output + (result?.internalWords ?? 2) + 2) & ~1
         func store(_ reg: Int, _ index: Int) { text.words(0xf90003e0 | (index << 10) | reg) }
@@ -1099,12 +1102,23 @@ extension ELFMetadata {
         text.words(0xd10003ff | (frame << 13))
         store(30, saved)
         store(8, saved + 1)
+        if input != nil {
+            store(0, arguments)
+            store(1, arguments - 2)
+            store(2, arguments - 1)
+        }
         for i in 0..<(member.readsRecord ? count : count * 2) { store(i, arguments + i) }
         text.words(0xaa1403e0)
         recordShape(owner, register: 1, text: &text)
         text.words(0x910003e2 | (scratch << 13))
         call(external("ftls1_record_borrow", strings: &strings))
 
+        if let input {
+            load(0, arguments)
+            recordShape(input, register: 1, text: &text)
+            text.words(0x910003e2 | ((scratch + owner.internalWords) << 13))
+            call(external("ftls1_record_borrow", strings: &strings))
+        }
         var gp = 0, fp = 0, stack = 0
         for (i, scalar) in signature.parameters.enumerated() {
             let arg = i - selfLanes
@@ -1154,7 +1168,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .recordQuery, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .textGetter, .textMethod:
             // Swift passes an explicit array first. Move it after the
             // receiver and expand its optional String to three lanes.

@@ -45,6 +45,10 @@ public enum SwiftSymbol {
         let stem = context + name
         switch member.form {
         case .staticString: return stem + "SSvgZ"
+        case .recordQuery(let first, let type, let second):
+            guard valid(first), valid(second), valid(type), let a = words.encode(first),
+                  let b = words.encode(second), let input = words.encode(type) else { return nil }
+            return stem + a + b + "SSSgAA" + input + "V_SStF"
         case .recordBool: return stem + "Sbvg"
         case .predicate(let type):
             guard valid(type), let item = words.encode(type) else { return nil }
