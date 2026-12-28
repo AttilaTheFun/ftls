@@ -244,6 +244,7 @@ struct ELFMetadata {
             let getter = text.count
             address(.descriptors, table, register: 1, text: &text)
             forward(property + "SSvg", start: getter, helper: raw, text: &text, strings: &strings)
+            computedProperty(property + "SSvg", strings: &strings)
             rawGetter = getter
             let initializer = text.count
             rawInit = initializer
@@ -1736,12 +1737,14 @@ extension ELFMetadata {
                 parts[refs].data.align(2)
                 let suffix = record.isOptionalList(i) ? "Sg" : ""
                 if list.element == "String" {
-                    member = base + "SaySSG" + suffix
-                    ref = parts[refs].data.string("SaySSG" + suffix)
+                    let code = list.dictionary == true ? "SDyS2SG" : "SaySSG"
+                    member = base + code + suffix
+                    ref = parts[refs].data.string(code + suffix)
                 } else {
                     guard let symbol = SwiftSymbol.listField(module: module, record: record.name, field: field,
-                                                             element: list.element),
-                          let element = SwiftSymbol.recordContext(module: module, name: list.element) else {
+                                                             element: list.element, enumeration: list.enumeration == true),
+                          let element = list.enumeration == true ? SwiftSymbol.enumContext(module: module, name: list.element)
+                                                               : SwiftSymbol.recordContext(module: module, name: list.element) else {
                         throw SourceFile(name: module, source: "").error(0, "unsupported list property symbol")
                     }
                     member = symbol + suffix
@@ -1937,9 +1940,10 @@ extension ELFMetadata {
                 parts[ro].pointer(to: symbol)
                 parts[ro].data.words(1) // generic coding through the wrapper's witness
             } else if let list = record.arrayField(entry.index) {
-                parts[ro].data.words(flags | 48, start, cursor)
+                parts[ro].data.words(flags | (list.dictionary == true ? 0x70 : 48), start, cursor)
                 if list.element == "String" { parts[ro].data.words(0) }
-                else if let name = SwiftSymbol.recordContext(module: module, name: list.element) {
+                else if let name = list.enumeration == true ? SwiftSymbol.enumContext(module: module, name: list.element)
+                                                            : SwiftSymbol.recordContext(module: module, name: list.element) {
                     let symbol = external(name + "N", strings: &strings)
                     parts[ro].pointer(to: symbol)
                 } else { throw SourceFile(name: module, source: "").error(0, "invalid list element") }

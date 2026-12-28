@@ -172,7 +172,7 @@ struct ObjectFile {
                 }
             }
             for item in api.rawEnums ?? [] where declared.contains(item.name) {
-                for member in item.members ?? [] where member.getter {
+                for member in item.members ?? [] where member.getter && member.typeProperty == nil {
                     if let getter = member.symbol(module: api.name, owner: item.name) {
                         metadata.computedProperty(getter, strings: &table.strings)
                     }
@@ -212,6 +212,12 @@ struct ObjectFile {
                                             text: &table.text, strings: &table.strings)
                 }
                 guard let entry = decl.enumEntry else { continue }
+                if decl.function.kind == .typeGetter {
+                    metadata.recordMember(.init(staticString: decl.function.name), name: entry,
+                                          slot: slot - definitions.lowerBound,
+                                          text: &table.text, strings: &table.strings)
+                    continue
+                }
                 metadata.enumMember(entry, slot: slot - definitions.lowerBound,
                                     arguments: decl.signature.parameters.count - 1,
                                     optional: decl.function.result == "Int?",

@@ -46,6 +46,7 @@ extension ValueChecker {
         case .subscriptCall:
             guard let type = hint(parts.first!) else { return nil }
             if case .collection(let item, let keyed) = type {
+                if keyed && item == "String" { return .optional(.string) }
                 return keyed ? .optional(.record(item)) : .record(item)
             }
             if case .array(let element) = type { return element.type }

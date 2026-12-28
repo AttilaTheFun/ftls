@@ -109,6 +109,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             let parameters: [String]
             let result: String
 
+            enum StaticProperty: String, Codable, Sendable { case stored, computed }
+            var typeProperty: StaticProperty?
+
             var arguments: [Scalar] {
                 parameters.flatMap { type -> [Scalar] in
                     switch type {
@@ -124,7 +127,17 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       !["rawValue", "allCases", "hash", "hashValue", "_rawHashValue", "encode"].contains(name),
                       labels.count == parameters.count, parameters.count <= 7,
                       parameters.allSatisfy({ ["String", "Bool", "Int"].contains($0) }),
-                      arguments.count <= 7, ["String", "Bool", "Int", "Int?"].contains(result) else { return nil }
+                      arguments.count <= 7 else { return nil }
+                if let typeProperty {
+                    guard getter, parameters.isEmpty,
+                          let stem = SwiftSymbol.enumProperty(module: module, name: owner, property: name) else { return nil }
+                    switch (typeProperty, result) {
+                    case (.stored, "String"): return stem + "SSvgZ"
+                    case (.computed, "[String]"): return stem + "SaySSGvgZ"
+                    default: return nil
+                    }
+                }
+                guard ["String", "Bool", "Int", "Int?"].contains(result) else { return nil }
                 if getter {
                     guard parameters.isEmpty,
                           let stem = SwiftSymbol.enumProperty(module: module, name: owner, property: name) else { return nil }
@@ -165,6 +178,10 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if enums?.contains(where: { $0.members?.contains(where: { $0.typeProperty != nil }) == true }) == true { return 45 }
+        for record in records ?? [] {
+            for list in record.lists where list.dictionary == true || list.enumeration == true { return 44 }
+        }
         if records?.contains(where: { $0.stringFields != nil || $0.literalDefault != nil }) == true { return 43 }
         if records?.contains(where: { $0.embedded?.direct == true }) == true { return 42 }
         if records?.contains(where: { $0.coding.contains { $0.fallback != nil } }) == true { return 41 }
@@ -278,6 +295,13 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     }
                 }
                 for list in record.lists where list.element != "String" {
+                    if list.enumeration == true {
+                        guard let element = rawEnums?.first(where: { $0.name == list.element }),
+                              element.codable, !record.sendable || element.sendable else {
+                            throw file.error(0, "missing or incompatible enum element")
+                        }
+                        continue
+                    }
                     guard let element = wordRecords.first(where: { $0.name == list.element }),
                           !record.hasCoders || element.hasCoders,
                           !record.sendable || element.sendable, !record.equatable || element.equatable,
@@ -396,7 +420,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
             text += "  public var rawValue: Swift.String { get }\n"
             for member in item.members ?? [] {
-                if member.getter {
+                if member.typeProperty == .stored {
+                    text += "  public static let `\(member.name)`: Swift.String\n"
+                } else if member.typeProperty == .computed {
+                    text += "  public static var `\(member.name)`: [Swift.String] { get }\n"
+                } else if member.getter {
                     text += "  public var `\(member.name)`: \(spelling(member.result)) { get }\n"
                 } else {
                     let args = member.parameters.enumerated().map { i, type in
@@ -672,6 +700,22 @@ extension Index {
                    let stem = SwiftSymbol.enumContext(module: module.name, name: fn.owner) {
                     if fn.kind == .typeGetter, fn.name == "allCases", values?.enumAccessors[fn.owner] != nil {
                         declarations[slot].linkName = stem + "_ftls_cases"
+                        continue
+                    }
+                    if fn.kind == .typeGetter && fn.isPublic && fn.name != "allCases" {
+                        let stored = tree.storedGetterOffsets.contains(fn.offset)
+                        let member = ModuleInterface.RawEnum.Member(name: fn.name, getter: true, labels: labels,
+                            parameters: types, result: fn.result, typeProperty: stored ? .stored : .computed)
+                        guard lowered.parameters.isEmpty,
+                              let symbol = member.symbol(module: module.name, owner: fn.owner) else {
+                            throw tree.file.error(fn.offset, "unsupported public enum type property")
+                        }
+                        declarations[slot].linkName = stored ? symbol + "_ftls" : symbol
+                        if stored {
+                            declarations[slot].enumEntry = symbol
+                            declarations[slot].signature.swiftTuple = true
+                        }
+                        enumMembers[fn.owner, default: []].append(member)
                         continue
                     }
                     if fn.kind == .initializer && fn.isThrowing {

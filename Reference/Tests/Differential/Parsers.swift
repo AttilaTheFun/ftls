@@ -846,6 +846,8 @@ func applicationSources() throws {
                 let name = (try? input.name()) ?? nil
                 let words = name.split(whereSeparator: \.isWhitespace)
                 let fields = input.compactMapValues(\.string)
+                let encoded = fields.mapValues(JSONValue.string)
+                let strings = encoded.compactMapValues { $0.string }
                 switch words.count {
                 case 0: return
                 default: output(fields)
