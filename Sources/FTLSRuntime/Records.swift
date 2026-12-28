@@ -331,6 +331,9 @@ private struct RecordShape {
         if let spareOffset {
             if !present { field.storeBytes(of: 0 as UInt, toByteOffset: spareOffset, as: UInt.self) }
         } else {
+            // With no spare inhabitants Swift encodes the empty case index
+            // in the payload's low bytes as well as the trailing tag.
+            if !present { field.initializeMemory(as: UInt8.self, repeating: 0, count: size) }
             field.storeBytes(of: present ? UInt8(0) : UInt8(1), toByteOffset: size, as: UInt8.self)
         }
     }

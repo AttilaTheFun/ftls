@@ -110,7 +110,7 @@ extension ValueChecker {
 
     func binding(_ value: Value, at id: NodeID) throws -> Value {
         guard index.managed(value.type) else { return snapshot(value) }
-        guard localName == nil else { throw error(id, "owned bindings in local functions are unsupported") }
+        guard localName == nil || localProcedure else { throw error(id, "owned bindings in local functions are unsupported") }
         let result = consumeTemporary(value) ? value : ownedCopy(value)
         owners.append(result)
         return result

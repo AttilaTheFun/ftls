@@ -44,6 +44,7 @@ private extension Scalar {
 private struct Frame {
     static let registers = 5
     var homes: [Reg?] = []
+    var stackSlots: [Int] = []
     var localCount = 0
     var outgoing = 0
     var frameBytes = 0
@@ -103,6 +104,10 @@ private struct Frame {
                 stacked = false
             }
         }
+        if savesLink && body.packedCount == 0 && outgoing + 8 * (localCount + peak + 1) > 32768 {
+            stackSlots = Self.shareStackSlots(body, parameters: signature.parameters.count)
+            localCount = (stackSlots.max() ?? -1) + 1
+        }
         if savesLink && signature.indirectResult {
             savedResultPointer = outgoing + localCount * 8
             localCount += 1
@@ -155,8 +160,49 @@ private struct Frame {
         return result
     }
 
-    func local(_ slot: Int) -> Int { outgoing + slot * 8 }
-    func spill(_ position: Int) -> Int { local(localCount + position) }
+    // Only loop backedges can revisit earlier instructions. Keep every slot
+    // touched in a loop for the whole function, as well as all incoming
+    // arguments. Other lifetimes are bounded by first and last access.
+    private static func shareStackSlots(_ body: borrowing Body, parameters: Int) -> [Int] {
+        var last = [Int](repeating: -1, count: body.locals.count)
+        var result = last
+        var count = parameters
+        for i in 0..<parameters { result[i] = i }
+        var nesting = 0
+        for (pc, op) in body.code.enumerated() {
+            switch op {
+            case .loop: nesting += 1
+            case .repeatLoop: nesting -= 1
+            case .get(let i), .set(let i):
+                if nesting > 0 && result[i] < 0 {
+                    result[i] = count
+                    count += 1
+                }
+                last[i] = pc
+            default: break
+            }
+        }
+        let reserved = count
+        var free: [Int] = []
+        for (pc, op) in body.code.enumerated() {
+            switch op {
+            case .get(let i), .set(let i):
+                if result[i] < 0 {
+                    if let slot = free.popLast() { result[i] = slot }
+                    else {
+                        result[i] = count
+                        count += 1
+                    }
+                }
+                if last[i] == pc && result[i] >= reserved { free.append(result[i]) }
+            default: break
+            }
+        }
+        return result
+    }
+
+    func local(_ slot: Int) -> Int { outgoing + (stackSlots.isEmpty ? slot : stackSlots[slot]) * 8 }
+    func spill(_ position: Int) -> Int { outgoing + (localCount + position) * 8 }
 }
 
 private extension MachineFunction {

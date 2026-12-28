@@ -46,7 +46,8 @@ public enum SwiftSymbol {
         switch member.form {
         case .staticString: return stem + "SSvgZ"
         case .staticUInt16: return stem + "s6UInt16VvgZ"
-        case .factory(let args):
+        case .renderText: return stem + "SSyF"
+        case .factory(let args), .maybeFactory(let args):
             let unlabeled = !args.isEmpty && args.allSatisfy { $0.label == "_" }
             var prefix = stem
             if unlabeled { prefix += "y" }
@@ -57,9 +58,11 @@ public enum SwiftSymbol {
                     prefix += label
                 }
             }
-            if args.isEmpty { return prefix + "ACyFZ" }
+            let nullable = member.form == .maybeFactory(args)
+            if args.isEmpty { return prefix + (nullable ? "ACSgyFZ" : "ACyFZ") }
             var encoder = Types(words: words, next: words.seen.count + 1)
             encoder.tokens.append(.reference(2))
+            if nullable { encoder.tokens.append(.literal("Sg")); encoder.next += 1 }
             let single = unlabeled && args.count == 1
             for (i, arg) in args.enumerated() {
                 switch arg.kind {
