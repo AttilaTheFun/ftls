@@ -1178,6 +1178,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.phase = phase
                 self.rows = phase == .ready ? rows : []
             }
+            public static func choose(first: [BundlePart], second: [BundlePart]) -> Page {
+                let copies = (first.isEmpty ? second : first).map { copy($0) }
+                return Page(.ready, rows: copies)
+            }
+            static func copy(_ part: BundlePart) -> BundlePart {
+                BundlePart(label: part.label, source: part.source, text: part.text)
+            }
             public static let blank = Page(.blank)
             public var isBlank: Bool { phase == .blank }
         }
@@ -1237,6 +1244,21 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var enabled: Bool?
             public var items: [FilterSettings]?
             public init(subject: String) { self.subject = subject }
+            public func title() -> String {
+                var values: [String: Tree] = ["title": .text(subject)]
+                func put(_ key: String, _ value: String?) {
+                    if let value { values[key] = .text(value) }
+                }
+                put("title", target)
+                put("ignored", nil)
+                return Tree.fields(values)["title"].text ?? ""
+            }
+            public static func make(_ name: String, target: String? = nil) -> Delivery? {
+                if name.isEmpty { return nil }
+                var result = Delivery(subject: name)
+                result.target = target
+                return result
+            }
             public static let revision: UInt16 = 32769
             public static func package(subject: String, target: String?, page: Page, items: [FilterSettings],
                                        enabled: Bool, file: Attachment?, details: [String: String]? = nil) -> Delivery {
@@ -1901,6 +1923,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let stockWord = withUnsafeBytes(of: outerNil(StockPartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
         precondition(stockWord == 1 && tagWord == stockWord)
         let page = Page(.ready, rows: [leftPart])
+        precondition(Page.choose(first: [], second: [leftPart]) == page)
         precondition(Page.blank.isBlank && Page.blank.rows.isEmpty)
         precondition(!page.isBlank && page.rows == [leftPart])
         precondition(Page(.blank, rows: [leftPart]) == Page.blank)
@@ -1917,12 +1940,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         // The private Swift ABI writes a single byte into each tag slot.
         // Poison the upper bytes so an accidental word read sees nonzero.
         var absent = [UInt](repeating: UInt.max & ~255, count: 4)
-        var childBytes = [UInt](repeating: 0, count: 4)
+        var childBytes = [UInt](repeating: .max, count: 4)
         childBytes.withUnsafeMutableBytes { buffer in
             // Two fields, Int then Int?, followed by the outer nil byte.
             let shape = (1 << 62) | (6 << 8) | 2
             writeChild(buffer.baseAddress!, shape, &absent)
-            precondition(buffer[17] == 1)
+            precondition(buffer[17] == 1 && buffer[0..<4].allSatisfy { $0 == 0 })
         }
         var settings = FilterSettings(title: long, timestamp: 1.25)
         precondition(!settings.favorite && settings.display == long && !settings.filtered && settings.allows(.local))
@@ -1941,6 +1964,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         var delivery = Delivery.package(subject: long, target: nil, page: page, items: [settings], enabled: false,
                                         file: nestedAttachment, details: ["identifier":long])
         precondition(Delivery.revision == 32769 && delivery.filter == nil && delivery.file == nestedAttachment)
+        precondition(delivery.title() == long && Delivery.make("") == nil)
+        precondition(Delivery.make("old", target: long)?.title() == long)
         delivery.filter = savedFilter
         let archivedDelivery = try JSONEncoder().encode(delivery)
         let decodedDelivery = try JSONDecoder().decode(Delivery.self, from: archivedDelivery)
