@@ -966,3 +966,33 @@ headers from compiling implementations. At Isomer `66fcdc2`, the
 from `smoke.c`. Its implementation in `run.cc` remains a separately
 compiled C++ dependency. These are planned integration checks. No
 new frontend or application coverage is claimed.
+
+## VisorProtocol whole-module work
+
+The [whole-module overlay](Documentation/Applications.md#compiling-all-of-visorprotocol)
+routes Visor's unchanged source glob directly to FTLS. This effort has a
+separate source pin and acceptance criteria from the earlier extraction
+tests. On Linux arm64 with Swift 6.4.2, stock compiled all 124 inputs in
+one action. FTLS at 5aff5dc parsed 88 independently (164 explicit bodies
+including accessors). The Bazel action graph showed one
+FTLSCompile for the native target. Its actual parameter file contained
+exactly the 124 tracked Swift paths, once each. Both the worker and the
+standalone driver stopped at the initial value of a stored property in
+AgentCatalog.swift at line 17. Parser support for dictionary
+literals, failable initializers and conformance clauses does not yet
+implement their semantics.
+
+As a separate ABI probe, FTLS compiled the complete original VersionTitle.swift
+with its public enum and static method. An official Swift client imported
+the FTLS textual interface and matched the stock output on 30 combinations
+of short, long, Unicode, empty and optional strings at each of `-Onone`
+and `-O`. A client object compiled against the **stock** module also linked
+to the optimized FTLS implementation and runtime without the stock object,
+and matched all 30. This covers the method calling convention. Reflecting
+on `VersionTitle.self` still needs type metadata and a nominal descriptor.
+The full module, consumer build and application tests remain outstanding.
+
+Nimbus Linux arm64 passed `swift Tools/CI.swift` at 5aff5dc. SwiftPM
+ran 107 tests, Reference ran 8 inventory and 23 differential tests,
+and Bazel passed the default and both FTLS worker runs. The two workers
+produced identical artifacts. Node validated and ran Wasm independently.

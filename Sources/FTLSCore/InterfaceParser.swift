@@ -7,6 +7,7 @@ public struct FunctionPrototype: Sendable {
     public let parameters: [String]
     public let result: String
     public let symbol: String?
+    public let enumOwner: String?
 
     public static func parse(_ file: SourceFile) throws -> [Self] {
         var text = file.source
@@ -69,9 +70,18 @@ private struct InterfaceReader: ~Copyable {
     mutating func read() throws -> [FunctionPrototype] {
         try advance()
         var functions: [FunctionPrototype] = []
+        var owner: String?
+        var namespaces: Set<String> = []
         while token.kind != .end {
             let offset = token.offset
-            if try take("import") {
+            if let current = owner, try take("}") {
+                guard functions.last?.enumOwner == current else {
+                    throw lexer.file.error(offset, "expected a public static method")
+                }
+                owner = nil
+                continue
+            }
+            if owner == nil, try take("import") {
                 let module = try name()
                 guard ["Swift", "SwiftOnoneSupport", "_Concurrency", "_StringProcessing",
                        "_SwiftConcurrencyShims", "_Builtin_float", "_SwiftConcurrency"].contains(module) else {
@@ -89,6 +99,16 @@ private struct InterfaceReader: ~Copyable {
                 try require(")")
             }
             try require("public")
+            if owner == nil, symbol == nil, try take("enum") {
+                let type = try name()
+                guard namespaces.insert(type).inserted else {
+                    throw lexer.file.error(offset, "duplicate enum declaration")
+                }
+                try require("{")
+                owner = type
+                continue
+            }
+            if owner != nil { try require("static") }
             try require("func")
             let function = try name()
             try require("(")
@@ -104,9 +124,10 @@ private struct InterfaceReader: ~Copyable {
             }
             let output = try take("->") ? type() : "Void"
             functions.append(.init(name: function, offset: offset, labels: labels, parameters: types,
-                                   result: output, symbol: symbol))
-            if token.kind != .end && !token.newline { throw lexer.file.error(token.offset, "unexpected declaration suffix") }
+                                   result: output, symbol: symbol, enumOwner: owner))
+            if token.kind != .end && !token.newline && !(owner != nil && token.text == "}") { throw lexer.file.error(token.offset, "unexpected declaration suffix") }
         }
+        guard owner == nil else { throw lexer.file.error(token.offset, "unclosed enum in Swift interface") }
         return functions
     }
 }

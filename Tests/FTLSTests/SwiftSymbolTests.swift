@@ -53,3 +53,65 @@ import Testing
         try ModuleInterface(swiftInterface: .init(name: "Demo.swiftinterface", source: header), platform: .macOS)
     }
 }
+
+@Test func enumNamespaceABI() throws {
+    let source = """
+        public enum VersionTitle {
+            public static func of(version: String, build: String?) -> String { build ?? version }
+            public static func size(_ value: Int) -> Int { twice(value) }
+            static func twice(_ x: Int) -> Int { x + x }
+        }
+        public enum Another {
+            public static func size(_ value: Int) -> Int { value + 1 }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("VisorProtocol", runtime: true))
+    var session = compiler.makeSession()
+    let target = Target.arm64(.linux)
+    session.update(SourceFile(name: "Title.swift", source: source))
+    _ = try session.compile(to: target)
+    let interface = session.moduleInterface
+    let api = try #require(interface)
+    #expect(api.version == 2)
+    #expect(api.exports.map(\.enumOwner) == ["VersionTitle", "VersionTitle", "Another"])
+    #expect(api.exports.first?.symbol == "$s13VisorProtocol12VersionTitleO2of7version5buildS2S_SSSgtFZ")
+    let header = """
+        // swift-interface-format-version: 1.0
+        // swift-compiler-version: FTLS
+        // swift-module-flags: -target aarch64-unknown-linux-gnu -module-name VisorProtocol
+        import Swift
+
+        """
+    let file = SourceFile(name: "VisorProtocol.swiftinterface", source: header + (try api.swiftDeclarations()))
+    #expect(try ModuleInterface(swiftInterface: file, platform: .linux) == api)
+    let consumer = Compiler(module: NativeModule("Client", dependencies: [api], runtime: true))
+    let call = "import VisorProtocol\npublic func use(_ n: Int) -> Int { VersionTitle.size(n) + VisorProtocol.Another.size(n) }"
+    _ = try consumer.compile(call, to: target)
+    for invalid in [
+        "import VisorProtocol\nfunc f() -> Int { size(1) }",
+        "import VisorProtocol\nfunc f() -> Int { VersionTitle.twice(1) }",
+        "import VisorProtocol\nfunc f(_ VersionTitle: Int) -> Int { VersionTitle.size(1) }",
+        "func f() -> Int { VersionTitle.size(1) }",
+        "public enum E { case value; public static func g() -> Int { 1 } }",
+        "public enum E { public static func g() -> Int { 1 } }\npublic struct S { let n: Int }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try consumer.compile(invalid, to: target) }
+    }
+}
+
+@Test func rejectUnimplementedSynthesis() throws {
+    for source in [
+        "struct S: Hashable { let n: Int }",
+        "struct S: Codable, Sendable { let n: Int }",
+        "enum Choice: String, Codable { case a, b }",
+        "struct S { let n: Int; init?(_ n: Int) { self.n = n } }",
+    ] {
+        let file = SourceFile(name: "Shape.swift", source: source)
+        _ = try NativeParser().parse(file)
+        #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
+    }
+    for literal in ["[1, 2: 3]", "[1: 2, 3]", "[1:]", "[: 1]"] {
+        let file = SourceFile(name: "Bad.swift", source: "func f() { let x = \(literal) }")
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(file) }
+    }
+}

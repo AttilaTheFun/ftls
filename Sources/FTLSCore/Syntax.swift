@@ -34,6 +34,7 @@ public struct NodeID: Sendable, Hashable {
 }
 
 public enum Operation: UInt8, Sendable {
+    case dictionary, functionReference
     case optionalChain, chainInput, casePattern, caseBinding
     case block, parameter, variable, constant, assign, branch, loop, forRange, exit, call
     case reference, integer, floating, boolean, prefix, binary
@@ -152,6 +153,19 @@ public struct FileTree: Sendable {
     public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []
     public var publicTypeOffset: Int?
+    /// Declared access. Effective access also depends on enclosing types.
+    public var publicNominals: Set<String> = []
+    public var publicFields: Set<NodeID> = []
+    /// Top-level caseless enums whose public surface consists of static methods.
+    public var publicNamespaces: Set<String> = []
+    /// Protocol requirements retained for synthesis and interface emission.
+    /// The node carries the type name and its children preserve source order.
+    public var inheritances: [NodeID] = []
+    public mutating func recordInheritance(_ owner: String, at offset: Int, _ bases: [(String, Int)]) {
+        guard !bases.isEmpty else { return }
+        let children = bases.map { append(.reference, at: $0.1, text: $0.0) }
+        inheritances.append(append(.reference, at: offset, text: owner, children: children))
+    }
     public var needsValues = false
 
     public var calledNames: Set<String> {

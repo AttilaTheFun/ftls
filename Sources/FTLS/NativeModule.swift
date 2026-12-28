@@ -18,7 +18,7 @@ public struct NativeModule: Sendable {
 }
 
 /// A versioned description of callable native symbols, not a serialized
-/// swiftmodule. Only explicitly public free functions cross this boundary.
+/// swiftmodule. Namespace methods keep their owning type in the interface.
 public struct ModuleInterface: Sendable, Codable, Equatable {
     public struct Export: Sendable, Codable, Equatable {
         public let name: String
@@ -26,8 +26,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         public let parameters: [String]
         public let result: String
         public let symbol: String
+        public let enumOwner: String?
+        var qualifiedName: String { enumOwner.map { $0 + "." + name } ?? name }
 
-        public init(name: String, labels: [String], parameters: [String], result: String, symbol: String) {
+        public init(name: String, labels: [String], parameters: [String], result: String, symbol: String,
+                    enumOwner: String? = nil) {
+            self.enumOwner = enumOwner
             self.name = name
             self.labels = labels
             self.parameters = parameters
@@ -91,7 +95,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     public let exports: [Export]
 
     public init(name: String, platform: ARM64Platform, exports: [Export]) {
-        self.version = 1
+        self.version = exports.contains { $0.enumOwner != nil } ? 2 : 1
         self.name = name
         self.platform = platform
         self.exports = exports
@@ -99,12 +103,13 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        guard version == 1, isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
+        guard version == (exports.contains { $0.enumOwner != nil } ? 2 : 1), isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
             throw file.error(0, "invalid native module name or interface version")
         }
         var names = Set<String>(), symbols = Set<String>()
         for fn in exports {
-            guard fn.signature(on: platform) != nil, names.insert(fn.name).inserted,
+            guard fn.signature(on: platform) != nil, names.insert(fn.qualifiedName).inserted,
+                  fn.enumOwner.map({ isIdentifier($0) && $0 != "_" }) ?? true,
                   symbols.insert(fn.symbol).inserted else {
                 throw file.error(0, "invalid or duplicate scalar export '\(fn.name)' in \(name)")
             }
@@ -121,13 +126,26 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             return "Swift." + type
         }
         var text = "// FTLS scalar declarations for \(name)\n"
-        for fn in exports {
+        var emitted: Set<String> = []
+        func declaration(_ fn: Export, member: Bool) -> String {
             let args = fn.parameters.enumerated().map { i, type in
                 let label = fn.labels[i] == "_" ? "_" : "`\(fn.labels[i])`"
                 return "\(label) p\(i): \(spelling(type))"
             }.joined(separator: ", ")
-            text += "@_silgen_name(\"\(fn.symbol)\")\n"
-            text += "public func `\(fn.name)`(\(args)) -> \(spelling(fn.result))\n"
+            let prefix = member ? "  " : ""
+            let modifier = member ? "static " : ""
+            return prefix + "@_silgen_name(\"\(fn.symbol)\")\n" +
+                prefix + "public \(modifier)func `\(fn.name)`(\(args)) -> \(spelling(fn.result))\n"
+        }
+        for fn in exports {
+            if let owner = fn.enumOwner {
+                guard emitted.insert(owner).inserted else { continue }
+                text += "public enum `\(owner)` {\n"
+                for method in exports where method.enumOwner == owner { text += declaration(method, member: true) }
+                text += "}\n"
+            } else {
+                text += declaration(fn, member: false)
+            }
         }
         return text
     }
@@ -150,6 +168,7 @@ extension Index {
         let prefix = "ftls1_\(module.name.utf8.count)_\(module.name)_"
         var exports: [ModuleInterface.Export] = []
         var slot = 0
+        let namespaces = Set(trees.flatMap(\.publicNamespaces))
         for tree in trees {
             if module.enumBodies {
                 let owners = Set(tree.enumerations.map(tree.text))
@@ -192,13 +211,18 @@ extension Index {
                     }
                     name = "ftls_" + fn.owner + "_" + name
                 }
-                let symbol = SwiftSymbol.function(module: module.name, name: name, labels: labels,
-                                                  parameters: types, result: fn.result) ?? prefix + "func_" + name
+                let owner = fn.kind == .typeMethod && namespaces.contains(fn.owner) ? fn.owner : nil
+                let mangled = SwiftSymbol.encode(module: module.name, enumOwner: owner, name: name,
+                                                 labels: labels, parameters: types, result: fn.result)
+                if owner != nil && mangled == nil {
+                    throw tree.file.error(fn.offset, "unsupported Swift static method symbol")
+                }
+                let symbol = mangled ?? prefix + "func_" + name
                 let item = ModuleInterface.Export(name: name, labels: labels, parameters: types,
-                                                  result: fn.result, symbol: symbol)
+                                                  result: fn.result, symbol: symbol, enumOwner: owner)
                 let managed = (types + [fn.result]).contains { $0 == "String" || $0 == "String?" || $0.first == "[" }
                 guard module.runtime || !managed,
-                      module.enumBodies || fn.kind == .free, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
+                      module.enumBodies || fn.kind == .free || owner != nil, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
                       let signature = item.signature(on: platform), signature.parameters == lowered.parameters,
                       signature.result == lowered.result, signature.moreResults == lowered.moreResults else {
                     throw tree.file.error(fn.offset, "expected a supported native function signature and no default arguments")
@@ -246,7 +270,7 @@ struct ImportedFunction: Sendable {
             arrayParameters[i] = ArrayElement(rawValue: type.hasSuffix("?") ? String(type.dropLast()) : type)
         }
         arrayResult = ArrayElement(rawValue: signature.nullableResult ? String(export.result.dropLast()) : export.result)
-        name = export.name
+        name = export.qualifiedName
         symbol = export.symbol
         labels = export.labels
         self.signature = signature
@@ -259,7 +283,7 @@ struct ImportedFunction: Sendable {
 }
 
 extension ModuleInterface {
-    /// Read a whole free-function interface. Reject an unsupported declaration
+    /// Read a whole supported function interface. Reject an unsupported declaration
     /// rather than dropping it and accidentally changing overload resolution.
     public init(swiftInterface file: SourceFile, platform: ARM64Platform) throws {
         let lines = file.source.split(whereSeparator: \.isNewline)
@@ -282,11 +306,11 @@ extension ModuleInterface {
             triple.dropFirst("arm64-apple-macosx".count).allSatisfy { $0.isNumber || $0 == "." }
         guard platform == .linux ? linux : mac else { throw file.error(0, "incompatible interface target") }
         let exports = try FunctionPrototype.parse(file).map { fn -> Export in
-            guard let symbol = fn.symbol ?? SwiftSymbol.function(module: name, name: fn.name, labels: fn.labels,
+            guard let symbol = fn.symbol ?? SwiftSymbol.encode(module: name, enumOwner: fn.enumOwner, name: fn.name, labels: fn.labels,
                                                                 parameters: fn.parameters, result: fn.result) else {
                 throw file.error(fn.offset, "unsupported Swift symbol for '\(fn.name)'")
             }
-            return Export(name: fn.name, labels: fn.labels, parameters: fn.parameters, result: fn.result, symbol: symbol)
+            return Export(name: fn.name, labels: fn.labels, parameters: fn.parameters, result: fn.result, symbol: symbol, enumOwner: fn.enumOwner)
         }
         self.init(name: name, platform: platform, exports: exports)
         try validate()

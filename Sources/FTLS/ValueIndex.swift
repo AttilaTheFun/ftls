@@ -117,6 +117,11 @@ struct ValueIndex: Sendable {
             }
         }
         for tree in trees {
+            for inheritance in tree.inheritances {
+                for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(tree.text(base)) {
+                    throw tree.file.error(Int(tree[base].offset), "unsupported conformance '\(tree.text(base))' on '\(tree.text(inheritance))'")
+                }
+            }
             for op in tree.operators {
                 guard operators.insert(tree.text(op)).inserted else {
                     throw tree.file.error(Int(tree[op].offset), "duplicate operator")
@@ -127,7 +132,10 @@ struct ValueIndex: Sendable {
                 let offset = Int(tree[id].offset)
                 try reserve(name, tree.file, offset)
                 let names = tree.children(id).map(tree.text)
-                guard !names.isEmpty, Set(names).count == names.count else {
+                let namespace = names.isEmpty && tree.stringRawValues[id] == nil &&
+                    !tree.caseIterableEnums.contains(id) && !tree.equatableEnums.contains(id) &&
+                    tree.functions.contains { $0.owner == name && $0.kind == .typeMethod }
+                guard namespace || (!names.isEmpty && Set(names).count == names.count) else {
                     throw tree.file.error(offset, "expected distinct enum cases")
                 }
                 let type = ValueType.record(name)
@@ -350,6 +358,9 @@ struct ValueIndex: Sendable {
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
         if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }
         if fn.kind == .free && resolve(fn.name) != nil { throw error("reserved function name '\(fn.name)'") }
+        if fn.kind == .initializer && fn.result == "Self?" {
+            throw error("failable initializer lowering is unsupported")
+        }
         if fn.kind == .initializer, let owner, layouts[owner] == nil || cases[owner] != nil {
             throw error("only struct initializers are supported")
         }

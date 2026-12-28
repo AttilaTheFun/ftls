@@ -158,6 +158,15 @@ def _native_library(
         tags = internal_tags,
     )
 
+def ftls_native_library(name, srcs, module_name, visibility = None, tags = [], runtime = False, type_checking = "compatible"):
+    """Compile the entire module with FTLS. No alternate implementation target."""
+    _native_library(
+        name, srcs, module_name, [], [], visibility, tags, False,
+        runtime = runtime,
+        type_checking = type_checking,
+    )
+    native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
+
 def ftls_enum_bodies(name, srcs, module_name, visibility = None, tags = []):
     """Compile enum members. The consumer supplies Swift metadata and declaration-order tags."""
     _native_library(name, srcs, module_name, [], [], visibility, tags, False, runtime = True, enum_bodies = True)

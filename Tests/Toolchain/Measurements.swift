@@ -17,3 +17,10 @@ public func render(_ input: [Int], offset: Int) -> String {
 public func readingNames(_ values: [Int]) -> [String] {
     values.map { String($0) }
 }
+
+public enum DisplayName {
+    public static func format(title: String, suffix: String?) -> String {
+        guard let suffix, !suffix.isEmpty else { return title }
+        return "\(title) (\(suffix))"
+    }
+}

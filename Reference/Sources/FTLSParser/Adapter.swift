@@ -66,7 +66,9 @@ private struct Adapter: ~Copyable {
             return
         }
         tree.needsValues = true
-        if item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" { tree.publicTypeOffset = item.offset }
+        if !item.item.is(EnumDeclSyntax.self), item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" {
+            tree.publicTypeOffset = item.offset
+        }
         if let module = item.item.as(ImportDeclSyntax.self) {
             guard module.modifiers.isEmpty, module.attributes.isEmpty, module.importKindSpecifier == nil,
                   module.path.count == 1 else { throw error(module, "expected an unqualified import") }
@@ -80,12 +82,16 @@ private struct Adapter: ~Copyable {
             try enumeration(decl, owner: "")
         } else if let record = item.item.as(StructDeclSyntax.self) {
             let name = record.name.text
+            if record.modifiers.contains(where: { $0.name.text == "public" }) { tree.publicNominals.insert(name) }
+            tree.recordInheritance(name, at: record.name.offset,
+                                   record.inheritanceClause?.inheritedTypes.map { (spelling($0.type), $0.type.offset) } ?? [])
             let fields = try members(record.memberBlock, owner: name)
             let inherited = record.inheritanceClause?.inheritedTypes.map { $0.type.trimmedDescription } ?? []
-            guard inherited.allSatisfy({ ["Equatable", "Sendable"].contains($0) }),
+            guard Set(inherited).count == inherited.count,
+                  inherited.allSatisfy({ ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable"].contains($0) }),
                   record.genericParameterClause == nil else { throw error(item, "unsupported struct") }
             tree.records.append(Record(name: name, offset: record.name.offset, fields: fields,
-                equatable: inherited.contains("Equatable"),
+                equatable: inherited.contains("Equatable") || inherited.contains("Hashable"),
                 hasInitializer: record.memberBlock.members.contains { $0.decl.is(InitializerDeclSyntax.self) }))
         } else if let ext = item.item.as(ExtensionDeclSyntax.self) {
             var owner = ext.extendedType.trimmedDescription
@@ -121,12 +127,15 @@ private struct Adapter: ~Copyable {
 
     mutating func enumeration(_ decl: EnumDeclSyntax, owner: String) throws {
         let name = owner.isEmpty ? decl.name.text : owner + "." + decl.name.text
+        let first = tree.functions.count
         var cases: [NodeID] = []
         let inherited = decl.inheritanceClause?.inheritedTypes.map { spelling($0.type) } ?? []
         guard Set(inherited).count == inherited.count,
-              inherited.allSatisfy({ ["String", "CaseIterable", "Sendable", "Equatable"].contains($0) }) else {
+              inherited.allSatisfy({ ["String", "CaseIterable", "Sendable", "Equatable", "Hashable", "Codable"].contains($0) }) else {
             throw error(decl, "unsupported enum inheritance")
         }
+        tree.recordInheritance(name, at: decl.name.offset,
+                               decl.inheritanceClause?.inheritedTypes.map { (spelling($0.type), $0.type.offset) } ?? [])
         let strings = inherited.contains("String")
         var raw: [String] = []
         for item in decl.memberBlock.members {
@@ -153,7 +162,7 @@ private struct Adapter: ~Copyable {
                     cases.append(tree.append(.reference, at: element.name.offset, text: element.name.text, children: payload))
                 }
             } else if let fn = item.decl.as(FunctionDeclSyntax.self) {
-                try function(fn, owner: name, enumMember: true)
+                try function(fn, owner: name)
             } else if let v = item.decl.as(VariableDeclSyntax.self), v.bindings.count == 1,
                       let b = v.bindings.first, let n = b.pattern.as(IdentifierPatternSyntax.self) {
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
@@ -179,9 +188,15 @@ private struct Adapter: ~Copyable {
         }
         let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)
         tree.enumerations.append(id)
+        if decl.modifiers.contains(where: { $0.name.text == "public" }) { tree.publicNominals.insert(name) }
+        if owner.isEmpty && tree.publicNominals.contains(name) {
+            if inherited.isEmpty, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
+                tree.publicNamespaces.insert(name)
+            } else { tree.publicTypeOffset = decl.offset }
+        }
         if strings { tree.stringRawValues[id] = raw }
         if inherited.contains("CaseIterable") { tree.caseIterableEnums.insert(id) }
-        if inherited.contains("Equatable") { tree.equatableEnums.insert(id) }
+        if inherited.contains("Equatable") || inherited.contains("Hashable") { tree.equatableEnums.insert(id) }
     }
 
     mutating func members(_ block: MemberBlockSyntax, owner: String) throws -> [NodeID] {
@@ -195,18 +210,22 @@ private struct Adapter: ~Copyable {
                 let params = try parameters(ctor.signature.parameterClause)
                 let code = try self.block(body)
                 tree.functions.append(Function(name: "init", offset: ctor.initKeyword.offset,
-                    parameters: params, result: "Self", body: code, owner: owner, kind: .initializer,
-                    endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
+                    parameters: params, result: ctor.optionalMark == nil ? "Self" : "Self?",
+                    body: code, owner: owner, kind: .initializer,
+                    endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
+                    isPublic: ctor.modifiers.contains { $0.name.text == "public" }))
             } else if let sub = member.decl.as(SubscriptDeclSyntax.self), let accessor = sub.accessorBlock {
                 let params = try parameters(sub.parameterClause, subscripted: true)
                 let code = try getter(accessor)
                 tree.functions.append(Function(name: "subscript", offset: sub.subscriptKeyword.offset,
                     parameters: params, result: spelling(sub.returnClause.type), body: code,
                     owner: owner, kind: .subscriptGetter,
-                    endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
+                    endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
+                    isPublic: sub.modifiers.contains { $0.name.text == "public" }))
             } else if let v = member.decl.as(VariableDeclSyntax.self) {
                 guard let t = v.bindings.last?.typeAnnotation?.type else { throw error(v, "expected type") }
                 let isStatic = v.modifiers.contains { $0.name.text == "static" }
+                let visible = v.modifiers.contains { $0.name.text == "public" }
                 let type = typeNode(t)
                 for b in v.bindings {
                     guard let n = b.pattern.as(IdentifierPatternSyntax.self), b.initializer == nil else {
@@ -216,11 +235,13 @@ private struct Adapter: ~Copyable {
                         let code = try getter(accessor)
                         tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
                             result: spelling(t), body: code, owner: owner, kind: isStatic ? .typeGetter : .getter,
-                            endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
+                            endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset, isPublic: visible))
                     } else {
                         guard !isStatic else { throw error(b, "expected a computed property") }
-                        fields.append(tree.append(v.bindingSpecifier.text == "let" ? .constant : .variable,
-                                                  at: n.offset, text: n.identifier.text, children: [type]))
+                        let id = tree.append(v.bindingSpecifier.text == "let" ? .constant : .variable,
+                                             at: n.offset, text: n.identifier.text, children: [type])
+                        fields.append(id)
+                        if visible { tree.publicFields.insert(id) }
                     }
                 }
             } else { throw error(member, "unsupported member") }
@@ -254,7 +275,7 @@ private struct Adapter: ~Copyable {
         return params
     }
 
-    mutating func function(_ fn: FunctionDeclSyntax, owner: String, enumMember: Bool = false) throws {
+    mutating func function(_ fn: FunctionDeclSyntax, owner: String) throws {
         guard let body = fn.body, fn.genericParameterClause == nil,
               fn.genericWhereClause == nil, fn.signature.effectSpecifiers == nil, fn.attributes.isEmpty,
               fn.modifiers.allSatisfy({ ["public", "static", "mutating"].contains($0.name.text) }) else {
@@ -273,7 +294,7 @@ private struct Adapter: ~Copyable {
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
             parameters: parameters, result: result, body: code, owner: owner, kind: kind,
             endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
-            isPublic: (owner.isEmpty || enumMember) && fn.modifiers.contains { $0.name.text == "public" }))
+            isPublic: fn.modifiers.contains { $0.name.text == "public" }))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {
@@ -560,7 +581,14 @@ private struct Adapter: ~Copyable {
             tree.needsValues = true
             var parts: [NodeID] = []
             if let parent = m.base { parts.append(try postfix(parent)) }
-            return tree.append(.member, at: base + m.declName.offset, text: m.declName.baseName.text, children: parts)
+            let member = tree.append(.member, at: base + m.declName.offset, text: m.declName.baseName.text, children: parts)
+            if let names = m.declName.argumentNames {
+                guard names.arguments.count == 1, let label = names.arguments.first else {
+                    throw error(names, "expected a single argument label")
+                }
+                return tree.append(.functionReference, at: base + names.offset, text: label.name.text, children: [member])
+            }
+            return member
         }
         return nil
     }
@@ -570,6 +598,17 @@ private struct Adapter: ~Copyable {
             tree.needsValues = true
             let values = try arguments(tuple.elements)
             return tree.append(.tuple, at: base + tuple.offset, children: values)
+        }
+        if let d = e.as(DictionaryExprSyntax.self) {
+            tree.needsValues = true
+            var elements: [NodeID] = []
+            if case .elements(let entries) = d.content {
+                for entry in entries {
+                    elements.append(try expr(entry.key))
+                    elements.append(try expr(entry.value))
+                }
+            }
+            return tree.append(.dictionary, at: base + e.offset, children: elements)
         }
         if let a = e.as(ArrayExprSyntax.self) {
             tree.needsValues = true

@@ -23,3 +23,7 @@ public func summary(_ input: [Int]) -> String {
 public func joinedReadings(_ values: [Int]) -> String {
     Measurements.readingNames(values).joined(separator: ", ")
 }
+
+public func caption(_ input: String, extra: String?) -> String {
+    Measurements.DisplayName.format(title: input, suffix: extra)
+}

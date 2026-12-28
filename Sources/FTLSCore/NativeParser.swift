@@ -64,7 +64,7 @@ struct Parser: ~Copyable {
         try advance()
         while token.kind != .end {
             let isPublic = try take("public")
-            if isPublic && token.text != "func" { tree.publicTypeOffset = token.offset }
+            if isPublic && token.text != "func" && token.text != "enum" { tree.publicTypeOffset = token.offset }
             switch token.text {
             case "import":
                 try advance()
@@ -78,10 +78,10 @@ struct Parser: ~Copyable {
                 tree.needsValues = true
             case "enum":
                 tree.needsValues = true
-                try enumeration(owner: "")
+                try enumeration(owner: "", isPublic: isPublic)
             case "struct", "extension":
                 tree.needsValues = true
-                try record()
+                try record(isPublic: isPublic)
             case "typealias":
                 tree.needsValues = true
                 try advance()
@@ -108,14 +108,20 @@ struct Parser: ~Copyable {
         }
     }
 
-    mutating func enumeration(owner: String) throws {
+    mutating func enumeration(owner: String, isPublic: Bool = false) throws {
+        let declaration = token.offset
+        let first = tree.functions.count
         try require("enum")
         let type = try name()
         let full = owner.isEmpty ? type.text : owner + "." + type.text
         var hasStrings = false, iterable = false, equatable = false
-        if try take(":") {
+        var bases: [(String, Int)] = []
+        let inherits = try take(":")
+        if inherits {
             repeat {
-                if token.text == "Equatable" { equatable = true }
+                guard !bases.contains(where: { $0.0 == token.text }) else { throw error("duplicate enum inheritance") }
+                bases.append((token.text, token.offset))
+                if token.text == "Equatable" || token.text == "Hashable" { equatable = true }
                 if token.text == "CaseIterable" {
                     guard !iterable else { throw error("duplicate CaseIterable conformance") }
                     iterable = true
@@ -124,13 +130,14 @@ struct Parser: ~Copyable {
                     guard !hasStrings else { throw error("duplicate enum raw type") }
                     hasStrings = true
                 }
-                guard ["String", "Sendable", "CaseIterable", "Equatable"].contains(token.text) else {
+                guard ["String", "Sendable", "CaseIterable", "Equatable", "Hashable", "Codable"].contains(token.text) else {
                     throw error("unsupported enum inheritance")
                 }
                 try advance()
             } while try take(",")
         }
         try require("{")
+        tree.recordInheritance(full, at: type.offset, bases)
         var cases: [NodeID] = []
         var raw: [String] = []
         while try !take("}") {
@@ -156,12 +163,12 @@ struct Parser: ~Copyable {
                 } while try take(",")
             } else {
                 let visible = try take("public")
+                let isStatic = try take("static")
                 if token.text == "func" {
-                    try function(owner: full, kind: .method, isPublic: visible)
+                    try function(owner: full, kind: isStatic ? .typeMethod : .method, isPublic: visible)
                     try separator()
                     continue
                 }
-                let isStatic = try take("static")
                 if isStatic, try take("let") {
                     let property = try name()
                     if try take(":") { try require("String") }
@@ -186,16 +193,23 @@ struct Parser: ~Copyable {
         }
         let id = tree.append(.reference, at: type.offset, text: full, children: cases)
         tree.enumerations.append(id)
+        if isPublic { tree.publicNominals.insert(full) }
+        if isPublic && owner.isEmpty {
+            if !inherits, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
+                tree.publicNamespaces.insert(full)
+            } else { tree.publicTypeOffset = declaration }
+        }
         if hasStrings { tree.stringRawValues[id] = raw }
         if iterable { tree.caseIterableEnums.insert(id) }
         if equatable { tree.equatableEnums.insert(id) }
     }
 
-    mutating func record() throws {
+    mutating func record(isPublic: Bool) throws {
         let ext = token.text == "extension"
         try advance()
         let type = try name()
         var owner = type.text
+        if !ext && isPublic { tree.publicNominals.insert(owner) }
         var equatable = false
         if ext, try take("where") {
             guard ["SIMD2", "SIMD3", "SIMD4"].contains(owner) else {
@@ -205,18 +219,25 @@ struct Parser: ~Copyable {
             try require("==")
             owner += "<" + (try name().text) + ">"
         } else if !ext, try take(":") {
+            var bases: [(String, Int)] = []
             repeat {
-                if try take("Equatable") { equatable = true }
-                else { try require("Sendable") }
+                let inherited = try name()
+                guard ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(inherited.text),
+                      !bases.contains(where: { $0.0 == inherited.text }) else {
+                    throw tree.file.error(inherited.offset, "unsupported or duplicate struct inheritance")
+                }
+                bases.append((inherited.text, inherited.offset))
+                if inherited.text == "Equatable" || inherited.text == "Hashable" { equatable = true }
             } while try take(",")
+            tree.recordInheritance(owner, at: type.offset, bases)
         }
         try require("{")
         var fields: [NodeID] = []
         var hasInitializer = false
         while try !take("}") {
-            _ = try take("public")
+            let visible = try take("public")
             if token.text == "enum" {
-                try enumeration(owner: owner)
+                try enumeration(owner: owner, isPublic: visible)
                 try separator()
                 continue
             }
@@ -236,12 +257,14 @@ struct Parser: ~Copyable {
                     let body = try block()
                     tree.functions.append(Function(name: names[0].text, offset: names[0].offset, parameters: [],
                         result: tree.text(fieldType), body: body, owner: owner, kind: isStatic ? .typeGetter : .getter,
-                        endOffset: blockEnd))
+                        endOffset: blockEnd, isPublic: visible))
                 } else {
                     guard !ext, !isStatic else { throw error("expected a computed property") }
                     for field in names {
-                        fields.append(tree.append(mutable ? .variable : .constant, at: field.offset,
-                                                  text: field.text, children: [fieldType]))
+                        let id = tree.append(mutable ? .variable : .constant, at: field.offset,
+                                             text: field.text, children: [fieldType])
+                        fields.append(id)
+                        if visible { tree.publicFields.insert(id) }
                     }
                 }
             } else {
@@ -254,7 +277,7 @@ struct Parser: ~Copyable {
                 } else {
                     kind = isStatic ? .typeMethod : mutates ? .mutatingMethod : .method
                 }
-                try function(owner: owner, kind: kind)
+                try function(owner: owner, kind: kind, isPublic: visible)
             }
             try separator()
         }
@@ -279,6 +302,7 @@ struct Parser: ~Copyable {
                 fn = try name()
             }
         }
+        let failable = kind == .initializer ? try take("?") : false
         try require("(")
         var parameters: [NodeID] = []
         if try !take(")") {
@@ -304,7 +328,7 @@ struct Parser: ~Copyable {
             try require(")")
         }
         let result: String
-        if kind == .initializer { result = "Self" }
+        if kind == .initializer { result = failable ? "Self?" : "Self" }
         else { result = try take("->") ? typeName() : "Void" }
         let body = try block()
         tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
@@ -312,10 +336,12 @@ struct Parser: ~Copyable {
                                        endOffset: blockEnd, isPublic: isPublic))
     }
 
-    mutating func typeName() throws -> String {
+    mutating func typeName(depth: Int = 0) throws -> String {
+        guard depth < 32 else { throw error("type exceeds 32 levels") }
         if try take("[") {
             tree.needsValues = true
-            let element = try name().text
+            var element = try typeName(depth: depth + 1)
+            if try take(":") { element += ":" + (try typeName(depth: depth + 1)) }
             try require("]")
             return "[" + element + "]" + (try take("?") ? "?" : "")
         }
@@ -612,7 +638,7 @@ struct Parser: ~Copyable {
         return result
     }
 
-    mutating func arguments(_ close: String, height: inout Int) throws -> [NodeID] {
+    mutating func arguments(_ close: String, height: inout Int, member: Bool = false) throws -> [NodeID] {
         let previous = beforeBlock
         beforeBlock = false
         defer { beforeBlock = previous }
@@ -621,7 +647,7 @@ struct Parser: ~Copyable {
             repeat {
                 // A keyword may be a label even when it cannot be a
                 // standalone expression, as in String(decoding:as:).
-                if token.text == "as" {
+                if ["as", "in", "for"].contains(token.text) {
                     let label = token
                     try advance()
                     try require(":")
@@ -636,6 +662,10 @@ struct Parser: ~Copyable {
                 let label = tree[first.id]
                 if label.kind == .reference, try take(":") {
                     tree.needsValues = true
+                    if member && args.isEmpty && token.text == close {
+                        try advance()
+                        return [tree.append(.functionReference, at: Int(label.offset), text: tree.text(first.id))]
+                    }
                     value = try argumentExpression()
                     let id = tree.append(.argument, at: Int(label.offset), text: tree.text(first.id), children: [value.id])
                     args.append(id)
@@ -724,8 +754,11 @@ struct Parser: ~Copyable {
                 let subscripted = token.text == "["
                 try advance()
                 var height = e.height
-                let args = try arguments(subscripted ? "]" : ")", height: &height)
-                if !subscripted, args.count == 1, let arg = args.first, tree[e.id].kind == .member,
+                let member = !subscripted && tree[e.id].kind == .member
+                let args = try arguments(subscripted ? "]" : ")", height: &height, member: member)
+                if member, let arg = args.first, tree[arg].kind == .functionReference, tree.children(arg).isEmpty {
+                    e.id = tree.append(.functionReference, at: whereAt, text: tree.text(arg), children: [e.id])
+                } else if member, args.count == 1, let arg = args.first,
                    let (name, body) = transformArgument(arg, for: tree.text(e.id)) {
                     e.id = tree.append(.transform, at: whereAt, text: name, children: [e.id, body])
                 } else {
@@ -785,6 +818,38 @@ struct Parser: ~Copyable {
         return Expression(id: tree.append(.interpolation, at: offset, children: parts), height: height)
     }
 
+    /// Store dictionary entries as alternating key and value nodes so evaluation
+    /// order is explicit and a key is never confused with an argument label.
+    mutating func collectionLiteral(at offset: Int) throws -> Expression {
+        let previous = beforeBlock
+        beforeBlock = false
+        defer { beforeBlock = previous }
+        if try take(":") {
+            try require("]")
+            return Expression(id: tree.append(.dictionary, at: offset))
+        }
+        var items: [NodeID] = []
+        var dictionary = false
+        var height = 1
+        if try !take("]") {
+            repeat {
+                let element = try expression()
+                if items.isEmpty { dictionary = token.text == ":" }
+                items.append(element.id)
+                height = max(height, element.height + 1)
+                if dictionary {
+                    try require(":")
+                    let value = try expression()
+                    items.append(value.id)
+                    height = max(height, value.height + 1)
+                }
+            } while try take(",") && token.text != "]"
+            try require("]")
+        }
+        guard height <= 64 else { throw error("expression exceeds 64 levels") }
+        return Expression(id: tree.append(dictionary ? .dictionary : .array, at: offset, children: items), height: height)
+    }
+
     mutating func primary() throws -> Expression {
         let first = token
         let kind: Operation
@@ -835,9 +900,7 @@ struct Parser: ~Copyable {
         case .symbol where first.text == "[":
             tree.needsValues = true
             try advance()
-            var height = 1
-            let args = try arguments("]", height: &height)
-            return Expression(id: tree.append(.array, at: first.offset, children: args), height: height)
+            return try collectionLiteral(at: first.offset)
         case .symbol where first.text == "(":
             let previous = beforeBlock
             beforeBlock = false

@@ -264,6 +264,44 @@ an ambiguous direct module. FTLS rejects unsupported public declarations
 even when the caller would use only a subset of the API. Binary
 swiftmodule parsing and transitive re-exports remain unsupported.
 
+## Compiling all of VisorProtocol
+
+This is a separate, in-progress compatibility test. Use a clean, disposable
+checkout of Visor at `9472e05e48617c7c168b8e6fbebbc301bba9bd60`.
+The tree at `libraries/visor_protocol/Sources` is
+`3e9bfda3f8b14de134aaca51b8f31e6abb5dd067` (124 Swift files).
+Set `VISOR` to the absolute checkout path. From the FTLS root on Linux arm64
+run the following after recording a stock build in a separate checkout.
+
+```sh
+swift run --package-path Reference ApplicationOverlay visor --whole-protocol \
+  --checkout "$VISOR" --ftls "$PWD" --apply
+cd "$VISOR"
+git diff --exit-code -- libraries/visor_protocol/Sources
+bazel build --config=headless --strategy=FTLSCompile=worker \
+  //libraries/visor_protocol:visor_protocol_native \
+  //libraries/visor_protocol:visor_protocol_manifest
+bazel aquery --config=headless \
+  'mnemonic("FTLSCompile|SwiftCompile", //libraries/visor_protocol:visor_protocol_native)'
+```
+
+Only `MODULE.bazel` and `libraries/visor_protocol/BUILD.bazel` change.
+The rule sends the original source glob to one FTLS action in Compatible
+mode with runtime support. There is no implementation selector, source
+extraction or stock implementation target for this module. The consumer
+uses rules_swift's `swift_import` to import the generated interface and
+link the object. Official Swift still builds dependencies, the FTLS
+runtime and the rest of Visor.
+
+The whole-module build is expected to fail until FTLS supports the models,
+including protocol synthesis, recursive JSON values, collection operations,
+Foundation types and Swift nominal type metadata. To verify completion,
+compare the manifest with the tracked inputs, inspect the action graph for
+an unexpected Swift compilation of the implementation, then build
+`//applications/visor_headless` and run Visor's protocol and consumer tests
+against that same module. A successful parser pass or a callable static
+method in isolation covers only one part of this test.
+
 ## Reproducing the headless overlays
 
 Work on a disposable Linux ARM64 lease. Start with clean checkouts at
