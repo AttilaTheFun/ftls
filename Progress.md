@@ -1197,3 +1197,51 @@ SwiftPM tests, 9 inventory and 29 differential tests. Both Bazel modes
 passed, including the new WireValues client and both worker settings.
 The separate corpus test matched 124 of 124, and Node ran 1,153 additional
 loop and tuple checks per profile.
+
+## Importing keyed records from VisorProtocol
+
+On Nimbus Linux ARM64 at c87f5ec, FTLS compiled the original ImageSize
+from Visor 9472e05 in isolation and together with AgentPlace, AgentState,
+SessionOrigin, SessionPlacement and VersionTitle. For each build the
+official frontend compiled the emitted interface, then an official Swift
+client linked the FTLS object and runtime. A separate stock build used
+the same original inputs. At -Onone and -O the clients decoded each
+other's ImageSize arrays, produced identical sorted JSON and agreed on
+the error category and path for missing, null and mistyped fields nested
+in an array under a dictionary key. They also checked mutation, reflection,
+integer extremes, Set and Dictionary. The [one-file example](Documentation/Applications.md#testing-a-keyed-record)
+printed `{"height":1080,"width":960}`.
+
+Interface version 4 adds frozen public structs with up to four words of
+Int and Int? storage. The object carries field offsets and names, value
+witnesses, keyed Codable and requested equality and hashing conformances.
+The initializer runs the original body. An early client link exposed a
+difference between the symbol for synthesized equality and the operator
+name used by the textual interface. Both now resolve to the same code.
+
+A separate stock comparison of the WireValues records at both optimization
+levels covered nil omission, missing and null optionals, a defaulted let
+that ignores input, a required var despite its default, and CodingKeys that
+rename, reorder and omit fields. It also exercised direct Codable methods,
+indirect protocol requirements, nested optionals and copies through Any.
+The comparison checked hash consistency within each process.
+
+The parser comparison matched 124 of 124 files. Six standalone compilations
+succeeded. The first error in 44 standalone files concerns Codable. The
+whole module still stops at AdminAuditEntry.swift line 8. Public nested
+enums, managed fields, initializer parameter defaults and the JSONValue
+conversion are among the remaining requirements for that type.
+
+A separate Bazel target in the disposable pinned checkout compiled the
+same six originals with the FTLS worker. Its manifest named all six
+paths and an official Swift binary matched the stock client on the same
+JSON file. The independent full worker's parameter file contained exactly
+the 124 tracked Swift paths and it produced the same diagnostic. Neither
+the full VisorProtocol module nor the application passed this gate.
+
+At c87f5ec, `swift Tools/CI.swift` passed 119 SwiftPM tests, 9 inventory
+tests, 30 differential tests and the default Bazel tests. Both FTLS worker
+modes passed with matching outputs. A direct Swift client exercised whole
+and split record objects at -Onone and -O respectively, including an
+initializer that swaps the input fields. Node ran 1,153 additional Wasm
+loop and tuple checks in each of the Fast and Compatible profiles.
