@@ -666,8 +666,9 @@ extension ELFMetadata {
         globals.quads(start, end - start)
     }
 
-    mutating func unionEntry(_ entry: UnionEntry, symbol: String, slot: Int, layout: UnionLayout,
-                             fields: [Field?], text: inout Bytes, strings: inout Bytes) throws {
+    mutating func unionEntry(_ entry: UnionEntry?, symbol: String, slot: Int, layout: UnionLayout,
+                             fields: [Field?], record: WordRecord? = nil, consumes: Bool = false,
+                             accessor: String = "", text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
         let ordered = layout.order
         let error = SourceFile(name: layout.name, source: "").error(0, "unsupported payload register layout")
@@ -679,9 +680,33 @@ extension ELFMetadata {
         }
         // Ten private result slots plus saved LR. All managed inputs
         // are borrowed and results transfer the active payload to Swift.
-        text.words(0xd10183ff, 0xf9002ffe)
-        if entry.form != .parse {
-            let parameters = entry.form == .key ? 2 : entry.form == .index ? 1 : 0
+        if let record {
+            // Extra room for an indirect receiver's outgoing stack words
+            // or the owned argument and indirect return of an initializer.
+            text.words(0xd10403ff, 0xf9007ffe)
+            if consumes {
+                text.words(0xa90907e0, 0xf90053e2, 0xf90057e8) // save x0,x1,x2,x8 at slots 18...21
+            } else {
+                var gp = 0, fp = 0
+                for i in record.fields.indices {
+                    let slot = record.slot(i)
+                    if record.isDouble(i) {
+                        text.words(0xfd400280 | (slot << 10) | fp)
+                        fp += 1
+                        continue
+                    }
+                    for j in 0..<(record.isString(i) ? 2 : 1) {
+                        let reg = gp < 8 ? gp : 9
+                        if record.isByte(i) { text.words(0x39400280 | (slot << 13) | reg) }
+                        else { text.words(0xf9400280 | ((slot + j) << 10) | reg) }
+                        if gp >= 8 { text.words(0xf90003e9 | ((gp - 8) << 10)) }
+                        gp += 1
+                    }
+                }
+            }
+        } else { text.words(0xd10183ff, 0xf9002ffe) }
+        if consumes || (entry != nil && entry?.form != .parse) {
+            let parameters = entry?.form == .key ? 2 : entry?.form == .index ? 1 : 0
             mov(9, parameters)
             mov(10, parameters + 1)
             text.words(0x53001c0b | ((parameters + 2) << 5)) // uxtb w11, tag
@@ -708,10 +733,41 @@ extension ELFMetadata {
             }
             if real != nil { text.words(0x9e670120) } // fmov d0,x9
         }
-        text.words(0x910003e8) // mov x8,sp
+        let getter = record != nil && !consumes
+        text.words(getter ? 0x910103e8 : 0x910003e8)
         textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
         text.words(0x94000000)
-        switch entry.result {
+        if let record, consumes {
+            // The private body borrows its argument. Destroy the Swift
+            // initializer's owned copy on both success and failure.
+            for target in [accessor, "ftls1_payload_destroy"] {
+                if target == accessor { mov(0, 31) }
+                else {
+                    mov(1, 0)
+                    text.words(0x910243e0) // add x0,sp,#144
+                    recordShape(layout.shape, register: 2, text: &text)
+                }
+                let helper = external(target, strings: &strings)
+                textRelocations.quads(text.count, (helper << 32) | 283, 0)
+                text.words(0x94000000)
+            }
+            load(8, 21)
+            text.words(0x394003ea, 0x7100015f)
+            for i in record.fields.indices {
+                for word in 0..<(record.isString(i) ? 2 : 1) {
+                    let slot = record.slot(i) + word
+                    load(9, 1 + slot)
+                    // Zero the first String object word (and all other
+                    // fields) for Swift's Optional.none representation.
+                    text.words(0x9a9f1129)
+                    if record.isByte(i) { text.words(0x39000109 | (slot << 13)) }
+                    else { text.words(0xf9000109 | (slot << 10)) }
+                }
+            }
+        }
+        if getter { text.words(0x910103ff) }
+        let result = entry?.result ?? (consumes ? .flag : .value)
+        switch result {
         case .flag: break
         case .string: load(0, 0); load(1, 1)
         case .maybeString: load(0, 1); load(1, 2)
@@ -722,7 +778,7 @@ extension ELFMetadata {
         case .maybeBool:
             text.words(0xb94003e9, 0xb9400be0, 0x7100013f, 0x5280004a, 0x1a800140)
         case .value, .optional:
-            let first = entry.result == .optional ? 1 : 0
+            let first = result == .optional ? 1 : 0
             text.words(0xb94003eb | (first << 11))
             mov(0, 31)
             mov(1, 31)
@@ -748,9 +804,12 @@ extension ELFMetadata {
                 select(2, 10)
             }
         }
-        text.words(0xf9402ffe, 0x910183ff, 0xd65f03c0)
+        if record != nil {
+            if getter { text.words(0xd10103ff) }
+            text.words(0xf9407ffe, 0x910403ff, 0xd65f03c0)
+        } else { text.words(0xf9402ffe, 0x910183ff, 0xd65f03c0) }
         recordMethod(symbol, start, text.count, strings: &strings)
-        if entry.form == .getter { computedProperty(symbol, strings: &strings) }
+        if getter || entry?.form == .getter { computedProperty(symbol, strings: &strings) }
     }
 
     mutating func integerInitializer(_ name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
@@ -822,11 +881,18 @@ extension ELFMetadata {
         func load(_ reg: Int, _ slot: Int) { text.words(0xf94003e0 | (slot << 10) | reg) }
         store(30, saved)
         store(8, saved + 1)
-        for slot in 0..<record.words {
-            if slot < 8 { store(slot, inputs + slot) }
-            else {
-                load(9, frame + slot - 8)
-                store(9, inputs + slot)
+        // Both ABIs allocate the Double fields independently in d0...d7.
+        // Leave them in place and marshal only the integer bank.
+        var integer = 0
+        for i in record.parameters where !record.isDouble(i) {
+            for word in 0..<(record.isString(i) ? 2 : 1) {
+                let slot = inputs + record.slot(i) + word
+                if integer < 8 { store(integer, slot) }
+                else {
+                    load(9, frame + integer - 8)
+                    store(9, slot)
+                }
+                integer += 1
             }
         }
         var lane = 0
@@ -841,7 +907,7 @@ extension ELFMetadata {
             if lane >= 8 { store(reg, lane - 8) }
             lane += 1
         }
-        for i in record.parameters {
+        for i in record.parameters where !record.isDouble(i) {
             let slot = record.slot(i)
             if record.isNullableString(i) { send(slot + 1, presence: true) }
             send(slot, tag: record.nested?.index == i)
@@ -1126,6 +1192,10 @@ extension ELFMetadata {
             } else if record.isInt64(i) {
                 member = base + "s5Int64V"
                 ref = int64Ref
+            } else if record.isDouble(i) {
+                member = base + "Sd"
+                parts[refs].data.align(2)
+                ref = parts[refs].data.string("Sd")
             } else if record.isOptionalDouble(i) {
                 member = base + "SdSg"
                 ref = doubleRef
@@ -1139,7 +1209,9 @@ extension ELFMetadata {
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
-            if record.isNullableString(i) {
+            if record.isDouble(i) {
+                text.words(0xfd400280 | (slot << 10), 0xd65f03c0)
+            } else if record.isNullableString(i) {
                 text.words(0x91000280 | (slot << 13))
                 tailCall("ftls1_record_getOptionalString", text: &text, strings: &strings)
             } else if string {
@@ -1166,7 +1238,9 @@ extension ELFMetadata {
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
                 let set = text.count
-                if string {
+                if record.isDouble(i) {
+                    text.words(0xfd000280 | (slot << 10), 0xd65f03c0)
+                } else if string {
                     text.words(0x91000282 | (slot << 13)) // add x2,x20,#offset
                     let setter = record.isNullableString(i) ? "ftls1_record_setOptionalString" : "ftls1_record_setString"
                     tailCall(setter, text: &text, strings: &strings)
@@ -1199,7 +1273,7 @@ extension ELFMetadata {
             if entry.value == nil { flags |= 8 }
             if record.isString(entry.index) { flags |= 16 }
             if record.isBool(entry.index) { flags |= 32 }
-            if record.isOptionalDouble(entry.index) { flags |= 128 }
+            if record.isDouble(entry.index) || record.isOptionalDouble(entry.index) { flags |= 128 }
             if record.isInt64(entry.index) { flags |= 192 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
@@ -1376,7 +1450,7 @@ extension ELFMetadata {
         ], strings: &strings)
         guard record.hashable else { return }
         let hashStart = text.count
-        let hashKeys = record.nested == nil && record.numeric == nil ? nil : keys
+        let hashKeys = record.nested == nil && record.numeric == nil && record.realMask == nil ? nil : keys
         let combineName = hashKeys == nil ? "ftls1_record_hash" : "ftls1_record_keyedHash"
         let hashName = hashKeys == nil ? "ftls1_record_hashValue" : "ftls1_record_keyedHashValue"
         wordCall(combineName, first: 1, record: record, keys: hashKeys, text: &text, strings: &strings)

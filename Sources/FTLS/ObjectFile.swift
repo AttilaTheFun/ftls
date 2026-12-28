@@ -126,7 +126,7 @@ struct ObjectFile {
             if records.contains(where: { $0.needsWrapper }) {
                 for slot in definitions {
                     let fn = index.declarations[slot].function
-                    if fn.kind == .initializer { initializers[fn.owner] = slot - definitions.lowerBound }
+                    if fn.kind == .initializer, index.declarations[slot].projection == nil { initializers[fn.owner] = slot - definitions.lowerBound }
                     if fn.kind == .getter, fn.name == "id" {
                         identityGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
                     }
@@ -152,6 +152,16 @@ struct ObjectFile {
             }
             for slot in definitions {
                 let decl = index.declarations[slot]
+                if let entry = decl.projection, let values = index.values,
+                   let record = values.wordRecords[decl.function.owner],
+                   let symbol = SwiftSymbol.projection(module: api.name, owner: record.name, entry: entry),
+                   let prefix = SwiftSymbol.enumContext(module: api.name, name: entry.type) {
+                    try metadata.unionEntry(nil, symbol: symbol, slot: slot - definitions.lowerBound,
+                                            layout: values.nativeUnions[entry.type]!.layout,
+                                            fields: values.payloads[.record(entry.type)]!, record: record,
+                                            consumes: entry.initializer, accessor: prefix + "Ma",
+                                            text: &table.text, strings: &table.strings)
+                }
                 if let (owner, member) = decl.unionEntry, let index = index.values,
                    let symbol = member.symbol(module: api.name, owner: owner) {
                     try metadata.unionEntry(member, symbol: symbol, slot: slot - definitions.lowerBound,
