@@ -41,6 +41,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         let booleans: UInt8
         let defaults: UInt8
         let trueDefaults: UInt8
+        var nullableStrings: UInt8?
     }
 
     struct Coding: Codable, Equatable, Sendable {
@@ -52,6 +53,10 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     var strings: UInt8 { managed?.strings ?? 0 }
     var booleans: UInt8 { managed?.booleans ?? 0 }
+    var nullableStrings: UInt8 { managed?.nullableStrings ?? 0 }
+    var extended: Bool { fields.count > 4 || nullableStrings != 0 }
+    var internalWords: Int { words + nullableStrings.nonzeroBitCount }
+    func isNullableString(_ i: Int) -> Bool { nullableStrings & (1 << i) != 0 }
     var indirect: Bool { words > 4 }
     var needsWrapper: Bool { optional != 0 || managed != nil }
     var words: Int { fields.count + (optional | strings).nonzeroBitCount }
@@ -62,6 +67,11 @@ struct WordRecord: Codable, Equatable, Sendable {
     // is otherwise unused because only Int is nullable here.
     var shape: Int {
         let tag = nested.map { 1 << $0.index } ?? 0
+        // Extended managed shapes always have at least one String, so
+        // their high half distinguishes them from the original 16 bits.
+        if extended {
+            return fields.count | ((Int(booleans) | tag) << 8) | (Int(strings) << 16) | (Int(nullableStrings) << 24)
+        }
         return fields.count | ((Int(booleans) | tag) << 4) | ((Int(optional) | tag) << 8) | (Int(strings) << 12)
     }
     func isOptional(_ i: Int) -> Bool { optional & (1 << i) != 0 }
@@ -70,7 +80,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let nested, nested.index == i { return nested.name }
         if isInt64(i) { return "Int64" }
         if isOptionalDouble(i) { return "Double?" }
-        if isString(i) { return "String" }
+        if isString(i) { return isNullableString(i) ? "String?" : "String" }
         if isBool(i) { return "Bool" }
         return isOptional(i) ? "Int?" : "Int"
     }
@@ -81,19 +91,25 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
 
     func valid(module: String) -> Bool {
-        guard isIdentifier(name), name != "_", (1...4).contains(fields.count),
+        guard isIdentifier(name), name != "_", (1...8).contains(fields.count),
               Int(mutable | optional | strings | booleans) < (1 << fields.count), !hashable || equatable,
               fields.allSatisfy({ isIdentifier($0) && $0 != "_" }),
               Set(fields).count == fields.count,
               parameters.allSatisfy(fields.indices.contains), Set(parameters).count == parameters.count,
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
+        if extended {
+            // A nonoptional first String supplies all 4096 spare values.
+            guard indirect, let first = fields.indices.first(where: isString), !isNullableString(first),
+                  nullableStrings & ~strings == 0, parameters == Array(fields.indices),
+                  coding.map(\.index) == parameters else { return false }
+        }
         if let identity {
             guard managed != nil, !fields.contains("ID"),
                   SwiftSymbol.recordContext(module: module, name: name, member: "id") != nil else { return false }
             switch identity {
             case .stored:
-                guard let i = fields.firstIndex(of: "id"), isString(i) else { return false }
+                guard let i = fields.firstIndex(of: "id"), isString(i), !isNullableString(i) else { return false }
             case .computed:
                 guard !indirect, nested == nil, !fields.contains("id") else { return false }
             }
@@ -141,7 +157,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     static func candidate(_ record: Record, in tree: FileTree, module: String) -> Self? {
         let name = record.name
-        guard tree.publicNominals.contains(name), (1...4).contains(record.fields.count),
+        guard tree.publicNominals.contains(name), (1...8).contains(record.fields.count),
               let inheritance = tree.inheritances.first(where: { tree.text($0) == name }),
               !tree.records.contains(where: { $0.name.hasPrefix(name + ".") }) else { return nil }
         let bases = tree.children(inheritance).map(tree.text)
@@ -203,7 +219,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             for i in order { keys[i] = fields[i] }
         }
         var mutable: UInt8 = 0, optional: UInt8 = 0
-        var strings: UInt8 = 0, booleans: UInt8 = 0
+        var strings: UInt8 = 0, booleans: UInt8 = 0, nullableStrings: UInt8 = 0
         var wide: UInt8 = 0, doubles: UInt8 = 0
         var coding: [Coding] = []
         for i in order {
@@ -218,6 +234,9 @@ struct WordRecord: Codable, Equatable, Sendable {
             case "Int", "Int?": break
             case "Int64" where parts.count == 1: wide |= 1 << i
             case "Double?" where parts.count == 1: doubles |= 1 << i
+            case "String?" where parts.count == 1:
+                strings |= 1 << i
+                nullableStrings |= 1 << i
             case "String" where parts.count == 1: strings |= 1 << i
             case "Bool" where parts.count == 1: booleans |= 1 << i
             case _ where child?.index == i && parts.count == 1: break
@@ -249,8 +268,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             if parts.count == 3, let node = parts.last {
                 switch tree[node].kind {
                 case .integer where tree.text(node) == "0" && ["Int", "Int64"].contains(tree.text(declared)): break
-                case .reference where tree.text(node) == "nil" && doubles & (1 << i) != 0: break
-                case .string where strings & (1 << i) != 0 && tree.text(node) == "\"\"": break
+                case .reference where tree.text(node) == "nil" && (doubles | nullableStrings) & (1 << i) != 0: break
+                case .string where (strings & ~nullableStrings) & (1 << i) != 0 && tree.text(node) == "\"\"": break
                 case .boolean where booleans & (1 << i) != 0:
                     if tree.text(node) == "true" { trueDefaults |= 1 << i }
                 default: return nil
@@ -261,7 +280,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         guard strings != 0 || booleans == 0 else { return nil }
         let managed = strings == 0 ? nil : Managed(strings: strings, booleans: booleans, defaults: defaults,
-                                                    trueDefaults: trueDefaults)
+                                                    trueDefaults: trueDefaults,
+                                                    nullableStrings: nullableStrings == 0 ? nil : nullableStrings)
         let numeric = wide != 0 || doubles != 0 || (defaults != 0 && strings == 0)
             ? Numeric(int64: wide, doubles: doubles, defaults: defaults) : nil
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
@@ -302,6 +322,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return parameter + (isOptionalDouble(i) ? " = nil" : " = 0")
             }
             guard let managed, managed.defaults & (1 << i) != 0 else { return parameter }
+            if isNullableString(i) { return parameter + " = nil" }
             if isString(i) { return parameter + " = \"\"" }
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")

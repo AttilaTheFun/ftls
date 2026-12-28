@@ -61,7 +61,9 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
         if completed != Int(keys[0]) {
             for i in (0..<completed).reversed() {
                 let entry = CodingEntry(table: keys, index: 1 + i * 5)
-                if entry.string {
+                if entry.string && entry.optional {
+                    (destination + entry.offset).assumingMemoryBound(to: String?.self).deinitialize(count: 1)
+                } else if entry.string {
                     (destination + entry.offset).assumingMemoryBound(to: String.self).deinitialize(count: 1)
                 }
             }
@@ -69,6 +71,12 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
     }
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
+        if entry.string && entry.optional {
+            let string = try container.decodeIfPresent(String.self, forKey: entry.key)
+            (destination + entry.offset).initializeMemory(as: String?.self, to: string)
+            completed += 1
+            continue
+        }
         if entry.string {
             let string = try container.decode(String.self, forKey: entry.key)
             (destination + entry.offset).initializeMemory(as: String.self, to: string)
@@ -124,7 +132,10 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
         if entry.omitted { continue }
-        if entry.string {
+        if entry.string && entry.optional {
+            let string = (source + entry.offset).assumingMemoryBound(to: String?.self).pointee
+            try container.encodeIfPresent(string, forKey: entry.key)
+        } else if entry.string {
             try container.encode((source + entry.offset).assumingMemoryBound(to: String.self).pointee, forKey: entry.key)
         } else if entry.enumeration {
             try container.encode(entry.rawValue(source), forKey: entry.key)
@@ -147,11 +158,15 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
 private struct RecordShape {
     let bits: Int
     var count: Int { bits & 15 }
-    func byte(_ i: Int) -> Bool { bits & (16 << i) != 0 }
-    func optional(_ i: Int) -> Bool { bits & (256 << i) != 0 && !byte(i) }
-    func string(_ i: Int) -> Bool { bits & (4096 << i) != 0 }
+    // Larger managed layouts use three full bytes of masks. String?
+    // shares String's width and has a null object word when absent.
+    var extended: Bool { bits > 0xffff }
+    func byte(_ i: Int) -> Bool { bits & ((extended ? 256 : 16) << i) != 0 }
+    func optional(_ i: Int) -> Bool { !extended && bits & (256 << i) != 0 && !byte(i) }
+    func string(_ i: Int) -> Bool { bits & ((extended ? 65536 : 4096) << i) != 0 }
+    func nullableString(_ i: Int) -> Bool { bits & (1 << (24 + i)) != 0 }
     func offset(_ i: Int) -> Int {
-        let wide = ((bits >> 8) & ~(bits >> 4)) | (bits >> 12)
+        let wide = extended ? bits >> 16 : ((bits >> 8) & ~(bits >> 4)) | (bits >> 12)
         return (i + (wide & ((1 << i) - 1)).nonzeroBitCount) * 8
     }
     var size: Int { offset(count) - (byte(count - 1) || optional(count - 1) ? 7 : 0) }
@@ -162,7 +177,10 @@ public func equalWords(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.string(i) {
+        if layout.nullableString(i) {
+            if (lhs + offset).assumingMemoryBound(to: String?.self).pointee !=
+                (rhs + offset).assumingMemoryBound(to: String?.self).pointee { return false }
+        } else if layout.string(i) {
             if (lhs + offset).assumingMemoryBound(to: String.self).pointee !=
                 (rhs + offset).assumingMemoryBound(to: String.self).pointee { return false }
         } else if layout.optional(i) {
@@ -198,7 +216,9 @@ public func hashWords(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ shap
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.string(i) {
+        if layout.nullableString(i) {
+            hasher.combine((source + offset).assumingMemoryBound(to: String?.self).pointee)
+        } else if layout.string(i) {
             hasher.combine((source + offset).assumingMemoryBound(to: String.self).pointee)
         } else if layout.optional(i) {
             hasher.combine(optionalInt(source, offset))
@@ -225,6 +245,8 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
         if entry.enumeration {
             hasher.combine(entry.rawValue(source))
+        } else if entry.string && entry.optional {
+            hasher.combine((source + entry.offset).assumingMemoryBound(to: String?.self).pointee)
         } else if entry.string {
             hasher.combine((source + entry.offset).assumingMemoryBound(to: String.self).pointee)
         } else if entry.double {
@@ -252,6 +274,14 @@ public func setRecordString(_ newValue: consuming String, _ field: UnsafeMutable
     field.pointee = newValue
 }
 
+@_silgen_name("ftls1_record_getOptionalString")
+public func getOptionalString(_ field: UnsafePointer<String?>) -> String? { field.pointee }
+
+@_silgen_name("ftls1_record_setOptionalString")
+public func setOptionalString(_ newValue: consuming String?, _ field: UnsafeMutablePointer<String?>) {
+    field.pointee = newValue
+}
+
 // These are value witness entry points for nontrivial indirect records.
 // The emitter supplies the shape in place of the metadata argument.
 @_cdecl("ftls1_record_destroy")
@@ -259,7 +289,9 @@ public func destroyRecord(_ value: UnsafeMutableRawPointer, _ shape: Int) {
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.string(i) {
+        if layout.nullableString(i) {
+            (value + offset).assumingMemoryBound(to: String?.self).deinitialize(count: 1)
+        } else if layout.string(i) {
             (value + offset).assumingMemoryBound(to: String.self).deinitialize(count: 1)
         }
     }
@@ -271,7 +303,10 @@ public func copyRecord(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.string(i) {
+        if layout.nullableString(i) {
+            let field = (source + offset).assumingMemoryBound(to: String?.self)
+            (destination + offset).initializeMemory(as: String?.self, to: field.pointee)
+        } else if layout.string(i) {
             let field = (source + offset).assumingMemoryBound(to: String.self)
             (destination + offset).initializeMemory(as: String.self, to: field.pointee)
         } else if layout.byte(i) {
