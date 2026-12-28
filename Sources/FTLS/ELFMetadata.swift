@@ -1842,8 +1842,11 @@ extension ELFMetadata {
                 parts[refs].data.align(2)
                 ref = parts[refs].data.string("SSSg")
             } else if record.isInt64(i) {
-                member = base + "s5Int64V"
-                ref = int64Ref
+                member = base + (optional ? "s5Int64VSg" : "s5Int64V")
+                if optional {
+                    parts[refs].data.align(2)
+                    ref = parts[refs].data.string("s5Int64VSg")
+                } else { ref = int64Ref }
             } else if record.isDate(i) {
                 member = base + "20FoundationEssentials4DateV"
                 parts[refs].data.align(2)

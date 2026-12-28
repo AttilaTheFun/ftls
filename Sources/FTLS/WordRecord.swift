@@ -270,6 +270,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     func isDate(_ i: Int) -> Bool { (dateMask ?? 0) & (1 << i) != 0 }
     var realMask: UInt128?
     var optionalRealMask: UInt128?
+    var optionalInt64Mask: UInt128?
     struct ArrayDefault: Codable, Equatable, Sendable {
         let index: Int
         let values: [String]
@@ -299,6 +300,12 @@ struct WordRecord: Codable, Equatable, Sendable {
         // Direct integer payloads use a trailing nil byte. Indirect
         // managed children have a compact shape and spare references.
         var direct: Bool { shape == 0 }
+        var needsStoredInitialization: Bool {
+            (0..<(shape & 15)).contains {
+                let code = (shape >> (4 + 4 * $0)) & 15
+                return code == 3 || code == 6 || code >= 11
+            }
+        }
         var tagList: Bool { size == 16 && lanes == 2 && shape == ((1 << 62) | 0x712) }
         var optionalShape: Int { (1 << 62) | 0x81 | (shape << 8) }
         func floating(_ lane: Int) -> Bool {
@@ -347,8 +354,11 @@ struct WordRecord: Codable, Equatable, Sendable {
         if managed == nil, optional == 0, (1...3).contains(fields.count), hasCoders {
             return Embedded(index: index, type: name, shape: 0, size: 8 * fields.count + 1, lanes: fields.count)
         }
-        guard storageCount <= 12, embedded == nil, optionalBooleans == nil, indirect || directTagList,
-              optional == 0, tags.allSatisfy({ $0.nullable != true }),
+        if numeric != nil, indirect, storageCount <= 12, optional != 0 {
+            return Embedded(index: index, type: name, shape: shape, size: size + 1, lanes: internalWords)
+        }
+        guard storageCount <= 12, embedded == nil || embedded?.direct == true, optionalBooleans == nil, indirect || directTagList,
+              tags.allSatisfy({ $0.nullable != true }),
               fields.indices.contains(where: { (isList($0) && !isOptionalList($0)) || (isString($0) && !isNullableString($0)) }),
               (realMask ?? 0).nonzeroBitCount <= 8 else { return nil }
         return Embedded(index: index, type: name, shape: shape, size: size, lanes: internalWords)
@@ -413,7 +423,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         let defaults: UInt128
     }
 
-    func isInt64(_ i: Int) -> Bool { (numeric?.int64 ?? 0) & (1 << i) != 0 }
+    func isInt64(_ i: Int) -> Bool { (optionalInt64Mask ?? numeric?.int64 ?? 0) & (1 << i) != 0 }
     func isOptionalDouble(_ i: Int) -> Bool { (optionalRealMask ?? numeric?.doubles ?? 0) & (1 << i) != 0 }
 
     struct Nested: Codable, Equatable, Sendable {
@@ -551,7 +561,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let nested = tagField(i) { return nested.name + (isOptionalTag(i) ? "?" : "") }
         if isDate(i) { return "Date" }
         if isDouble(i) { return "Double" }
-        if isInt64(i) { return "Int64" }
+        if isInt64(i) { return isOptional(i) ? "Int64?" : "Int64" }
         if isOptionalDouble(i) { return "Double?" }
         if isString(i) { return isNullableString(i) ? "String?" : "String" }
         if isBool(i) { return isOptionalBool(i) ? "Bool?" : "Bool" }
@@ -661,7 +671,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                 guard (1...3).contains(child.lanes), child.size == 8 * child.lanes + 1,
                       parameters.contains(i), members == nil else { return false }
             } else {
-                guard members == nil || (parameters.last == i && list != nil), (1...12).contains(child.shape & 15),
+                guard !child.needsStoredInitialization || (!parameters.contains(i) && members == nil),
+                      members == nil || (parameters.last == i && list != nil), (1...12).contains(child.shape & 15),
                       (1...28).contains(child.lanes),
                       (33...224).contains(child.size) || (child.tagList && !parameters.contains(i) && members == nil) else { return false }
             }
@@ -755,6 +766,11 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         if let dateMask {
             guard dateMask != 0, dateMask & ~(realMask ?? 0) == 0 else { return false }
+        }
+        if let mask = optionalInt64Mask {
+            guard managed != nil, numeric == nil, mask != 0, mask & ~optional == 0,
+                  mask & (optionalRealMask ?? 0) == 0,
+                  !parameters.contains(where: isInt64) else { return false }
         }
         if let realMask {
             guard extended, managed != nil, realMask != 0, realMask >> fields.count == 0,
@@ -876,7 +892,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var embedded: Embedded?
         var otherChildren: [Embedded] = []
         var wrapper: Wrapper?
-        var dates: UInt128 = 0
+        var dates: UInt128 = 0, optionalWide: UInt128 = 0
         var wide: UInt128 = 0, doubles: UInt128 = 0, reals: UInt128 = 0
         var coding: [Coding] = []
         for i in order {
@@ -889,10 +905,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             // Only array elements currently have nested record metadata.
             let unwrapped = spelling.hasSuffix("?") ? String(spelling.dropLast()) : spelling
             if tree.records.contains(where: { $0.name == name + "." + unwrapped }) { return nil }
-            let nullable = spelling == "Int?" || spelling == "Double?"
+            let nullable = spelling == "Int?" || spelling == "Int64?" || spelling == "Double?"
             let variable = tree[field].kind == .variable
             switch spelling {
             case "Int", "Int?": break
+            case "Int64?" where parts.count == 1: optionalWide |= 1 << i
             case "Int64" where parts.count == 1: wide |= 1 << i
             case "Date" where tree.importsFoundation && parts.count == 1:
                 dates |= 1 << i
@@ -1043,7 +1060,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                         optionalBooleans: optionalBooleans == 0 ? nil : optionalBooleans,
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
                         dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
-                        optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil, arrayDefault: arrayDefault,
+                        optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil,
+                        optionalInt64Mask: optionalWide == 0 ? nil : optionalWide, arrayDefault: arrayDefault,
                         integerDefault: integerDefault, defaultCase: defaultCase,
                         stringFields: groups.isEmpty ? nil : groups, literalDefault: literalDefault,
                         embedded: embedded, additionalEmbedded: otherChildren.isEmpty ? nil : otherChildren, list: arrays.first,
