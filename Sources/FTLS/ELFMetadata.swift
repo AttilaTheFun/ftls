@@ -1612,29 +1612,31 @@ extension ELFMetadata {
                                           keys: Int, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
         let shape = record.shape
-        let decoder = record.rawString == true ? "ftls1_record_decodeString" : "ftls1_record_decode"
-        let encoder = record.rawString == true ? "ftls1_record_encodeString" : "ftls1_record_encode"
-        let initStart = text.count
-        wordCall(decoder, first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
-        recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
-        let encodeStart = text.count
-        wordCall(encoder, first: 1, record: record, keys: keys, text: &text, strings: &strings)
-        recordMethod(prefix + "6encode2toys7Encoder_p_tKF", encodeStart, text.count, strings: &strings)
+        if record.hasCoders {
+            let decoder = record.rawString == true ? "ftls1_record_decodeString" : "ftls1_record_decode"
+            let encoder = record.rawString == true ? "ftls1_record_encodeString" : "ftls1_record_encode"
+            let initStart = text.count
+            wordCall(decoder, first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
+            recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
+            let encodeStart = text.count
+            wordCall(encoder, first: 1, record: record, keys: keys, text: &text, strings: &strings)
+            recordMethod(prefix + "6encode2toys7Encoder_p_tKF", encodeStart, text.count, strings: &strings)
 
-        let decode = text.count
-        text.words(0xaa0803e1) // mov x1, x8
-        address(.descriptors, keys, register: 2, text: &text)
-        tailCall(decoder, text: &text, strings: &strings)
-        let encode = text.count
-        text.words(0xaa1403e1) // mov x1, x20
-        address(.descriptors, keys, register: 2, text: &text)
-        tailCall(encoder, text: &text, strings: &strings)
-        conformance("Se", prefix: prefix, descriptor: descriptor, requirements: [
-            Witness("Se4fromxs7Decoder_p_tKcfCTq", function: decode)
-        ], strings: &strings)
-        conformance("SE", prefix: prefix, descriptor: descriptor, requirements: [
-            Witness("SE6encode2toys7Encoder_p_tKFTq", function: encode)
-        ], strings: &strings)
+            let decode = text.count
+            text.words(0xaa0803e1) // mov x1, x8
+            address(.descriptors, keys, register: 2, text: &text)
+            tailCall(decoder, text: &text, strings: &strings)
+            let encode = text.count
+            text.words(0xaa1403e1) // mov x1, x20
+            address(.descriptors, keys, register: 2, text: &text)
+            tailCall(encoder, text: &text, strings: &strings)
+            conformance("Se", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("Se4fromxs7Decoder_p_tKcfCTq", function: decode)
+            ], strings: &strings)
+            conformance("SE", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("SE6encode2toys7Encoder_p_tKFTq", function: encode)
+            ], strings: &strings)
+        }
 
         guard record.equatable else { return }
         let compare = text.count

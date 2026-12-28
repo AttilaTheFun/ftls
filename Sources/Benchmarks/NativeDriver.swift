@@ -998,6 +998,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Inbox.swift", """
+        public struct Handle: Hashable, Sendable {
+            public let text: String
+            public init(text: String) { self.text = text }
+        }
         public struct Inbox: Codable, Hashable {
             public var endpoint: Endpoint
             public var entries: [Meter]
@@ -1175,6 +1179,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         @inline(never) func make<T: RawRepresentable>(_ type: T.Type, _ value: T.RawValue) -> T.RawValue {
             type.init(rawValue: value)!.rawValue
         }
+        let handle: Any = Handle(text: long)
+        precondition(handle is any Hashable)
+        precondition(!(handle is any Encodable) && !(handle is any Decodable))
+        precondition((handle as? Handle)?.text == long)
         precondition(make(Endpoint.self, long) == long)
         precondition(Endpoint.defaults == [.local])
         precondition(Endpoint.local.key(for: .priority) == "here:priority")

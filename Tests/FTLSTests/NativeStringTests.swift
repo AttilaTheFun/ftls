@@ -568,3 +568,37 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
     }
 }
+
+@Test func recordWithoutCodable() throws {
+    let source = """
+        public struct Handle: Hashable, Sendable {
+            public let text: String
+            public init(text: String) { self.text = text }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Handle.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let api = try #require(session.moduleInterface)
+    let declarations = try api.swiftDeclarations()
+    #expect(api.version == 21)
+    #expect(declarations.contains("Swift.Hashable"))
+    #expect(!declarations.contains("Codable"))
+    #expect(!declarations.contains("Decoder"))
+    #expect(!declarations.contains("Encoder"))
+    let invalid = source + """
+
+        public struct Group: Codable {
+            public let text: String
+            public let handles: [Handle]
+            public let note: String?
+            public init(text: String, handles: [Handle], note: String?) {
+                self.text = text
+                self.handles = handles
+                self.note = note
+            }
+        }
+        """
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+}

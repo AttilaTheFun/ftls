@@ -13,6 +13,9 @@ struct WordRecord: Codable, Equatable, Sendable {
     let sendable: Bool
     let hashable: Bool
     let equatable: Bool
+    // Interfaces through version 20 always described Codable records.
+    var codable: Bool?
+    var hasCoders: Bool { codable ?? true }
     var rawString: Bool?
     var members: [Member]?
 
@@ -203,6 +206,7 @@ struct WordRecord: Codable, Equatable, Sendable {
               parameters.allSatisfy(fields.indices.contains), Set(parameters).count == parameters.count,
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
+        if !hasCoders && (!equatable || rawString != nil) { return false }
         if let wrapper {
             guard rawString == nil, isIdentifier(wrapper.type), wrapper.type != name, wrapper.type != "_",
                   fields.indices.contains(wrapper.index), isString(wrapper.index),
@@ -301,7 +305,8 @@ struct WordRecord: Codable, Equatable, Sendable {
               !tree.records.contains(where: { $0.name.hasPrefix(name + ".") }) else { return nil }
         let bases = tree.children(inheritance).map(tree.text)
         let raw = bases.contains("RawRepresentable")
-        guard raw == tree.singleStringCoders.contains(name), bases.contains("Codable"),
+        let codable = bases.contains("Codable")
+        guard raw == tree.singleStringCoders.contains(name), codable || record.equatable,
               bases.allSatisfy({ ["Codable", "Sendable", "Hashable", "Equatable", "Identifiable", "RawRepresentable"].contains($0) }) else {
             return nil
         }
@@ -344,7 +349,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         if let id = nested.first, child == nil {
             let type = name + ".CodingKeys"
-            guard nested.count == 1, tree.text(id) == type,
+            guard codable, nested.count == 1, tree.text(id) == type,
                   let decl = tree.inheritances.first(where: { tree.text($0) == type }),
                   tree.children(decl).map(tree.text) == ["String", "CodingKey"],
                   let raw = tree.stringRawValues[id], !tree.functions.contains(where: { $0.owner == type }) else {
@@ -446,20 +451,22 @@ struct WordRecord: Codable, Equatable, Sendable {
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters, managed: managed,
                         coding: coding, sendable: bases.contains("Sendable"),
-                        hashable: bases.contains("Hashable"), equatable: record.equatable, rawString: raw ? true : nil, nested: child, numeric: numeric,
+                        hashable: bases.contains("Hashable"), equatable: record.equatable,
+                        codable: codable ? nil : false, rawString: raw ? true : nil, nested: child, numeric: numeric,
                         realMask: reals == 0 ? nil : reals,
                         optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil, defaultCase: defaultCase, list: list, wrapper: wrapper, identity: identity)
         return type.valid(module: module) ? type : nil
     }
 
     var declarations: String {
-        var source = "@frozen public struct " + quoted(name) + " : Swift.Codable"
-        if rawString == true { source += ", Swift.RawRepresentable" }
-        if hashable { source += ", Swift.Hashable" }
-        else if equatable { source += ", Swift.Equatable" }
-        if sendable { source += ", Swift.Sendable" }
-        if identity != nil { source += ", Swift.Identifiable" }
-        source += " {\n"
+        var protocols: [String] = []
+        if hasCoders { protocols.append("Swift.Codable") }
+        if rawString == true { protocols.append("Swift.RawRepresentable") }
+        if hashable { protocols.append("Swift.Hashable") }
+        else if equatable { protocols.append("Swift.Equatable") }
+        if sendable { protocols.append("Swift.Sendable") }
+        if identity != nil { protocols.append("Swift.Identifiable") }
+        var source = "@frozen public struct " + quoted(name) + " : " + protocols.joined(separator: ", ") + " {\n"
         if rawString == true { source += "  public typealias RawValue = Swift.String\n" }
         if identity != nil { source += "  public typealias ID = Swift.String\n" }
         if identity == .computed { source += "  public var id: Swift.String { get }\n" }
@@ -504,8 +511,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             if projection.initializer { source += "  public init?(\(label): \(type))\n" }
             else { source += "  public var \(label): \(type) { get }\n" }
         }
-        source += "  public init(from decoder: any Swift.Decoder) throws\n"
-        source += "  public func encode(to encoder: any Swift.Encoder) throws\n"
+        if hasCoders {
+            source += "  public init(from decoder: any Swift.Decoder) throws\n"
+            source += "  public func encode(to encoder: any Swift.Encoder) throws\n"
+        }
         if equatable {
             source += "  public static func == (a: \(quoted(name)), b: \(quoted(name))) -> Swift.Bool\n"
         }
