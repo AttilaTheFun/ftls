@@ -84,9 +84,12 @@ public enum SwiftSymbol {
                 encoder.next += type.isNullableString(i) ? 3 : 2
                 return true
             }
-            if let list = type.list, list.index == i, list.element != "String" {
+            if let list = type.arrayField(i), list.element != "String" {
+                let spelling = type.spelling(i)
+                if encoder.positions[spelling] != nil { return encoder.append(spelling) }
                 guard let name = encoder.words.encode(list.element) else { return false }
                 encoder.tokens.append(.literal("SayAA" + name + "VG"))
+                encoder.positions[spelling] = encoder.next + 2
                 encoder.next += 3 // element identifier, nominal type and specialized array
                 return true
             }

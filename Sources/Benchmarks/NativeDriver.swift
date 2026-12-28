@@ -1029,10 +1029,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var endpoint: Endpoint
             public var entries: [Meter]
             public var name: String?
-            public init(endpoint: Endpoint, entries: [Meter] = [], name: String? = nil) {
+            public var pending: [Meter]
+            public var flags: [String] = []
+            public init(endpoint: Endpoint, entries: [Meter] = [], name: String? = nil, pending: [Meter] = []) {
                 self.endpoint = endpoint
                 self.entries = entries
                 self.name = name
+                self.pending = pending
             }
         }
         """)
@@ -1227,13 +1230,21 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let saved = inbox
         inbox.endpoint = Endpoint(rawValue: long)
         inbox.entries.append(Meter(label: long))
+        inbox.flags.append(long)
+        inbox.pending.append(Meter(label: "later"))
         precondition(saved.endpoint == .local && saved.entries.isEmpty)
+        precondition(saved.flags.isEmpty && saved.pending.isEmpty)
+        var revised = inbox
+        revised.pending.removeAll()
+        precondition(revised != inbox && inbox.pending.count == 1)
         precondition(Mirror(reflecting: inbox).children.first?.value is Endpoint)
         let payload = try JSONEncoder().encode(inbox)
         let decodedInbox = try JSONDecoder().decode(Inbox.self, from: payload)
         precondition(inbox == decodedInbox && Set([inbox, decodedInbox]).count == 1)
         let fields = try JSONSerialization.jsonObject(with: payload) as! [String: Any]
         precondition(fields["endpoint"] as? String == long)
+        precondition(fields["flags"] as? [String] == [long])
+        precondition(decodedInbox.pending.first?.label == "later")
         func instances<T: CaseIterable>(_ type: T.Type) -> [T] { Array(T.allCases) }
         precondition(Channel.allCases == [.priority, .normal])
         precondition(instances(Channel.self) == [.priority, .normal])

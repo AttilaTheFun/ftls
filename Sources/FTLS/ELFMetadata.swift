@@ -1419,7 +1419,7 @@ extension ELFMetadata {
                 member = symbol + suffix
                 parts[refs].data.align(2)
                 ref = parts[refs].data.string(String(type.dropFirst(2)) + suffix)
-            } else if let list = record.list, list.index == i {
+            } else if let list = record.arrayField(i) {
                 parts[refs].data.align(2)
                 if list.element == "String" {
                     member = base + "SaySSG"
@@ -1565,7 +1565,7 @@ extension ELFMetadata {
                 let symbol = external(type + "N", strings: &strings)
                 parts[ro].pointer(to: symbol)
                 parts[ro].data.words(1) // generic coding through the wrapper's witness
-            } else if let list = record.list, list.index == entry.index {
+            } else if let list = record.arrayField(entry.index) {
                 parts[ro].data.words(flags | 48, start, cursor)
                 if list.element == "String" { parts[ro].data.words(0) }
                 else if let name = SwiftSymbol.recordContext(module: module, name: list.element) {

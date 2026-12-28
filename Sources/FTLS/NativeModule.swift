@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.additionalLists != nil }) == true { return 23 }
         if records?.contains(where: { $0.directPair }) == true { return 22 }
         if records?.contains(where: { !$0.hasCoders }) == true { return 21 }
         if records?.contains(where: { $0.wrapper != nil }) == true { return 20 }
@@ -230,7 +231,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                         throw file.error(0, "missing or incompatible String wrapper")
                     }
                 }
-                if let list = record.list, list.element != "String" {
+                for list in record.lists where list.element != "String" {
                     guard let element = wordRecords.first(where: { $0.name == list.element }),
                           !record.hasCoders || element.hasCoders,
                           !record.sendable || element.sendable, !record.equatable || element.equatable,

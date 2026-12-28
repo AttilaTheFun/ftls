@@ -294,7 +294,7 @@ struct ValueIndex: Sendable {
                                                     Signature(parameters: [.nativeUInt], result: .nativeUInt)))
                 }
             }
-            let elements = Set(wordRecords.values.compactMap { $0.list?.element })
+            let elements = Set(wordRecords.values.flatMap { $0.lists.map(\.element) })
                 .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
                 guard wordRecords[element] != nil,
@@ -403,7 +403,7 @@ struct ValueIndex: Sendable {
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)
             }
-            if !keyed, wordRecords[item] != nil, wordRecords[item]?.rawString == true || wordRecords[item]?.directPair == true || wordRecords.values.contains(where: { $0.list?.element == item }) {
+            if !keyed, wordRecords[item] != nil, wordRecords[item]?.rawString == true || wordRecords[item]?.directPair == true || wordRecords.values.contains(where: { $0.lists.contains { $0.element == item } }) {
                 return .collection(item, keyed: false)
             }
             if let (tree, id) = payloadDefinitions[item] {
