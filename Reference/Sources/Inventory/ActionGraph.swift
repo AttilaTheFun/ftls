@@ -98,11 +98,12 @@ extension ActionGraph {
     /// Trace the exact interface artifact through any intermediate Swift
     /// module compilation. An unrelated SwiftCompile action proves nothing.
     private func imports(_ module: String, producer: Action, consumer: Action) throws -> Bool {
-        let fragments = Set((pathFragments ?? []).filter { $0.label == module + ".swiftinterface" }.map(\.id))
+        let suffix = producer.mnemonic == "SwiftMixedModule" ? ".swiftmodule" : ".swiftinterface"
+        let fragments = Set((pathFragments ?? []).filter { $0.label == module + suffix }.map(\.id))
         let outputs = Set(producer.outputIds ?? [])
         let interfaces = (artifacts ?? []).filter { outputs.contains($0.id) && fragments.contains($0.pathFragmentId) }
         guard interfaces.count == 1, let source = interfaces.first else {
-            throw Problem(description: "expected the FTLS interface artifact, use --include_artifacts")
+            throw Problem(description: "expected the module interface artifact, use --include_artifacts")
         }
         var inputs: [ID: Inputs] = [:]
         for dep in depSetOfFiles ?? [] { inputs[dep.id] = dep }
@@ -126,7 +127,8 @@ extension ActionGraph {
     /// Check the planned implementation independently of compilation. If a
     /// manifest is supplied, also check the worker's recorded source order,
     /// profile and output. Neither check implies that a client linked or ran.
-    public func auditFTLS(module: String, consumer: String, originals: [String], manifest: Data? = nil) throws {
+    public func auditFTLS(module: String, consumer: String, originals: [String], manifest: Data? = nil,
+                          stockPrimaries: [String] = []) throws {
         let planned = try inputs(module: module, mnemonic: "FTLSCompile")
         let expected = Set(originals)
         guard originals.count == expected.count, Set(planned) == expected else {
@@ -134,9 +136,17 @@ extension ActionGraph {
             let extra = Set(planned).subtracting(expected).sorted()
             throw Problem(description: "source mismatch for \(module), duplicates \(originals.count - expected.count), missing \(missing), unexpected \(extra)")
         }
+        let stock = Set(stockPrimaries)
+        guard stock.count == stockPrimaries.count, expected.isDisjoint(with: stock) else {
+            throw Problem(description: "duplicate or overlapping primary files")
+        }
+        let all = expected.union(stock)
+        var binary: Action?
+        var sawPrimaries = false
         var implementation: Action?
         var consumers: [Action] = []
-        for action in actions where action.mnemonic == "FTLSCompile" || action.mnemonic.hasPrefix("SwiftCompile") {
+        for action in actions where action.mnemonic == "FTLSCompile" ||
+            action.mnemonic.hasPrefix("SwiftCompile") || action.mnemonic.hasPrefix("SwiftMixed") {
             let args = action.expanded
             guard !args.isEmpty, !args.contains("-filelist"), !args.contains(where: { $0.hasPrefix("@") }) else {
                 throw Problem(description: "cannot audit hidden inputs in \(action.mnemonic), include command lines and parameter files")
@@ -148,7 +158,29 @@ extension ActionGraph {
                 implementation = action
                 continue
             }
-            if let source = args.first(where: { expected.contains($0) }) {
+            if action.mnemonic.hasPrefix("SwiftMixed"), names == [module] {
+                let files = args.filter { $0.hasSuffix(".swift") }
+                guard !stock.isEmpty, files.count == all.count, Set(files) == all,
+                      !args.contains("-primary-filelist") else {
+                    throw Problem(description: "unexpected mixed inputs for \(module)")
+                }
+                let flags = args.indices.filter { args[$0] == "-primary-file" }
+                if action.mnemonic == "SwiftMixedModule" {
+                    guard binary == nil, flags.isEmpty, args.contains("-emit-module"), !args.contains("-c") else {
+                        throw Problem(description: "expected a single metadata action for \(module)")
+                    }
+                    binary = action
+                } else {
+                    let primaries = flags.compactMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+                    guard action.mnemonic == "SwiftMixedPrimaries", !sawPrimaries, args.contains("-c"),
+                          flags.count == stock.count, Set(primaries) == stock else {
+                        throw Problem(description: "wrong primary file selection for \(module)")
+                    }
+                    sawPrimaries = true
+                }
+                continue
+            }
+            if let source = args.first(where: { all.contains($0) }) {
                 throw Problem(description: "\(source) is also an input of \(action.mnemonic) for \(names)")
             }
             // A Swift interface compilation for this name is expected.
@@ -159,8 +191,9 @@ extension ActionGraph {
             if action.mnemonic == "SwiftCompile" && names == [consumer] { consumers.append(action) }
         }
         guard let implementation, consumers.count == 1,
-              try imports(module, producer: implementation, consumer: consumers[0]) else {
-            throw Problem(description: "cannot trace \(module).swiftinterface to one SwiftCompile action for \(consumer)")
+              stock.isEmpty || (sawPrimaries && binary != nil),
+              try imports(module, producer: binary ?? implementation, consumer: consumers[0]) else {
+            throw Problem(description: "cannot trace \(module) to one SwiftCompile action for \(consumer)")
         }
         let args = implementation.expanded
         guard args.contains("-c"), args.contains("--compatible"),
@@ -168,7 +201,7 @@ extension ActionGraph {
               let output = args.firstIndex(of: "-o"), output + 1 < args.count,
               args[output + 1].hasSuffix("/\(module).o"), args.contains("-emit-module-interface-path"),
               args.contains("--ftls-manifest") else {
-            throw Problem(description: "expected one whole-module Compatible FTLS compilation with runtime, interface and manifest")
+            throw Problem(description: "expected one Compatible FTLS compilation with runtime, interface and manifest")
         }
         if let manifest {
             let report = try JSONDecoder().decode(Manifest.self, from: manifest)

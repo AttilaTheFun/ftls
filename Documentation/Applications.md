@@ -315,6 +315,58 @@ generated interface imports FoundationEssentials, which Swift warns
 was built without library evolution support. Repeat the client checks
 when changing toolchains.
 
+### VisorServices with explicit primary files
+
+On the same pinned Linux ARM64 checkout, add `--mixed-services` to
+the `--whole-protocol` overlay. This also replaces the VisorServices
+BUILD rule for the headless target. The portable native source group
+remains available. The overlay is specific to Linux. Use a separate
+checkout for Apple builds.
+
+```sh
+swift build --package-path Reference --product Compatibility
+audit="$PWD/Reference/.build/debug/Compatibility"
+swift run --package-path Reference ApplicationOverlay visor --whole-protocol \
+  --mixed-services --checkout "$VISOR" --ftls "$PWD" --apply
+cd "$VISOR"
+git diff --exit-code -- libraries/visor_protocol/Sources libraries/visor_services/Sources
+bazel build --config=headless --strategy=FTLSCompile=worker \
+  //applications/visor_headless //libraries/visor_protocol:visor_protocol_manifest \
+  //libraries/visor_services:visor_services_manifest
+bazel test --config=headless --strategy=FTLSCompile=worker \
+  //tests/visor_client_proto_tests //tests/feature_map_tests
+bazel aquery --config=headless --include_param_files --include_artifacts --output=jsonproto \
+  'mnemonic("FTLSCompile|SwiftCompile.*|SwiftMixed.*", deps(//applications/visor_headless))' >/tmp/actions.json
+bin="$(bazel info --config=headless bazel-bin)"
+set --
+for path in libraries/visor_services/Sources/*.swift
+do
+    case "$path" in
+        */NotificationTarget.swift|*/VisorDictationDownload.swift|*/VisorDictationResult.swift|*/VisorSSHHop.swift)
+            set -- "$@" "$path" ;;
+        *) set -- "$@" --stock-primary "$path" ;;
+    esac
+done
+"$audit" --module VisorServices --actions /tmp/actions.json --audit-ftls VisorClient \
+  --manifest "$bin/libraries/visor_services/visor_services_native/VisorServices.json" "$@"
+```
+
+`ftls_mixed_library` takes two disjoint lists with unique basenames.
+FTLS emits one object for the four self-contained value files. The
+registered Swift frontend sees all 20 files. Its code generation action
+selects the remaining 16 with `-primary-file`. A separate action writes
+the complete binary Swift module, which rules_swift exposes via
+`swift_import`. All types keep their VisorServices module name. A client
+cannot import the partial interface in place of the full module.
+
+The audit checks the FTLS inputs and manifest, the exact primary list,
+the inputs of both official actions and the module dependency to
+VisorClient. The link and headless tests are separate evidence. Official
+Swift still reads and checks declarations from the FTLS sources, which
+limits potential build savings. Use this rule for modules with no other
+package dependencies and no special compiler flags. The FTLS partition
+must compile on its own. A refusal fails the build.
+
 ### Replaying VisorProtocol edits
 
 From the FTLS root on Linux ARM64, point `VISOR` at the pinned checkout

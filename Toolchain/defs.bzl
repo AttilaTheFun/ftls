@@ -259,6 +259,10 @@ def _primary_impl(ctx):
         "-O" if ctx.var["COMPILATION_MODE"] == "opt" else "-Onone",
     ]
     args = ctx.actions.args()
+    # Give each frontend invocation its own writable Clang module cache.
+    # Linux sandboxes may mount the compiler's default home read-only.
+    module_cache = ctx.actions.declare_directory(base + "module-cache")
+    args.add("-module-cache-path", module_cache.path)
     args.add("-emit-module")
     args.add_all(options)
     args.add_all(all_files)
@@ -268,11 +272,13 @@ def _primary_impl(ctx):
         executable = frontend,
         inputs = inputs,
         arguments = [args],
-        outputs = [binary],
+        outputs = [binary, module_cache],
         toolchain = _SWIFT,
     )
     objects = [ctx.actions.declare_file(base + f.basename + ".o") for f in swift_files]
     args = ctx.actions.args()
+    primary_cache = ctx.actions.declare_directory(base + "primary-cache")
+    args.add("-module-cache-path", primary_cache.path)
     args.add("-c")
     args.add_all(options)
     args.add_all(swift_files, before_each = "-primary-file")
@@ -283,7 +289,7 @@ def _primary_impl(ctx):
         executable = frontend,
         inputs = inputs,
         arguments = [args],
-        outputs = objects,
+        outputs = objects + [primary_cache],
         toolchain = _SWIFT,
     )
     return [
