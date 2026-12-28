@@ -169,6 +169,7 @@ public struct FileTree: Sendable {
     public mutating func appendLiteralConstant(owner: String, name: String, offset: Int,
                                                literal: String, at start: Int, kind: Operation,
                                                type: String, isPublic: Bool) {
+        storedGetterOffsets.insert(offset)
         let value = append(kind, at: start, text: literal)
         let body = append(.block, at: start, children: [value])
         functions.append(Function(name: name, offset: offset, parameters: [], result: type,
