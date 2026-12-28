@@ -27,7 +27,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
             case value, list, textGetter
             case factory([FactoryParameter]), maybeFactory([FactoryParameter]), staticUInt16, renderText
-            case recordInt, recordText, recordBool, predicate(String)
+            case recordInt, recordDouble, recordText, recordBool, predicate(String)
+            case datedPredicate(first: String, type: String, second: String)
             case recordQuery(first: String, type: String, second: String)
             case staticText, constant, staticString
             case staticInt64, staticIntegers(words: Int)
@@ -117,14 +118,26 @@ struct WordRecord: Codable, Equatable, Sendable {
                     return
                 }
             }
-            if info.function.kind == .method, !info.function.isThrowing, info.result == .optional(.string),
+            if info.function.kind == .method, !info.function.isThrowing,
                info.parameters.count == 2, info.parameters.allSatisfy({ $0.defaultValue == nil && $0.label != "_" }),
-               case .record(let type) = info.parameters[0].type, info.parameters[1].type == .string,
-               let input = records[type], input.usesTable, record.indirect,
+               case .record(let type) = info.parameters[0].type,
+               let input = records[type], input.indirect, record.indirect,
                record.internalWords + input.internalWords <= 244,
                record.tags.allSatisfy({ $0.nullable != true }) {
-                form = .recordQuery(first: info.parameters[0].label, type: type, second: info.parameters[1].label)
+                let first = info.parameters[0].label, second = info.parameters[1].label
+                if info.parameters[1].type == .string && info.result == .optional(.string) && input.usesTable {
+                    form = .recordQuery(first: first, type: type, second: second)
+                } else if info.parameters[1].type == .date && info.result == .bool && record.dateMask != nil && record.usesTable && input.packed {
+                    form = .datedPredicate(first: first, type: type, second: second)
+                } else { return nil }
                 return
+            }
+            if info.function.kind == .getter, info.function.name != "id" || record.identity == nil,
+               record.usesTable, record.indirect, record.internalWords <= 248,
+               info.parameters.isEmpty, !info.function.isThrowing {
+                if info.result == .scalar(.f64) { form = .recordDouble; return }
+                if info.result == .string { form = .recordText; return }
+                if info.result == .bool { form = .recordBool; return }
             }
             guard record.embedded != nil, info.parameters.allSatisfy({ $0.defaultValue == nil }) else { return nil }
             if record.indirect && record.usesTable && record.internalWords <= 248 && !info.function.isThrowing {
@@ -188,7 +201,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 form = .select(label: arg.label, type: type, text: info.result == .optional(.string))
             case .initializer where info.parameters.count == 1:
                 let arg = info.parameters[0]
-                if info.result == optionalSelf, arg.type == .string, arg.label != "_" {
+                if info.result == optionalSelf, arg.type == .string, arg.label != "_" || owner.parsingOnly == true {
                     form = .parse(label: arg.label)
                 } else if owner.indirect, info.result == .record(owner.name), arg.label == "_",
                           case .record(let type) = arg.type, type != owner.name, records[type]?.stringLayout == true,
@@ -220,13 +233,13 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         var readsRecord: Bool {
             switch form {
-            case .renderText, .recordText, .recordInt, .recordBool, .predicate: true
+            case .datedPredicate, .renderText, .recordText, .recordInt, .recordDouble, .recordBool, .predicate: true
             default: false
             }
         }
         var wrapsReceiver: Bool {
             switch form {
-            case .renderText, .recordQuery, .recordText, .recordInt, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
+            case .datedPredicate, .renderText, .recordQuery, .recordText, .recordInt, .recordDouble, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
             default: false
             }
         }
@@ -241,12 +254,16 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .staticUInt16: return owner.usesTable
             case .factory(let args):
                 return (owner.usesTable || owner.directTagList) && args.count <= 16 && args.allSatisfy { $0.valid(records: records, enums: enums) }
+            case .datedPredicate(_, let type, _):
+                return owner.dateMask != nil && owner.indirect && owner.usesTable && records.contains {
+                    $0.name == type && $0.indirect && $0.packed && owner.internalWords + $0.internalWords <= 244
+                }
             case .recordQuery(_, let type, _):
                 return owner.indirect && owner.tags.allSatisfy({ $0.nullable != true }) && records.contains {
                     $0.name == type && $0.usesTable && owner.internalWords + $0.internalWords <= 244
                 }
-            case .recordText, .recordInt, .recordBool, .predicate:
-                return owner.usesTable && owner.indirect && owner.embedded != nil && owner.internalWords <= 248
+            case .recordText, .recordInt, .recordDouble, .recordBool, .predicate:
+                return owner.usesTable && owner.indirect && owner.internalWords <= 248
             case .directText: return owner.singleString
             case .parse: return owner.stringLayout || owner.singleString
             case .staticString, .indirectText, .optionalSelf, .select: return owner.stringLayout
@@ -280,7 +297,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             switch form {
             case .select(_, let type, _), .predicate(let type): type
             case .convert, .indirectText, .directText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
-            case .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
+            case .datedPredicate, .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
         }
@@ -289,6 +306,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             let base = "`\(name)`"
             switch form {
             case .convert(let type): return "  public init(_ value: `\(type)`)\n"
+            case .parse("_"): return "  public init?(_ value: Swift.String)\n"
             case .parse(let label): return "  public init?(`\(label)` value: Swift.String)\n"
             case .staticString: return "  public static var \(base): Swift.String { get }\n"
             case .staticUInt16: return "  public static var \(base): Swift.UInt16 { get }\n"
@@ -300,8 +318,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                     return label + " p" + String(index) + ": " + arg.spelling + (arg.fallback.map { " = " + $0.rawValue } ?? "")
                 }
                 return "  public static func \(base)(" + parameters.joined(separator: ", ") + ") -> `\(owner)`" + suffix + "\n"
+            case .datedPredicate(let first, let type, let second):
+                return "  public func \(base)(`\(first)` input: `\(type)`, `\(second)` date: FoundationEssentials.Date) -> Swift.Bool\n"
             case .recordQuery(let first, let type, let second):
                 return "  public func \(base)(`\(first)` input: `\(type)`, `\(second)` text: Swift.String) -> Swift.String?\n"
+            case .recordDouble: return "  public var \(base): Swift.Double { get }\n"
             case .recordInt: return "  public var \(base): Swift.Int { get }\n"
             case .recordBool: return "  public var \(base): Swift.Bool { get }\n"
             case .predicate(let type): return "  public func \(base)(_ value: `\(type)`) -> Swift.Bool\n"
@@ -393,6 +414,11 @@ struct WordRecord: Codable, Equatable, Sendable {
         return additionalTags?.first { $0.index == index }
     }
     var numeric: Numeric?
+    var parsingOnly: Bool?
+    var optionalDoubleParameter: Int?
+    func inputSlot(_ index: Int) -> Int {
+        slot(index) + ((optionalDoubleParameter ?? Int.max) < index ? 1 : 0)
+    }
     var dateMask: UInt128?
     func isDate(_ i: Int) -> Bool { (dateMask ?? 0) & (1 << i) != 0 }
     var realMask: UInt128?
@@ -610,6 +636,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         let sendable: Bool
         var nullable: Bool?
         var codable: Bool?
+        var flags: [String]?
+        var initialCase: String?
         var plain: Bool?
         var external: Bool?
     }
@@ -655,7 +683,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var count = 0
         for i in parameters {
             if let child = embeddedField(i) { count += child.inputWords }
-            else if isOptional(i) { count += 2 }
+            else if isOptional(i) || optionalDoubleParameter == i { count += 2 }
             else {
                 count += payloadWords(i)
                 if isNullableString(i) || isOptionalList(i) || isOptionalTag(i) { count += 1 }
@@ -663,7 +691,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         return max(0, count - 8)
     }
-    var initializerInputs: Int { parameters.max().map { slot($0 + 1) } ?? 0 }
+    var initializerInputs: Int { parameters.max().map { inputSlot($0 + 1) } ?? 0 }
     var initializerFrameWords: Int { (initializerSpills + initializerInputs + internalWords + 3) & ~1 }
 
     func isOptionalBool(_ i: Int) -> Bool { (optionalBooleans ?? 0) & (1 << i) != 0 }
@@ -742,7 +770,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let wrapper, wrapper.index == i { return wrapper.type + (isNullableString(i) ? "?" : "") }
         if let list = arrayField(i) { return (list.dictionary == true ? "[String:" : "[") + list.element + (isOptionalList(i) ? "]?" : "]") }
         if let nested = tagField(i) { return nested.name + (isOptionalTag(i) ? "?" : "") }
-        if isDate(i) { return "Date" }
+        if isDate(i) { return isOptional(i) ? "Date?" : "Date" }
         if isDouble(i) { return "Double" }
         if isInt64(i) { return isOptional(i) ? "Int64?" : "Int64" }
         if isOptionalDouble(i) { return "Double?" }
@@ -877,10 +905,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             guard hasCoders, fields.indices.contains(i), child.type != name, isIdentifier(child.type),
                   !isString(i), !isList(i), !isByte(i), !isOptional(i), !isDouble(i),
-                  (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) }),
+                  (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) || ($0.required == true && optionalRealMask == nil && children.count == 1 && ($0.floatingLanes?.count ?? 0) + (realMask ?? 0).nonzeroBitCount <= 8) }),
                   simpleMembers || optional == 0,
                   simpleMembers || !tags.contains(where: { $0.nullable == true }),
-                  projections == nil || (usesTable && internalWords <= 248 && isString(0) && !isNullableString(0)) else { return false }
+                  projections == nil || (usesTable && internalWords <= 248 && ((isString(0) && !isNullableString(0)) || embeddedField(0)?.required == true)) else { return false }
         }
         if !hasCoders && (!equatable || rawString != nil) { return false }
         if let wrapper {
@@ -945,10 +973,23 @@ struct WordRecord: Codable, Equatable, Sendable {
                   managed != nil, (managed?.trueDefaults ?? 0) & optionalBooleans == 0 else { return false }
         }
         if let additionalTags {
-            guard nested != nil, !additionalTags.isEmpty, hasCoders,
+            guard nested != nil, !additionalTags.isEmpty,
                   Set(tags.map(\.index)).count == tags.count else { return false }
         }
         for nested in tags {
+            if let earlier = tags.first(where: { $0.name == nested.name && $0.external == nested.external }) {
+                guard earlier.cases == nested.cases, earlier.values == nested.values,
+                      earlier.flags == nested.flags, earlier.codable == nested.codable,
+                      earlier.plain == nested.plain, earlier.sendable == nested.sendable else { return false }
+            }
+            if let flags = nested.flags {
+                guard nested.external != true, nested.plain != true, !flags.isEmpty, Set(flags).count == flags.count,
+                      flags.allSatisfy({ isIdentifier($0) && $0 != "_" && !$0.isEmpty && !nested.cases.contains($0) }) else { return false }
+            }
+            if let tag = nested.initialCase {
+                guard nested.nullable != true, nested.cases.contains(tag), self.nested?.index != nested.index,
+                      (managed?.defaults ?? 0) & (1 << nested.index) != 0 else { return false }
+            }
             if nested.plain == true && (nested.codable != false || nested.external == true || nested.values != nested.cases) { return false }
             if nested.external == true && !directPair && !indirect { return false }
             let components = nested.name.split(separator: ".", omittingEmptySubsequences: false)
@@ -966,8 +1007,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             if nested.nullable == true && (nested.cases.count >= 256 || defaultCase != nil) { return false }
             bytes |= 1 << nested.index
         }
+        if let i = optionalDoubleParameter {
+            guard parameters.contains(i), isDouble(i), usesTable, (managed?.defaults ?? 0) & (1 << i) != 0 else { return false }
+        }
         if let dateMask {
-            guard dateMask != 0, dateMask & ~(realMask ?? 0) == 0 else { return false }
+            guard dateMask != 0, dateMask & ~((realMask ?? 0) | (optionalRealMask ?? 0)) == 0 else { return false }
         }
         if let mask = optionalInt64Mask {
             guard managed != nil, numeric == nil, mask != 0, mask & ~optional == 0,
@@ -987,6 +1031,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let managed {
             let defaultIndex = literalDefault?.index ?? integerDefault.flatMap { fields.firstIndex(of: $0) }
             var integerMask: UInt128 = defaultIndex.map { 1 << $0 } ?? 0
+            if let index = optionalDoubleParameter { integerMask |= 1 << index }
             for i in fields.indices where spelling(i) == "Int" { integerMask |= 1 << i }
             let childMask = children.reduce(UInt128(0)) { $0 | (1 << $1.index) }
             guard strings != 0 || directTagList, (packed || optional == 0), strings & booleans == 0,
@@ -1003,6 +1048,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                   parameters == Array(fields.indices), coding.map(\.index) == parameters,
                   coding.allSatisfy({ $0.key != nil && !$0.decodeDefault }) else { return false }
         }
+        if let parsingOnly { return parsingOnly && singleString && parameters.isEmpty && !hasCoders }
         return SwiftSymbol.recordInitializer(module: module, type: self) != nil
     }
 
@@ -1047,7 +1093,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             let short = String(full.dropFirst(name.count + 1))
             guard tree.publicNominals.contains(full),
                   let inheritance = tree.inheritances.first(where: { tree.text($0) == full }),
-                  !tree.functions.contains(where: { $0.owner == full }) else { return nil }
+                  tree.functions.allSatisfy({ $0.owner != full || ($0.kind == .getter && $0.isPublic && $0.result == "Bool") }) else { return nil }
+            let flags = tree.functions.filter { $0.owner == full }.map(\.name)
             let bases = tree.children(inheritance).map(tree.text)
             let raw = tree.stringRawValues[id]
             if raw == nil {
@@ -1061,12 +1108,14 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let field = tree.children(record.fields[index]).first.map(tree.text)
                 return field == short || field == short + "?"
             }
-            guard matches.count == 1, let index = matches.first else { return nil }
-            let field = Nested(index: index, name: short, cases: tree.children(id).map(tree.text),
-                           values: raw ?? tree.children(id).map(tree.text), sendable: bases.contains("Sendable"),
-                           nullable: tree.children(record.fields[index]).first.map(tree.text) == short + "?" ? true : nil,
-                           codable: bases.contains("Codable") ? nil : false, plain: raw == nil ? true : nil)
-            if child == nil { child = field } else { extraTags.append(field) }
+            guard !matches.isEmpty else { return nil }
+            for index in matches {
+                let field = Nested(index: index, name: short, cases: tree.children(id).map(tree.text),
+                               values: raw ?? tree.children(id).map(tree.text), sendable: bases.contains("Sendable"),
+                               nullable: tree.children(record.fields[index]).first.map(tree.text) == short + "?" ? true : nil,
+                               codable: bases.contains("Codable") ? nil : false, flags: flags.isEmpty ? nil : flags, plain: raw == nil ? true : nil)
+                if child == nil { child = field } else { extraTags.append(field) }
+            }
         }
         if let id = nested.first(where: { tree.text($0) == name + ".CodingKeys" }) {
             let type = name + ".CodingKeys"
@@ -1114,12 +1163,15 @@ struct WordRecord: Codable, Equatable, Sendable {
             // Only array elements currently have nested record metadata.
             let unwrapped = spelling.hasSuffix("?") ? String(spelling.dropLast()) : spelling
             if tree.records.contains(where: { $0.name == name + "." + unwrapped }) { return nil }
-            let nullable = spelling == "Int?" || spelling == "Int64?" || spelling == "Double?"
+            let nullable = spelling == "Int?" || spelling == "Int64?" || spelling == "Double?" || spelling == "Date?"
             let variable = tree[field].kind == .variable
             switch spelling {
             case "Int", "Int?": break
             case "Int64?" where parts.count == 1: optionalWide |= 1 << i
             case "Int64" where parts.count == 1: wide |= 1 << i
+            case "Date?" where tree.importsFoundation && parts.count == 1:
+                dates |= 1 << i
+                doubles |= 1 << i
             case "Date" where tree.importsFoundation && parts.count == 1:
                 dates |= 1 << i
                 reals |= 1 << i
@@ -1207,22 +1259,36 @@ struct WordRecord: Codable, Equatable, Sendable {
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer && $0.result == "Self" }
         // Single-argument conversions delegate to the field initializer.
         let primary = initializers.filter { initializers.count == 1 || $0.parameters.count > 1 }
-        guard primary.count == 1, let initializer = primary.first else { return nil }
+        let parsingOnly = initializers.isEmpty && fields.count == 1 && strings == 1 && nullableStrings == 0 &&
+            tree.functions.contains { fn in
+                guard fn.owner == name, fn.kind == .initializer, fn.isPublic, fn.result == "Self?",
+                      fn.parameters.count == 1, let arg = fn.parameters.first else { return false }
+                return tree.children(arg).map(tree.text) == ["String"]
+            }
+        guard primary.count == 1 || parsingOnly else { return nil }
         var arrayDefault: ArrayDefault?
         var literalDefault: IntDefault?
         var integerDefault: String?
         var defaultCase: String?
+        var optionalDoubleParameter: Int?
         var parameters: [Int] = []
         var labels: [String] = []
         var defaults: UInt128 = 0, trueDefaults: UInt128 = 0
-        for param in initializer.parameters {
+        for param in primary.first?.parameters ?? [] {
             let parts = tree.children(param)
             let label = parts.dropFirst().first.map(tree.text) ?? "_"
             labels.append(label)
             guard (1...3).contains(parts.count),
                   let i = fields.firstIndex(of: label) ?? fields.firstIndex(of: tree.text(param)),
-                  let declared = tree.children(record.fields[i]).first,
-                  tree.text(parts.first!) == tree.text(declared) else { return nil }
+                  let declared = tree.children(record.fields[i]).first else { return nil }
+            if tree.text(parts.first!) != tree.text(declared) {
+                guard optionalDoubleParameter == nil, tree.text(declared) == "Double", tree.text(parts.first!) == "Double?",
+                      parts.count == 3, tree[parts.last!].kind == .reference, tree.text(parts.last!) == "nil" else { return nil }
+                optionalDoubleParameter = i
+                defaults |= 1 << i
+                parameters.append(i)
+                continue
+            }
             if parts.count == 3, let node = parts.last {
                 switch tree[node].kind {
                 case .reference where tree.text(node) == "nil" && arrays.contains(where: { $0.index == i && $0.nullable == true }): break
@@ -1245,6 +1311,9 @@ struct WordRecord: Codable, Equatable, Sendable {
                     integerDefault = fields[i]
                 case .member where child?.index == i && tree.children(node).isEmpty:
                     defaultCase = tree.text(node)
+                case .member where tree.children(node).isEmpty:
+                    guard let j = extraTags.firstIndex(where: { $0.index == i }) else { return nil }
+                    extraTags[j].initialCase = tree.text(node)
                 case .integer where tree.text(declared) == "Int" && strings != 0 && tree.text(node) != "0":
                     guard literalDefault == nil, let value = number(node, tree: tree) else { return nil }
                     literalDefault = IntDefault(index: i, value: value)
@@ -1275,7 +1344,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                         presenceFlag: presenceFlag, storedDefaults: storedDefaults == 0 || managed == nil ? nil : storedDefaults,
                         optionalBooleans: optionalBooleans == 0 ? nil : optionalBooleans,
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
-                        dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
+                        parsingOnly: parsingOnly ? true : nil, optionalDoubleParameter: optionalDoubleParameter, dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
                         optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil,
                         optionalInt64Mask: optionalWide == 0 ? nil : optionalWide, arrayDefault: arrayDefault,
                         integerDefault: integerDefault, defaultCase: defaultCase,
@@ -1300,7 +1369,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         if rawString == true { source += "  public typealias RawValue = Swift.String\n" }
         if identity != nil { source += "  public typealias ID = Swift.String\n" }
         if identity == .computed { source += "  public var id: Swift.String { get }\n" }
-        for nested in tags where nested.external != true {
+        var seenTags = Set<String>()
+        for nested in tags where nested.external != true && seenTags.insert(nested.name).inserted {
             source += "  @frozen public enum " + quoted(nested.name) + " : "
             if nested.plain != true { source += "Swift.String, " }
             if nested.codable != false { source += "Swift.Codable, " }
@@ -1315,6 +1385,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 source += "    public var hashValue: Swift.Int { get }\n  }\n"
                 continue
             }
+            for flag in nested.flags ?? [] { source += "    public var " + quoted(flag) + ": Swift.Bool { get }\n" }
             source += "    public init?(rawValue: Swift.String)\n"
             source += "    public typealias RawValue = Swift.String\n"
             source += "    public var rawValue: Swift.String { get }\n  }\n"
@@ -1331,7 +1402,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let path = nested.name.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")
                 return path + (isOptionalTag(i) ? "?" : "")
             }
-            if isDate(i) { return "FoundationEssentials.Date" }
+            if isDate(i) { return "FoundationEssentials." + spelling(i) }
             return "Swift." + spelling(i)
         }
         for (i, field) in fields.enumerated() {
@@ -1345,12 +1416,14 @@ struct WordRecord: Codable, Equatable, Sendable {
         let labels = zip(parameters, self.labels).map { i, label in
             let argument = label == "_" ? "_ value" + String(i) : quoted(label)
             let parameter = argument + ": " + type(i)
+            if optionalDoubleParameter == i { return parameter + "? = nil" }
             if let numeric, numeric.defaults & (1 << i) != 0 {
                 return parameter + (isOptionalDouble(i) ? " = nil" : " = 0")
             }
             guard let managed, managed.defaults & (1 << i) != 0 else { return parameter }
             if let literalDefault, literalDefault.index == i { return parameter + " = " + String(literalDefault.value) }
             if integerDefault == fields[i] { return parameter + " = " + quoted(name) + "." + quoted(fields[i]) }
+            if let value = tagField(i)?.initialCase { return parameter + " = ." + quoted(value) }
             if nested?.index == i, let defaultCase { return parameter + " = ." + quoted(defaultCase) }
             if isEmbedded(i) || isNullableString(i) || isOptional(i) || isOptionalTag(i) { return parameter + " = nil" }
             if let arrayDefault, arrayDefault.index == i {
@@ -1364,7 +1437,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             if isString(i) { return parameter + " = \"\"" }
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")
-        source += "  public init(\(labels))\n"
+        if parsingOnly != true { source += "  public init(\(labels))\n" }
         for member in members ?? [] { source += member.declaration(owner: name) }
         for flag in flagGetters ?? [] { source += "  public var \(quoted(flag)): Swift.Bool { get }\n" }
         for projection in projections ?? [] {
@@ -1384,7 +1457,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             source += "  public func hash(into hasher: inout Swift.Hasher)\n"
         }
         source += "}\n"
-        for nested in tags where nested.external != true && nested.plain != true {
+        for nested in tags where nested.external != true && nested.plain != true && seenTags.remove(nested.name) != nil {
             source += "extension " + quoted(name) + "." + quoted(nested.name) + " : Swift.RawRepresentable {}\n"
         }
         for method in factories ?? [] {
@@ -1398,12 +1471,27 @@ struct WordRecord: Codable, Equatable, Sendable {
 }
 
 extension FileTree {
+    // Restrict the stored getter to literal leaves. References or calls
+    // would require shared lazy storage for internal reads as well.
+    private func literalText(_ node: NodeID) -> Bool {
+        if self[node].kind == .string { return true }
+        return self[node].kind == .binary && text(node) == "+" && children(node).allSatisfy(literalText)
+    }
+
     // A constructor with a single implicit enum case can supply a
     // stored static value. The record ABI validates its full layout.
     mutating func lowerTagConstants() {
         var lowered: Set<Int> = []
         for property in staticProperties where property.isPublic {
             let call = property.value
+            if (property.type == nil || property.type == "String"), literalText(call) {
+                let body = append(.block, at: property.offset, children: [call])
+                functions.append(Function(name: property.name, offset: property.offset, parameters: [],
+                                          result: "String", body: body, owner: property.owner, kind: .typeGetter, isPublic: true))
+                storedGetterOffsets.insert(property.offset)
+                lowered.insert(property.offset)
+                continue
+            }
             guard self[call].kind == .call, text(call) == property.owner,
                   property.type == nil || property.type == property.owner,
                   children(call).count == 1, let argument = children(call).first,

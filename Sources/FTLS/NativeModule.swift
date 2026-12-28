@@ -27,6 +27,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         public let result: String
         public let symbol: String
         public let enumOwner: String?
+        var storedText: Bool?
         var qualifiedName: String { enumOwner.map { $0 + "." + name } ?? name }
 
         public init(name: String, labels: [String], parameters: [String], result: String, symbol: String,
@@ -69,6 +70,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             // words on the stack. Avoid split aggregates or mixed spills.
             if args.count(where: { !$0.floating }) - tags.nonzeroBitCount > 8 {
                 guard parameters.count <= 8, parameters.allSatisfy({ $0 == "String" }) else { return nil }
+            }
+            if platform == .linux, parameters == ["String"], labels == ["_"], SwiftSymbol.optionalStringPair(result) != nil {
+                return Signature(parameters: args, result: .bool, moreResults: [.u64, .u64, .u64, .u64], nullableResult: true)
             }
             if payload == "String" || ArrayElement(rawValue: payload) != nil {
                 let words: [Scalar] = payload == "String" ? [.u64, .u64] : [.nativeUInt]
@@ -182,8 +186,19 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.parsingOnly == true }) == true { return 63 }
+        if exports.contains(where: { SwiftSymbol.optionalStringPair($0.result) != nil }) { return 62 }
+        if records?.contains(where: { record in
+            record.optionalDoubleParameter != nil || record.tags.contains { $0.flags != nil } ||
+                record.members?.contains { $0.form == .recordDouble } == true
+        }) == true { return 61 }
+        if exports.contains(where: { $0.storedText != nil }) { return 60 }
+        if records?.contains(where: { record in
+            (record.dateMask ?? 0) & record.optional != 0 || record.tags.contains { $0.initialCase != nil }
+        }) == true { return 59 }
         for record in records ?? [] {
             for member in record.members ?? [] {
+                if case .datedPredicate = member.form { return 59 }
                 if case .maybeFactory = member.form { return 58 }
                 if member.form == .renderText || (record.directTagList && member.factoryArguments != nil) { return 58 }
             }
@@ -354,7 +369,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     }
                 }
                 for flag in record.flagGetters ?? [] {
-                    guard record.indirect || record.directTagList, record.embedded == nil, isIdentifier(flag), flag != "_", !record.fields.contains(flag),
+                    guard record.indirect || record.directTagList || record.singleString, record.embedded == nil, isIdentifier(flag), flag != "_", !record.fields.contains(flag),
                           let base = SwiftSymbol.recordContext(module: name, name: record.name, member: flag),
                           symbols.insert(base + "Sbvg").inserted else { throw file.error(0, "invalid record getter") }
                 }
@@ -419,6 +434,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
         }
         for fn in exports {
+            if let stored = fn.storedText {
+                guard stored, let owner = fn.enumOwner, fn.parameters.isEmpty, fn.labels.isEmpty, fn.result == "String",
+                      let stem = SwiftSymbol.enumProperty(module: name, name: owner, property: fn.name),
+                      fn.symbol == stem + "SSvgZ" else { throw file.error(0, "invalid static String export") }
+            }
             guard fn.signature(on: platform) != nil, names.insert(fn.qualifiedName).inserted,
                   fn.enumOwner.map({ isIdentifier($0) && $0 != "_" }) ?? true,
                   symbols.insert(fn.symbol).inserted else {
@@ -432,6 +452,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     public func swiftDeclarations() throws -> String {
         try validate()
         func spelling(_ type: String) -> String {
+            if let (first, second) = SwiftSymbol.optionalStringPair(type) {
+                return "(`\(first)`: Swift.String, `\(second)`: Swift.String)?"
+            }
             if type.hasSuffix("?") { return spelling(String(type.dropLast())) + "?" }
             if let element = ArrayElement(rawValue: type) { return "[Swift." + element.type.name + "]" }
             return "Swift." + type
@@ -484,6 +507,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
         var emitted: Set<String> = []
         func declaration(_ fn: Export, member: Bool) -> String {
+            if fn.storedText == true { return "  public static let `\(fn.name)`: Swift.String\n" }
             let args = fn.parameters.enumerated().map { i, type in
                 let label = fn.labels[i] == "_" ? "_" : "`\(fn.labels[i])`"
                 return "\(label) p\(i): \(spelling(type))"
@@ -672,10 +696,13 @@ extension Index {
                         declarations[slot].linkName = prefix + "local_\(slot)"
                         continue
                     }
-                    if record.indirect || record.directTagList, record.embedded == nil, fn.kind == .getter, fn.isPublic, fn.result == "Bool",
+                    if record.indirect || record.directTagList || record.singleString, record.embedded == nil, fn.kind == .getter, fn.isPublic, fn.result == "Bool",
                        let base = SwiftSymbol.recordContext(module: module.name, name: fn.owner, member: fn.name) {
-                        declarations[slot].recordFlag = base + "Sbvg"
-                        declarations[slot].linkName = base + "Sbvg_ftls"
+                        if record.singleString { declarations[slot].linkName = base + "Sbvg" }
+                        else {
+                            declarations[slot].recordFlag = base + "Sbvg"
+                            declarations[slot].linkName = base + "Sbvg_ftls"
+                        }
                         flagGetters[fn.owner, default: []].append(fn.name)
                         continue
                     }
@@ -802,7 +829,7 @@ extension Index {
                     declarations[slot].linkName = symbol + "_ftls"
                     declarations[slot].signature.swiftTuple = lowered.resultCount > 1
                     declarations[slot].enumEntry = symbol
-                    enumMembers[fn.owner, default: []].append(member)
+                    if values?.isNestedFieldType(fn.owner) != true { enumMembers[fn.owner, default: []].append(member) }
                     continue
                 }
                 var name = fn.name
@@ -833,6 +860,19 @@ extension Index {
                     declarations[slot].namespaceFactory = (type, symbol)
                     declarations[slot].linkName = symbol + "_ftls"
                     factories[type, default: []].append(fn.name)
+                    continue
+                }
+                if fn.kind == .typeGetter, namespaces.contains(fn.owner), fn.result == "String",
+                   tree.storedGetterOffsets.contains(fn.offset), module.runtime, platform == .linux,
+                   let stem = SwiftSymbol.enumProperty(module: module.name, name: fn.owner, property: fn.name) {
+                    let symbol = stem + "SSvgZ"
+                    var item = ModuleInterface.Export(name: fn.name, labels: [], parameters: [], result: fn.result,
+                                                      symbol: symbol, enumOwner: fn.owner)
+                    item.storedText = true
+                    declarations[slot].linkName = symbol + "_ftls"
+                    declarations[slot].enumEntry = symbol
+                    declarations[slot].signature.swiftTuple = true
+                    exports.append(item)
                     continue
                 }
                 let owner = fn.kind == .typeMethod && namespaces.contains(fn.owner) ? fn.owner : nil
@@ -891,7 +931,7 @@ extension Index {
         guard enumMembers.isEmpty else {
             throw SourceFile(name: module.name, source: "").error(0, "expected a public String enum for exported member")
         }
-        guard wordRecords.count == initializers.count else {
+        guard wordRecords.count(where: { $0.parsingOnly != true }) == initializers.count else {
             throw SourceFile(name: module.name, source: "").error(0, "missing public record initializer")
         }
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports,

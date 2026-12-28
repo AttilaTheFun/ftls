@@ -139,6 +139,14 @@ extension ValueChecker {
                let result = try importedCall(name, args, at: id) {
                 return result
             }
+            if index.runtime, name == "Character", resolve(name) == nil, index.overloads[name] == nil,
+               args.count == 1, args[0].label == "_" {
+                let item = try require(args[0].value, .scalar(.unicode))
+                stringCall(.appendScalar, smallString("".utf8), item)
+                let result = allocate(.character)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if index.runtime, name == "Substring", index.overloads[name] == nil, resolve(name) == nil,
                args.count == 1, args[0].label == "_" {
                 let value = try require(args[0].value, .string)
@@ -148,6 +156,12 @@ extension ValueChecker {
             }
             if index.runtime, name == "Array", index.overloads[name] == nil, resolve(name) == nil,
                args.count == 1, args[0].label == "_" {
+                if tree[args[0].value].kind == .string {
+                    let text = try inlineString(args[0].value)
+                    let result = allocate(.characterArray)
+                    initializeResult(Value(type: .string, first: result.first, count: 2), from: text)
+                    return try acceptOwned(result, at: id)
+                }
                 return try materializeArray(args[0].value, at: id)
             }
             if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
@@ -333,6 +347,24 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if name == "flatMap", args.count == 1, args[0].label == "_", tree[args[0].value].kind == .reference,
+               local(tree.text(args[0].value)) == nil, localFunctions[tree.text(args[0].value)] == nil,
+               let slots = index.overloads[tree.text(args[0].value)] {
+                let input = try expr(base)
+                guard case .optional(let payload) = input.type else { throw error(id, "expected an Optional") }
+                let matches = slots.filter { slot in
+                    let fn = index.functions[slot]
+                    return visible(fn) && fn.receiver == nil && (fn.owner == info.owner || fn.owner == nil) &&
+                        fn.parameters.count == 1 && fn.parameters[0].type == payload && !fn.function.isThrowing &&
+                        fn.result.payload != fn.result
+                }
+                guard matches.count == 1, let slot = matches.first else { throw error(id, "expected a unique flatMap function") }
+                body.code += [.get(input.first), .branch]
+                let mark = temporaries.count
+                let item = Value(type: payload, first: input.first + 1, count: input.count - 1)
+                let result = try emitCall(slot, nil, [item], at: id)
+                return try finishOptional(result, mark: mark, at: id)
+            }
             if (name == "map" || name == "mapValues"), args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .member, let qualifier = tree.children(args[0].value).first,
                let owner = staticBase(qualifier), case .record(let item) = owner,
@@ -404,6 +436,12 @@ extension ValueChecker {
                 let result: Value
                 if name == "flatMap", label == "rawValue", payload == .string, let names = index.stringRawValues[type], names.count <= 64 {
                     result = try rawEnum(type, names, input, at: id)
+                } else if type == .date, tree.importsFoundation, name == "map", label == "timeIntervalSince1970",
+                          payload == .scalar(.f64), let slot = index.dateInitializer {
+                    push(input)
+                    body.code.append(.call(index.functions.count + slot))
+                    result = allocate(.date)
+                    pop(result)
                 } else {
                     let matches = index.functions.indices.filter { slot in
                         let fn = index.functions[slot]
@@ -437,6 +475,35 @@ extension ValueChecker {
                 stringCall(.splitContains, text, separator, part)
                 return scalar(.bool)
             }
+            if name == "makeIterator", args.isEmpty, index.runtime {
+                let array = try require(base, .array(.byte))
+                let result = zero(.byteIterator)
+                initializeResult(Value(type: array.type, first: result.first, count: 1), from: array)
+                return try acceptOwned(result, at: id)
+            }
+            if name == "next", args.isEmpty, let target = place(base), target.value.type == .byteIterator {
+                guard target.mutable, localName == nil, !inDefault else { throw error(id, "expected a mutable iterator") }
+                try checkRead(target.value, at: id)
+                let array = Value(type: .array(.byte), first: target.value.first, count: 1)
+                let offset = Value(type: .scalar(.nativeInt), first: array.first + 1, count: 1)
+                let result = zero(.optional(.scalar(.u8)))
+                push(offset)
+                arrayCall(.byte, .count, array)
+                body.code += [.binary(.lt, .nativeInt), .branch]
+                arrayCall(.byte, .get, array, offset)
+                body.code += [.set(result.first + 1), .literal(.bool, 1), .set(result.first),
+                              .get(offset.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(offset.first), .end]
+                return result
+            }
+            if name == "isSubset", args.map(\.label) == ["of"], index.runtime,
+               local("Set") == nil, localFunctions["Set"] == nil, index.overloads["Set"] == nil, resolve("Set") == nil,
+               tree[base].kind == .call, tree.text(base) == "Set", tree.children(base).count == 1,
+               tree[args[0].value].kind == .call, tree.text(args[0].value) == "Set", tree.children(args[0].value).count == 1 {
+                let a = try require(tree.children(base).first!, .array(.string))
+                let b = try require(tree.children(args[0].value).first!, .array(.string))
+                stringCall(.subset, a, b)
+                return scalar(.bool)
+            }
             if name == "contains", tree[base].kind == .binary, ["...", "..<"].contains(tree.text(base)),
                args.count == 1, args[0].label == "_" {
                 return try rangeContains(base, argument: args[0].value)
@@ -448,7 +515,7 @@ extension ValueChecker {
                 return try invoke(name, type, nil, nil, args, context: context, at: id)
             }
             if name == "init", tree.text(base) == "self", info.initializer, let receiver {
-                guard possiblyInitialized.isDisjoint(with: receiver.value.slots), loopDepth == 0 else { throw error(id, "self already initialized") }
+                guard possiblyInitialized.isDisjoint(with: receiver.value.slots), loopDepth == 0 || terminalDelegation == id else { throw error(id, "self already initialized") }
                 let value = try construct(receiver.value.type, args, at: id)
                 if case .optional(let payload) = value.type {
                     guard case .optional = info.result, payload == receiver.value.type else {
@@ -498,7 +565,8 @@ extension ValueChecker {
                     throw error(id, "String.append requires mutable storage")
                 }
                 try checkRead(target.value, at: id)
-                let text = try require(args[0].value, .string)
+                let text = try expr(args[0].value, expected: .string)
+                guard text.type == .string || text.type == .character else { throw error(id, "expected String or Character") }
                 stringCall(.append, target.value, text)
                 pop(target.value)
                 return .void
@@ -561,6 +629,23 @@ extension ValueChecker {
                 }
                 throw error(id, "unsupported Array method")
             }
+            if name == "insert", args.map(\.label) == ["charactersIn"], tree.importsFoundation,
+               let target = place(base), target.value.type == .allowedCharacters {
+                guard discardedExpression == id, target.mutable, !inDefault, localName == nil else {
+                    throw error(id, "expected a mutable CharacterSet")
+                }
+                try checkRead(target.value, at: id)
+                stringCall(.append, target.value, try require(args[0].value, .string))
+                pop(target.value)
+                return .void
+            }
+            if name == "split", args.map(\.label) == ["separator", "maxSplits"],
+               let (text, separator) = try splitOperands(id, allowOmitFlag: true) {
+                stringCall(.limitedSplit, text, separator, try require(args[1].value, .scalar(.nativeInt)))
+                let result = allocate(.array(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if name == "split", args.map(\.label) == ["separator", "omittingEmptySubsequences"],
                let (text, separator) = try splitOperands(id, allowOmitFlag: true) {
                 stringCall(.splitOmitting, text, separator, try require(args[1].value, .bool))
@@ -589,6 +674,28 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if value.type == .string, name == "addingPercentEncoding", tree.importsFoundation,
+               args.map(\.label) == ["withAllowedCharacters"] {
+                stringCall(.percentEncode, value, try require(args[0].value, .allowedCharacters))
+                let result = allocate(.optional(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if value.type == .string, name == "replacingOccurrences", tree.importsFoundation,
+               args.map(\.label) == ["of", "with"] {
+                stringCall(.replaceOccurrences, value, try require(args[0].value, .string), try require(args[1].value, .string))
+                let result = allocate(.string)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if value.type == .string, name == "trimmingCharacters", tree.importsFoundation,
+               args.map(\.label) == ["in"], tree[args[0].value].kind == .member,
+               tree.children(args[0].value).isEmpty, tree.text(args[0].value) == "whitespacesAndNewlines" {
+                stringCall(.trimWhitespace, value)
+                let result = allocate(.string)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if value.type == .string, name == "replacing", args.map(\.label) == ["_", "with"] {
                 stringCall(.replacing, value, try require(args[0].value, .string), try require(args[1].value, .string))
                 let result = allocate(.string)
@@ -602,11 +709,22 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
-            if value.type == .string, name == "dropFirst", args.map(\.label) == ["_"] {
+            if value.type == .string || value.type == .substring, name == "dropFirst", args.map(\.label) == ["_"] {
                 stringCall(.dropping, value, try require(args[0].value, .scalar(.nativeInt)))
+                if value.type == .substring { body.code += [.get(value.first + 2), .binary(.add, .nativeInt)] }
                 let result = allocate(.substring)
                 pop(result)
                 return try acceptOwned(result, at: id)
+            }
+            if case .collection(let item, false) = value.type, name == "contains",
+               args.map(\.label) == ["_"], index.cases[.record(item)] != nil {
+                let needle = try require(args[0].value, .record(item))
+                let found = zero(.bool)
+                try forEachElement(value, item: item, at: id) { element in
+                    let same = try self.binary("==", element, needle, at: id)
+                    self.body.code += [.get(same.first), .branch, .literal(.bool, 1), .set(found.first), .breakLoop, .end]
+                }
+                return found
             }
             if value.type == .array(.string), name == "contains", args.map(\.label) == ["_"] {
                 stringCall(.arrayContains, value, try require(args[0].value, .string))
@@ -679,9 +797,12 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
-            if value.type == .string, args.count == 1, args[0].label == "_",
+            if value.type == .string || value.type == .substring, args.count == 1, args[0].label == "_",
                let operation = StringOperation(rawValue: name), [.hasPrefix, .hasSuffix, .contains].contains(operation) {
-                let operand = try require(args[0].value, .string)
+                let operand = try expr(args[0].value, expected: .string)
+                guard operand.type == .string || (operation == .contains && operand.type == .character) else {
+                    throw error(id, "expected a String or Character operand")
+                }
                 stringCall(operation, value, operand)
                 return scalar(.bool)
             }
@@ -716,6 +837,12 @@ extension ValueChecker {
             if case .collection(let item, let keyed) = base.type, args.count == 1, args[0].label == "_" {
                 let key = try require(args[0].value, keyed ? .string : intType)
                 return try readCell(base, item: item, keyed: keyed, key: key, at: id)
+            }
+            if base.type == .characterArray, args.count == 1, args[0].label == "_" {
+                stringCall(.characterAt, base, try require(args[0].value, intType))
+                let result = allocate(.character)
+                pop(result)
+                return try acceptOwned(result, at: id)
             }
             if case .array(let element) = base.type, args.count == 1, args[0].label == "_" {
                 let offset = try require(args[0].value, intType)

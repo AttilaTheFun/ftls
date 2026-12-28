@@ -319,8 +319,8 @@ private struct RecordShape {
         return RecordShape(bits: (1 << 62) | ((bits & ~(1 << 62)) >> (4 + count * 4)))
     }
     var spareOffset: Int? {
-        guard let i = (0..<count).first(where: { code($0) == 4 || code($0) == 7 }) else { return nil }
-        return offset(i) + (string(i) ? 8 : 0)
+        guard let i = (0..<count).first(where: { code($0) == 4 || code($0) == 7 || code($0) == 15 }) else { return nil }
+        return offset(i) + (string(i) || code(i) == 15 ? 8 : 0)
     }
     var optionalSize: Int { size + (spareOffset == nil ? 1 : 0) }
     func present(_ field: UnsafeRawPointer) -> Bool {
@@ -694,7 +694,7 @@ private func discriminator(_ input: UnsafePointer<UInt>, _ lane: Int) -> UInt {
 
 @_cdecl("ftls1_record_finishOptional")
 public func finishOptionalRecord(_ result: UnsafeMutableRawPointer, _ shape: Int, _ input: UnsafePointer<UInt>) {
-    // The first field is a nonoptional String. Its object word supplies nil.
+    // The leading String, possibly in a required child, supplies nil.
     if discriminator(input, 0) == 0 { result.storeBytes(of: 0 as UInt, toByteOffset: 8, as: UInt.self) }
     else { finishRecord(result, shape, input + 1) }
 }

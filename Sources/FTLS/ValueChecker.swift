@@ -49,6 +49,7 @@ final class ValueChecker {
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
+    var terminalDelegation: NodeID?
     var localProcedure = false
     var localName: String?
     var localExpression = false
@@ -328,6 +329,11 @@ final class ValueChecker {
         let source: Value
         if tree[sequence].kind == .member, ["utf8", "unicodeScalars"].contains(tree.text(sequence)) {
             source = try materializeArray(sequence, at: id)
+        } else if let (input, separator) = try splitOperands(sequence) {
+            stringCall(.splitStrings, input, separator)
+            let strings = allocate(.array(.string))
+            pop(strings)
+            source = try acceptOwned(strings, at: sequence)
         } else { source = try expr(sequence) }
         let array = try binding(source, at: id)
         _ = endOperands(temp, preserving: .void)
@@ -364,7 +370,19 @@ final class ValueChecker {
             if tree.text(offset) != "_" { try bind(offset, snapshot(i), mutable: false) }
             if tree.text(name) != "_" { try bind(name, bound, mutable: false) }
         } else { try bind(id, bound, mutable: false) }
+        // A delegation immediately followed by a bare return cannot run
+        // twice. On the empty and exhausted paths self is still uninitialized.
+        let items = tree.children(block)
+        let outerDelegation = terminalDelegation
+        let before = initialized
+        let possible = possiblyInitialized
+        if info.initializer, items.count >= 2, let exit = items.last,
+           tree[exit].kind == .exit, tree.children(exit).isEmpty {
+            terminalDelegation = items[items.endIndex - 2]
+        }
         let exits = try statements(block)
+        terminalDelegation = outerDelegation
+        if info.initializer { initialized = before; possiblyInitialized = possible }
         if !exits { releaseOwners(from: itemMark) }
         owners.removeLast(owners.count - itemMark)
         body.code += step
@@ -376,7 +394,7 @@ final class ValueChecker {
                            localResult: Value? = nil, earlyExit: Value? = nil) throws {
         if localResult != nil && tree[range].kind != .binary { throw error(range, "expected a local integer range") }
         if index.runtime && (tree[range].kind == .reference || tree[range].kind == .member ||
-                             tree[range].kind == .transform) {
+                             tree[range].kind == .transform || tree[range].kind == .invoke) {
             return try arrayLoop(id, range, block)
         }
         let low: NodeID, high: NodeID, inclusive: Bool, descending: Bool
@@ -524,7 +542,9 @@ final class ValueChecker {
                 body.code += [.literal(.bool, 1), .set(earlyExit.first), .breakLoop, .end]
                 for (name, bound) in bindings {
                     let top = scopes.count - 1
-                    guard scopes[top][name] == nil else { throw error(id, "duplicate guard binding") }
+                    if let previous = scopes[top][name], previous.value.type != .optional(bound.value.type) {
+                        throw error(id, "duplicate guard binding")
+                    }
                     scopes[top][name] = bound
                 }
                 continue
@@ -630,7 +650,9 @@ final class ValueChecker {
                 guard try self.statements(parts.last!) else { throw error(id, "guard must exit") }
                 for (name, bound) in bindings {
                     let top = scopes.count - 1
-                    guard scopes[top][name] == nil else { throw error(id, "duplicate guard binding") }
+                    if let previous = scopes[top][name], previous.value.type != .optional(bound.value.type) {
+                        throw error(id, "duplicate guard binding")
+                    }
                     scopes[top][name] = bound
                 }
                 body.code.append(.end)
@@ -656,6 +678,10 @@ final class ValueChecker {
                 returned = returned || exits
             case .tupleLoop:
                 let nodes = Array(parts)
+                if nodes.count == 4, tree[nodes[2]].kind == .array {
+                    try literalPairs(nodes)
+                    break
+                }
                 guard nodes.count == 4, tree[nodes[2]].kind == .invoke,
                       tree.children(nodes[2]).count == 1, let member = tree.children(nodes[2]).first,
                       tree[member].kind == .member, tree.text(member) == "enumerated",
@@ -709,6 +735,50 @@ final class ValueChecker {
         }
         if !returned { releaseOwners(from: ownerMark) }
         return returned
+    }
+
+    // A small literal sequence of pairs can stay in locals. Capture every
+    // element before running the loop body so mutations cannot change the
+    // subsequent inputs. Keep control transfers out of the unrolled body.
+    private func literalPairs(_ nodes: [NodeID]) throws {
+        let items = tree.children(nodes[2])
+        let names = nodes.prefix(2)
+        guard (1...32).contains(items.count), names.allSatisfy({ tree.text($0) != "_" }) else {
+            throw error(nodes[2], "expected 1...32 pairs with two named bindings")
+        }
+        var work = [nodes[3]]
+        while let node = work.popLast() {
+            switch tree[node].kind {
+            case .continueStmt, .breakStmt, .exit, .tupleLoop:
+                throw error(node, "unsupported control transfer in a literal pair loop")
+            default: work.append(contentsOf: tree.children(node))
+            }
+        }
+        let mark = owners.count
+        var bindings: [[String: Place]] = []
+        for item in items {
+            scopes.append([:])
+            guard tree[item].kind == .tuple, try bindTupleLiteral(names, initializer: item) else {
+                throw error(item, "expected a pair literal")
+            }
+            let scope = scopes.removeLast()
+            if let first = bindings.first {
+                for (name, place) in scope where first[name]?.value.type != place.value.type {
+                    throw error(item, "expected matching tuple element types")
+                }
+            }
+            bindings.append(scope)
+        }
+        _ = endOperands(0, preserving: .void)
+        loopSteps.append(([], owners.count, false))
+        for scope in bindings {
+            scopes.append(scope)
+            _ = try statements(nodes[3])
+            scopes.removeLast()
+        }
+        loopSteps.removeLast()
+        releaseOwners(from: mark)
+        owners.removeLast(owners.count - mark)
     }
 
     /// A destructured literal has no tuple ABI. Evaluate the selected arm

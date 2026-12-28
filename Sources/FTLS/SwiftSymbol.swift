@@ -85,10 +85,16 @@ public enum SwiftSymbol {
                 if i == 0 && !single { encoder.tokens.append(.literal("_")) }
             }
             return prefix + encoder.render() + (single ? "FZ" : "tFZ")
+        case .datedPredicate(let first, let type, let second):
+            guard valid(first), valid(second), valid(type), let a = words.encode(first),
+                  let b = words.encode(second), let input = words.encode(type),
+                  let foundation = words.encode("FoundationEssentials"), let date = words.encode("Date") else { return nil }
+            return stem + a + b + "SbAA" + input + "V_" + foundation + date + "VtF"
         case .recordQuery(let first, let type, let second):
             guard valid(first), valid(second), valid(type), let a = words.encode(first),
                   let b = words.encode(second), let input = words.encode(type) else { return nil }
             return stem + a + b + "SSSgAA" + input + "V_SStF"
+        case .recordDouble: return stem + "Sdvg"
         case .recordInt: return stem + "Sivg"
         case .recordBool: return stem + "Sbvg"
         case .predicate(let type):
@@ -96,6 +102,7 @@ public enum SwiftSymbol {
             return stem + "ySbAA" + item + "OF"
         case .recordText, .indirectText, .directText: return stem + "SSvg"
         case .optionalSelf: return stem + "ACSgvg"
+        case .parse("_"): return context + "yACSgSScfC"
         case .parse(let label):
             guard valid(label), let part = words.encode(label) else { return nil }
             return context + part + "ACSgSS_tcfC"
@@ -261,7 +268,14 @@ public enum SwiftSymbol {
                 }
                 return true
             }
+            if type.optionalDoubleParameter == i { return encoder.append("Double?") }
             if let nested = type.tagField(i) {
+                let key = "enum:" + nested.name
+                if encoder.positions[key] != nil {
+                    guard encoder.append(key) else { return false }
+                    if nested.nullable == true { encoder.tokens.append(.literal("Sg")); encoder.next += 1 }
+                    return true
+                }
                 encoder.tokens.append(.reference(nested.external == true ? 0 : 2))
                 let parts = nested.name.split(separator: ".")
                 if parts.count == 2 {
@@ -279,6 +293,7 @@ public enum SwiftSymbol {
                     encoder.positions[identifier] = encoder.next
                     encoder.next += 1
                 }
+                encoder.positions[key] = encoder.next
                 encoder.tokens.append(.literal(nested.nullable == true ? "OSg" : "O"))
                 encoder.next += nested.nullable == true ? 2 : 1
                 return true
@@ -350,6 +365,15 @@ public enum SwiftSymbol {
         return "$s" + module + parent + "V" + member + "AC" + type + "O"
     }
 
+    static func optionalStringPair(_ result: String) -> (String, String)? {
+        guard result.hasPrefix("("), result.hasSuffix(")?") else { return nil }
+        let parts = result.dropFirst().dropLast(2).split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ $0.hasSuffix(":String") }) else { return nil }
+        let names = parts.map { String($0.dropLast(7)) }
+        guard names[0] != names[1], names.allSatisfy({ isIdentifier($0) && $0 != "_" }) else { return nil }
+        return (names[0], names[1])
+    }
+
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
                        parameters: [String], result: String, instance: Bool = false) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
@@ -375,6 +399,11 @@ public enum SwiftSymbol {
             }
         }
         var encoder = Types(words: words, next: words.seen.count + (enumOwner == nil ? 0 : 1))
+        if let (first, second) = optionalStringPair(result) {
+            guard parameters == ["String"], labels == ["_"], let a = words.encode(first),
+                  let b = words.encode(second) else { return nil }
+            return text + "SS" + a + "_SS" + b + "tSgSSF" + (enumOwner == nil ? "" : "Z")
+        }
         if result == "Void" { text += "y" }
         else if !encoder.append(result) { return nil }
         if let first = parameters.first {
@@ -440,7 +469,7 @@ public enum SwiftSymbol {
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
                 tokens.append(.literal("G"))
-            case "[String:String]?", "Bool?", "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
+            case "Date?", "[String:String]?", "Bool?", "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
                 guard append(String(type.dropLast())) else { return false }
                 tokens.append(.literal("Sg"))
             case "Unicode.Scalar":

@@ -383,7 +383,8 @@ struct ARM64: ~Copyable {
             code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
         }
         if callee.nullableResult {
-            let object = Reg(callee.moreResults.count - 1)
+            // A pair of Strings uses the first object word for Optional.none.
+            let object = Reg(min(1, callee.moreResults.count - 1))
             let flag = code.compare(.ne, .u64, object, 31)
             code.set(register(first, .bool), if: flag)
             push(.bool)

@@ -13,16 +13,25 @@ enum StringOperation: String, CaseIterable {
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
     case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix, arrayContains
-    case splitSlice, splitWhitespace, replacing, prefix
+    case splitSlice, splitWhitespace, replacing, prefix, subset
+    case characterAt, nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
+    case percentEncode, percentDecode, replaceOccurrences, limitedSplit
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
         let string: [Scalar] = [.u64, .u64]
         switch self {
         case .sliceTail, .removeFirstSlice: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .limitedSplit: return Signature(parameters: string + string + [.nativeInt], result: .nativeUInt)
+        case .percentEncode, .percentDecode:
+            return Signature(parameters: self == .percentEncode ? string + string : string,
+                             result: .bool, moreResults: string, nullableResult: true)
+        case .nextCharacter: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .isASCII, .isLetter, .isNumber: return Signature(parameters: string, result: .bool)
+        case .subset: return Signature(parameters: [.nativeUInt, .nativeUInt], result: .bool)
         case .splitSlice: return Signature(parameters: string + string, result: .bool, moreResults: [.u64, .u64, .nativeInt], swiftTuple: true)
         case .splitWhitespace: return Signature(parameters: string, result: .nativeUInt)
-        case .replacing: return Signature(parameters: string + string + string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .replaceOccurrences, .replacing: return Signature(parameters: string + string + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .splitOmitting: return Signature(parameters: string + string + [.bool], result: .nativeUInt)
         case .dropping: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .joinSuffix: return Signature(parameters: [.nativeUInt, .nativeInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
@@ -30,7 +39,7 @@ enum StringOperation: String, CaseIterable {
         case .firstCharacter, .lastCharacter:
             return Signature(parameters: string, result: .bool, moreResults: string, nullableResult: true)
         case .whitespace, .newline: return Signature(parameters: string, result: .bool)
-        case .copy, .dropLast, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .trimWhitespace, .copy, .dropLast, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
         case .roundDouble, .truncateDouble: return Signature(parameters: [.f64], result: .f64)
         case .integerDouble: return Signature(parameters: [.f64], result: .i64)
         case .doubleText:
@@ -59,7 +68,7 @@ enum StringOperation: String, CaseIterable {
         case .allNumbers: return Signature(parameters: string, result: .bool)
         case .arrayContains: return Signature(parameters: [.nativeUInt] + string, result: .bool)
         case .splitContains: return Signature(parameters: string + string + string, result: .bool)
-        case .from, .through, .before, .dropFirst, .repeating, .uppercasePrefix, .prefix: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
+        case .characterAt, .from, .through, .before, .dropFirst, .repeating, .uppercasePrefix, .prefix: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
         case .release: return Signature(parameters: string, result: .void)
         case .utf8, .unicodeScalars: return Signature(parameters: string, result: .nativeUInt)
         case .join: return Signature(parameters: [.nativeUInt] + string, result: .u64, moreResults: [.u64], swiftString: true)

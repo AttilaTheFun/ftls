@@ -340,3 +340,34 @@ public func stringPrefix(_ text: String, _ count: Int) -> String { String(text.p
 public func replacingText(_ text: String, _ part: String, _ replacement: String) -> String {
     text.replacing(part, with: replacement)
 }
+
+@_silgen_name("ftls1_string_subset")
+public func stringsSubset(_ a: [String], _ b: [String]) -> Bool {
+    Set(a).isSubset(of: Set(b))
+}
+
+@_silgen_name("ftls1_string_nextCharacter")
+public func nextCharacter(_ text: String, _ offset: Int) -> (String, Int) {
+    let index = position(text, offset)
+    guard index != text.endIndex else { return ("", -1) }
+    return (String(text[index]), text.utf8.distance(from: text.startIndex, to: text.index(after: index)))
+}
+
+@_silgen_name("ftls1_string_isASCII")
+public func characterASCII(_ text: String) -> Bool { Character(text).isASCII }
+
+@_silgen_name("ftls1_string_isLetter")
+public func characterLetter(_ text: String) -> Bool { Character(text).isLetter }
+
+@_silgen_name("ftls1_string_isNumber")
+public func characterNumber(_ text: String) -> Bool { Character(text).isNumber }
+
+@_silgen_name("ftls1_string_limitedSplit")
+public func limitedSplit(_ input: String, _ separator: String, _ limit: Int) -> [String] {
+    input.split(separator: Character(separator), maxSplits: limit).map(String.init)
+}
+
+@_silgen_name("ftls1_string_characterAt")
+public func characterAt(_ text: String, _ offset: Int) -> String {
+    String(text[text.index(text.startIndex, offsetBy: offset)])
+}

@@ -143,6 +143,10 @@ extension ValueChecker {
         case .transform: return try transform(id, expected)
         case .interpolation: return try interpolate(id)
         case .string:
+            if index.runtime, expected?.payload == .character, Self.scalarLiteral(name) != nil {
+                let storage = try inlineString(id)
+                return Value(type: .character, first: storage.first, count: 2)
+            }
             if index.runtime, expected == nil || expected?.payload == .string { return try inlineString(id) }
             guard expected?.payload == .scalar(.unicode), let codepoint = Self.scalarLiteral(name) else {
                 throw error(id, "expected a single scalar literal in a Unicode.Scalar context")
@@ -204,6 +208,12 @@ extension ValueChecker {
         let parts = tree.children(id)
         let first = parts.first
         if let location = place(id) { return try read(location, at: id) }
+        if index.runtime, tree.importsFoundation, name == "alphanumerics", let first,
+           tree[first].kind == .reference, tree.text(first) == "CharacterSet", local("CharacterSet") == nil,
+           resolve("CharacterSet") == nil {
+            let storage = smallString("".utf8)
+            return Value(type: .allowedCharacters, first: storage.first, count: 2)
+        }
         let type = first.map { staticBase($0) } ?? expected?.payload
         if let type {
             if let tag = index.cases[type]?.firstIndex(of: name) {
@@ -246,10 +256,26 @@ extension ValueChecker {
             return scalar(.nativeInt)
         }
         let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
+        if name == "removingPercentEncoding", value.type == .string, tree.importsFoundation {
+            stringCall(.percentDecode, value)
+            let result = allocate(.optional(.string))
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
         if name == "timeIntervalSince1970", value.type == .date, tree.importsFoundation, let slot = index.dateInterval {
             push(value)
             body.code.append(.call(index.functions.count + slot))
             return scalar(.f64)
+        }
+        if case .tuple(let elements) = value.type {
+            var start = value.first
+            for (i, element) in elements.enumerated() {
+                let count = index.lanes(element.type).count
+                if name == element.label || name == String(i) {
+                    return Value(type: element.type, first: start, count: count)
+                }
+                start += count
+            }
         }
         if let field = visibleField(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
@@ -288,6 +314,10 @@ extension ValueChecker {
             let result = allocate(.optional(.character))
             pop(result)
             return try acceptOwned(result, at: id)
+        }
+        if value.type == .character, let op = StringOperation(rawValue: name), [.isASCII, .isLetter, .isNumber].contains(op) {
+            stringCall(op, value)
+            return scalar(.bool)
         }
         if value.type == .character, name == "isWhitespace" || name == "isNewline" {
             stringCall(name == "isWhitespace" ? .whitespace : .newline, value)
@@ -495,16 +525,27 @@ extension ValueChecker {
         push(try require(first!, .bool))
         body.code.append(.branch)
         let thenNode = parts[parts.startIndex + 1]
+        let mark = temporaries.count
         let yes: Value
         if let expected, case .optional = expected {
             // Promote the first arm before choosing the join type so
             // both "flag ? n : nil" and "flag ? nil : n" can typecheck.
             yes = try require(thenNode, expected)
-        } else { yes = try expr(thenNode, expected: expected) }
+        } else {
+            let firstValue = try expr(thenNode, expected: expected)
+            var tail = parts.last!
+            while tree[tail].kind == .conditional { tail = tree.children(tail).last! }
+            if expected == nil, tree[tail].kind == .reference, tree.text(tail) == "nil",
+               firstValue.type != .void, firstValue.type.payload == firstValue.type {
+                yes = try coerce(firstValue, to: .optional(firstValue.type), at: thenNode)
+            } else { yes = firstValue }
+        }
         let result = allocate(yes.type)
         initializeResult(result, from: yes)
+        _ = endOperands(mark, preserving: .void)
         body.code.append(.alternate)
         initializeResult(result, from: try require(parts.last!, result.type))
+        _ = endOperands(mark, preserving: .void)
         body.code.append(.end)
         return index.managed(result.type) ? try acceptOwned(result, at: id) : result
     }
@@ -616,6 +657,12 @@ extension ValueChecker {
         }
         guard let op = Binary(rawValue: name) else { throw error(id, "unknown operator '\(name)'") }
         if op == .shl || op == .shr { return try shift(op == .shl, lhs, by: rhs, at: id) }
+        if op.comparison, lhs.type == .date, rhs.type == .date {
+            push(lhs)
+            push(rhs)
+            body.code.append(.binary(op, .f64))
+            return scalar(.bool)
+        }
         if lhs.type == rhs.type && (op == .eq || op == .ne) {
             if op == .ne, case .record = lhs.type, index.layouts[lhs.type]?.equatable != true {
                 throw error(id, "expected Equatable operands")

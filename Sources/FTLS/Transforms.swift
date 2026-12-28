@@ -119,6 +119,38 @@ extension ValueChecker {
             }) == true:
             stringCall(.allNumbers, source)
             return scalar(.bool)
+        case .string where method == "allSatisfy" || method == "contains" || method == "prefix",
+             .substring where method == "prefix":
+            let prefix = method == "prefix"
+            let count = prefix ? zero(.scalar(.nativeInt)) : .void
+            let all = method == "allSatisfy"
+            body.code.append(.literal(.bool, all ? 1 : 0))
+            let answer = scalar(.bool)
+            let offset = zero(.scalar(.nativeInt))
+            let character = allocate(.character)
+            scopes[scopes.count - 1][name] = Place(value: character, mutable: false)
+            body.code.append(.loop)
+            stringCall(.nextCharacter, source, offset)
+            pop(offset)
+            pop(character)
+            // End of input returns an empty, immortal String and -1.
+            body.code += [.get(offset.first), .literal(.nativeInt, 0), .binary(.ge, .nativeInt), .test]
+            let predicate = try require(expression, .bool)
+            _ = endOperands(mark, preserving: .void)
+            manage(character, copy: false)
+            push(predicate)
+            if all || prefix { body.code.append(.not) }
+            body.code += [.branch, .get(predicate.first), .set(answer.first), .breakLoop, .end]
+            if prefix {
+                body.code += [.get(count.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(count.first), .repeatLoop]
+                stringCall(.prefix, source, count)
+                body.code.append(source.type == .substring ? .get(source.first + 2) : .literal(.nativeInt, 0))
+                let result = allocate(.substring)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            body.code.append(.repeatLoop)
+            return answer
         case .optional(let payload) where method == "map" || flat:
             let input = Value(type: payload, first: source.first + 1, count: source.count - 1)
             scopes[scopes.count - 1][name] = Place(value: input, mutable: false)
@@ -419,7 +451,7 @@ extension ValueChecker {
 
     // A nested traversal must unwind only the current iteration. An
     // outer capture or group array may still be read by the next iteration.
-    private func forEachElement(_ source: Value, item: String, at id: NodeID,
+    func forEachElement(_ source: Value, item: String, at id: NodeID,
                                 visit: (Value) throws -> Void) throws {
         let i = zero(.scalar(.nativeInt))
         cellCall(.countList, source)
