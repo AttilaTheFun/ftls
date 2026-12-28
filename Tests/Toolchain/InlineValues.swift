@@ -87,3 +87,16 @@ public struct Stamp: Codable, Hashable {
         self.text = text
     }
 }
+
+public struct Bill: Codable, Hashable, Sendable {
+    public var count: Int64
+    public var units: Int64
+    public var balance: Int64
+    public var price: Double?
+    public init(count: Int64 = 0, units: Int64 = 0, balance: Int64 = 0, price: Double? = nil) {
+        self.count = count
+        self.units = units
+        self.balance = balance
+        self.price = price
+    }
+}

@@ -47,6 +47,38 @@ import Testing
 import Foundation
 import WireValues
 
+@Test func optionalDoubleField() throws {
+    #expect(MemoryLayout<Bill>.size == 33 && MemoryLayout<Bill>.stride == 40)
+    #expect(Bill() == Bill(count: 0, units: 0, balance: 0, price: nil))
+    let usage = Bill(count: Int64.max, units: Int64.min, balance: 1 << 40, price: 1.25)
+    let encoder = JSONEncoder(), decoder = JSONDecoder()
+    var changed = usage
+    changed.count = -1
+    changed.price = nil
+    let list = [usage, changed, Bill()]
+    let copies = try decoder.decode([Bill].self, from: encoder.encode(list))
+    #expect(copies == list && Set(copies).count == 3)
+    #expect((copies as Any) as? [Bill] == list)
+    #expect(usage.price == 1.25 && usage.count == Int64.max)
+    #expect(changed.price == nil && changed.count == -1)
+    let positive = Bill(price: 0.0)
+    let negative = Bill(price: -0.0)
+    #expect(positive == negative && positive.hashValue == negative.hashValue)
+    #expect(negative.price?.bitPattern == Double(-0.0).bitPattern)
+    #expect(Set([positive, negative]).count == 1)
+    let nan = Bill(price: .nan)
+    #expect(nan != nan)
+    #expect(Bill(price: .infinity).price == .infinity)
+    let omitted = try encoder.encode(Bill())
+    #expect(!String(decoding: omitted, as: UTF8.self).contains("price"))
+    do {
+        _ = try decoder.decode(Bill.self, from: Data(#"{"count":1,"units":2,"balance":3,"price":"bad"}"#.utf8))
+        Issue.record("accepted String as Double")
+    } catch DecodingError.typeMismatch(_, let context) {
+        #expect(context.codingPath.map(\.stringValue) == ["price"])
+    }
+}
+
 @Test func importedNestedEnums() throws {
     let encoder = JSONEncoder(), decoder = JSONDecoder()
     encoder.outputFormatting = [.sortedKeys]
