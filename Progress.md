@@ -1053,3 +1053,12 @@ error moved from AgentKind's initializer to the private static method in
 AgentMessageMarkers.swift at line 49. All model tests above use internal
 FTLS layouts. Exporting the models and their witnesses to Swift and
 building the Visor application against them remain open.
+
+On Nimbus Linux arm64 `swift Tools/CI.swift` passed at c60b2db (identical
+tree to dc5689d after applying the commits to merged main). SwiftPM ran
+112 tests, Reference ran 8 inventory and 24 differential tests, and Bazel's
+default and FTLS worker runs passed with matching worker artifacts. Node
+validated and ran Wasm. Separately Node checked a failable Box initializer
+for every integer from -2048 to 2048 in each optimization mode. Bazel's
+VisorProtocol action received the exact 124 tracked inputs and reached
+the same error as the standalone driver.
