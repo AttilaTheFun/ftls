@@ -1,5 +1,10 @@
 import FTLSCore
 
+struct TupleElement: Hashable, Sendable {
+    let label: String?
+    let type: ValueType
+}
+
 /// Nominal equality is independent of the machine representation. In
 /// particular, two structs with identical fields remain distinct types.
 enum ValueType: Hashable, Sendable {
@@ -7,7 +12,7 @@ enum ValueType: Hashable, Sendable {
     case string
     case array(ArrayElement)
     case vector(Int, Scalar)
-    case tuple([Scalar])
+    case tuple([TupleElement])
     case record(String)
     indirect case optional(ValueType)
 
@@ -20,7 +25,7 @@ enum ValueType: Hashable, Sendable {
         case .string: "String"
         case .array(let element): element.rawValue
         case .scalar(let type): type.spelling
-        case .tuple(let parts): "(" + parts.map(\.spelling).joined(separator: ",") + ")"
+        case .tuple(let parts): "(" + parts.map { ($0.label.map { $0 + ":" } ?? "") + $0.type.name }.joined(separator: ",") + ")"
         case .record(let name): name
         case .vector(let count, let type): "SIMD\(count)<\(type.spelling)>"
         case .optional(let value): value.name + "?"
@@ -100,12 +105,13 @@ struct ValueIndex: Sendable {
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
 
-    private let compatible: Bool
+    private let checking: Configuration.TypeChecking
+    private var compatible: Bool { checking == .compatible }
     let runtime: Bool
 
-    init(_ trees: [FileTree], target: Target, module: NativeModule?, compatible: Bool) throws {
+    init(_ trees: [FileTree], target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
         runtime = module?.runtime == true
-        self.compatible = compatible
+        self.checking = checking
         self.target = target
         if runtime {
             types["String"] = .string
@@ -193,7 +199,10 @@ struct ValueIndex: Sendable {
             for record in tree.records { try layout(record.name, path: []) }
         }
         for tree in trees {
-            for fn in tree.functions { try declare(tree, fn) }
+            for fn in tree.functions {
+                guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
+                try declare(tree, fn)
+            }
         }
         var calls: Set<String> = []
         for tree in trees where tree.importsFoundation { calls.formUnion(tree.calledNames) }
@@ -246,9 +255,21 @@ struct ValueIndex: Sendable {
         }
         if let type = types[name] { return type }
         if name.first == "(", name.last == ")" {
-            let parts = name.dropFirst().dropLast().split(separator: ",")
-            let values = parts.compactMap { Scalar.resolve(String($0), target) }
-            guard (2...32).contains(values.count), parts.count == values.count, !values.contains(.void) else { return nil }
+            guard depth < 32 else { return nil }
+            let parts = name.dropFirst().dropLast().split(separator: ",", omittingEmptySubsequences: false)
+            guard (2...32).contains(parts.count) else { return nil }
+            var values: [TupleElement] = []
+            var labels = Set<String>()
+            for part in parts {
+                let pieces = part.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+                let label = pieces.count == 2 ? String(pieces[0]) : nil
+                if let label, !isIdentifier(label) || label == "_" || !labels.insert(label).inserted { return nil }
+                let spelling = String(pieces.last!)
+                guard !spelling.contains("("), let type = resolve(spelling, owner: owner, depth: depth + 1),
+                      type != .void else { return nil }
+                if case .tuple = type.payload { return nil }
+                values.append(TupleElement(label: label, type: type))
+            }
             return .tuple(values)
         }
         if let s = Scalar.resolve(name, target) { return .scalar(s) }
@@ -271,6 +292,7 @@ struct ValueIndex: Sendable {
         guard runtime else { return false }
         switch type.payload {
         case .string, .array: return true
+        case .tuple(let elements): return elements.contains { managed($0.type) }
         case .record: return layouts[type.payload]?.managed == true
         default: return false
         }
@@ -283,12 +305,22 @@ struct ValueIndex: Sendable {
         case .scalar(let s): s == .void ? [] : [s]
         case .vector(let n, let s): Array(repeating: s, count: n)
         case .record: layouts[type]!.lanes
-        case .tuple(let types): types
+        case .tuple(let types): types.flatMap { lanes($0.type) }
         case .optional(let t): [.bool] + lanes(t)
         }
     }
 
     func field(_ name: String, in type: ValueType) -> Field? {
+        if case .tuple(let elements) = type {
+            var offset = 0
+            for (i, element) in elements.enumerated() {
+                if element.label == name || String(i) == name {
+                    return Field(name: name, type: element.type, first: offset, mutable: true)
+                }
+                offset += lanes(element.type).count
+            }
+            return nil
+        }
         if case .vector(let count, let element) = type,
            let i = ["x", "y", "z", "w"].firstIndex(of: name), i < count {
             return Field(name: name, type: .scalar(element), first: i, mutable: true)
@@ -324,8 +356,11 @@ struct ValueIndex: Sendable {
                         throw tree.file.error(offset, "associated value does not conform to Equatable")
                     }
                 }
-                if layout.equatable, case .tuple = value.payload {
-                    throw tree.file.error(offset, "tuple payload equality is unsupported")
+                if case .tuple(let elements) = value.payload {
+                    guard !layout.equatable else { throw tree.file.error(offset, "tuple payload equality is unsupported") }
+                    for element in elements {
+                        if case .record(let other) = element.type.payload { try self.layout(other, path: path + [name]) }
+                    }
                 }
                 if managed(value) { layout.managed = true }
                 let tag = fields.count
@@ -352,7 +387,20 @@ struct ValueIndex: Sendable {
         var layout = Layout(memberwise: !record.hasInitializer, equatable: record.equatable)
         for id in record.fields {
             let fieldName = tree.text(id)
-            let spelling = tree.text(tree.children(id).first!)
+            let parts = tree.children(id)
+            var spelling = tree.text(parts.first!)
+            if spelling.isEmpty, parts.count == 2, let value = parts.last {
+                guard checking != .explicit else {
+                    throw tree.file.error(Int(tree[id].offset), "Explicit requires a field type annotation")
+                }
+                switch tree[value].kind {
+                case .integer: spelling = "Int"
+                case .floating: spelling = "Double"
+                case .boolean: spelling = "Bool"
+                case .string: spelling = "String"
+                default: throw tree.file.error(Int(tree[value].offset), "expected a literal field default or explicit type")
+                }
+            }
             guard let fieldType = resolve(spelling, owner: type), fieldType != .void,
                   !layout.fields.contains(where: { $0.name == fieldName }) else {
                 throw tree.file.error(Int(tree[id].offset), "invalid or duplicate field '\(fieldName): \(spelling)'")
@@ -361,6 +409,12 @@ struct ValueIndex: Sendable {
                 try self.layout(other, path: path + [name])
                 if record.equatable && layouts[fieldType.payload]?.equatable != true {
                     throw tree.file.error(Int(tree[id].offset), "field does not conform to Equatable")
+                }
+            }
+            if case .tuple(let elements) = fieldType.payload {
+                guard !record.equatable else { throw tree.file.error(record.offset, "tuple field equality is unsupported") }
+                for element in elements {
+                    if case .record(let other) = element.type.payload { try self.layout(other, path: path + [name]) }
                 }
             }
             if managed(fieldType) { layout.managed = true }

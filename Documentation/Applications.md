@@ -274,6 +274,8 @@ Set `VISOR` to the absolute checkout path. From the FTLS root on Linux arm64
 run the following after recording a stock build in a separate checkout.
 
 ```sh
+swift build --package-path Reference --product Compatibility
+audit="$PWD/Reference/.build/debug/Compatibility"
 swift run --package-path Reference ApplicationOverlay visor --whole-protocol \
   --checkout "$VISOR" --ftls "$PWD" --apply
 cd "$VISOR"
@@ -281,9 +283,19 @@ git diff --exit-code -- libraries/visor_protocol/Sources
 bazel build --config=headless --strategy=FTLSCompile=worker \
   //libraries/visor_protocol:visor_protocol_native \
   //libraries/visor_protocol:visor_protocol_manifest
-bazel aquery --config=headless \
-  'mnemonic("FTLSCompile|SwiftCompile", //libraries/visor_protocol:visor_protocol_native)'
+bazel aquery --config=headless --include_param_files --include_artifacts --output=jsonproto \
+  'mnemonic("FTLSCompile|SwiftCompile.*", deps(//applications/visor_headless))' > /tmp/actions.json
+"$audit" --module VisorProtocol --actions /tmp/actions.json --audit-ftls VisorClient \
+  libraries/visor_protocol/Sources/*.swift
 ```
+
+The action query and audit can also run before the build. They compare
+the original paths against the planned FTLS inputs, check for a second
+implementation and trace the interface artifact to a Swift compilation
+of VisorClient. After the worker succeeds, add
+`--manifest bazel-bin/libraries/visor_protocol/visor_protocol_native/VisorProtocol.json`
+to the audit to check the recorded source order, profile and object.
+Neither check establishes that the client links or runs.
 
 Only `MODULE.bazel` and `libraries/visor_protocol/BUILD.bazel` change.
 The rule sends the original source glob to one FTLS action in Compatible

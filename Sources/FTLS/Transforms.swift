@@ -47,6 +47,7 @@ extension ValueChecker {
         let parts = tree.children(id)
         let member = parts.first!, expression = parts.last!
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
+        if tree[expression].kind == .typedClosure { throw error(expression, "typed closure bodies are unsupported") }
         let method = tree.text(member)
         let flat = method == "flatMap"
         let name = tree.text(id)
@@ -54,6 +55,31 @@ extension ValueChecker {
             return result
         }
         let source = try expr(base)
+        if method == "reduce", parts.count == 3 {
+            guard case .array(let element) = source.type else { throw error(id, "expected an Array for reduce") }
+            let seed = try expr(parts[parts.startIndex + 1], expected: expected?.payload)
+            guard case .scalar(let scalar) = seed.type, scalar != .void else {
+                throw error(id, "expected a scalar reduce accumulator")
+            }
+            // The accumulator is a fresh local even when the seed is a variable.
+            let result = snapshot(seed)
+            let position = zero(.scalar(.nativeInt))
+            arrayCall(element, .count, source)
+            let count = self.scalar(.nativeInt)
+            body.code += [.loop, .get(position.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+            arrayCall(element, .get, source, position)
+            let item = popArrayItem(element)
+            scopes.append(["$0": Place(value: result, mutable: false), "$1": Place(value: item, mutable: false)])
+            defer { scopes.removeLast() }
+            let mark = temporaries.count
+            let next = try require(expression, seed.type)
+            copy(next, to: result.first)
+            _ = endOperands(mark, preserving: .void)
+            manage(item, copy: false)
+            body.code += [.get(position.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
+                          .set(position.first), .repeatLoop]
+            return result
+        }
         var nodes = [expression]
         var implicit = false
         while let node = nodes.popLast() {

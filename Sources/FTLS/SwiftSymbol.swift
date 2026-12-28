@@ -13,6 +13,13 @@ public enum SwiftSymbol {
         return "$s" + context + owner + "O"
     }
 
+    static func enumProperty(module: String, name: String, property: String) -> String? {
+        var words = Words()
+        guard let context = words.encode(module), let owner = words.encode(name),
+              let property = words.encode(property) else { return nil }
+        return "$s" + context + owner + "O" + property
+    }
+
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
                        parameters: [String], result: String) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,

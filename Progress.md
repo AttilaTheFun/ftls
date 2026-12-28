@@ -1094,3 +1094,55 @@ switch patterns and slicing beside multi-scalar emoji. An independent
 Node run checked 8,193 inputs to a private helper with switch blocks and
 41 loop lengths with break and continue in each of Fast and Compatible.
 The standalone protocol results were unchanged at aa93af0.
+
+## VisorProtocol parser coverage and byte enum ABI
+
+On Nimbus Linux ARM64 at ee3a38c, the native parser accepted all 124
+original files at Visor 9472e05. The optional application corpus test
+compared them against the SwiftSyntax adapter. All 124 snapshots matched,
+including node kinds, payloads and byte offsets. The snapshots cover the
+FTLS syntax representation. They do not check Swift semantics. Reproduce
+with a clean copy of the pinned source directory.
+
+```sh
+FTLS_DIFFERENTIAL_SOURCES="$VISOR/libraries/visor_protocol/Sources" \
+  swift test --package-path Reference --filter applicationSources
+```
+
+The whole-module driver now reaches AdminAuditEntry.swift line 8 and
+diagnoses the unsupported Codable conformance. This was also the first
+diagnostic for 51 standalone files. Only VersionTitle.swift emitted a
+standalone object. No complete VisorProtocol object or application build
+yet. Optional try, nonliteral static initializers and restricted setters
+now have syntax representations. Their general implementation is pending.
+
+The value checker handles filtered loops, guarded switch patterns, labeled
+tuple results including managed fields, optional locals and scalar
+accumulators in array reductions. Node checked 1,153 inputs in Fast and
+Compatible for filtered loops, switch guards and optional tuple results.
+
+The Linux ARM64 runtime path now emits metadata and value witnesses for
+internal payload-free byte enums with 2 through 256 cases. Swift clients
+used a declaration module from official Swift and linked whole and split
+FTLS objects. Tests cover reflection, dynamic casts, direct String raw
+value and allCases access, and generic nested optionals. Stock Swift
+confirmed the layout boundary at 255 and 256 cases. A separate four-case
+fixture matched stock output at -Onone and -O. Public enum interfaces,
+protocol witness tables and public struct ABI remain open.
+
+The pinned Bazel worker at ee3a38c received exactly the 124 tracked
+paths, with no source edits. It failed on the same Codable conformance
+as the standalone driver. The headless application requires a successful
+module build and a runnable client before it can pass this milestone.
+
+The headless action graph had one FTLSCompile, one
+SwiftCompileModuleInterface and 106 SwiftCompile actions. The new
+Compatibility audit traced the FTLS interface to VisorClient and
+found no second implementation action. This is analysis evidence
+only. No worker manifest was available because compilation failed.
+
+Nimbus Linux ARM64 passed `swift Tools/CI.swift` at ee3a38c with 117
+SwiftPM tests, 9 inventory tests and 29 differential tests. Bazel
+passed the default tests and both worker runs with matching outputs.
+Node validated and executed Wasm. The application corpus test ran
+separately with the pinned sources.

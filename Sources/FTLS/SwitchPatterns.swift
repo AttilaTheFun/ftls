@@ -75,11 +75,14 @@ extension ValueChecker {
             // earlier pattern in this case failed.
             let patterns = pair.dropLast()
             var capture: (NodeID, Value)?
-            for (position, key) in patterns.enumerated() {
+            for (position, pattern) in patterns.enumerated() {
+                let guarded = tree[pattern].kind == .guardedPattern
+                let key = guarded ? tree.children(pattern).first! : pattern
                 if position != 0 { body.code += [.booleanBranch, .literal(.bool, 1), .alternate] }
                 if casesOfType != nil {
                     let match = try caseMatch(key, subject: subject)
-                    guard seen.insert(tree.text(key)).inserted else { throw error(key, "expected a distinct enum case") }
+                    guard !seen.contains(tree.text(key)) else { throw error(key, "expected a distinct enum case") }
+                    if !guarded { seen.insert(tree.text(key)) }
                     guard match.binding == nil || patterns.count == 1 else {
                         throw error(key, "a case binding requires a single pattern")
                     }
@@ -105,6 +108,19 @@ extension ValueChecker {
                     push(subject)
                     push(pattern)
                     body.code.append(.binary(.eq, s))
+                }
+                if guarded {
+                    // Only inspect a payload after matching its tag. A guarded
+                    // case can fall through to a later case of the same tag.
+                    body.code.append(.booleanBranch)
+                    scopes.append([:])
+                    if let (name, payload) = capture { try bind(name, payload, mutable: false) }
+                    let mark = temporaries.count
+                    let test = try require(tree.children(pattern).last!, .bool)
+                    push(test)
+                    _ = endOperands(mark, preserving: .void)
+                    scopes.removeLast()
+                    body.code += [.alternate, .literal(.bool, 0), .end]
                 }
             }
             for _ in patterns.dropFirst() { body.code.append(.end) }

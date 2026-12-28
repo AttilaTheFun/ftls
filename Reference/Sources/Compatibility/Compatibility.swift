@@ -20,6 +20,8 @@ struct Compatibility: ParsableCommand {
 
     @Option(help: "Module name.") var module: String
     @Option(help: "Bazel aquery JSON with command lines and parameter files.") var actions: String?
+    @Option(name: .customLong("audit-ftls"), help: "Trace the FTLS interface into this Swift consumer module and verify original source paths.") var auditFTLS: String?
+    @Option(help: "Also compare the FTLS worker manifest during --audit-ftls.") var manifest: String?
     @Option(help: "Execution root for Bazel inputs.") var executionRoot: String?
     @Option(help: "Compile action mnemonic.") var mnemonic = "SwiftCompile"
     @Option var target = Backend.linux
@@ -43,6 +45,19 @@ struct Compatibility: ParsableCommand {
     }
 
     func run() throws {
+        if let consumer = auditFTLS {
+            guard let actions, !paths.isEmpty, executionRoot == nil, !requireBuild, !declarations, !json else {
+                throw ValidationError("--audit-ftls requires --actions and original paths, without inventory or build options")
+            }
+            let data = try Data(contentsOf: URL(fileURLWithPath: actions), options: .mappedIfSafe)
+            let graph = try JSONDecoder().decode(ActionGraph.self, from: data)
+            let report = try manifest.map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+            try graph.auditFTLS(module: module, consumer: consumer, originals: paths, manifest: report)
+            let scope = report == nil ? "action graph" : "action graph and worker manifest"
+            print("\(module) matched \(paths.count) original inputs in the \(scope), interface reaches \(consumer)")
+            return
+        }
+        guard manifest == nil else { throw ValidationError("--manifest requires --audit-ftls") }
         if declarations, target == .wasm { throw ValidationError("declaration probes require an ARM64 target") }
         guard let profile = FTLS.Configuration.TypeChecking(rawValue: typeChecking) else {
             throw ValidationError("--type-checking requires explicit, fast or compatible")

@@ -148,3 +148,39 @@ import Testing
         }
     }
 }
+
+@Test func traceWholeModuleToClient() throws {
+    let source = #"""
+        {"actions":[
+          {"mnemonic":"FTLSCompile","arguments":["-module-name","Wire","--compatible","--ftls-runtime",
+            "-c","-o","bin/Wire.o","-emit-module-interface-path","bin/Wire.swiftinterface",
+            "--ftls-manifest","bin/Wire.json","A.swift","B.swift"],"outputIds":[1,2]},
+          {"mnemonic":"SwiftCompileModuleFromInterface","arguments":["-module-name","Wire","bin/Wire.swiftinterface"],
+           "inputDepSetIds":[3],"outputIds":[5]},
+          {"mnemonic":"SwiftCompile","arguments":["-module-name","Client","Main.swift"],"inputDepSetIds":[6]}],
+         "artifacts":[{"id":2,"pathFragmentId":4}],"pathFragments":[{"id":4,"label":"Wire.swiftinterface"}],
+         "depSetOfFiles":[{"id":3,"directArtifactIds":["2"]},{"id":6,"transitiveDepSetIds":[7]},
+                          {"id":"7","directArtifactIds":[5]}]}
+        """#
+    let report = #"""
+        {"compiler":"FTLS","module":"Wire","profile":"compatible",
+         "sources":[{"path":"A.swift","object":"bin/Wire.o"},{"path":"B.swift","object":"bin/Wire.o"}]}
+        """#
+    func check(_ json: String, _ manifest: String? = nil) throws {
+        let graph = try JSONDecoder().decode(ActionGraph.self, from: Data(json.utf8))
+        try graph.auditFTLS(module: "Wire", consumer: "Client", originals: ["B.swift", "A.swift"],
+                            manifest: manifest.map { Data($0.utf8) })
+    }
+    try check(source)
+    try check(source, report)
+    for (before, after) in [("A.swift", "Generated.swift"), ("Main.swift", "B.swift"),
+                            ("[7]", "[6]"), ("[1,2]", "[1]"), ("--compatible", "--fast"),
+                            ("bin/Wire.swiftinterface", "Generated.swift")] {
+        let changed = source.replacingOccurrences(of: before, with: after)
+        #expect(throws: ActionGraph.Problem.self) { try check(changed) }
+    }
+    for (before, after) in [("bin/Wire.o", "Other.o"), ("B.swift", "A.swift"), ("FTLS", "Swift")] {
+        let changed = report.replacingOccurrences(of: before, with: after)
+        #expect(throws: ActionGraph.Problem.self) { try check(source, changed) }
+    }
+}

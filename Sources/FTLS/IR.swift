@@ -74,22 +74,23 @@ struct Index: Sendable {
     let target: Target
     var values: ValueIndex?
     var interface: ModuleInterface?
+    var internalEnums: [EnumDescriptor] = []
 
-    init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, compatible: Bool = false) throws {
-        try self.init(trees, for: target, module: module, compatible: compatible)
+    init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
+        try self.init(trees, for: target, module: module, checking: checking)
         if let module { try publish(module, trees: trees) }
     }
 
-    private init(_ trees: [FileTree], for target: Target, module: NativeModule?, compatible: Bool) throws {
+    private init(_ trees: [FileTree], for target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
         self.target = target
         if module?.runtime == true || trees.contains(where: { $0.needsValues }) {
-            try indexValues(trees, module, compatible: compatible)
+            try indexValues(trees, module, checking: checking)
             return
         }
         for tree in trees {
             for f in tree.functions {
                 if names[f.name] != nil {
-                    try indexValues(trees, module, compatible: compatible)
+                    try indexValues(trees, module, checking: checking)
                     return
                 }
                 guard Scalar(rawValue: f.name) == nil else {
@@ -109,8 +110,8 @@ struct Index: Sendable {
         return values!.imports[slot - declarations.count].signature
     }
 
-    private mutating func indexValues(_ trees: [FileTree], _ module: NativeModule?, compatible: Bool) throws {
-        let index = try ValueIndex(trees, target: target, module: module, compatible: compatible)
+    private mutating func indexValues(_ trees: [FileTree], _ module: NativeModule?, checking: Configuration.TypeChecking) throws {
+        let index = try ValueIndex(trees, target: target, module: module, checking: checking)
         values = index
         names.removeAll()
         declarations = try index.functions.indices.map(index.declaration)

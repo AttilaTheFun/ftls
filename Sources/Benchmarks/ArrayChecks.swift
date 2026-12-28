@@ -320,6 +320,27 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
             if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
             return catalog.names.first { $0.count >= minimum }
         }
+        func labels(_ value: String) -> (name: String, extra: String?) {
+            if value.isEmpty { return (value, nil) }
+            return (value + "!", value)
+        }
+        func labelPair(_ value: String) -> (first: String, last: String)? {
+            guard !value.isEmpty else { return nil }
+            let (name, extra) = labels(value)
+            return (name, extra ?? "unused")
+        }
+        public func combineLabels(_ value: String) -> String {
+            guard let result = labelPair(value) else { return "empty" }
+            return result.first + result.1
+        }
+        public func wordLength(_ input: [String], _ seed: Int) -> Int {
+            input.reduce(seed) { $0 + $1.count }
+        }
+        public func lastWord(_ input: [String]) -> String? {
+            var found: String?
+            for word in input where !word.isEmpty { found = word }
+            return found
+        }
         public func firstWord(_ input: [String]) -> Int {
             input.firstIndex(where: { !$0.isEmpty }) ?? -1
         }
@@ -474,6 +495,9 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(parseName("skip") == nil && parseName("") == nil && parseName(long) == long + "!")
         precondition(walk([]) == "" && walk(["", long]) == "")
         precondition(walk([long, "skip", long, "stop", "trailing"]) == long + long)
+        precondition(combineLabels("") == "empty" && combineLabels(long) == long + "!" + long)
+        precondition(wordLength(["abc", "🇺🇸", long], 11) == long.count + 15 && wordLength([], 2) == 2)
+        precondition(lastWord(["abc", "", long, ""]) == long && lastWord([""]) == nil)
         precondition(firstWord(["", "", long, "more"]) == 2 && firstWord([""]) == -1)
         precondition(firstSmall([4, 2, 0]) == 2 && firstSmall([6, 4]) == -1 && firstSmall([]) == -1)
         precondition(firstTrue([false, true]) && !firstTrue([]) && !firstTrue([false]))

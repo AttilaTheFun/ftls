@@ -369,6 +369,19 @@ func rejection(_ source: String) {
         public func readings(_ values: [Int]) -> String {
             values.map { String($0) }.joined(separator: ", ")
         }
+        func labels(_ value: String) -> (name: String, extra: String?) {
+            if value.isEmpty { return (value, nil) }
+            return (value + "!", value)
+        }
+        func labelPair(_ value: String) -> (first: String, last: String)? {
+            guard !value.isEmpty else { return nil }
+            let (name, extra) = labels(value)
+            return (name, extra ?? "unused")
+        }
+        public func combineLabels(_ value: String) -> String {
+            guard let result = labelPair(value) else { return "empty" }
+            return result.first + result.1
+        }
         public func wordLengths(_ words: [String]) -> [Int] { words.map(\.count) }
         public func snapshotFilter(_ input: [Int]) -> [Int] {
             var working = input
@@ -467,6 +480,14 @@ func rejection(_ source: String) {
             let catalog = Catalog(names)
             if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
             return catalog.names.first { $0.count >= minimum }
+        }
+        public func wordLength(_ input: [String], _ seed: Int) -> Int {
+            input.reduce(seed) { $0 + $1.count }
+        }
+        public func lastWord(_ input: [String]) -> String? {
+            var found: String?
+            for word in input where !word.isEmpty { found = word }
+            return found
         }
         public func firstWord(_ input: [String]) -> Int {
             input.firstIndex(where: { !$0.isEmpty }) ?? -1
@@ -723,4 +744,117 @@ func rejection(_ source: String) {
     #expect(tree.restrictions.count == 3)
     #expect(tree.privateNominals == ["Storage"])
     #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(source)))
+}
+
+@Test func filteredControlFlow() throws {
+    try compare([SourceFile(name: "Filter.swift", source: """
+        enum Route { case local, remote }
+        func family(_ n: Int32) -> (code: Int32, route: Route?) {
+            if n < 0 { return (n, nil) }
+            return (n, .remote)
+        }
+        public func lookup(_ n: Int32) -> Int32 {
+            let result = family(n)
+            guard let route = result.route else { return result.0 }
+            return route == .remote ? result.code + 1 : 0
+        }
+        enum Item { case number(Int32), empty }
+        struct Filter {
+            var enabled = true
+            var minimum = 0
+            init(_ active: Bool) { enabled = active }
+        }
+        func scoreItem(_ item: Item) -> Int32 {
+            switch item {
+            case .number(let value) where value > 0: return value
+            case .number(let value): return -value
+            case .empty: return 0
+            }
+        }
+        public func filtered(_ count: Int32) -> Int32 {
+            let filter = Filter(count > 0)
+            var sum: Int32?
+            if filter.enabled && filter.minimum == 0 {
+                for i in 0..<count where i % 2 == 0 {
+                    sum = (sum ?? 0) + scoreItem(.number(i - 5))
+                }
+            }
+            return sum ?? -1
+        }
+        """)], configuration: .init(typeChecking: .fast))
+}
+
+@Test func tupleAndClosureSyntax() throws {
+    let source = SourceFile(name: "Route.swift", source: """
+        extension Array where Element == Pair {
+            func best() -> Int? {
+                compactMap { item in item.score }.max { $0.0 < $1.0 }?.1
+            }
+        }
+        struct State {
+            var flag: Bool?
+            var enabled: Bool {
+                get { flag == true }
+                set { flag = newValue ? true : nil }
+            }
+        }
+        func route(_ tasks: [Task]) -> (name: String, code: Int?)? {
+            let names = tasks.compactMap { task -> String? in
+                guard task.active else { return nil }
+                return task.name
+            }
+            for (key, value) in [("name", names)] { consume(key, value) }
+            return nil
+        }
+        """)
+    let tree = try NativeParser().parse(source)
+    #expect(tree.functions.last?.result == "(name:String,code:Int?)?")
+    #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(source)))
+}
+
+/// Optional application corpus. A diagnostic in either parser fails this
+/// check even if both happen to reject the same file.
+@Test(.enabled(if: ProcessInfo.processInfo.environment["FTLS_DIFFERENTIAL_SOURCES"] != nil))
+func applicationSources() throws {
+    let folder = try #require(ProcessInfo.processInfo.environment["FTLS_DIFFERENTIAL_SOURCES"])
+    let names = try FileManager.default.contentsOfDirectory(atPath: folder).filter { $0.hasSuffix(".swift") }.sorted()
+    try #require(!names.isEmpty)
+    let native = ConditionalParser(os: "Linux", architecture: "arm64", modules: ["Foundation"])
+    let reference = ConditionalParser(SwiftSyntaxParser(), os: "Linux", architecture: "arm64", modules: ["Foundation"])
+    var matched = 0
+    for name in names {
+        let file = SourceFile(name: name, source: try String(contentsOfFile: folder + "/" + name, encoding: .utf8))
+        do {
+            let a = snapshot(try native.parse(file))
+            let b = snapshot(try reference.parse(file))
+            if a == b { matched += 1 }
+            else {
+                let first = zip(a, b).first { $0 != $1 }
+                Issue.record("\(name) mismatch \(String(describing: first)), counts \(a.count) and \(b.count)")
+            }
+        } catch { Issue.record("\(name) \(error)") }
+    }
+    print("Matched \(matched) of \(names.count) original source files")
+}
+
+@Test func protocolDecodingExpressions() throws {
+    let file = SourceFile(name: "Protocol.swift", source: #"""
+        struct DecoderTest {
+            static let path = "prefix"
+                + "suffix"
+            func decode() throws {
+                let name = (try? input.name()) ?? nil
+                let words = name.split(whereSeparator: \.isWhitespace)
+                let fields = input.compactMapValues(\.string)
+                switch words.count {
+                case 0: return
+                default: output(fields)
+                }
+            }
+        }
+        """#)
+    let tree = try NativeParser().parse(file)
+    #expect(tree.staticProperties.count == 1)
+    #expect(snapshot(tree).contains { $0.hasPrefix("tryExpr ") && $0.hasSuffix(" ? 1") })
+    #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(file)))
 }

@@ -470,4 +470,87 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
     }
     print("String ABI, Unicode and owned return checks passed")
+    #if os(Linux)
+    try verifyEnumWitnesses(root, temp, driver)
+    #endif
 }
+
+#if os(Linux)
+/// Use the official compiler for an internal declaration module and a
+/// consumer. No reference implementation object participates in the link.
+private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("EnumABI")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    func write(_ name: String, _ source: String) throws {
+        try source.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    func tags(_ count: Int) -> String { (0..<count).map { "t\($0)" }.joined(separator: ", ") }
+    try write("First.swift", """
+        enum Status: String, CaseIterable { case idle, ready, running, stopped = "arrêt de service 📱", noRoute = "no-route" }
+        enum Other { case up, down }
+        public enum EnumTools {
+            public static func name() -> String { Status.noRoute.rawValue }
+        }
+        """)
+    try write("Second.swift", """
+        enum Pair { case one, two }
+        enum AlmostFull { case \(tags(255)) }
+        enum Full { case \(tags(256)) }
+        public func identify() -> Int { 42 }
+        """)
+    let sources = [path("First.swift"), path("Second.swift")]
+    let flags = ["-parse-as-library", "-module-name", "EnumLab"]
+    try run(["swiftc"] + flags + ["-enable-testing", "-emit-module", "-emit-module-path",
+                                   path("EnumLab.swiftmodule")] + sources)
+    try write("main.swift", """
+        @testable import EnumLab
+        @inline(never) func check<T>(_ value: T, _ name: String, _ label: String, _ spare: Int) {
+            precondition(String(reflecting: T.self) == "EnumLab." + name)
+            precondition(_typeByName(_mangledTypeName(T.self)!) == T.self)
+            precondition(MemoryLayout<T>.size == 1 && MemoryLayout<T>.alignment == 1)
+            precondition(MemoryLayout<T?>.size == (spare == 0 ? 2 : 1))
+            precondition(MemoryLayout<T??>.size == 1 + max(0, 2 - spare))
+            let values: [T??] = [nil, .some(nil), .some(.some(value))]
+            let boxed: Any = values[2]!!
+            guard case .none = values[0], case .some(.none) = values[1],
+                  let copy = boxed as? T else { fatalError("wrong enum tag") }
+            precondition(String(describing: copy) == label)
+            precondition(Mirror(reflecting: copy).displayStyle == .enum)
+        }
+        let expected = ["idle", "ready", "running", "arrêt de service 📱", "no-route"]
+        var cases = Status.allCases
+        precondition(cases.map { $0.rawValue } == expected)
+        let saved = cases
+        cases.removeFirst()
+        precondition(saved.count == 5 && cases.count == 4)
+        precondition((saved as Any) is [Status])
+        for name in expected {
+            guard let item = Status(rawValue: name) else { fatalError("missing case") }
+            precondition(item.rawValue == name)
+        }
+        guard case .stopped? = Status(rawValue: "arre\\u{302}t de service 📱"),
+              case nil = Status(rawValue: "unknown") else { fatalError("invalid lookup") }
+        check(Status.idle, "Status", "idle", 251)
+        check(Status.noRoute, "Status", "noRoute", 251)
+        check(Other.down, "Other", "down", 254)
+        check(Pair.one, "Pair", "one", 254)
+        check(AlmostFull.t254, "AlmostFull", "t254", 1)
+        check(Full.t255, "Full", "t255", 0)
+        precondition(EnumTools.name() == "no-route" && identify() == 42)
+        print("ok")
+        """)
+    let split = [path("First.o"), path("Second.o")]
+    let outputs = Dictionary(uniqueKeysWithValues: zip(sources, split).map { ($0, ["object": $1]) })
+    try JSONEncoder().encode(outputs).write(to: dir.appendingPathComponent("split.json"))
+    let compile = [driver] + flags + ["--ftls-runtime", "--fast", "-c"]
+    try run(compile + ["-o", path("All.o")] + sources)
+    try run(compile + ["-output-file-map", path("split.json")] + sources)
+    for objects in [[path("All.o")], split] {
+        let runtime = ["Arrays", "Strings"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+        try run(["swiftc", "-I", dir.path, path("main.swift")] + runtime + objects + ["-o", path("client")])
+        guard try run([path("client")]) == "ok" else { throw Failure("enum value witnesses failed") }
+    }
+    print("ARM64 ELF enum value witnesses, reflection and nested optionals passed")
+}
+#endif

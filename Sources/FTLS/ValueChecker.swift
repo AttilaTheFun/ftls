@@ -457,14 +457,23 @@ final class ValueChecker {
                     throw error(id, "tuple destructuring requires Fast")
                 }
                 if try bindTupleLiteral(parts.dropLast(), initializer: parts.last!) { break }
+                let mark = temporaries.count
                 let tuple = try expr(parts.last!)
                 guard case .tuple(let types) = tuple.type, parts.count == types.count + 1 else {
                     throw error(id, "expected a matching tuple")
                 }
-                for (i, name) in parts.dropLast().enumerated() where tree.text(name) != "_" {
-                    let value = Value(type: .scalar(types[i]), first: tuple.first + i, count: 1)
-                    try bind(name, snapshot(value), mutable: false)
+                var offset = tuple.first
+                for (element, name) in zip(types, parts.dropLast()) {
+                    let width = index.lanes(element.type).count
+                    if tree.text(name) != "_" {
+                        let item = Value(type: element.type, first: offset, count: width)
+                        try bind(name, binding(item, at: name), mutable: false)
+                    }
+                    offset += width
                 }
+                // The selected fields now own their copies. Drop the parent,
+                // including any elements discarded by wildcard bindings.
+                _ = endOperands(mark, preserving: .void)
             case .uninitialized:
                 guard let type = resolve(tree.text(first!)), type != .void, !index.managed(type) else { throw error(id, "invalid local type") }
                 let value = allocate(type)
@@ -555,6 +564,7 @@ final class ValueChecker {
                  .statementSwitch:
                 let exits = try statementSwitch(id)
                 returned = returned || exits
+            case .tupleLoop: throw error(id, "tuple loop bindings are unsupported")
             case .forRange: try rangeLoop(id, first!, parts.last!)
             case .loop:
                 let mark = owners.count
