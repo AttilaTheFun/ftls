@@ -163,6 +163,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.list != nil }) == true { return 17 }
         if records?.contains(where: { $0.nested?.nullable == true }) == true { return 16 }
         if records?.contains(where: { $0.packed || $0.flagGetters != nil }) == true { return 15 }
         if records?.contains(where: { $0.realMask != nil || $0.projections != nil }) == true { return 14 }
@@ -214,6 +215,13 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             for record in wordRecords {
                 guard record.valid(module: name), owners.insert(record.name).inserted else {
                     throw file.error(0, "invalid or duplicate record in \(name)")
+                }
+                if let list = record.list, list.element != "String" {
+                    guard let element = wordRecords.first(where: { $0.name == list.element }),
+                          !record.sendable || element.sendable, !record.equatable || element.equatable,
+                          !record.hashable || element.hashable else {
+                        throw file.error(0, "missing or incompatible record array element")
+                    }
                 }
                 for flag in record.flagGetters ?? [] {
                     guard record.indirect, isIdentifier(flag), flag != "_", !record.fields.contains(flag),

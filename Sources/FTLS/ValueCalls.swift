@@ -687,6 +687,9 @@ extension ValueChecker {
         tree = callee.tree
         scopes = [[:]]
         receiver = nil
+        // An empty array has no subexpressions that could capture caller
+        // state. Register its owned buffer on the normal cleanup stack.
+        if tree[node].kind == .array && tree.children(node).isEmpty { inDefault = false }
         return try require(node, p.type)
     }
 

@@ -90,6 +90,7 @@ extension ValueChecker {
     }
 
     func readCell(_ base: Value, item: String, keyed: Bool, key: Value, at id: NodeID) throws -> Value {
+        if index.listAccessors[item] != nil { throw error(id, "record array subscript unsupported") }
         if let native = index.nativeUnions[item] {
             return try nativeRead(base, layout: native.layout, keyed: keyed, key: key, at: id)
         }
@@ -118,6 +119,7 @@ extension ValueChecker {
         if case .record(let name) = item.type, let native = index.nativeUnions[name] {
             return nativeStore(target, key: key, item: item, unique: unique, layout: native.layout)
         }
+        if index.listAccessors[item.type.name] != nil { throw error(id, "record array append unsupported") }
         let cell = try packCell(item, at: id)
         if let key {
             body.code.append(.literal(.bool, unique ? 1 : 0))

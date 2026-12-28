@@ -178,6 +178,7 @@ final class ValueChecker {
         // validation instructions before assigning the parameter slots.
         for parameter in info.parameters where parameter.defaultValue != nil {
             _ = try defaultArgument(info, parameter, at: fn.body)
+            temporaries.removeAll(keepingCapacity: true)
             body = Body()
         }
         if let owner = info.receiver {

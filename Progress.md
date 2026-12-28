@@ -1691,3 +1691,29 @@ and hashing. The JSON extension is internal. Bazel's action and
 worker manifest matched the same paths. SwiftPM, Bazel, both worker
 modes, 124 parser comparisons and independent Node scalar checks
 passed. The complete build still stopped at AgentAccount line 3.
+
+## Native arrays in indirect records
+
+FTLS exports an array of Strings or a supported Codable record as
+one stored reference. Generic operations receive the element's Swift
+metadata. The declaration can use an empty default. Array fields
+participate in copying, destruction, reflection, Codable, equality
+and hashing. Subscripts and appending records inside FTLS bodies are
+separate work.
+
+The emitter now uses four bits per field for every record. These
+codes replace the small 16-bit shape with four-bit masks and the
+extended byte masks. The runtime still reads those earlier encodings.
+The interface validates the version determined by its features as
+before. Existing compatible interfaces remain readable. Version 17
+adds a list field. Rebuild new objects with the corresponding runtime.
+
+Nimbus Linux ARM64 checked 818b59c with SwiftPM, Bazel, both worker
+modes, 124 parser comparisons and Node scalar checks. The isolated
+Bazel consumer and manifest covered 37 originals including AgentAccount
+and AgentModel. Whole, split and relinked clients passed at -Onone and
+-O. AgentAccount matched size and stride 40 and offsets 0, 16, 24, 32.
+The full action stops on AgentCatalog line 3 before the app build.
+On 7e2510b the SwiftPM tests and driver also checked a byte following
+an array at offset 24, empty defaults, copy-on-write and a tracked
+heap String's reference count across 32 iterations.

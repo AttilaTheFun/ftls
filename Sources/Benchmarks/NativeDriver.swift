@@ -945,16 +945,44 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var start: Double
             public var end: Double?
             public var mode: Mode
+            public var pinned: Bool
             public var elapsed: Double?
             public var reason: String?
 
-            public init(label: String, start: Double, end: Double? = nil, mode: Mode = .active) {
+            public init(label: String, start: Double, end: Double? = nil, mode: Mode = .active, pinned: Bool = false) {
                 self.label = label
                 self.start = start
                 self.end = end
                 self.mode = mode
+                self.pinned = pinned
             }
             public var active: Bool { mode == .active }
+        }
+        """)
+    try write("Tags.swift", """
+        public struct Tags: Codable, Hashable {
+            public var label: String
+            public var names: [String]
+            public var visible: Bool
+            public var title: String
+            public init(label: String, names: [String] = [], visible: Bool, title: String) {
+                self.label = label
+                self.names = names
+                self.visible = visible
+                self.title = title
+            }
+        }
+        """)
+    try write("Batch.swift", """
+        public struct Batch: Codable, Hashable {
+            public var note: String?
+            public var entries: [Meter]
+            public var label: String
+            public init(note: String? = nil, entries: [Meter] = [], label: String) {
+                self.note = note
+                self.entries = entries
+                self.label = label
+            }
         }
         """)
     try write("Meter.swift", """
@@ -973,7 +1001,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -987,6 +1015,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("main.swift", #"""
         import Foundation
         import WireABI
+        import Glibc
         @inline(never) func indirect<T: Equatable>(_ item: T, _ other: T) {
             let erased: Any = item
             precondition(erased as? T == item && erased is any Equatable)
@@ -997,6 +1026,36 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        @inline(never) func references(_ value: String) -> Int {
+            let bits = unsafeBitCast(value, to: (UInt, UInt).self)
+            precondition(bits.1 >> 60 == 0)
+            let count = unsafeBitCast(dlsym(nil, "swift_retainCount")!,
+                                      to: (@convention(c) (UnsafeRawPointer) -> Int).self)
+            return withExtendedLifetime(value) { count(UnsafeRawPointer(bitPattern: bits.1)!) }
+        }
+        @inline(never) func checkTags(_ value: String) throws {
+            let empty = Tags(label: "a", visible: true, title: "b")
+            precondition(empty.names.isEmpty)
+            var row = Tags(label: "a", names: [value], visible: true, title: "b")
+            let snapshot = row
+            row.names.append("second")
+            precondition(row.names == [value, "second"] && snapshot.names == [value])
+            row.visible = false
+            precondition(!row.visible && snapshot.visible && row.title == "b")
+            indirect(row, snapshot)
+            let copy = try JSONDecoder().decode(Tags.self, from: JSONEncoder().encode(row))
+            precondition(copy == row && Set([copy, snapshot, row]).count == 2)
+            row.names = []
+            precondition(copy.names.count == 2 && snapshot.names.count == 1)
+        }
+        precondition(MemoryLayout<Tags>.offset(of: \Tags.names) == 16)
+        precondition(MemoryLayout<Tags>.offset(of: \Tags.visible) == 24)
+        let tracked = String(repeating: "owned", count: 100 + CommandLine.arguments.count)
+        let before = references(tracked)
+        for _ in 0..<32 { try checkTags(tracked) }
+        // Measure outside precondition's autoclosure, which can retain tracked.
+        let after = references(tracked)
+        precondition(after == before)
         precondition(MemoryLayout<Meter>.offset(of: \Meter.scale) == 25)
         for scale: Meter.Scale? in [nil, .low, .high] {
             var meter = Meter(label: long, level: 2.5, scale: scale)
@@ -1007,6 +1066,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             meter.level = nil
             precondition(meter.scale == scale && meter != decoded)
             indirect(meter, decoded)
+            var batch = Batch(label: long)
+            precondition(batch.entries.isEmpty)
+            batch.entries = [meter, decoded]
+            let other = batch
+            batch.entries.removeLast()
+            let data = try JSONEncoder().encode(other)
+            let clone = try JSONDecoder().decode(Batch.self, from: data)
+            precondition(clone == other && clone.entries.count == 2 && Set([batch, clone, other]).count == 2)
+            indirect(batch, other)
         }
         struct StockTiming: Hashable {
             var label: String
@@ -1030,6 +1098,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         var span = Span(label: long, start: -3.5)
         precondition(span.active && span.elapsed == nil && span.end == nil && span.reason == nil)
         precondition(MemoryLayout<Span>.offset(of: \Span.mode) == 33)
+        precondition(!span.pinned && MemoryLayout<Span>.offset(of: \Span.pinned) == 34)
+        span.pinned = true
         span.mode = .paused
         span.end = 3.5
         span.reason = long
@@ -1039,7 +1109,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let restored = try JSONDecoder().decode(Span.self, from: serialized)
         precondition(restored == span && restored.hashValue == span.hashValue)
         span.end = nil
-        precondition(span.mode == .paused && span != restored)
+        precondition(span.mode == .paused && span.pinned && span != restored)
         for note: String? in [nil, long] {
             var row = Log(time: 1.25, state: .on, source: long, target: "dst", note: note)
             row.time += 1
