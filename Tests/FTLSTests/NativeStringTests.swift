@@ -328,9 +328,11 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     var session = compiler.makeSession()
     session.update(SourceFile(name: "Packed.swift", source: source))
     _ = try session.compile(to: .arm64(.linux))
-    let record = try #require(session.moduleInterface?.wordRecords?.first)
-    #expect(record.fields.indices.map(record.offset) == [0, 16, 17, 24])
-    #expect(record.size == 40)
+    let api = try #require(session.moduleInterface)
+    #expect(api.version == 15)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public let `first`: Swift.Bool"))
+    #expect(declarations.contains("public let `second`: Swift.Bool"))
 }
 
 @Test func publicRawEnumMembers() throws {
