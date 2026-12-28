@@ -300,6 +300,13 @@ struct ARM64: ~Copyable {
             let offset = frame.spill(first)
             code.emit(0x910003e8 | UInt32(offset & 4095) << 10) // add x8,sp,#lo
             if offset >= 4096 { code.emit(0x91400108 | UInt32(offset >> 12) << 10) }
+            if callee.swiftRecord {
+                // The callee writes one byte for Bool. Clear its entire private
+                // spill slot first so later word loads see a zero extension.
+                for i in 0..<callee.resultCount where callee.resultType(i) == .bool {
+                    code.access(31, .u64, i * 8, load: false, base: 8)
+                }
+            }
         }
         code.calls.append(.init(offset: code.words.count * 4, symbol: slot))
         code.emit(0x94000000)
@@ -586,7 +593,8 @@ struct ARM64: ~Copyable {
                     if let saved = frame.savedResultPointer { code.access(8, .u64, saved, load: true) }
                     for i in (0..<signature.resultCount).reversed() {
                         let value = pop()
-                        code.access(value, signature.resultType(i), i * 8, load: false, base: 8)
+                        let type = signature.resultType(i)
+                        code.access(value, type, i * 8, load: false, base: 8, argument: signature.swiftRecord && type == .bool)
                     }
                 } else if signature.result != .void {
                     let result = pop()

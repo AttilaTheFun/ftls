@@ -11,7 +11,7 @@ struct EnumDescriptor: Sendable {
     var codable = false
 }
 
-/// Swift ABI records for payload-free enums and frozen Int structs on AArch64 ELF.
+/// Swift ABI records for payload-free enums and frozen records on AArch64 ELF.
 /// The object writer keeps its six original sections and appends each of these
 /// sections and its relocation table. No target addresses are known here.
 struct ELFMetadata {
@@ -240,7 +240,7 @@ struct ELFMetadata {
         for record in records {
             exported = true
             try emit(record, module: module, getTag: getTag, storeTag: getTag + 1, text: &text, strings: &strings)
-            if record.optional != 0 {
+            if record.needsWrapper {
                 guard let slot = initializers[record.name],
                       let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
                     throw SourceFile(name: module, source: "").error(0, "missing record initializer")
@@ -558,6 +558,32 @@ extension ELFMetadata {
                                             text: inout Bytes, strings: inout Bytes) {
         let start = text.count
         var register = 0
+        if record.managed != nil {
+            // The Swift initializer consumes every String parameter. Save
+            // each bridge object while the FTLS body borrows it. The body
+            // writes its independently owned result to the caller's x8.
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            text.words(0xd100c3ff, 0xf90013fe) // reserve 48, save LR
+            var count = 0
+            for i in record.parameters {
+                if record.isString(i) {
+                    text.words(0xf90003e0 | (count << 10) | (register + 1))
+                    count += 1
+                    register += 1
+                }
+                register += 1
+            }
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000)
+            for slot in (0..<count).reversed() {
+                text.words(0xf94003e0 | (slot << 10))
+                textRelocations.quads(text.count, (release << 32) | 283, 0)
+                text.words(0x94000000)
+            }
+            text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         // Swift passes (payload, isNil), FTLS passes (isPresent, payload).
         for i in record.parameters {
             if record.isOptional(i) {
@@ -585,8 +611,9 @@ extension ELFMetadata {
         recordMethod(name, start, text.count, strings: &strings)
     }
 
-    private mutating func trivialWitnesses(size: Int, getTag: Int, storeTag: Int, text: inout Bytes,
+    private mutating func recordWitnesses(_ record: WordRecord, getTag: Int, storeTag: Int, text: inout Bytes,
                                             strings: inout Bytes) -> Int {
+        let size = record.size
         let bufferCopy = text.count
         if size > 24 {
             // Swift stores an out-of-line value in a reference-counted box.
@@ -606,23 +633,50 @@ extension ELFMetadata {
         }
         let noop = text.count
         text.words(0xd65f03c0)
-        // No spare inhabitants. The standard library handles the tag bytes
-        // following the payload, including nested Optional<T>.
+        var destroy = noop, initialize = copy, assign = copy, takeAssign = copy
+        if record.managed != nil {
+            destroy = text.count
+            text.words(0xd2800001 | (record.shape << 5))
+            tailCall("ftls1_record_destroy", text: &text, strings: &strings)
+            initialize = text.count
+            text.words(0xd2800002 | (record.shape << 5))
+            tailCall("ftls1_record_copy", text: &text, strings: &strings)
+            assign = text.count
+            text.words(0xd2800002 | (record.shape << 5))
+            tailCall("ftls1_record_assign", text: &text, strings: &strings)
+            takeAssign = text.count
+            text.words(0xd2800002 | (record.shape << 5))
+            tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
+        }
+        // Linux ARM64 uses low invalid addresses of the first String's
+        // object word for 4096 extra inhabitants. Other tags use the
+        // generic runtime's discriminator following the payload.
+        let spare = record.fields.indices.first(where: record.isString).map { record.slot($0) + 1 }
         let get = text.count
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)
-        text.words(0x14000000, 0x2a1f03e0, 0xd65f03c0)
+        text.words(0x14000000)
+        if let spare {
+            text.words(0xf9400009 | (spare << 10), 0xf140053f) // ldr x9, [x0,#offset] ; cmp x9,#4096
+            text.words(0x11000529, 0x1a9f3120) // add w9,w9,#1 ; csel w0,w9,wzr,lo
+        } else { text.words(0x2a1f03e0) }
+        text.words(0xd65f03c0)
         let store = text.count
         text.words(0x10000044)
         textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
-        text.words(0x14000000, 0xd65f03c0)
+        text.words(0x14000000)
+        if let spare {
+            text.words(0x51000421, 0xf9000001 | (spare << 10)) // str zero-extended tag - 1
+        }
+        text.words(0xd65f03c0)
         let rw = Section.metadata.rawValue
         let offset = parts[rw].data.count
-        for function in [bufferCopy, noop, copy, copy, copy, copy, get, store] {
+        for function in [bufferCopy, destroy, initialize, assign, copy, takeAssign, get, store] {
             parts[rw].pointer(to: localCount, offset: function, absolute: true)
         }
         parts[rw].data.quads(size, (size + 7) & ~7)
-        parts[rw].data.words(size > 24 ? 0x20007 : 7, 0)
+        if spare != nil { parts[rw].data.words(0x2030007, 4096) }
+        else { parts[rw].data.words(size > 24 ? 0x20007 : 7, 0) }
         return offset
     }
 
@@ -636,7 +690,7 @@ extension ELFMetadata {
         let refs = Section.typeRefs.rawValue
         let fields = Section.fields.rawValue
         let count = record.fields.count
-        let table = trivialWitnesses(size: record.size, getTag: getTag, storeTag: storeTag, text: &text, strings: &strings)
+        let table = recordWitnesses(record, getTag: getTag, storeTag: storeTag, text: &text, strings: &strings)
         let name = parts[ro].data.string(record.name)
         parts[ro].data.align(4)
         let descriptor = parts[ro].data.count
@@ -673,6 +727,10 @@ extension ELFMetadata {
         let intRef = parts[refs].data.string("Si")
         parts[refs].data.align(2)
         let optionalRef = parts[refs].data.string("SiSg")
+        parts[refs].data.align(2)
+        let stringRef = parts[refs].data.string("SS")
+        parts[refs].data.align(2)
+        let boolRef = parts[refs].data.string("Sb")
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
         parts[fields].data.words(0, 12 << 16, count)
         for (i, field) in record.fields.enumerated() {
@@ -681,22 +739,41 @@ extension ELFMetadata {
             }
             let writable = record.isMutable(i)
             let optional = record.isOptional(i)
-            let member = base + (optional ? "SiSg" : "Si")
+            let string = record.isString(i)
+            let boolean = record.isBool(i)
+            let member = base + (string ? "SS" : boolean ? "Sb" : optional ? "SiSg" : "Si")
             let slot = record.slot(i)
             let label = parts[ro].data.string(field)
             parts[fields].data.words(writable ? 2 : 0)
-            parts[fields].pointer(to: Section.typeRefs.symbol, offset: optional ? optionalRef : intRef)
+            let ref = string ? stringRef : boolean ? boolRef : optional ? optionalRef : intRef
+            parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
-            text.words(0xaa0003e0 | (slot << 16))
-            if optional { text.words(0x53001c01 | ((slot + 1) << 5)) } // uxtb w1, wTag
-            text.words(0xd65f03c0)
+            if string {
+                text.words(0xa9400680 | (slot << 15)) // ldp x0,x1,[x20,#offset]
+                tailCall("ftls1_string_copy", text: &text, strings: &strings)
+            } else if boolean {
+                text.words(0x39400280 | (slot << 13), 0xd65f03c0)
+            } else if record.managed != nil {
+                text.words(0xf9400280 | (slot << 10), 0xd65f03c0)
+            } else {
+                text.words(0xaa0003e0 | (slot << 16))
+                if optional { text.words(0x53001c01 | ((slot + 1) << 5)) } // uxtb w1, wTag
+                text.words(0xd65f03c0)
+            }
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
                 let set = text.count
-                text.words(0xf9000280 | (slot << 10))
-                if optional { text.words(0x39000281 | ((slot + 1) << 13)) }
-                text.words(0xd65f03c0)
+                if string {
+                    text.words(0x91000282 | (slot << 13)) // add x2,x20,#offset
+                    tailCall("ftls1_record_setString", text: &text, strings: &strings)
+                } else if boolean {
+                    text.words(0x39000280 | (slot << 13), 0xd65f03c0)
+                } else {
+                    text.words(0xf9000280 | (slot << 10))
+                    if optional { text.words(0x39000281 | ((slot + 1) << 13)) }
+                    text.words(0xd65f03c0)
+                }
                 recordMethod(member + "vs", set, text.count, strings: &strings)
                 let modify = text.count
                 // Yield (&resume, &self.field) for in-place mutation.
@@ -715,6 +792,8 @@ extension ELFMetadata {
             if entry.key == nil { flags |= 2 }
             if entry.decodeDefault { flags |= 4 }
             if entry.value == nil { flags |= 8 }
+            if record.isString(entry.index) { flags |= 16 }
+            if record.isBool(entry.index) { flags |= 32 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
             parts[ro].data.words(flags, start, cursor)
@@ -733,7 +812,17 @@ extension ELFMetadata {
     private mutating func wordCall(_ target: String, first: Int, record: WordRecord, keys: Int? = nil,
                                     result: Bool = false, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
-        let shape = record.fields.count | (Int(record.optional) << 8)
+        let shape = record.shape
+        if record.managed != nil {
+            // Large concrete results arrive indirectly in x8, and methods
+            // receive the address of self in x20 just like their witnesses.
+            if result { text.words(0xaa0803e1) }
+            else { text.words(0xaa1403e0 | first) }
+            if let keys { address(.descriptors, keys, register: first + 1, text: &text) }
+            else { text.words(0xd2800000 | (shape << 5) | (first + 1)) }
+            tailCall(target, text: &text, strings: &strings)
+            return
+        }
         text.words(0xd100c3ff, 0xf90013fe) // sub sp, sp, #48 ; str lr, [sp, #32]
         if !result {
             for i in 0..<count { text.words(0xf90003e0 | (i << 10) | (i + first)) }
@@ -759,7 +848,7 @@ extension ELFMetadata {
     private mutating func recordProtocols(_ record: WordRecord, prefix: String, descriptor: Int, value: Int,
                                           keys: Int, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
-        let shape = record.fields.count | (Int(record.optional) << 8)
+        let shape = record.shape
         let initStart = text.count
         wordCall("ftls1_record_decode", first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
         recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
@@ -785,7 +874,13 @@ extension ELFMetadata {
         guard record.equatable else { return }
         let compare = text.count
         let equal: Int
-        if record.optional != 0 {
+        if record.managed != nil {
+            text.words(0xd2800002 | (shape << 5))
+            tailCall("ftls1_record_equal", text: &text, strings: &strings)
+            equal = text.count
+            text.words(0xd2800002 | (shape << 5))
+            tailCall("ftls1_record_equal", text: &text, strings: &strings)
+        } else if record.optional != 0 {
             // Never compare the unspecified payload of nil or alignment
             // padding. Reconstitute both values for the field-wise helper.
             text.words(0xd10143ff, 0xf90023fe) // reserve 80, save LR at 64

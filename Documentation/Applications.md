@@ -387,9 +387,9 @@ swiftc -I . main.swift Protocol.o "$runtime/Records.swift" -o client
 ./client
 ```
 
-The Linux ARM64 record path exports frozen structs with public `Int`
-and `Int?` properties and a single public initializer. Up to four
-64-bit words fit in this implementation. An optional takes two words,
+The Linux ARM64 record path exports frozen structs with a single public
+initializer. Records of public `Int` and `Int?` fields use up to four
+64-bit words. An optional takes two words,
 including its tag. Trailing padding belongs to the stride. For example,
 a record with an `Int` and a trailing `Int?` has size 17 and stride 24.
 FTLS compiles the initializer body and emits metadata, accessors and
@@ -398,8 +398,60 @@ the requested protocol witnesses. The runtime uses keyed containers.
 The tests under `Tests/Toolchain` cover missing and null optionals,
 literal defaults, a private String-backed `CodingKeys` enum that changes
 key order and names and omits a property, error paths, hash collections
-and copying through `Any`. Managed fields, nested public types and
-custom protocol implementations require further compiler work.
+and copying through `Any`.
+
+### Testing records with owned Strings
+
+Use the same pinned checkout to compile five source files with FTLS. Run
+from the FTLS root in a new shell with `VISOR` set. The client prints
+the number of decoded sessions and the size of a migration file in bytes.
+
+```sh
+swift build --product swiftc
+compiler="$PWD/.build/debug/swiftc"
+runtime="$PWD/Sources/FTLSRuntime"
+sources="$VISOR/libraries/visor_protocol/Sources"
+out="$(mktemp -d)"
+cd "$out"
+"$compiler" --compatible --ftls-runtime -module-name VisorProtocol \
+    -parse-as-library -c -o Protocol.o \
+    -emit-module-interface-path VisorProtocol.swiftinterface \
+    --ftls-manifest coverage.json "$sources/DirectorySession.swift" \
+    "$sources/MigrationFile.swift" "$sources/RelayEndpoint.swift" \
+    "$sources/SessionBackupItem.swift" "$sources/SlashCommand.swift"
+swiftc -frontend -compile-module-from-interface VisorProtocol.swiftinterface \
+    -module-name VisorProtocol -o VisorProtocol.swiftmodule
+cat > main.swift <<'SWIFT'
+import Foundation
+import VisorProtocol
+let text = String(repeating: "session", count: 12)
+let item = DirectorySession(id: "one", name: text)
+var copy = item
+copy.name.append("!")
+copy.busy.toggle()
+let data = try JSONEncoder().encode([item, copy])
+let decoded = try JSONDecoder().decode([DirectorySession].self, from: data)
+precondition(decoded == [item, copy] && Set(decoded).count == 2)
+precondition(item.name == text && copy.busy && !item.busy)
+print(decoded.count, MemoryLayout<MigrationFile>.size)
+SWIFT
+swiftc -I . main.swift Protocol.o "$runtime"/*.swift -o client
+./client
+```
+
+These structs return indirectly. FTLS uses the Swift caller's storage
+for the result, including a one-byte store for a final `Bool`. A
+`MigrationFile` occupies 41 bytes with a stride of 48. The value
+witnesses retain the Strings on copy and transfer ownership on a move.
+When decoding throws, the runtime destroys only the Strings it already
+initialized, in reverse coding order.
+
+FTLS metadata version 5 describes these layouts. The supported form has
+three or four public properties occupying five to eight words, including
+at least one `String`. Other fields can be `Int` or `Bool`. Boolean fields
+cannot be adjacent. Empty String and Boolean literals are supported as
+initializer parameter defaults. Optional managed fields, nested public
+types and custom protocol implementations still require compiler work.
 
 ## Reproducing the headless overlays
 

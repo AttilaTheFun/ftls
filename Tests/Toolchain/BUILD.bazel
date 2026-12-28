@@ -34,7 +34,7 @@ ftls_swift_library(
 
 ftls_swift_library(
     name = "WireValues",
-    srcs = ["WireValues.swift"],
+    srcs = ["InlineValues.swift", "WireValues.swift"],
     module_name = "WireValues",
     runtime = True,
     tags = ["manual"],
@@ -43,7 +43,7 @@ ftls_swift_library(
 
 swift_test(
     name = "ToolchainTests",
-    srcs = ["ToolchainTests.swift"],
+    srcs = ["Ownership.swift", "ToolchainTests.swift"],
     features = ["swift.enable_v6"],
     deps = [":Report", ":Measurements"] + select({
         "@platforms//os:linux": [":WireValues"],

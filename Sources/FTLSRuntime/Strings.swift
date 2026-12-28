@@ -163,7 +163,7 @@ public func enumRawHash(_ seed: Int, _ tag: UInt8, _ offsets: UnsafePointer<UInt
 // throwing calls in Swift so the standard error register and ownership
 // conventions also apply when a container throws before initialization.
 @_silgen_name("ftls1_enum_decode")
-public func enumDecode(_ decoder: any Decoder, _ output: UnsafeMutableRawPointer,
+public func enumDecode(_ decoder: consuming any Decoder, _ output: UnsafeMutableRawPointer,
                        _ offsets: UnsafePointer<UInt32>, _ count: Int) throws {
     let input = try decoder.singleValueContainer()
     let raw = try input.decode(String.self)

@@ -49,6 +49,9 @@ struct Signature: Hashable, Sendable {
     var swiftOptional = false
     var swiftString = false
     var swiftTuple = false
+    // Indirect frozen record results use the actual field widths. In
+    // particular a trailing Bool does not own the stride padding.
+    var swiftRecord = false
     // Swift uses a null object word for Optional<Array> and Optional<String>.
     // FTLS keeps an explicit tag, including inside a private Swift function.
     var nullableTags: UInt32 = 0

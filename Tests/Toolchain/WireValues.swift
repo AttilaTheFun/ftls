@@ -74,3 +74,54 @@ public struct RangePair: Codable, Hashable {
         self.end = end
     }
 }
+
+public struct Entry: Codable, Hashable, Sendable {
+    public var index: Int
+    public var title: String
+    public var body: String
+    public init(index: Int, title: String, body: String = "") {
+        self.index = index
+        self.title = title
+        self.body = body
+    }
+}
+
+public struct Message: Codable, Hashable, Sendable {
+    public var sender: String
+    public var title: String
+    public var body: String
+    public init(sender: String, title: String = "", body: String = "") {
+        self.sender = sender
+        self.title = title
+        self.body = body
+    }
+}
+
+public struct Attachment: Codable, Hashable {
+    public var title: String
+    public var location: String
+    public var count: Int
+    public var visible: Bool
+    public init(title: String, location: String, count: Int, visible: Bool = true) {
+        self.title = title
+        self.location = location
+        self.count = count
+        self.visible = visible
+    }
+}
+
+public struct Header: Codable, Hashable {
+    public var active: Bool
+    public var key: String
+    public var value: String
+    public init(active: Bool = false, key: String, value: String) {
+        self.active = active
+        self.key = key
+        self.value = value
+    }
+}
+
+public func attachmentFlag(_ value: Bool) -> Bool {
+    let item = Attachment(title: "note", location: "inbox", count: 7, visible: value)
+    return item.visible
+}

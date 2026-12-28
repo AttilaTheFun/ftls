@@ -265,3 +265,65 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
     }
 }
+
+@Test func managedRecordSignatures() throws {
+    let source = #"""
+        public struct Letter: Codable, Hashable {
+            public var number: Int
+            public let title: String
+            public var body: String
+            public init(number: Int, title: String, body: String = "") {
+                self.number = number
+                self.title = title
+                self.body = body
+            }
+        }
+        """#
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Letter.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 5)
+    let encoded = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: encoded)
+    #expect(decoded == api)
+    let declarations = try decoded.swiftDeclarations()
+    #expect(declarations.contains("public let `title`: Swift.String"))
+    #expect(declarations.contains("Swift.String = \"\""))
+    // Reject a downgraded format even if the integer-only fields appear plausible.
+    var object = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    object["version"] = 4
+    let invalid = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
+    #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    for (from, to) in [
+        ("number: Int", "number: Int?"),
+        ("title: String", "title: String?"),
+        ("body: String = \"\"", "body: String = \"text\""),
+        ("title: String", "title: Int"),
+        ("var body: String", "var body: String = \"\""),
+    ] {
+        let bad = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
+    }
+}
+
+@Test func packedBooleanRecordRejected() throws {
+    let source = """
+        public struct Packed: Codable {
+            public let name: String
+            public let first: Bool
+            public let second: Bool
+            public let body: String
+            public init(name: String, first: Bool, second: Bool, body: String) {
+                self.name = name
+                self.first = first
+                self.second = second
+                self.body = body
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+}
