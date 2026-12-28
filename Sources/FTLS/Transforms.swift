@@ -106,6 +106,47 @@ extension ValueChecker {
                 throw error(id, flat ? "flatMap requires an optional result" : "expected a nonoptional map result")
             }
             return try finishOptional(value, mark: mark, at: id)
+        case .collection(let item, let keyed) where method == "map":
+            let i = zero(.scalar(.nativeInt))
+            cellCall(keyed ? .countMap : .countList, source)
+            let count = scalar(.nativeInt)
+            let output = allocate(.array(.string))
+            arrayCall(.string, .make, arraySeed(.string), count)
+            pop(output)
+            // Snapshot the keys once in Dictionary iteration order.
+            // source stays alive and immutable across the transformation.
+            let keys: Value?
+            if keyed {
+                cellCall(.keys, source)
+                let list = allocate(.array(.string))
+                pop(list)
+                keys = list
+            } else { keys = nil }
+            body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+            let input: Value
+            if let keys {
+                arrayCall(.string, .get, keys, i)
+                let key = try arrayItem(.string, at: id)
+                let value = try readCell(source, item: item, keyed: true, key: key, at: id)
+                body.code += [.get(value.first), .not, .branch, .unreachable, .end]
+                input = allocate(.tuple([TupleElement(label: "key", type: .string),
+                                         TupleElement(label: "value", type: .record(item))]))
+                // Both projections borrow from per-element temporaries.
+                copy(key, to: input.first)
+                copy(Value(type: .record(item), first: value.first + 1, count: value.count - 1),
+                     to: input.first + key.count)
+            } else {
+                input = try readCell(source, item: item, keyed: false, key: i, at: id)
+            }
+            scopes[scopes.count - 1][name] = Place(value: input, mutable: false)
+            let text = try require(expression, .string)
+            arrayCall(.string, .set, output, i, text)
+            pop(output)
+            _ = endOperands(mark, preserving: .void)
+            body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
+                          .set(i.first), .repeatLoop]
+            if let keys { manage(keys, copy: false) }
+            return try acceptOwned(output, at: id)
         case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex"].contains(method):
             let i = zero(.scalar(.nativeInt))
             arrayCall(element, .count, source)

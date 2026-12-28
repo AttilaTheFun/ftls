@@ -174,6 +174,11 @@ extension ValueChecker {
                         throw error(id, "expected numeric argument")
                     }
                     if s == from { return value }
+                    if index.runtime, from == .f64, s == .i64 || s == .nativeInt {
+                        stringCall(.integerDouble, value)
+                        if s != .i64 { body.code.append(.convert(.i64, s)) }
+                        return scalar(s)
+                    }
                     if s.integer {
                         guard from.integer else { throw error(id, "expected integer argument") }
                         return checkedConversion(value, from: from, to: s)
@@ -401,6 +406,18 @@ extension ValueChecker {
                 body.code += [.set(result.first + 1), .get(result.first + 1), .literal(.nativeInt, 0),
                               .binary(.ge, .nativeInt), .set(result.first)]
                 return result
+            }
+            if index.runtime, value.type == .scalar(.f64), name == "rounded" {
+                if args.isEmpty {
+                    stringCall(.roundDouble, value)
+                } else {
+                    guard args.count == 1, args[0].label == "_", tree[args[0].value].kind == .member,
+                          tree.children(args[0].value).isEmpty, tree.text(args[0].value) == "towardZero" else {
+                        throw error(id, "unsupported floating-point rounding rule")
+                    }
+                    stringCall(.truncateDouble, value)
+                }
+                return scalar(.f64)
             }
             if value.type == .string, name == "index", args.count == 1, args[0].label == "after" {
                 stringCall(.indexAfter, value, try require(args[0].value, .stringIndex))

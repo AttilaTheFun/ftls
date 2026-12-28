@@ -221,3 +221,12 @@ public func parseDouble(_ text: String) -> (Bool, UInt64) {
     guard let value = Double(text) else { return (false, 0) }
     return (true, value.bitPattern)
 }
+
+@_silgen_name("ftls1_string_roundDouble")
+public func roundDouble(_ value: Double) -> Double { value.rounded() }
+
+@_silgen_name("ftls1_string_truncateDouble")
+public func truncateDouble(_ value: Double) -> Double { value.rounded(.towardZero) }
+
+@_silgen_name("ftls1_string_integerDouble")
+public func integerDouble(_ value: Double) -> Int64 { Int64(value) }

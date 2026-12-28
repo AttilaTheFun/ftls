@@ -417,6 +417,27 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             if copy != nested { return -12 }
             return score(nested) + score(list[1]) + score(list[2]) + score(list[3]) + score(list[4])
         }
+        func display(_ node: Branch) -> String {
+            switch node {
+            case .ratio(let n):
+                if n == n.rounded() && abs(n) < 1e15 { return String(Int64(n)) }
+                return String(n)
+            case .text(let t): return t
+            case .list(let children):
+                return children.map { $0.displayText() }.joined(separator: ",")
+            case .map(let fields):
+                let parts = fields.map { "\($0.key)=\($0.value.displayText())" }
+                return parts.joined(separator: ";")
+            default: return "-"
+            }
+        }
+        extension Branch {
+            func displayText() -> String { display(self) }
+        }
+        public func report(_ text: String, _ n: Double) -> String {
+            let tree = Branch.map(["items": .list([.text(text), .ratio(n), .ratio(n.rounded(.towardZero))])])
+            return display(tree)
+        }
         public func matching(_ c: UInt32) -> String {
             let scalar = Unicode.Scalar(c)
             var result = "x"
@@ -568,6 +589,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(scanDigits("7") == -2 && scanDigits("12é") == -3)
         precondition(scanDigits("123") == -4 && scanDigits("1234") == 1234)
         precondition(scanDigits("000000001234") == 1234)
+        precondition(report("🌿", -3.5) == "items=🌿,-3.5,-3")
         precondition(inspect("🌿", 3) == 26)
         precondition(linkNames(false) == ["local", "remote-link"])
         precondition(linkNames(true) == ["local", "remote-link", "older connection type"])
@@ -624,6 +646,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(fallback("") == escaped())
         precondition(repaired([255, 97, 128]) == "�a�")
         for x in results {
+            precondition(report(x, 4.0) == "items=" + x + ",4,4")
             precondition(inspect(x, x.count) == 3 * x.count + 21)
             let y = "ß😅" + x
             precondition(roundTrip(y) == y && joined(x, y) == x + "\n\n" + y)
