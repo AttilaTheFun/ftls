@@ -222,7 +222,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         var text = "// FTLS scalar declarations for \(name)\n"
         for record in wordRecords ?? [] { text += record.declarations }
         for item in rawEnums ?? [] {
-            text += "public enum `\(item.name)` : Swift.String, Swift.Hashable"
+            // Interface-only clients can import resiliently. Concrete
+            // entry points require a direct byte receiver in either mode.
+            text += "@frozen public enum `\(item.name)` : Swift.String, Swift.Hashable"
             if item.sendable { text += ", Swift.Sendable" }
             if item.codable { text += ", Swift.Codable" }
             if item.iterable { text += ", Swift.CaseIterable" }

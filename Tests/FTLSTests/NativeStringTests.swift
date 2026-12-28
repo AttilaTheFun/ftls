@@ -346,6 +346,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(api.version == 6)
     let decoded = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
     let text = try decoded.swiftDeclarations()
+    #expect(text.contains("@frozen public enum `Route`"))
     #expect(text.contains("public var `title`: Swift.String { get }"))
     #expect(text.contains("public func `accepts`(_ p0: Swift.String, `limit` p1: Swift.Int) -> Swift.Bool"))
     for extra in [

@@ -131,6 +131,14 @@ struct ObjectFile {
             try metadata.emit(module: api.name, owners: owners, records: records,
                               initializers: initializers, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count)
+            let declared = Set(owners.map(\.name))
+            for item in api.rawEnums ?? [] where declared.contains(item.name) {
+                for member in item.members ?? [] where member.getter {
+                    if let getter = member.symbol(module: api.name, owner: item.name) {
+                        metadata.computedProperty(getter, strings: &table.strings)
+                    }
+                }
+            }
             for slot in definitions {
                 let decl = index.declarations[slot]
                 guard let entry = decl.enumEntry else { continue }

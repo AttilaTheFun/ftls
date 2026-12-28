@@ -554,6 +554,16 @@ extension ELFMetadata {
         globals.quads(start, end - start)
     }
 
+    mutating func computedProperty(_ getter: String, strings: inout Bytes) {
+        // Swift's trivial property descriptor is a zero word. Emit it in
+        // the owning type's file even for a getter in an extension.
+        let ro = Section.descriptors.rawValue
+        parts[ro].data.align(4)
+        globals.words(strings.string(String(getter.dropLast()) + "pMV"), (Section.descriptors.index << 16) | 0x311)
+        globals.quads(parts[ro].data.count, 4)
+        parts[ro].data.words(0)
+    }
+
     mutating func enumMember(_ name: String, slot: Int, arguments: Int, optional: Bool,
                              text: inout Bytes, strings: inout Bytes) {
         // Swift passes the byte-sized receiver after the explicit arguments.
