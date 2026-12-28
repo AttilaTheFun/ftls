@@ -51,3 +51,32 @@ private func chain(_ value: String) -> SourceFile {
         }
     }
 }
+
+@Test func snapshotParametersAreNamedAndTyped() throws {
+    let dynamic = WasmModifierInterface(version: 4, module: "Scene", receiver: "Model", entry: "finish",
+        methods: surface.methods, floatInputs: ["weight", "weathering"])
+    func input(_ args: String, _ mass: String) -> SourceFile {
+        SourceFile(name: "Editor.swift", source: """
+            import Scene
+            import Physics
+            import Materials
+            func finish(_ item: Model, \(args)) -> Model {
+                item.dirty(amount: weathering).physical(mass: \(mass))
+            }
+            """)
+    }
+    let labels = "weight: Float, weathering: Float"
+    let bytes = try dynamic.compile(input(labels, "weight * 0.65"))
+    #expect(try dynamic.compile(input("weight w: Float, weathering: Float", "w * 0.65")) == bytes)
+    for invalid in [
+        input("weathering: Float, weight: Float", "weight"),
+        input("weight: Double, weathering: Float", "weight"),
+        input("weight: Float, weathering weight: Float", "weight"),
+        input("weight: Float", "weight"),
+        input(labels, "self.weight"), input(labels, "item.weight"),
+        input(labels, "missing"), input(labels, "weight > 1"),
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try dynamic.compile(invalid) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try surface.compile(input(labels, "weight")) }
+}

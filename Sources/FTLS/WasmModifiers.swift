@@ -34,8 +34,12 @@ public struct WasmModifierInterface: Sendable {
     public let receiver: String
     public let entry: String
     public let methods: [Method]
+    /// Ordered Swift argument labels for the host's Float snapshot.
+    public let floatInputs: [String]
 
-    public init(version: UInt32, module: String, receiver: String, entry: String, methods: [Method]) {
+    public init(version: UInt32, module: String, receiver: String, entry: String, methods: [Method],
+                floatInputs: [String] = []) {
+        self.floatInputs = floatInputs
         self.version = version
         self.module = module
         self.receiver = receiver
@@ -43,7 +47,7 @@ public struct WasmModifierInterface: Sendable {
         self.methods = methods
     }
 
-    /// Specialize a single literal modifier chain into a bounded command
+    /// Specialize a single modifier chain into a bounded command
     /// buffer. No Swift value or pointer crosses the guest boundary.
     public func compile(_ source: SourceFile, fuel: UInt32 = 1_000_000,
                         parser: any SourceParser = NativeParser()) throws -> [UInt8] {
@@ -51,7 +55,9 @@ public struct WasmModifierInterface: Sendable {
         func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
             source.error(Int(tree[id].offset), message)
         }
-        guard version != 0, !module.isEmpty, !receiver.isEmpty, !entry.isEmpty,
+        guard floatInputs.count <= 16, Set(floatInputs).count == floatInputs.count,
+              floatInputs.allSatisfy({ !$0.isEmpty && $0 != "_" }),
+              version != 0, !module.isEmpty, !receiver.isEmpty, !entry.isEmpty,
               (1...128).contains(methods.count), methods.allSatisfy({ method in
                   !method.module.isEmpty && !method.name.isEmpty && method.parameters.count <= 6 &&
                   method.parameters.allSatisfy { !$0.label.isEmpty && $0.label != "_" } &&
@@ -67,10 +73,20 @@ public struct WasmModifierInterface: Sendable {
               tree.enumerations.isEmpty, tree.operators.isEmpty, tree.directives.isEmpty,
               tree.staticProperties.isEmpty, tree.functions.count == 1,
               let fn = tree.functions.first, fn.kind == .free, fn.name == entry,
-              !fn.isThrowing, fn.parameters.count == 1, let parameter = fn.parameters.first,
+              !fn.isThrowing, fn.parameters.count == 1 + floatInputs.count, let parameter = fn.parameters.first,
               tree.children(parameter).count == 1, let type = tree.children(parameter).first,
               tree.text(type) == receiver, fn.result == receiver else {
-            throw source.error(0, "expected func \(entry)(_ value: \(receiver)) -> \(receiver)")
+            let extra = floatInputs.map { ", " + $0 + ": Float" }.joined()
+            throw source.error(0, "expected func \(entry)(_ value: \(receiver)\(extra)) -> \(receiver)")
+        }
+        let inputs = Array(fn.parameters.dropFirst())
+        var locals = Set([tree.text(parameter)])
+        for (input, name) in zip(inputs, floatInputs) {
+            let children = tree.children(input)
+            guard children.count == 2, tree.text(children.first!) == "Float",
+                  tree.text(children.last!) == name, locals.insert(tree.text(input)).inserted else {
+                throw error(input, "expected distinct snapshot argument '\(name): Float'")
+            }
         }
         var expressions = tree.children(fn.body)
         if expressions.count == 1, let first = expressions.first, tree[first].kind == .exit {
@@ -91,6 +107,7 @@ public struct WasmModifierInterface: Sendable {
         guard tree[base].kind == .reference, tree.text(base) == tree.text(parameter) else {
             throw error(base, "expected '\(tree.text(parameter))' as the modifier receiver")
         }
+        var computed: [(word: Int, expression: Body)] = []
         var words: [UInt32] = []
         words.reserveCapacity(chain.count * 8)
         for call in chain.reversed() {
@@ -111,6 +128,13 @@ public struct WasmModifierInterface: Sendable {
                     throw error(member, "expected argument '\(formal.label)' in '\(name)'")
                 }
                 arguments = arguments.dropFirst()
+                words[start + 1] |= 1 << i
+                if !inputs.isEmpty, formal.kind == .float,
+                   tree[literal].kind != .integer, tree[literal].kind != .floating {
+                    let body = try Checker.snapshotExpression(literal, in: tree, inputs: inputs)
+                    computed.append((start + 2 + i, body))
+                    continue
+                }
                 let negative = tree[literal].kind == .prefix && tree.text(literal) == "-"
                 if negative, let child = tree.children(literal).first { literal = child }
                 guard tree[literal].kind == .integer || tree[literal].kind == .floating else {
@@ -118,11 +142,10 @@ public struct WasmModifierInterface: Sendable {
                 }
                 let (_, bits) = try tree.literal(literal, formal.kind == .float ? .f32 : .int,
                                                  negative: negative, target: .wasm)
-                words[start + 1] |= 1 << i
                 words[start + 2 + i] = UInt32(truncatingIfNeeded: bits)
             }
             if let extra = arguments.first { throw error(extra, "unexpected argument in '\(name)'") }
         }
-        return WebAssembly.modifiers(version: version, words: words, fuel: fuel)
+        return WebAssembly.modifiers(version: version, words: words, fuel: fuel, inputs: inputs.count, computed: computed)
     }
 }

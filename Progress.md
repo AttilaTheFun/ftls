@@ -2484,6 +2484,34 @@ and 32 reference tests. Both parsers matched 123 pinned sources. Both
 drivers, both Bazel targets, both worker modes and the independent Node
 Unicode sweeps passed. The rebase left compiler and Worker sources unchanged.
 
+### Inspector snapshots in Wasm
+
+At f3d351f, both debug and optimized Chromium Workers compiled
+[FinishInputs.swift](Tools/BrowserWorker/FinishInputs.swift) once
+and evaluated three weight and weathering snapshots. Replaying the
+computed operations matched stock Swift on every complete Shaker Node
+using the five b63af58 modules. Input checks covered missing fields,
+wrong types, Float overflow and NaN. A nonfinite result failed before
+publishing any operations. Returning to the first inputs reproduced the
+initial output. The literal-only adapter and Counter still passed.
+
+The host declares up to 16 ordered Float inputs. FTLS checks scalar
+expressions in the parsed tree and emits them inline into the guest.
+The editor retains the compiled module and instantiates it per update.
+The guest cannot read the receiver's properties. Int arguments still
+require literals. The [snapshot example](Tools/BrowserWorker/README.md#inspector-snapshots)
+documents the replacement boundary.
+
+Separately, Shaker verified the earlier literal-only chain in its
+WebGPU editor. The shader, inspector and components changed. The host
+rejected an invalid piece count. Undo restored the five calls and 91
+meshes after impact. This editor check preceded the snapshot extension.
+
+SwiftPM passed 158 compiler, 10 inventory and 32 reference tests.
+Both parsers matched 123 pinned sources. Both drivers, both Bazel
+targets, both worker modes and Node Unicode sweeps passed at f3d351f
+before merging the unrelated VisorClient toolchain update.
+
 ### Ordered modifier operations
 
 At c17e558 (identical tree to tested bacb8c1), debug and optimized

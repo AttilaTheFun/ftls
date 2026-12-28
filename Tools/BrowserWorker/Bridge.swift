@@ -60,6 +60,12 @@ private func modifiers(_ fields: ArraySlice<Substring>) throws -> WasmModifierIn
     }
     guard let version = UInt32(try next()) else { throw ContractError.invalid }
     let module = try next(), receiver = try next(), entry = try next()
+    var floatInputs: [String] = []
+    if rest.first == "$inputs" {
+        _ = rest.popFirst()
+        guard let count = Int(try next()), (1...16).contains(count) else { throw ContractError.invalid }
+        for _ in 0..<count { floatInputs.append(try next()) }
+    }
     var methods: [WasmModifierInterface.Method] = []
     while !rest.isEmpty {
         let owner = try next(), name = try next()
@@ -75,7 +81,8 @@ private func modifiers(_ fields: ArraySlice<Substring>) throws -> WasmModifierIn
         }
         methods.append(.init(owner, name, parameters))
     }
-    return .init(version: version, module: module, receiver: receiver, entry: entry, methods: methods)
+    return .init(version: version, module: module, receiver: receiver, entry: entry, methods: methods,
+                 floatInputs: floatInputs)
 }
 
 private enum ContractError: Error { case invalid }

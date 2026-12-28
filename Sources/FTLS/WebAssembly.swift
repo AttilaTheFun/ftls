@@ -273,9 +273,41 @@ struct WebAssembly: ~Copyable {
         var instructions = Buffer()
         if metered { instructions.consumeFuel() }
         // Lazily allocate three reusable scratch slots per integer width.
+        var slots = ScratchSlots(next: body.locals.count + body.packedCount)
+        Self.encode(body, into: &instructions, slots: &slots, metered: metered,
+                    definitionCount: definitionCount, importCount: importCount)
+        var function = Buffer()
+        let locals = body.locals.dropFirst(parameters)
+        var groups = (slots.i32 == nil ? 0 : 1) + (slots.i64 == nil ? 0 : 1) + (body.packedCount == 0 ? 0 : 1)
+        var last: UInt8 = 0
+        for local in locals where local.wasm != last {
+            last = local.wasm
+            groups += 1
+        }
+        function.unsigned(groups)
+        var start = locals.startIndex
+        while start < locals.endIndex {
+            let type = locals[start].wasm
+            var end = start + 1
+            while end < locals.endIndex && locals[end].wasm == type { end += 1 }
+            function.unsigned(end - start)
+            function.byte(type)
+            start = end
+        }
+        if body.packedCount > 0 {
+            function.unsigned(body.packedCount)
+            function.byte(0x7b) // v128
+        }
+        slots.declare(in: &function)
+        function.bytes.append(contentsOf: instructions.bytes)
+        function.byte(0x0b)
+        code.chunk(function)
+    }
+
+    private static func encode(_ body: borrowing Body, into instructions: inout Buffer,
+                               slots: inout ScratchSlots, metered: Bool, definitionCount: Int, importCount: Int) {
         var conditionals = 0
         var loops: [Int] = []
-        var slots = ScratchSlots(next: body.locals.count + body.packedCount)
         for op in body.code {
             switch op {
             case .literal(let type, let value): instructions.literal(type, value)
@@ -346,32 +378,6 @@ struct WebAssembly: ~Copyable {
                 }
             }
         }
-        var function = Buffer()
-        let locals = body.locals.dropFirst(parameters)
-        var groups = (slots.i32 == nil ? 0 : 1) + (slots.i64 == nil ? 0 : 1) + (body.packedCount == 0 ? 0 : 1)
-        var last: UInt8 = 0
-        for local in locals where local.wasm != last {
-            last = local.wasm
-            groups += 1
-        }
-        function.unsigned(groups)
-        var start = locals.startIndex
-        while start < locals.endIndex {
-            let type = locals[start].wasm
-            var end = start + 1
-            while end < locals.endIndex && locals[end].wasm == type { end += 1 }
-            function.unsigned(end - start)
-            function.byte(type)
-            start = end
-        }
-        if body.packedCount > 0 {
-            function.unsigned(body.packedCount)
-            function.byte(0x7b) // v128
-        }
-        slots.declare(in: &function)
-        function.bytes.append(contentsOf: instructions.bytes)
-        function.byte(0x0b)
-        code.chunk(function)
     }
 
     // Keep both widths inline on systems predating the Swift 6.2 standard library.
@@ -523,13 +529,16 @@ private extension Buffer {
 }
 
 extension WebAssembly {
-    // A closed literal chain needs neither a heap nor dynamic dispatch.
-    // Each invocation restores the table from a passive data segment.
-    static func modifiers(version: UInt32, words: [UInt32], fuel: UInt32) -> [UInt8] {
+    // Restore literal arguments first, then evaluate any dynamic fields
+    // against the same read-only snapshot in the generated function.
+    static func modifiers(version: UInt32, words: [UInt32], fuel: UInt32, inputs: Int,
+                          computed: [(word: Int, expression: Body)]) -> [UInt8] {
         var module = Buffer()
         module.bytes = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
         var types = Buffer(), functions = Buffer(), memory = Buffer()
-        types.bytes = [1, 0x60, 0, 1, 0x7e] // () -> i64
+        types.bytes = [1, 0x60, UInt8(inputs)]
+        types.bytes += Array(repeating: Scalar.f32.wasm, count: inputs)
+        types.bytes += [1, 0x7e] // (...) -> i64
         functions.bytes = [1, 0]
         memory.bytes = [1, 1, 1, 1] // one fixed page
         module.section(1, types)
@@ -542,7 +551,8 @@ extension WebAssembly {
         module.section(6, globals)
         var exports = Buffer()
         exports.unsigned(2)
-        for (name, kind) in [("ftls_ops1", UInt8(2)), ("ftls_apply1", UInt8(0))] {
+        let apply = inputs == 0 ? "ftls_apply1" : "ftls_apply2"
+        for (name, kind) in [("ftls_ops1", UInt8(2)), (apply, UInt8(0))] {
             exports.unsigned(name.utf8.count)
             exports.bytes += name.utf8
             exports.bytes += [kind, 0]
@@ -552,15 +562,24 @@ extension WebAssembly {
         count.unsigned(1)
         module.section(12, count)
         var body = Buffer(), code = Buffer()
-        body.byte(0)
+        var slots = ScratchSlots(next: inputs)
         body.consumeFuel()
         body.bytes += [0x41, 0, 0x41, 0] // destination, source
         body.literal(.i32, UInt64(words.count * 4))
         body.bytes += [0xfc, 8, 0, 0] // memory.init 0
+        for field in computed {
+            body.literal(.i32, UInt64(field.word * 4))
+            encode(field.expression, into: &body, slots: &slots, metered: true, definitionCount: 0, importCount: 0)
+            body.bytes += [0x38, 2, 0] // f32.store
+        }
         body.literal(.i64, UInt64(version) << 32 | UInt64(words.count / 8))
         body.byte(0x0b)
+        var function = Buffer()
+        function.unsigned((slots.i32 == nil ? 0 : 1) + (slots.i64 == nil ? 0 : 1))
+        slots.declare(in: &function)
+        function.bytes += body.bytes
         code.unsigned(1)
-        code.chunk(body)
+        code.chunk(function)
         module.section(10, code)
         var data = Buffer()
         data.bytes = [1, 1] // one passive segment
