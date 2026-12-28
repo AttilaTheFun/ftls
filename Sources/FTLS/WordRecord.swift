@@ -17,7 +17,8 @@ struct WordRecord: Codable, Equatable, Sendable {
     struct Managed: Codable, Equatable, Sendable {
         let strings: UInt8
         let booleans: UInt8
-        let emptyDefaults: UInt8
+        let defaults: UInt8
+        let trueDefaults: UInt8
     }
 
     struct Coding: Codable, Equatable, Sendable {
@@ -60,8 +61,9 @@ struct WordRecord: Codable, Equatable, Sendable {
             // until the register slots and memory offsets are independent.
             guard strings != 0, optional == 0, words > 4, strings & booleans == 0,
                   booleans & (booleans >> 1) == 0,
-                  managed.emptyDefaults & ~strings == 0,
-                  fields.indices.allSatisfy({ managed.emptyDefaults & (1 << $0) == 0 || parameters.contains($0) }),
+                  managed.defaults & ~(strings | booleans) == 0,
+                  managed.trueDefaults & ~(managed.defaults & booleans) == 0,
+                  fields.indices.allSatisfy({ managed.defaults & (1 << $0) == 0 || parameters.contains($0) }),
                   coding.allSatisfy({ (!isString($0.index) && !isBool($0.index)) || ($0.key != nil && !$0.decodeDefault) })
             else { return false }
         } else if words > 4 { return false }
@@ -140,7 +142,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer }
         guard initializers.count == 1, let initializer = initializers.first else { return nil }
         var parameters: [Int] = []
-        var defaults: UInt8 = 0
+        var defaults: UInt8 = 0, trueDefaults: UInt8 = 0
         for param in initializer.parameters {
             let parts = tree.children(param)
             guard (2...3).contains(parts.count), let label = parts.dropFirst().first,
@@ -148,15 +150,21 @@ struct WordRecord: Codable, Equatable, Sendable {
                   let declared = tree.children(record.fields[i]).first,
                   tree.text(parts.first!) == tree.text(declared) else { return nil }
             if parts.count == 3, let node = parts.last {
-                guard strings & (1 << i) != 0, tree[node].kind == .string, tree.text(node) == "\"\"" else { return nil }
+                switch tree[node].kind {
+                case .string where strings & (1 << i) != 0 && tree.text(node) == "\"\"": break
+                case .boolean where booleans & (1 << i) != 0:
+                    if tree.text(node) == "true" { trueDefaults |= 1 << i }
+                default: return nil
+                }
                 defaults |= 1 << i
             }
             parameters.append(i)
         }
         guard strings != 0 || booleans == 0 else { return nil }
+        let managed = strings == 0 ? nil : Managed(strings: strings, booleans: booleans, defaults: defaults,
+                                                    trueDefaults: trueDefaults)
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
-                        parameters: parameters,
-                        managed: strings == 0 ? nil : Managed(strings: strings, booleans: booleans, emptyDefaults: defaults),
+                        parameters: parameters, managed: managed,
                         coding: coding, sendable: bases.contains("Sendable"),
                         hashable: bases.contains("Hashable"), equatable: record.equatable)
         return type.valid(module: module) ? type : nil
@@ -173,8 +181,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             source += "  public \(keyword) \(quoted(field)): Swift.\(spelling(i))\n"
         }
         let labels = parameters.map { i in
-            let initial = (managed?.emptyDefaults ?? 0) & (1 << i) == 0 ? "" : " = \"\""
-            return quoted(fields[i]) + ": Swift." + spelling(i) + initial
+            let parameter = quoted(fields[i]) + ": Swift." + spelling(i)
+            guard let managed, managed.defaults & (1 << i) != 0 else { return parameter }
+            if isString(i) { return parameter + " = \"\"" }
+            return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")
         source += "  public init(\(labels))\n"
         source += "  public init(from decoder: any Swift.Decoder) throws\n"

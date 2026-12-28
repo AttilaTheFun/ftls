@@ -102,7 +102,7 @@ public struct Attachment: Codable, Hashable {
     public var location: String
     public var count: Int
     public var visible: Bool
-    public init(title: String, location: String, count: Int, visible: Bool) {
+    public init(title: String, location: String, count: Int, visible: Bool = true) {
         self.title = title
         self.location = location
         self.count = count
@@ -114,7 +114,7 @@ public struct Header: Codable, Hashable {
     public var active: Bool
     public var key: String
     public var value: String
-    public init(active: Bool, key: String, value: String) {
+    public init(active: Bool = false, key: String, value: String) {
         self.active = active
         self.key = key
         self.value = value

@@ -225,6 +225,8 @@ import WireValues
     @inline(never) func replace<T>(_ old: inout T, _ value: T) { old = value }
     let long = String(repeating: "item", count: 10)
     let item = Attachment(title: long, location: long, count: 37, visible: true)
+    #expect(Attachment(title: long, location: long, count: 37) == item)
+    #expect(!Header(key: "a", value: "b").active)
     var envelope = Envelope(value: item, marker: 0xc3)
     #expect(MemoryLayout<Attachment>.size == 41 && MemoryLayout<Attachment>.stride == 48)
     #expect(MemoryLayout<Envelope>.offset(of: \.marker) == 41)
