@@ -675,3 +675,35 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let bad = source.replacingOccurrences(of: "tags: [String] = []", with: "tags: [String] = [\"text\"]")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
 }
+
+@Test func indirectRecordIdentityAndDefaults() throws {
+    let source = """
+        public struct Contact: Equatable, Identifiable {
+            public var label: String
+            public var note: String?
+            public var groups: [String]
+            public var id: String { label }
+            public init(label: String, note: String? = nil, groups: [String] = ["friends", "work"]) {
+                self.label = label
+                self.note = note
+                self.groups = groups
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Contact.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 29)
+    let bytes = try JSONEncoder().encode(api)
+    let restored = try JSONDecoder().decode(ModuleInterface.self, from: bytes)
+    let text = try restored.swiftDeclarations()
+    #expect(text.contains(#"[Swift.String] = ["friends", "work"]"#))
+    #expect(text.contains("public typealias ID = Swift.String"))
+    // An untrusted module cannot inject syntax through a list default.
+    let changed = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "friends", with: #"friend\"s"#)
+    let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+}
