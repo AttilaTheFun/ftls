@@ -767,7 +767,7 @@ struct ApplicationOverlay: ParsableCommand {
         guard !wholeProtocol || (application == .visor && !views && !paths && !controls) else {
             throw ValidationError("--whole-protocol requires visor without extraction options")
         }
-        let revision = wholeProtocol ? "9472e05e48617c7c168b8e6fbebbc301bba9bd60" : application.revision
+        let revision = wholeProtocol ? "e9b66cf2ae4278640605328dca39d8d7459c1d3e" : application.revision
         guard try git("rev-parse", "HEAD") == revision,
               try git("status", "--porcelain").isEmpty,
               FileManager.default.fileExists(atPath: compiler.appendingPathComponent("Toolchain/defs.bzl").path) else {
@@ -783,8 +783,8 @@ struct ApplicationOverlay: ParsableCommand {
                 .split(separator: "\n").map(String.init).filter { $0.hasSuffix(".swift") }.sorted()
             let disk = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(folder).path)
                 .filter { $0.hasSuffix(".swift") }.sorted()
-            guard disk == tracked, tracked.count == 124 else {
-                throw ValidationError("expected exactly the 124 original VisorProtocol sources")
+            guard disk == tracked, tracked.count == 123 else {
+                throw ValidationError("expected exactly the 123 original VisorProtocol sources")
             }
             try overlay.wholeProtocol(ftls: compiler.path)
             print("VisorProtocol input tree \(try git("rev-parse", "HEAD:" + folder)), \(tracked.count) Swift files")

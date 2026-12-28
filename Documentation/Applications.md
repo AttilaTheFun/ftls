@@ -267,9 +267,9 @@ swiftmodule parsing and transitive re-exports remain unsupported.
 ## Compiling all of VisorProtocol
 
 Use a clean, disposable
-checkout of Visor at `9472e05e48617c7c168b8e6fbebbc301bba9bd60`.
+checkout of Visor at `e9b66cf2ae4278640605328dca39d8d7459c1d3e`.
 The tree at `libraries/visor_protocol/Sources` is
-`3e9bfda3f8b14de134aaca51b8f31e6abb5dd067` (124 Swift files).
+`12dbeca2cb54ff2c8362c3a2f93bf27b0392a62a` (123 Swift files).
 Set `VISOR` to the absolute checkout path. From the FTLS root on Linux arm64
 run the following after recording a stock build in a separate checkout.
 
@@ -326,7 +326,7 @@ swift build -j 4
   --sources "$VISOR/libraries/visor_protocol/Sources"
 ```
 
-The replay copies all 124 files into a temporary directory. It changes
+The replay copies all 123 files into a temporary directory. It changes
 a function body, an initializer default and stored field order, then
 introduces a type-checking error, repairs it and restores both files.
 Each step sends a fresh request and an incremental request to the same

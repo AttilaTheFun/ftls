@@ -56,6 +56,9 @@ public enum SwiftSymbol {
         case .lookupWrapped(let label, let type, let result):
             guard let arg = words.encode(label), let output = words.encode(result), let item = words.encode(type) else { return nil }
             return stem + "_" + arg + "AA" + output + "VSgAA" + item + "VSg_SStF"
+        case .recordGetter(let type):
+            guard let item = words.encode(type) else { return nil }
+            return stem + "AA" + item + "Vvg"
         case .listGetter(let type) where !type.contains("."):
             guard let item = words.encode(type) else { return nil }
             return stem + "SayAA" + item + "VGvg"
@@ -97,7 +100,7 @@ public enum SwiftSymbol {
                         guard encoder.append(arg.spelling) else { return nil }
                         break
                     }
-                    let local = arg.nullable && arg.kind == .tag(type) && type.hasPrefix(owner + ".")
+                    let local = arg.kind == .tag(type) && type.hasPrefix(owner + ".")
                     let leaf = local ? String(type.dropFirst(owner.count + 1)) : type
                     guard valid(leaf), let name = encoder.words.encode(leaf) else { return nil }
                     let array = arg.kind == .array(type)

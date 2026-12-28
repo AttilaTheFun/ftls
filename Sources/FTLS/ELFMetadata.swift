@@ -1195,6 +1195,7 @@ extension ELFMetadata {
         switch member.form {
         case .testText: result = nil; count = 2; boolean = false
         case .testWrapped: result = nil; count = 4; boolean = false
+        case .recordGetter(let type): result = records[type]; count = 0; boolean = false
         case .lookupWrapped(_, _, let type): result = records[type]; count = 2; boolean = false
         case .datedPredicate, .recordQuery: result = nil; count = 0; boolean = false
         case .listGetter, .renderText, .recordInt, .recordDouble, .recordBool, .recordText: result = nil; count = 0; boolean = false
@@ -1289,7 +1290,7 @@ extension ELFMetadata {
             load(0, saved + 1)
             recordShape(result, register: 1, text: &text)
             text.words(0x910003e2 | (output << 13))
-            let helper = result.name == owner.name ? "ftls1_record_finish" : "ftls1_record_finishOptional"
+            let helper = member.returnsRecord || result.name == owner.name ? "ftls1_record_finish" : "ftls1_record_finishOptional"
             call(external(helper, strings: &strings))
         } else if boolean {
             // Swift uses the spare byte value 2 for Optional<Bool>.none.
@@ -1338,7 +1339,7 @@ extension ELFMetadata {
         for arg in args {
             let width: Int
             switch arg.kind {
-            case .tag where arg.nullable: width = 3
+            case .tag where arg.packedTag: width = 3
             case .text: width = 2
             case .record(let type): width = records[type]?.directTagList == true ? 2 : 1
             default: width = 1
@@ -1363,10 +1364,10 @@ extension ELFMetadata {
                 lane += record.internalWords + (arg.nullable ? 1 : 0)
                 continue
             }
-            if case .tag = arg.kind, arg.nullable {
+            if arg.packedTag {
                 text.words(0x910003e0 | (source << 13), 0x910003e1 | (lane << 13))
-                call(external("ftls1_packed_read", strings: &strings))
-                lane += 10
+                call(external(arg.nullable ? "ftls1_packed_read" : "ftls1_packed_readRequired", strings: &strings))
+                lane += arg.nullable ? 10 : 9
                 continue
             }
             if arg.kind == .flag && arg.nullable {
@@ -1419,7 +1420,7 @@ extension ELFMetadata {
                 if arg.kind == .text {
                     load(0, source + 1)
                     call(external("swift_bridgeObjectRelease", strings: &strings))
-                } else if case .tag = arg.kind {
+                } else if arg.packedTag {
                     text.words(0x910003e0 | (source << 13))
                     call(external("ftls1_packed_destroy", strings: &strings))
                 }
@@ -1447,7 +1448,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .testText, .testWrapped, .lookupWrapped, .sliceInit, .listGetter, .textTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .textTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .pairInit:
             // Save the consumed argument's owner and preserve the four
             // result registers across its release.

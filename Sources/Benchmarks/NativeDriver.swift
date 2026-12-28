@@ -1939,6 +1939,24 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public static func title(_ stop: Stop) -> String { stop.label }
         }
         """)
+    try write("Selection.swift", """
+        public struct Selection: Equatable, Sendable {
+            public var enabled: Bool?
+            public var display: String?
+            public var items: [Ranked]
+            public var fallback: String
+            public init(enabled: Bool? = nil, display: String? = nil, items: [Ranked] = [], fallback: String) {
+                self.enabled = enabled
+                self.display = display
+                self.items = items
+                self.fallback = fallback
+            }
+            public var options: RouteOptions {
+                let found = items.filter({ fallback.contains($0.key) }).max(by: { $0.key.count < $1.key.count })
+                return RouteOptions(name: found?.value ?? fallback)
+            }
+        }
+        """)
     try write("RouteOptions.swift", """
         public struct RouteOptions: Equatable, Sendable {
             public struct Settings: Equatable, Sendable {
@@ -1956,6 +1974,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
             public var name: String
             public var settings = Settings()
+            public var selection: Selection?
             public var routes: [String: [Ranked]]?
             public var a: String?
             public var b: String?
@@ -2000,6 +2019,11 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.second = second
                 self.third = third
             }
+            public static func select(_ limit: Limit, last: Bool) -> Choices {
+                var result = Choices()
+                if last { result.third = limit } else { result.first = limit }
+                return result
+            }
             public static func make(_ active: Bool? = nil, first: Limit? = nil, second: Limit? = nil,
                                     third: Limit? = nil, label: String? = nil) -> Choices {
                 Choices(label: label, active: active, first: first, second: second, third: third)
@@ -2015,7 +2039,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["Choices", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    let names = ["Choices", "Selection", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2310,6 +2334,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             let samples: [Limit?] = [nil, .count(-4), .reset, .invalid(.flag(false)), .invalid(.empty),
                                      .invalid(.text(long)), .invalid(.number(0.5)), .invalid(.list([bad])), .invalid(bad)]
             for v in samples {
+                if let v {
+                    precondition(Choices.select(v, last: false) == Choices(first: v))
+                    precondition(Choices.select(v, last: true) == Choices(third: v))
+                }
                 let left = Choices(label: long, active: false, first: v, second: .count(2), third: .reset)
                 var right = Choices.make(false, first: v, second: .count(2), third: .reset, label: long)
                 precondition(genericEqual(left, right) && genericEqual(left.first, v))
@@ -2320,10 +2348,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(Choices.make() == Choices())
             precondition(Limit.invalid(bad).value == bad)
         }
+        precondition(Selection(fallback: long).options.name == long)
+        precondition(Selection(enabled: false, items: ranked, fallback: "abcd").options.name == long)
         var prefs = RouteOptions(name: long)
         precondition(prefs.routes == nil && prefs.settings.name == "local")
         precondition(prefs.settings.start == 3 && prefs.settings.finish == 19)
         precondition(prefs.settings.retries == 7 && !prefs.settings.enabled && prefs.settings.backup == "")
+        precondition(prefs.selection == nil)
+        prefs.selection = Selection(enabled: true, display: long, items: ranked, fallback: "abcd")
+        precondition(prefs.selection?.options.name == long)
         prefs.routes = [long: ranked]
         var otherPrefs = prefs
         otherPrefs.routes?[long]?.removeLast()

@@ -2318,3 +2318,39 @@ and both worker modes. Node checked all Unicode scalar values and invalid
 boundaries in Fast and Compatible modes. The [untimed replay](Documentation/Applications.md#replaying-visorprotocol-edits)
 exercises the persistent worker directly. The extent of reuse, Bazel
 invalidation, application relinking and edit latency remain to be measured.
+
+## VisorProtocol after the disk settings update
+
+At FTLS `8f87be7`, the [whole-protocol overlay](Documentation/Applications.md)
+uses Visor `e9b66cf2ae4278640605328dca39d8d7459c1d3e`. Its 123 original
+Swift files include the new disk settings, Antigravity status and model
+selection changes. The Bazel action graph and worker manifest agreed on
+all 123 inputs. The FTLS interface reached VisorClient with no second
+implementation. Official Swift built the runtime and the rest of the app.
+
+On Linux ARM64, both clean headless builds passed all 54 feature-map and
+5 client protocol tests. These were single correctness runs on a busy
+machine. Build times and sampled sums of process RSS vary with other
+work. They do not establish a speedup.
+
+| Provider | Build (s) | Peak sampled RSS sum (KiB) | Protocol objects | Object bytes | App bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Official Swift | 394.32 | 5,241,160 | 123 | 7,122,440 | 167,760,960 |
+| FTLS | 357.42 | 5,854,812 | 1 | 4,511,560 | 168,261,408 |
+
+Whole and split FTLS objects matched the stock Swift client's output
+at `-Onone` and `-O`. A client compiled against the stock module also
+ran unchanged against either provider. Checks included both containers'
+disk changes, defaults, invalid nested JSON, catalog construction and
+longest matching model names with ties. All seven incremental replay
+steps matched fresh requests, including rejection and recovery.
+
+The standalone clients produced an RWX linker warning with both providers.
+Swift warned that FoundationEssentials lacks library evolution support.
+These checks cover this Linux toolchain and revision. Apple clients, the
+server and long-term binary compatibility remain untested.
+
+Local verification passed 146 compiler, 9 inventory and 32 differential
+tests, both Bazel targets, both drivers and both worker modes. The native
+and SwiftSyntax parsers agreed on all 123 originals. Node passed all
+Unicode scalar values and invalid boundaries in Fast and Compatible modes.

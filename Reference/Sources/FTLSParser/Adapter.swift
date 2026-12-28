@@ -646,8 +646,9 @@ private struct Adapter: ~Copyable {
         } else { return nil }
         guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "prefix", "max", "mapValues", "compactMapValues"].contains(method) else { return nil }
         if call.leftParen == nil { return call.trailingClosure }
+        let label = method == "max" ? "by" : (["contains", "first", "firstIndex"].contains(method) ? "where" : nil)
         guard call.trailingClosure == nil, call.arguments.count == 1, let argument = call.arguments.first,
-              argument.label?.text == (["contains", "first", "firstIndex"].contains(method) ? "where" : nil) else { return nil }
+              argument.label?.text == label else { return nil }
         return argument.expression.as(ClosureExprSyntax.self)
     }
 

@@ -93,28 +93,34 @@ public func equalPayload(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, _ type: A
 // A separate optional presence lane precedes the nine private lanes.
 @_cdecl("ftls1_packed_read")
 public func readPacked(_ value: UnsafeRawPointer, _ output: UnsafeMutablePointer<UInt>) {
+    let present = value.load(fromByteOffset: 16, as: UInt8.self) != 248
+    output[0] = present ? 1 : 0
+    if present { readRequiredPacked(value, output + 1) }
+    else { (output + 1).initialize(repeating: 0, count: 9) }
+}
+
+@_cdecl("ftls1_packed_readRequired")
+public func readRequiredPacked(_ value: UnsafeRawPointer, _ output: UnsafeMutablePointer<UInt>) {
     let tag = value.load(fromByteOffset: 16, as: UInt8.self)
-    output.initialize(repeating: 0, count: 10)
-    if tag == 248 { return }
-    output[0] = 1
+    output.initialize(repeating: 0, count: 9)
     switch tag >> 6 {
     case 0:
-        output[2] = value.load(as: UInt.self)
+        output[1] = value.load(as: UInt.self)
     case 1:
-        output[1] = 2
+        output[0] = 2
         let inner = tag & 7
         if inner == 5 { return }
-        output[3] = UInt(inner) + 1
+        output[2] = UInt(inner) + 1
         switch inner {
-        case 0: output[4] = UInt(value.load(as: UInt8.self) & 1)
-        case 1: output[5] = value.load(as: UInt.self)
+        case 0: output[3] = UInt(value.load(as: UInt8.self) & 1)
+        case 1: output[4] = value.load(as: UInt.self)
         case 2:
-            output[6] = value.load(as: UInt.self)
-            output[7] = value.load(fromByteOffset: 8, as: UInt.self)
-        case 3, 4: output[5 + Int(inner)] = value.load(as: UInt.self)
+            output[5] = value.load(as: UInt.self)
+            output[6] = value.load(fromByteOffset: 8, as: UInt.self)
+        case 3, 4: output[4 + Int(inner)] = value.load(as: UInt.self)
         default: break
         }
-    default: output[1] = 1
+    default: output[0] = 1
     }
 }
 
