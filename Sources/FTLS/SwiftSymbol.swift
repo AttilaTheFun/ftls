@@ -49,6 +49,16 @@ public enum SwiftSymbol {
         guard let name = words.encode(member.name) else { return nil }
         let stem = context + name
         switch member.form {
+        case .testText: return stem + "ySbSSF"
+        case .testWrapped(let label, let type):
+            guard let arg = words.encode(label), let item = words.encode(type) else { return nil }
+            return stem + "_" + arg + "SbSS_AA" + item + "VSgtF"
+        case .lookupWrapped(let label, let type, let result):
+            guard let arg = words.encode(label), let output = words.encode(result), let item = words.encode(type) else { return nil }
+            return stem + "_" + arg + "AA" + output + "VSgAA" + item + "VSg_SStF"
+        case .listGetter(let type) where !type.contains("."):
+            guard let item = words.encode(type) else { return nil }
+            return stem + "SayAA" + item + "VGvg"
         case .sliceInit: return context + "yAESgSscfC"
         case .textTransform: return stem + "yS2SFZ"
         case .nestedText(let type), .listGetter(let type):
@@ -381,14 +391,15 @@ public enum SwiftSymbol {
         return symbol + leaf + (enumeration ? "O" : "V")
     }
 
-    static func listField(module: String, record: String, field: String, element: String, enumeration: Bool = false) -> String? {
+    static func listField(module: String, record: String, field: String, element: String, enumeration: Bool = false, arrayValues: Bool = false) -> String? {
         var words = Words()
         guard let module = words.encode(module), let parent = words.encode(record),
               let member = words.encode(field) else { return nil }
         let local = element.hasPrefix(record + ".")
         let item = local ? String(element.dropFirst(record.count + 1)) : element
         guard let type = words.encode(item) else { return nil }
-        return "$s" + module + parent + "V" + member + (local ? "SayAC" : "SayAA") + type + (enumeration ? "OG" : "VG")
+        let list = (local ? "SayAC" : "SayAA") + type + (enumeration ? "OG" : "VG")
+        return "$s" + module + parent + "V" + member + (arrayValues ? "SDySS" + list + "G" : list)
     }
 
     static func nestedField(module: String, record: String, field: String, child: String) -> String? {

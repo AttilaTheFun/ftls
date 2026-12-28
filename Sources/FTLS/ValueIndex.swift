@@ -113,6 +113,7 @@ struct ValueIndex: Sendable {
     private(set) var enumAccessors: [String: Int] = [:]
     private(set) var enumRead = 0
     private(set) var listReaders: [String: Int] = [:]
+    private(set) var arrayMapAccess: Int?
     private(set) var stringMapAccess: Int?
     private(set) var shapeAccessors: [String: Int] = [:]
     private(set) var listAccessors: [String: Int] = [:]
@@ -395,6 +396,15 @@ struct ValueIndex: Sendable {
                 imports.append(ImportedFunction(payload: "ftls1_dictionaryPut",
                     Signature(parameters: [.nativeUInt, .u64, .u64, .u64, .u64, .bool], result: .nativeUInt)))
             }
+            if wordRecords.values.contains(where: { $0.lists.contains(where: \.arrayValues) }) {
+                arrayMapAccess = imports.count
+                let word = Scalar.nativeUInt
+                imports.append(ImportedFunction(payload: "ftls1_arrayMetadata", Signature(parameters: [word], result: word)))
+                imports.append(ImportedFunction(payload: "ftls1_arrayMapGet",
+                    Signature(parameters: [word, .u64, .u64, word], result: word)))
+                imports.append(ImportedFunction(payload: "ftls1_arrayMapPut",
+                    Signature(parameters: [word, .u64, .u64, word, .bool, word], result: word)))
+            }
             let elements = Set(wordRecords.values.flatMap { $0.lists.filter { $0.enumeration != true }.map(\.element) })
                 .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.stringPair || storedElements.contains($0.name) || $0.embedded != nil ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
@@ -506,6 +516,12 @@ struct ValueIndex: Sendable {
             let keyed = name.hasPrefix("[String:")
             var item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
             if let owner, wordRecords[owner.name + "." + item] != nil { item = owner.name + "." + item }
+            if keyed, item.first == "[", item.last == "]", target == .arm64(.linux) {
+                let element = String(item.dropFirst().dropLast())
+                if wordRecords.values.contains(where: { $0.lists.contains { $0.arrayValues && $0.element == element } }) {
+                    return .collection(item, keyed: true)
+                }
+            }
             if keyed && item == "String" && target == .arm64(.linux) &&
                 wordRecords.values.contains(where: { $0.lists.contains { $0.dictionary == true } }) {
                 return .collection(item, keyed: true)

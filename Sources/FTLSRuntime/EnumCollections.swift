@@ -129,3 +129,20 @@ public func dictionaryPut(_ map: consuming [String: String], _ key: String, _ va
     precondition(!unique || previous == nil, "duplicate key in dictionary literal")
     return map
 }
+
+@_silgen_name("ftls1_arrayMetadata")
+public func arrayMetadata(_ element: Any.Type) -> Any.Type {
+    func array<T>(_ type: T.Type) -> Any.Type { [T].self }
+    return _openExistential(element, do: array)
+}
+
+@_silgen_name("ftls1_arrayMapGet")
+public func arrayMapGet<T>(_ map: [String: [T]], _ key: String) -> [T]? { map[key] }
+
+@_silgen_name("ftls1_arrayMapPut")
+public func arrayMapPut<T>(_ map: consuming [String: [T]], _ key: String, _ value: [T],
+                           _ unique: Bool) -> [String: [T]] {
+    let previous = map.updateValue(value, forKey: key)
+    precondition(!unique || previous == nil, "duplicate key in dictionary literal")
+    return map
+}

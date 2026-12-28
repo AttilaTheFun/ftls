@@ -19,12 +19,17 @@ private struct CodingEntry {
     // The relative reference points at the element's Swift metadata.
     // String has a reserved zero offset and needs no relocation.
     var element: Any.Type {
-        if dictionary { return [String: String].self }
+        if dictionary && table[index + 3] == 0 { return [String: String].self }
         let ref = table + index + 3
         let delta = Int(Int32(bitPattern: ref.pointee))
         if delta == 0 { return String.self }
         let target = UnsafeRawPointer(ref) + delta
-        return unsafeBitCast(date ? target.load(as: UnsafeRawPointer.self) : target, to: Any.Type.self)
+        let type = unsafeBitCast(date ? target.load(as: UnsafeRawPointer.self) : target, to: Any.Type.self)
+        if dictionary {
+            func map<T>(_ element: T.Type) -> Any.Type { [String: [T]].self }
+            return _openExistential(type, do: map)
+        }
+        return type
     }
     var boolean: Bool { flags & 32 != 0 }
     var enumeration: Bool { flags & 192 == 64 }
@@ -406,11 +411,15 @@ private func equalFields(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ sha
         } else if layout.list(i) {
             let entry = CodingEntry(table: keys!, index: 1 + i * 5)
             if entry.dictionary {
-                if entry.optional {
-                    if (lhs + offset).assumingMemoryBound(to: [String: String]?.self).pointee !=
-                        (rhs + offset).assumingMemoryBound(to: [String: String]?.self).pointee { return false }
-                } else if (lhs + offset).assumingMemoryBound(to: [String: String].self).pointee !=
-                            (rhs + offset).assumingMemoryBound(to: [String: String].self).pointee { return false }
+                func equalMap<T: Equatable>(_ type: T.Type) -> Bool {
+                    if entry.optional {
+                        return (lhs + offset).assumingMemoryBound(to: T?.self).pointee ==
+                            (rhs + offset).assumingMemoryBound(to: T?.self).pointee
+                    }
+                    return (lhs + offset).assumingMemoryBound(to: T.self).pointee ==
+                        (rhs + offset).assumingMemoryBound(to: T.self).pointee
+                }
+                if !_openExistential(entry.element as! any Equatable.Type, do: equalMap) { return false }
                 continue
             }
             func equal<T: Equatable>(_ element: T.Type) -> Bool {

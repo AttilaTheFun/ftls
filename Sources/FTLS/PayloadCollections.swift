@@ -104,6 +104,17 @@ extension ValueChecker {
     }
 
     func readCell(_ base: Value, item: String, keyed: Bool, key: Value, at id: NodeID) throws -> Value {
+        if keyed, item.first == "[", let slot = index.arrayMapAccess {
+            let element = String(item.dropFirst().dropLast())
+            guard let accessor = index.listAccessors[element] else { throw error(id, "missing array metadata") }
+            push(base)
+            push(key)
+            let result = allocate(.optional(.collection(element, keyed: false)))
+            body.code += [.literal(.nativeUInt, 0), .call(index.functions.count + accessor),
+                          .call(index.functions.count + slot + 1), .set(result.first + 1),
+                          .get(result.first + 1), .literal(.nativeUInt, 0), .binary(.ne, .nativeUInt), .set(result.first)]
+            return try acceptOwned(result, at: id)
+        }
         if item == "String", keyed, let slot = index.stringMapAccess {
             push(base)
             push(key)
@@ -155,6 +166,17 @@ extension ValueChecker {
     }
 
     func storeCell(_ target: Value, key: Value?, item: Value, unique: Bool, at id: NodeID) throws {
+        if case .collection(let element, false) = item.type, let key,
+           target.type == .collection(item.type.name, keyed: true), let slot = index.arrayMapAccess,
+           let accessor = index.listAccessors[element] {
+            push(target)
+            push(key)
+            push(item)
+            body.code += [.literal(.bool, unique ? 1 : 0), .literal(.nativeUInt, 0),
+                          .call(index.functions.count + accessor), .call(index.functions.count + slot + 2)]
+            pop(target)
+            return
+        }
         if item.type == .string, let key, let slot = index.stringMapAccess {
             push(target)
             push(key)

@@ -1143,6 +1143,9 @@ extension ELFMetadata {
         let count: Int
         let boolean: Bool
         switch member.form {
+        case .testText: result = nil; count = 2; boolean = false
+        case .testWrapped: result = nil; count = 4; boolean = false
+        case .lookupWrapped(_, _, let type): result = records[type]; count = 2; boolean = false
         case .datedPredicate, .recordQuery: result = nil; count = 0; boolean = false
         case .listGetter, .renderText, .recordInt, .recordDouble, .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
@@ -1201,9 +1204,21 @@ extension ELFMetadata {
         var gp = 0, fp = 0, stack = 0
         for (i, scalar) in signature.parameters.enumerated() {
             let arg = i - selfLanes
-            let presence = arg >= 0 && !member.readsRecord && arg % 3 == 0
-            let source = arg < 0 ? scratch + i : member.readsRecord ? arguments + arg :
-                arguments + (arg / 3) * 2 + (arg % 3 == 1 ? 0 : 1)
+            let presence: Bool
+            let source: Int
+            if arg < 0 {
+                presence = false
+                source = scratch + i
+            } else if case .testWrapped = member.form {
+                presence = arg == 2
+                source = arguments + [0, 1, 3, 2, 3][arg]
+            } else if case .lookupWrapped = member.form {
+                presence = arg == 0
+                source = arguments + [1, 0, 1, 2, 3][arg]
+            } else {
+                presence = !member.readsRecord && arg % 3 == 0
+                source = member.readsRecord ? arguments + arg : arguments + (arg / 3) * 2 + (arg % 3 == 1 ? 0 : 1)
+            }
             if scalar.floating && fp < 8 {
                 text.words(0xfd4003e0 | (source << 10) | fp)
                 fp += 1
@@ -1353,7 +1368,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .sliceInit, .listGetter, .textTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .testText, .testWrapped, .lookupWrapped, .sliceInit, .listGetter, .textTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
         case .pairInit:
             // Save the consumed argument's owner and preserve the four
             // result registers across its release.
@@ -2028,13 +2043,14 @@ extension ELFMetadata {
                     ref = parts[refs].data.string(code + suffix)
                 } else {
                     guard let symbol = SwiftSymbol.listField(module: module, record: record.name, field: field,
-                                                             element: list.element, enumeration: list.enumeration == true),
+                                                             element: list.element, enumeration: list.enumeration == true, arrayValues: list.arrayValues),
                           let element = list.enumeration == true ? SwiftSymbol.enumContext(module: module, name: list.element)
                                                                : SwiftSymbol.recordContext(module: module, name: list.element) else {
                         throw SourceFile(name: module, source: "").error(0, "unsupported list property symbol")
                     }
                     member = symbol + suffix
-                    ref = parts[refs].data.string("Say" + element.dropFirst(2) + "G" + suffix)
+                    let array = "Say" + element.dropFirst(2) + "G"
+                    ref = parts[refs].data.string((list.arrayValues ? "SDySS" + array + "G" : String(array)) + suffix)
                 }
             } else if let child = record.tagField(i), child.external == true {
                 guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
