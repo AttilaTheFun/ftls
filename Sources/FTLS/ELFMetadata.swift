@@ -818,7 +818,7 @@ extension ELFMetadata {
     }
 
     mutating func unionEntry(_ entry: UnionEntry?, symbol: String, slot: Int, layout: UnionLayout,
-                             fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false,
+                             fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false, infallible: Bool = false,
                              accessor: String = "", text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
         if entry?.form == .storedList {
@@ -936,11 +936,11 @@ extension ELFMetadata {
                 recordMethod(symbol, start, text.count, strings: &strings)
                 return
             }
-            if record.embedded != nil {
+            if record.embedded != nil || infallible {
                 load(0, saved + 3)
                 recordShape(record, register: 1, text: &text)
                 text.words(0x910003e2)
-                let helper = external("ftls1_record_finishOptional", strings: &strings)
+                let helper = external(infallible ? "ftls1_record_finish" : "ftls1_record_finishOptional", strings: &strings)
                 textRelocations.quads(text.count, (helper << 32) | 283, 0)
                 text.words(0x94000000)
                 load(30, frame - 1)

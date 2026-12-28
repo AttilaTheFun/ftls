@@ -126,7 +126,7 @@ struct ObjectFile {
             if records.contains(where: { $0.needsWrapper }) {
                 for slot in definitions {
                     let fn = index.declarations[slot].function
-                    if fn.kind == .initializer, fn.result == "Self", index.declarations[slot].recordMember == nil {
+                    if fn.kind == .initializer, fn.result == "Self", index.declarations[slot].recordMember == nil, index.declarations[slot].projection == nil {
                         initializers[fn.owner] = slot - definitions.lowerBound
                     }
                     if fn.kind == .getter, fn.name == "id" {
@@ -163,7 +163,7 @@ struct ObjectFile {
                 }
             }
             for record in records {
-                for member in record.members ?? [] where member.form == .recordDouble || member.form == .recordInt || member.form == .recordBool || member.form == .recordText || member.form == .textGetter || member.form == .indirectText || member.form == .directText || member.form == .optionalSelf {
+                for member in record.members ?? [] where member.isListGetter || member.form == .recordDouble || member.form == .recordInt || member.form == .recordBool || member.form == .recordText || member.form == .textGetter || member.form == .indirectText || member.form == .directText || member.form == .optionalSelf {
                     if let getter = SwiftSymbol.recordMember(module: api.name, owner: record.name, member: member) {
                         metadata.computedProperty(getter, strings: &table.strings)
                     }
@@ -220,7 +220,7 @@ struct ObjectFile {
                     try metadata.unionEntry(nil, symbol: symbol, slot: slot - definitions.lowerBound,
                                             layout: values.nativeUnions[entry.type]!.layout,
                                             fields: values.payloads[.record(entry.type)]!, record: record, parameters: decl.signature.parameters,
-                                            consumes: entry.initializer, accessor: prefix + "Ma",
+                                            consumes: entry.initializer, infallible: entry.infallible == true, accessor: prefix + "Ma",
                                             text: &table.text, strings: &table.strings)
                 }
                 if let (owner, member) = decl.unionEntry, let index = index.values,

@@ -1058,7 +1058,7 @@ extension ValueChecker {
         func isLiteral(_ node: NodeID) -> Bool {
             switch callee.tree[node].kind {
             case .boolean, .floating, .integer: true
-            case .string: callee.tree.text(node) == "\"\""
+            case .string: !callee.tree.text(node).utf8.contains(92)
             case .reference: callee.tree.text(node) == "nil"
             case .member:
                 callee.tree.children(node).isEmpty &&
@@ -1091,7 +1091,7 @@ extension ValueChecker {
         receiver = nil
         // Literal strings and empty collections cannot capture caller
         // state. Register its owned buffer on the normal cleanup stack.
-        if stringArray || ([.array, .dictionary].contains(tree[node].kind) && tree.children(node).isEmpty) { inDefault = false }
+        if tree[node].kind == .string || stringArray || ([.array, .dictionary].contains(tree[node].kind) && tree.children(node).isEmpty) { inDefault = false }
         return try require(node, p.type)
     }
 
