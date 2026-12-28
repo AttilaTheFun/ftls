@@ -950,7 +950,45 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .value, .list: return // direct entry points
+        case .value, .list:
+            // A client compiled against static let can call the addressor
+            // directly. Publish stable storage and once-initialize the owned
+            // value even when the first access comes from a different DSO.
+            let data = Section.caches.rawValue
+            parts[data].data.align(8)
+            let token = parts[data].data.count
+            let bytes = member.form == .list ? 8 : 16
+            parts[data].data.zeroes(8 + bytes)
+            let property = String(name.dropLast(2)) // ...v
+            globals.words(strings.string(property + "pZ"), (Section.caches.index << 16) | 0x311)
+            globals.quads(token + 8, bytes)
+            let ro = Section.descriptors.rawValue
+            parts[ro].data.align(4)
+            globals.words(strings.string(property + "pZMV"), (Section.descriptors.index << 16) | 0x311)
+            globals.quads(parts[ro].data.count, 4)
+            parts[ro].data.words(0)
+
+            address(.caches, token, register: 0, text: &text)
+            text.words(0x91002002, 0xa9bf7be2) // add x2,x0,#8 ; stp x2,lr,[sp,#-16]!
+            text.words(0x10000081) // adr x1,callback (+16)
+            let once = external("swift_once", strings: &strings)
+            textRelocations.quads(text.count, (once << 32) | 283, 0)
+            text.words(0x94000000, 0xa8c17be0, 0xd65f03c0)
+            recordMethod(property + "au", start, text.count, strings: &strings)
+
+            // swift_once passes its context in x0. Save the destination
+            // across the FTLS initializer and transfer the +1 result.
+            text.words(0xa9bf7be0)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0xa8c17be2, bytes == 8 ? 0xf9000040 : 0xa9000440, 0xd65f03c0)
+            let getter = text.count
+            text.words(0xf81f0ffe)
+            let delta = UInt32(truncatingIfNeeded: (start - text.count) / 4)
+            text.u32(0x94000000 | (delta & 0x03ffffff))
+            text.words(0xf84107fe, bytes == 8 ? 0xf9400000 : 0xa9400400)
+            tailCall(bytes == 8 ? "swift_bridgeObjectRetain" : "ftls1_string_copy", text: &text, strings: &strings)
+            recordMethod(name, getter, text.count, strings: &strings)
+            return
         case .string:
             // Swift takes the enum argument before the borrowed String receiver.
             text.words(0x53001c09, 0xaa0103e0, 0xaa0203e1, 0x2a0903e2)

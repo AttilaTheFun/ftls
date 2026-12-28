@@ -587,6 +587,7 @@ extension FileTree {
             let body = append(.block, at: property.offset, children: [value])
             functions.append(Function(name: property.name, offset: property.offset, parameters: [], result: type,
                                       body: body, owner: owner, kind: .typeGetter, isPublic: true))
+            storedGetterOffsets.insert(property.offset)
             lowered.insert(property.offset)
         }
         staticProperties.removeAll { lowered.contains($0.offset) }

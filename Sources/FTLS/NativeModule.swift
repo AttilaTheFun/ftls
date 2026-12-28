@@ -475,7 +475,7 @@ extension Index {
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
                         declarations[slot].signature.swiftTuple = signature.resultCount > 1
-                        if member.enumType == nil {
+                        if member.enumType == nil && !tree.storedGetterOffsets.contains(fn.offset) {
                             declarations[slot].linkName = symbol
                         } else {
                             declarations[slot].linkName = symbol + "_ftls"
