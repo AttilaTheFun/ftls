@@ -186,6 +186,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if unions?.contains(where: { $0.optionalTexts }) == true { return 65 }
         if records?.contains(where: { $0.stringPair && $0.members?.contains(where: {
             if case .stringLookup = $0.form { return true }
             return $0.form == .pairInit
@@ -312,7 +313,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     throw file.error(0, "invalid or duplicate payload enum")
                 }
                 for entry in item.entries ?? [] {
-                    guard let symbol = entry.symbol(module: name, owner: item.name), symbols.insert(symbol).inserted else {
+                    guard item.optionalTexts == (entry.form == .initializer || entry.form == .storedList),
+                          entry.element.map({ element in entry.form == .storedList && wordRecords?.contains { $0.name == element } == true }) ?? (entry.form != .storedList),
+                          let symbol = entry.symbol(module: name, owner: item.name), symbols.insert(symbol).inserted else {
                         throw file.error(0, "invalid payload enum entry")
                     }
                 }
@@ -778,7 +781,7 @@ extension Index {
                     continue
                 }
                 if let info = values?.functions[slot],
-                   case .record(let owner) = info.receiver ?? info.result.payload,
+                   case .record(let owner) = (fn.kind == .typeGetter ? info.owner : info.receiver) ?? info.result.payload,
                    values?.nativeUnions[owner] != nil {
                     guard let entry = UnionEntry(info, owner: owner),
                           let symbol = entry.symbol(module: module.name, owner: owner) else {

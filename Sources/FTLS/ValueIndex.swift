@@ -123,6 +123,7 @@ struct ValueIndex: Sendable {
     private(set) var payloadDouble = 0
     private(set) var payloads: [ValueType: [Field?]] = [:]
     private(set) var cases: [ValueType: [String]] = [:]
+    private var storedElements = Set<String>()
     private var customCaseOwners: Set<String> = []
     private(set) var caseIterableEnums: Set<ValueType> = []
     private(set) var stringRawValues: [ValueType: [String]] = [:]
@@ -193,6 +194,12 @@ struct ValueIndex: Sendable {
                     externalTags[name] = .init(index: 0, name: name, cases: tree.children(id).map(tree.text),
                                                values: raw, sendable: tree.children(bases).map(tree.text).contains("Sendable"))
                 }
+            }
+        }
+        for tree in trees {
+            for fn in tree.functions where fn.kind == .typeGetter && tree.storedGetterOffsets.contains(fn.offset) &&
+                fn.result.hasPrefix("[") && fn.result.hasSuffix("]") {
+                storedElements.insert(String(fn.result.dropFirst().dropLast()))
             }
         }
         // Discover independent layouts before resolving optional child
@@ -389,7 +396,7 @@ struct ValueIndex: Sendable {
                     Signature(parameters: [.nativeUInt, .u64, .u64, .u64, .u64, .bool], result: .nativeUInt)))
             }
             let elements = Set(wordRecords.values.flatMap { $0.lists.filter { $0.enumeration != true }.map(\.element) })
-                .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.stringPair || $0.embedded != nil ? $0.name : nil })
+                .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.stringPair || storedElements.contains($0.name) || $0.embedded != nil ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
                 guard let elementRecord = wordRecords[element],
                       let prefix = SwiftSymbol.recordContext(module: module.name, name: element) else {
@@ -507,7 +514,7 @@ struct ValueIndex: Sendable {
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)
             }
-            if !keyed, let record = wordRecords[item], record.rawString == true || record.directPair || record.stringPair ||
+            if !keyed, let record = wordRecords[item], record.rawString == true || record.directPair || record.stringPair || storedElements.contains(item) ||
                 record.embedded != nil || wordRecords.values.contains(where: { $0.lists.contains { $0.element == item } }) {
                 return .collection(item, keyed: false)
             }

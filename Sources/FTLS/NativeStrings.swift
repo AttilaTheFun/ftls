@@ -13,7 +13,7 @@ enum StringOperation: String, CaseIterable {
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
     case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix, arrayContains
-    case splitSlice, splitWhitespace, replacing, prefix, subset
+    case dropWhitespace, splitSlice, splitWhitespace, replacing, prefix, subset
     case characterAt, nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
     case percentEncode, percentDecode, replaceOccurrences, limitedSplit
     var symbol: String { "ftls1_string_" + rawValue }
@@ -33,6 +33,7 @@ enum StringOperation: String, CaseIterable {
         case .splitWhitespace: return Signature(parameters: string, result: .nativeUInt)
         case .replaceOccurrences, .replacing: return Signature(parameters: string + string + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .splitOmitting: return Signature(parameters: string + string + [.bool], result: .nativeUInt)
+        case .dropWhitespace: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .dropping: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .joinSuffix: return Signature(parameters: [.nativeUInt, .nativeInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .range, .lastRange: return Signature(parameters: string + string, result: .bool, moreResults: [.nativeInt, .nativeInt], swiftTuple: true)

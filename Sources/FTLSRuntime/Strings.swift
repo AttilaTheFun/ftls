@@ -304,6 +304,12 @@ public func splitOmitting(_ text: String, _ separator: String, _ omit: Bool) -> 
     text.split(separator: Character(separator), omittingEmptySubsequences: omit).map(String.init)
 }
 
+@_silgen_name("ftls1_string_dropWhitespace")
+public func dropWhitespace(_ text: String) -> (String, Int) {
+    let slice = text.drop(while: \.isWhitespace)
+    return (String(slice), text.utf8.distance(from: text.startIndex, to: slice.startIndex))
+}
+
 @_silgen_name("ftls1_string_dropping")
 public func dropping(_ text: String, _ count: Int) -> (String, Int) {
     let slice = text.dropFirst(count)

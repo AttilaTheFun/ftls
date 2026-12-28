@@ -16,6 +16,7 @@ public func destroyPayload(_ value: UnsafeMutableRawPointer, _ type: Any.Type, _
         else { drop([String: T].self) }
     }
     switch kind(value, shape) {
+    case 7: drop(String?.self)
     case 4: drop(String.self)
     case 5, 6: _openExistential(type, do: collection)
     default: break
@@ -33,6 +34,7 @@ public func copyPayload(_ destination: UnsafeMutableRawPointer, _ source: Unsafe
         else { copy([String: T].self) }
     }
     switch kind(source, shape) {
+    case 7: copy(String?.self)
     case 4: copy(String.self)
     case 5, 6: _openExistential(type, do: collection)
     default:
@@ -77,6 +79,7 @@ public func equalPayload(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, _ type: A
     case 1: return equal(Bool.self)
     case 2: return equal(Int.self)
     case 3: return equal(Double.self)
+    case 7: return equal(String?.self)
     case 4: return equal(String.self)
     case 5, 6:
         let conforming = type as! any Equatable.Type

@@ -399,7 +399,7 @@ struct ELFMetadata {
             parts[ro].pointer(to: accessor)
             let fieldOffset = parts[fields].data.count
             parts[ro].pointer(to: Section.fields.symbol, offset: fieldOffset)
-            let payloads = type.union == nil ? 0 : count - 1
+            let payloads = type.union?.kinds.filter { $0 != .empty }.count ?? 0
             parts[ro].data.words(payloads, count - payloads)
 
             parts[rw].data.quads(0)
@@ -821,6 +821,10 @@ extension ELFMetadata {
                              fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false,
                              accessor: String = "", text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
+        if entry?.form == .storedList {
+            recordMember(.init(storedList: symbol), name: symbol, slot: slot, text: &text, strings: &strings)
+            return
+        }
         let ordered = layout.order
         let error = SourceFile(name: layout.name, source: "").error(0, "unsupported payload register layout")
         func mov(_ dst: Int, _ src: Int) { text.words(0xaa0003e0 | (src << 16) | dst) }
@@ -868,7 +872,9 @@ extension ELFMetadata {
         } else if let record {
             recordArguments(record, spillWords: spill, text: &text)
         }
-        if consumes || (entry != nil && entry?.form != .parse) {
+        if entry?.form == .initializer {
+            text.words(0xf90003e1 | (saved << 10))
+        } else if consumes || (entry != nil && entry?.form != .parse) {
             let parameters = entry?.form == .key ? 2 : entry?.form == .index ? 1 : 0
             mov(9, parameters)
             mov(10, parameters + 1)
@@ -899,6 +905,12 @@ extension ELFMetadata {
         text.words(0x910003e8 | (spill << 13))
         textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
         text.words(0x94000000)
+        if entry?.form == .initializer {
+            load(0, saved)
+            let release = external("swift_bridgeObjectRelease", strings: &strings)
+            textRelocations.quads(text.count, (release << 32) | 283, 0)
+            text.words(0x94000000)
+        }
         if let record, consumes {
             // The private body borrows its argument. Destroy the Swift
             // initializer's owned copy on both success and failure.
@@ -994,11 +1006,11 @@ extension ELFMetadata {
                 text.words(0x7100017f | (ordinal << 10))
                 select(2, 12)
                 if let field = fields[ordinal] {
-                    let lane = first + field.first
+                    let lane = first + field.first + (layout.optionalTexts ? 1 : 0)
                     guard lane < 10 else { throw error }
                     load(9, lane)
                     select(0, 9)
-                    if field.type == .string {
+                    if field.type == .string || layout.optionalTexts {
                         load(10, lane + 1)
                         select(1, 10)
                     }

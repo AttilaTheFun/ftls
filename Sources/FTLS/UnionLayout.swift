@@ -5,7 +5,7 @@ import FTLSCore
 // the byte at offset 16. Swift groups the empty case after all payloads.
 struct UnionLayout: Codable, Equatable, Sendable {
     enum Kind: Int, Codable, Sendable {
-        case empty, flag, integer, real, text, list, map
+        case empty, flag, integer, real, text, list, map, optionalText
 
         func spelling(_ name: String) -> String {
             switch self {
@@ -13,6 +13,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
             case .flag: return "Swift.Bool"
             case .integer: return "Swift.Int"
             case .real: return "Swift.Double"
+            case .optionalText: return "Swift.String?"
             case .text: return "Swift.String"
             case .list: return "[`\(name)`]"
             case .map: return "[Swift.String: `\(name)`]"
@@ -25,6 +26,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
             case .flag: return "Sb"
             case .integer: return "Si"
             case .real: return "Sd"
+            case .optionalText: return "SSSg"
             case .text: return "SS"
             case .list: return "SayACG"
             case .map: return "SDySSACG"
@@ -49,6 +51,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
             case .bool: result.append(.flag)
             case .scalar(.nativeInt): result.append(.integer)
             case .scalar(.f64): result.append(.real)
+            case .optional(.string): result.append(.optionalText)
             case .string: result.append(.text)
             case .collection(let owner, let keyed) where owner == name: result.append(keyed ? .map : .list)
             default: return nil
@@ -58,11 +61,13 @@ struct UnionLayout: Codable, Equatable, Sendable {
         guard valid else { return nil }
     }
 
+    var optionalTexts: Bool { kinds.allSatisfy { $0 == .optionalText } }
+
     var valid: Bool {
         isIdentifier(name) && name != "_" && (3...16).contains(cases.count) &&
         kinds.count == cases.count && cases.allSatisfy { isIdentifier($0) && $0 != "_" } &&
-        Set(cases).count == cases.count && kinds.filter { $0 == .empty }.count == 1 &&
-        kinds.contains(.text) && (kinds.contains(.real) || kinds.contains(.integer))
+        Set(cases).count == cases.count && (optionalTexts || (!kinds.contains(.optionalText) && kinds.filter { $0 == .empty }.count == 1 &&
+        kinds.contains(.text) && (kinds.contains(.real) || kinds.contains(.integer))))
     }
 
     var order: [Int] {

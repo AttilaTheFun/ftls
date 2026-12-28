@@ -65,6 +65,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
         }
 
+        init(storedList: String) {
+            name = storedList
+            form = .list
+        }
+
         init(staticString: String) {
             name = staticString
             form = .staticString
@@ -1508,6 +1513,23 @@ extension FileTree {
         var lowered: Set<Int> = []
         for property in staticProperties where property.isPublic {
             let call = property.value
+            if self[call].kind == .array, let first = children(call).first,
+               enumerations.contains(where: { text($0) == property.owner && equatableEnums.contains($0) }),
+               property.type == nil || property.type == "[" + text(first) + "]",
+               children(call).allSatisfy({ element in
+                   self[element].kind == .call && text(element) == text(first) &&
+                   children(element).allSatisfy { argument in
+                       self[argument].kind == .argument && children(argument).first.map { self[$0].kind == .string } == true
+                   }
+               }) {
+                let result = "[" + text(first) + "]"
+                let body = append(.block, at: property.offset, children: [call])
+                functions.append(Function(name: property.name, offset: property.offset, parameters: [],
+                                          result: result, body: body, owner: property.owner, kind: .typeGetter, isPublic: true))
+                storedGetterOffsets.insert(property.offset)
+                lowered.insert(property.offset)
+                continue
+            }
             if (property.type == nil || property.type == "String"), literalText(call) {
                 let body = append(.block, at: property.offset, children: [call])
                 functions.append(Function(name: property.name, offset: property.offset, parameters: [],

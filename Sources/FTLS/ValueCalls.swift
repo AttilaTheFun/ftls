@@ -665,6 +665,16 @@ extension ValueChecker {
                 return try acceptOwned(result, at: id)
             }
             let value = try expr(base)
+            if value.type == .string || value.type == .substring, name == "drop", args.map(\.label) == ["while"],
+               tree[args[0].value].kind == .keyPath, let path = tree.children(args[0].value).first,
+               tree[path].kind == .member, tree.text(path) == "isWhitespace",
+               let root = tree.children(path).first, tree[root].kind == .reference, tree.text(root) == "$0" {
+                stringCall(.dropWhitespace, value)
+                if value.type == .substring { body.code += [.get(value.first + 2), .binary(.add, .nativeInt)] }
+                let result = allocate(.substring)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if value.type == .string, name == "split", args.map(\.label) == ["whereSeparator"],
                tree[args[0].value].kind == .keyPath, let path = tree.children(args[0].value).first,
                tree[path].kind == .member, tree.text(path) == "isWhitespace",

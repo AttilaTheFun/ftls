@@ -57,7 +57,8 @@ extension ValueChecker {
         let ownerMark = owners.count
         defer { owners.removeLast(owners.count - ownerMark) }
         let value = try expr(first!)
-        let subject = index.managed(value.type) ? try binding(value, at: id) : value
+        let bound = index.managed(value.type) ? try binding(value, at: id) : value
+        let subject = bound.type == .substring ? Value(type: .string, first: bound.first, count: 2) : bound
         let s: Scalar
         let casesOfType = index.cases[subject.type]
         if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }

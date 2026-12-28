@@ -527,7 +527,10 @@ extension ValueChecker {
         let thenNode = parts[parts.startIndex + 1]
         let mark = temporaries.count
         let yes: Value
-        if let expected, case .optional = expected {
+        if expected == nil, tree[thenNode].kind == .reference, tree.text(thenNode) == "nil",
+           let other = hint(parts.last!), other != .void {
+            yes = zero(.optional(other.payload))
+        } else if let expected, case .optional = expected {
             // Promote the first arm before choosing the join type so
             // both "flag ? n : nil" and "flag ? nil : n" can typecheck.
             yes = try require(thenNode, expected)
