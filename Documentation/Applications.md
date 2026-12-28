@@ -453,6 +453,24 @@ cannot be adjacent. Empty String and Boolean literals are supported as
 initializer parameter defaults. Optional managed fields, nested public
 types and custom protocol implementations still require compiler work.
 
+## Calling String enum members from Swift
+
+On Linux ARM64, the native module path accepts the original
+`ConnectionPath.swift`, `AdminStay.swift` and `ContainerState.swift`
+files alongside the models above. Supply the files directly to the same
+`--compatible --ftls-runtime` command. The importing Swift client can
+call `ConnectionPath.ssh.matches("user@host")`, read
+`ContainerState.noEgress.label` and test `AdminStay.untilMovedOut.hours`
+for nil. No host enum declaration or tag conversion is needed in the
+client.
+
+FTLS metadata version 6 includes public computed getters and nonmutating
+instance methods on those enums. Parameters can be `Int`, `Bool` and
+`String` up to seven argument registers in total, with two registers
+per String. The result can be any of those types or `Int?`. Each member
+needs a distinct name. Default arguments, custom protocol witnesses and
+mutating members remain unsupported at this boundary.
+
 ## Reproducing the headless overlays
 
 Work on a disposable Linux ARM64 lease. Start with clean checkouts at
