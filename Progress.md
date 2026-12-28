@@ -1985,3 +1985,33 @@ graph and worker manifest had exactly 82 original paths. The official
 Swift consumer imported the emitted interface. A separate full request
 matched all 124 paths and failed at Envelope.swift line 14 on Codable.
 The complete module, Visor build and application tests remain pending.
+
+### Nested endpoint storage and arrays of wide records
+
+The ARM64 Linux ABI now accepts repeated stored records made up of
+three to fourteen nonoptional Strings. Private calls borrow the fields
+of each indirect argument. Swift accesses the original nominal types
+through the interface, reflection, keyed coding and property accessors.
+This covers the from and to fields of MailMessage and RelayMessage.
+A wide array element's defining object now supplies its layout through
+an accessor so a separate caller can read and append the element.
+
+At 688cccb the 86-file client passed whole and split builds plus
+relinking one unchanged Swift consumer object at -Onone and -O. The
+four additions to the prior subset are MailMessage, RelayMessage and
+their JSON extensions. The client checked independent mutation of the
+endpoints, reflection, hashing, Swift Codable and relay JSON conversion.
+
+At 41dff2a local SwiftPM and Bazel verification passed, including 142
+compiler tests, 9 inventory tests, 32 differential tests, both drivers
+and the worker output comparison. The parsers matched all 124 sources.
+Node checked the Fast and Compatible Wasm scalar outputs. The official
+Swift ABI client exercised one-, two- and three-word optional children
+starting in x6 and x7, both present and absent, with a following stack
+argument. It also read an array of 73-field records across objects.
+
+The local Visor Bazel probe at 41dff2a reached the stock Swift client
+with an exact 86-input action graph and worker manifest. Client results
+matched stock Swift. The separate whole-module action matched 124 paths
+at Visor 9472e05 and stopped on Envelope.swift line 14, Codable. General
+nested records, full module compilation and app tests remain open.
