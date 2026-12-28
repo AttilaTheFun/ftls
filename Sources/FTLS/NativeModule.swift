@@ -99,6 +99,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         let codable: Bool
         let sendable: Bool
         var members: [Member]?
+        var stringInitializers: [String]?
+        var customDecoder: Bool?
 
         struct Member: Sendable, Equatable, Codable {
             let name: String
@@ -163,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if enums?.contains(where: { $0.stringInitializers != nil || $0.customDecoder == true }) == true { return 18 }
         if records?.contains(where: { $0.list != nil }) == true { return 17 }
         if records?.contains(where: { $0.nested?.nullable == true }) == true { return 16 }
         if records?.contains(where: { $0.packed || $0.flagGetters != nil }) == true { return 15 }
@@ -246,6 +249,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       Set(item.cases).count == item.cases.count, Set(item.values).count == item.values.count else {
                     throw file.error(0, "invalid or duplicate raw enum in \(name)")
                 }
+                if item.customDecoder == true && !item.codable { throw file.error(0, "expected Codable") }
+                for label in item.stringInitializers ?? [] {
+                    guard label != "rawValue", isIdentifier(label), label != "_",
+                          let stem = SwiftSymbol.enumProperty(module: name, name: item.name, property: label),
+                          symbols.insert(stem + "ACSgSS_tcfC").inserted else {
+                        throw file.error(0, "invalid enum initializer")
+                    }
+                }
                 var members = Set(item.cases)
                 for member in item.members ?? [] {
                     guard members.insert(member.name).inserted,
@@ -290,6 +301,10 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             text += " {\n"
             for name in item.cases { text += "  case `\(name)`\n" }
             text += "  public init?(rawValue: Swift.String)\n"
+            for label in item.stringInitializers ?? [] {
+                text += "  public init?(`\(label)`: Swift.String)\n"
+            }
+            if item.customDecoder == true { text += "  public init(from decoder: any Swift.Decoder) throws\n" }
             text += "  public typealias RawValue = Swift.String\n"
             if item.iterable {
                 text += "  public typealias AllCases = [`\(item.name)`]\n"
@@ -357,6 +372,8 @@ extension Index {
         var flagGetters: [String: [String]] = [:]
         var projections: [String: [WordRecord.Projection]] = [:]
         var unionMembers: [String: [UnionEntry]] = [:]
+        var constructors: [String: [String]] = [:]
+        var decoders = Set<String>()
         var enumMembers: [String: [ModuleInterface.RawEnum.Member]] = [:]
         var initializers: Set<String> = []
         var slot = 0
@@ -508,6 +525,27 @@ extension Index {
                     tree.children(p).dropFirst().first.map(tree.text) ?? "_"
                 }
                 var types = fn.parameters.map { tree.text(tree.children($0).first!) }
+                if !module.enumBodies, let owner = values?.functions[slot].owner,
+                   values?.stringRawValues[owner] != nil, !fn.owner.contains("."),
+                   let stem = SwiftSymbol.enumContext(module: module.name, name: fn.owner) {
+                    if fn.kind == .typeGetter, fn.name == "allCases", values?.enumAccessors[fn.owner] != nil {
+                        declarations[slot].linkName = stem + "_ftls_cases"
+                        continue
+                    }
+                    if fn.kind == .initializer && fn.isThrowing {
+                        decoders.insert(fn.owner)
+                        declarations[slot].linkName = stem + "_ftls_decode"
+                        continue
+                    }
+                    if fn.kind == .initializer, fn.result == "Self?", types == ["String"], labels[0] != "_",
+                       tree.children(fn.parameters[0]).count == 2,
+                       let base = SwiftSymbol.enumProperty(module: module.name, name: fn.owner, property: labels[0]) {
+                        constructors[fn.owner, default: []].append(labels[0])
+                        declarations[slot].linkName = base + "ACSgSS_tcfC_ftls"
+                        declarations[slot].signature.swiftTuple = true
+                        continue
+                    }
+                }
                 if !module.enumBodies, fn.kind == .method || fn.kind == .getter {
                     let member = ModuleInterface.RawEnum.Member(name: fn.name, getter: fn.kind == .getter,
                                                                labels: labels, parameters: types, result: fn.result)
@@ -568,7 +606,7 @@ extension Index {
             for tree in trees {
                 for fn in tree.functions where rawOwners.contains(fn.owner) {
                     if ["hash", "hashValue", "_rawHashValue", "==", "encode"].contains(fn.name) ||
-                        (fn.kind == .initializer && fn.parameters.contains { parameter in
+                        (fn.kind == .initializer && !fn.isThrowing && fn.parameters.contains { parameter in
                             tree.children(parameter).dropFirst().first.map(tree.text) == "from"
                         }) {
                         throw tree.file.error(fn.offset, "custom String enum protocol witnesses are unsupported")
@@ -582,7 +620,15 @@ extension Index {
             wordRecords[i].flagGetters = flagGetters[wordRecords[i].name]
         }
         for i in unions.indices { unions[i].entries = unionMembers[unions[i].name] }
+        for i in byteEnums.indices {
+            let owner = byteEnums[i].name
+            byteEnums[i].customCases = values?.enumAccessors[owner] != nil
+            byteEnums[i].customDecoder = decoders.contains(owner)
+            byteEnums[i].constructors = constructors[owner] ?? []
+        }
         for i in rawEnums.indices {
+            rawEnums[i].stringInitializers = constructors[rawEnums[i].name]
+            rawEnums[i].customDecoder = decoders.contains(rawEnums[i].name) ? true : nil
             rawEnums[i].members = enumMembers.removeValue(forKey: rawEnums[i].name)
         }
         guard enumMembers.isEmpty else {

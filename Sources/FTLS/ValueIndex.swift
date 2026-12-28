@@ -103,6 +103,8 @@ struct ValueIndex: Sendable {
     private var operators: Set<String> = []
     private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
     private(set) var nativeUnions: [String: (layout: UnionLayout, accessor: Int)] = [:]
+    private(set) var enumAccessors: [String: Int] = [:]
+    private(set) var enumRead = 0
     private(set) var listReaders: [String: Int] = [:]
     private(set) var listAccessors: [String: Int] = [:]
     private(set) var nativeOperations: [CellOperation: Int] = [:]
@@ -110,6 +112,7 @@ struct ValueIndex: Sendable {
     private(set) var payloadDouble = 0
     private(set) var payloads: [ValueType: [Field?]] = [:]
     private(set) var cases: [ValueType: [String]] = [:]
+    private var customCaseOwners: Set<String> = []
     private(set) var caseIterableEnums: Set<ValueType> = []
     private(set) var stringRawValues: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
@@ -145,6 +148,12 @@ struct ValueIndex: Sendable {
             for operation in IntegerOperation.allCases { imports.append(ImportedFunction(integer: operation)) }
         }
         for (fileIndex, tree) in trees.enumerated() {
+            if runtime, target == .arm64(.linux), module?.enumBodies == false {
+                for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
+                    fn.isPublic && tree.publicNominals.contains(fn.owner) && fn.result == "[" + fn.owner + "]" {
+                    customCaseOwners.insert(fn.owner)
+                }
+            }
             for name in tree.privateNominals.sorted() {
                 guard isIdentifier(name), Scalar.resolve(name, target) == nil,
                       !tree.records.contains(where: { $0.name.hasPrefix(name + ".") }),
@@ -289,7 +298,20 @@ struct ValueIndex: Sendable {
                 imports.append(ImportedFunction(payload: "ftls1_record_at", read))
                 imports.append(ImportedFunction(payload: "ftls1_record_append", append))
             }
-            if !nativeUnions.isEmpty || !listAccessors.isEmpty {
+            for owner in caseIterableEnums.sorted(by: { $0.name < $1.name })
+                where stringRawValues[owner] != nil && customCaseOwners.contains(owner.name) {
+                guard let prefix = SwiftSymbol.enumContext(module: module.name, name: owner.name) else { continue }
+                enumAccessors[owner.name] = imports.count
+                imports.append(ImportedFunction(payload: prefix + "Ma", Signature(parameters: [.nativeUInt], result: .nativeUInt)))
+            }
+            if !enumAccessors.isEmpty {
+                enumRead = imports.count
+                imports.append(ImportedFunction(payload: "ftls1_enum_at",
+                    Signature(parameters: [.nativeUInt, .nativeInt, .nativeUInt], result: .i32)))
+                imports.append(ImportedFunction(payload: "ftls1_enum_append",
+                    Signature(parameters: [.nativeUInt, .i32, .nativeUInt], result: .nativeUInt)))
+            }
+            if !nativeUnions.isEmpty || !listAccessors.isEmpty || !enumAccessors.isEmpty {
                 for op in CellOperation.allCases {
                     guard let signature = op.nativeSignature else { continue }
                     nativeOperations[op] = imports.count
@@ -361,6 +383,10 @@ struct ValueIndex: Sendable {
         if runtime, name.first == "[", name.last == "]" {
             let keyed = name.hasPrefix("[String:")
             let item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
+            if !keyed, caseIterableEnums.contains(.record(item)), stringRawValues[.record(item)] != nil,
+               target == .arm64(.linux), customCaseOwners.contains(item) {
+                return .collection(item, keyed: false)
+            }
             if !keyed, wordRecords[item] != nil, wordRecords.values.contains(where: { $0.list?.element == item }) {
                 return .collection(item, keyed: false)
             }
@@ -568,12 +594,17 @@ struct ValueIndex: Sendable {
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
         if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }
         if fn.kind == .free && resolve(fn.name, file: tree.file.name) != nil { throw error("reserved function name '\(fn.name)'") }
-        if fn.isThrowing { throw error("throwing function lowering is unsupported") }
+        let decoder = fn.isThrowing && runtime && target == .arm64(.linux) && !fn.owner.contains(".") &&
+            fn.kind == .initializer && fn.isPublic && fn.result == "Self" && tree.publicNominals.contains(fn.owner) &&
+            fn.parameters.count == 1 && owner.map { stringRawValues[$0] != nil } == true &&
+            tree.children(fn.parameters[0]).map(tree.text) == ["Decoder", "from"] &&
+            tree.inheritances.contains { tree.text($0) == fn.owner && tree.children($0).map(tree.text).contains("Codable") }
+        if fn.isThrowing && !decoder { throw error("throwing function lowering is unsupported") }
         if fn.kind == .initializer, let owner, layouts[owner] == nil || cases[owner]?.isEmpty == true {
             throw error("expected an inhabited nominal initializer")
         }
         if fn.kind == .typeGetter, let owner, let names = cases[owner],
-           names.contains(fn.name) || (fn.name == "allCases" && caseIterableEnums.contains(owner)) {
+           names.contains(fn.name) || (fn.name == "allCases" && caseIterableEnums.contains(owner) && !customCaseOwners.contains(fn.owner)) {
             throw error("enum case name conflict or custom allCases implementation")
         }
         if fn.kind == .getter, fn.name == "rawValue", let owner, stringRawValues[owner] != nil {
@@ -585,6 +616,7 @@ struct ValueIndex: Sendable {
         let parameters = try fn.parameters.map { p -> Parameter in
             let parts = tree.children(p)
             let name = tree.text(parts.first!)
+            if decoder { return Parameter(label: "from", type: .string, defaultValue: nil) }
             guard let type = resolve(name, owner: owner, file: scope), type != .void else {
                 throw error("unknown value type '\(name)'")
             }

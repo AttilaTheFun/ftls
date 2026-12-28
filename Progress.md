@@ -1737,3 +1737,31 @@ test entry points exercised these with 100 model round trips and
 200 account round trips including skipped invalid array elements.
 The full action still stops at AgentCatalog line 3. Visor and its
 tests have yet to build against the complete provider.
+
+## Custom case lists and single-value enum decoding
+
+The ARM64 Linux runtime path lowers a custom CaseIterable getter,
+a failable initializer taking a labeled String and a restricted
+throwing decoder. The decoder must start by binding the String read
+from a single-value container. The remaining Swift statements select
+the enum value. The generic CaseIterable witness and the direct
+getter return the same array, including its order and omissions.
+
+The driver now tests a copy-on-write snapshot across record appends
+and an eight-lane element that straddles argument registers and the
+stack. FTLS rejects a record containing an array of itself because
+the Swift symbol requires a different substitution for Self.
+
+The source and tests at f5938ea passed the agent container checks
+on Linux ARM64 with Swift 6.4 and Bazel 9.1.1. SwiftPM passed 131
+compiler, 9 inventory and 32 differential tests. Both Bazel test
+targets and both worker configurations passed with matching outputs.
+Node checked the scalar range in Fast and Compatible. Both parsers
+matched all 124 original files at Visor 9472e05e.
+
+The direct compiler probe now covers 40 original files including
+AgentKind.swift. Official clients checked legacy wire names, unknown
+values, type mismatch errors and the restricted list of startable
+agents. Whole and split objects and the stock client relink passed
+at -Onone and -O. The full compilation still stops at AgentCatalog
+line 3 before the Visor build and application tests.

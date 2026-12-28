@@ -30,7 +30,7 @@ extension CellOperation {
 
 extension ValueChecker {
     func collectionCall(_ op: CellOperation, item: String) {
-        if let accessor = index.nativeUnions[item]?.accessor ?? index.listAccessors[item], let slot = index.nativeOperations[op] {
+        if let accessor = index.nativeUnions[item]?.accessor ?? index.listAccessors[item] ?? index.enumAccessors[item], let slot = index.nativeOperations[op] {
             // The metadata response's second register (state) is unused.
             body.code += [.literal(.nativeUInt, 0), .call(index.functions.count + accessor),
                           .call(index.functions.count + slot)]
