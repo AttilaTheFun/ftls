@@ -1551,3 +1551,29 @@ Public recursive enum emission is still outstanding. The 20-file
 stock client, relink, Bazel consumer and action audit passed. The full
 worker saw all 124 original files and stopped on AdminAuditEntry.swift
 at line 8 before the app build and tests.
+
+## Fixed-width integer extension initializers
+
+The Linux ARM64 runtime path accepts a public FixedWidthInteger
+extension initializer with one labeled Double. FTLS lowers the
+initializer's Swift body. The generic entry takes the caller's type
+metadata and witness and writes the result through the indirect result
+address. A boxed existential preserves the concrete type during
+construction. Within FTLS, Int and Int64 can call this initializer.
+
+On Nimbus, b7ffc2e passed repository CI (128 compiler, 9 inventory,
+32 differential tests, Bazel and both worker modes). 514181f added
+a permanent whole and split object test and passed the driver suite,
+124 parser comparisons and Node's Fast and Compatible scalar checks.
+For FixedWidthInteger+Whole.swift an official generic Swift client
+checked 4,109 Double inputs on 12 integer types through 128 bits at
+-Onone and -O, including NaNs, infinities and random bit patterns.
+It ran against the stock object, relinked against FTLS and imported
+the FTLS interface. It also called concrete Int and Int64 users.
+
+The isolated Bazel client and graph audit now cover 21 original files.
+Split objects, cross-reading and a stock client relink passed. With
+the integer extension present all 29 bodies in that file and
+JSONValue.swift checked and lowered to IR. Public recursive enum
+export is separate. The full 124-source worker still stops at
+AdminAuditEntry.swift line 8 before the Visor build and tests.

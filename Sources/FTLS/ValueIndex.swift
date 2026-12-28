@@ -96,6 +96,7 @@ struct ValueIndex: Sendable {
     private var types: [String: ValueType] = [:]
     // File-local names never enter the module-wide type namespace.
     private var fileTypes: [String: [String: String]] = [:]
+    private(set) var integerInitializers: [String: Int] = [:]
     private(set) var wordRecords: [String: WordRecord] = [:]
     private(set) var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
@@ -135,6 +136,7 @@ struct ValueIndex: Sendable {
                 imports.append(ImportedFunction(array: element, operation))
             }
             for operation in CellOperation.allCases { imports.append(ImportedFunction(cell: operation)) }
+            for operation in IntegerOperation.allCases { imports.append(ImportedFunction(integer: operation)) }
         }
         for (fileIndex, tree) in trees.enumerated() {
             for name in tree.privateNominals.sorted() {
@@ -500,7 +502,12 @@ struct ValueIndex: Sendable {
     }
 
     private mutating func declare(_ tree: FileTree, _ fn: Function) throws {
-        let owner = resolve(fn.owner, file: tree.file.name)
+        var owner = resolve(fn.owner, file: tree.file.name)
+        if owner == nil, runtime, target == .arm64(.linux), fn.owner == "FixedWidthInteger",
+           fn.kind == .initializer, fn.isPublic, fn.result == "Self" {
+            owner = .fixedInteger
+            layouts[.fixedInteger] = Layout(managed: true, lanes: [.nativeUInt], memberwise: false, equatable: false)
+        }
         let scope = tree.privateNominals.contains(fn.owner) || tree.restrictions[fn.offset] != nil
             ? tree.file.name : nil
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
@@ -536,6 +543,13 @@ struct ValueIndex: Sendable {
         guard let result = resolve(fn.result, owner: owner, file: scope) else {
             throw error("unknown result type '\(fn.result)'")
         }
+        if owner == .fixedInteger {
+            guard parameters.count == 1, let parameter = parameters.first, parameter.type == .scalar(.f64),
+                  parameter.label != "_", parameter.label != "exactly", parameter.defaultValue == nil else {
+                throw error("expected a labeled Double parameter on the integer initializer")
+            }
+            integerInitializers[parameter.label] = functions.count
+        }
         let info = Callable(tree: tree, function: fn, owner: owner, parameters: parameters, result: result)
         let isOperator = fn.name.first.map { "+-*/%&!=<>^|~?".contains($0) } ?? false
         if isOperator {
@@ -563,6 +577,7 @@ struct ValueIndex: Sendable {
         let info = functions[slot]
         var args = info.receiver.map(lanes) ?? []
         for p in info.parameters { args += lanes(p.type) }
+        if info.owner == .fixedInteger { args += [.nativeUInt, .nativeUInt] }
         let results = (info.mutates ? lanes(info.receiver!) : []) + lanes(info.result)
         guard args.count <= 512, results.count <= 256 else {
             throw info.tree.file.error(info.function.offset, "function exceeds value calling convention limits")

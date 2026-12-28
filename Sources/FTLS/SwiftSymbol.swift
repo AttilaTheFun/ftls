@@ -7,6 +7,13 @@ public enum SwiftSymbol {
         encode(module: module, enumOwner: nil, name: name, labels: labels, parameters: parameters, result: result)
     }
 
+    static func integerInitializer(module: String, label: String) -> String? {
+        var words = Words()
+        guard isIdentifier(module), isIdentifier(label), label != "_",
+              let context = words.encode(module), let argument = words.encode(label) else { return nil }
+        return "$ss17FixedWidthIntegerP" + context + "E" + argument + "xSd_tcfC"
+    }
+
     static func recordContext(module: String, name: String, member: String? = nil) -> String? {
         var words = Words()
         guard let parent = words.encode(module), let type = words.encode(name) else { return nil }

@@ -195,7 +195,10 @@ struct ELFMetadata {
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord],
                        initializers: [String: Int], identityGetters: [String: Int], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int) throws {
-        guard !owners.isEmpty || !records.isEmpty else { return }
+        guard !owners.isEmpty || !records.isEmpty else {
+            firstGlobal = 1 + functionCount
+            return
+        }
         for section in Section.allCases {
             parts.append(Part())
             locals.words(0, (section.index << 16) | 3) // STB_LOCAL, STT_SECTION
@@ -568,6 +571,18 @@ extension ELFMetadata {
     private mutating func recordMethod(_ name: String, _ start: Int, _ end: Int, strings: inout Bytes) {
         globals.words(strings.string(name), 0x00010312)
         globals.quads(start, end - start)
+    }
+
+    mutating func integerInitializer(_ name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
+        // Swift supplies d0, Self metadata in x0 and its witness in x1.
+        // FTLS returns a retained box. Transfer it into the indirect
+        // result address from x8 without assuming Self's size or stride.
+        let start = text.count
+        text.words(0xa9bf7be8) // stp x8, lr, [sp, #-16]!
+        textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
+        text.words(0x94000000, 0xa8c17be1) // bl body, ldp x1, lr, [sp], #16
+        tailCall("ftls1_integer_store", text: &text, strings: &strings)
+        recordMethod(name, start, text.count, strings: &strings)
     }
 
     mutating func computedProperty(_ getter: String, strings: inout Bytes) {

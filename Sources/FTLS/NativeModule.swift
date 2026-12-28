@@ -136,6 +136,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
     let rawEnums: [RawEnum]?
     let wordRecords: [WordRecord]?
+    let integerLabels: [String]?
 
     public let version: Int
     public let name: String
@@ -146,10 +147,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         self.init(name: name, platform: platform, exports: exports, rawEnums: [])
     }
 
-    init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = []) {
+    init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = [],
+         integerLabels: [String] = []) {
+        self.integerLabels = integerLabels.isEmpty ? nil : integerLabels
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords)
+        self.version = integerLabels.isEmpty ? Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords) : 11
         self.name = name
         self.platform = platform
         self.exports = exports
@@ -170,7 +173,13 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords)
+        let expected = integerLabels == nil ? Self.format(exports: exports, enums: rawEnums, records: wordRecords) : 11
+        if let integerLabels {
+            guard platform == .linux, !integerLabels.isEmpty, Set(integerLabels).count == integerLabels.count,
+                  integerLabels.allSatisfy({ $0 != "exactly" && SwiftSymbol.integerInitializer(module: name, label: $0) != nil }) else {
+                throw file.error(0, "invalid integer extension")
+            }
+        }
         guard version == expected, isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
             throw file.error(0, "invalid native module name or interface version")
         }
@@ -224,6 +233,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             return "Swift." + type
         }
         var text = "// FTLS scalar declarations for \(name)\n"
+        for label in integerLabels ?? [] {
+            text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
+        }
         for record in wordRecords ?? [] { text += record.declarations }
         for item in rawEnums ?? [] {
             // Interface-only clients can import resiliently. Concrete
@@ -355,6 +367,14 @@ extension Index {
             }
             for fn in tree.functions {
                 defer { slot += 1 }
+                if let callable = values?.functions[slot], callable.owner == .fixedInteger {
+                    guard let label = callable.parameters.first?.label,
+                          let symbol = SwiftSymbol.integerInitializer(module: module.name, label: label) else {
+                        throw tree.file.error(fn.offset, "unsupported integer initializer symbol")
+                    }
+                    declarations[slot].linkName = symbol + "_ftls"
+                    continue
+                }
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
@@ -472,7 +492,8 @@ extension Index {
             throw SourceFile(name: module.name, source: "").error(0, "missing public record initializer")
         }
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports,
-                                     rawEnums: rawEnums, wordRecords: wordRecords)
+                                     rawEnums: rawEnums, wordRecords: wordRecords,
+                                     integerLabels: values?.integerInitializers.keys.sorted() ?? [])
         try result.validate()
         if let values {
             let localSymbols = Set(declarations.map(\.symbol))
