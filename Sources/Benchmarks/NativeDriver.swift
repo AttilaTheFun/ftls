@@ -510,7 +510,7 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(_typeByName(_mangledTypeName(T.self)!) == T.self)
             precondition(MemoryLayout<T>.size == 1 && MemoryLayout<T>.alignment == 1)
             precondition(MemoryLayout<T?>.size == (spare == 0 ? 2 : 1))
-            precondition(MemoryLayout<T??>.size == (spare < 2 ? 2 : 1))
+            precondition(MemoryLayout<T??>.size == 1 + max(0, 2 - spare))
             let values: [T??] = [nil, .some(nil), .some(.some(value))]
             let boxed: Any = values[2]!!
             guard case .none = values[0], case .some(.none) = values[1],

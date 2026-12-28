@@ -611,9 +611,9 @@ private struct Adapter: ~Copyable {
                 if arm.statements.count > 1 || item.is(VariableDeclSyntax.self) || item.is(ExpressionStmtSyntax.self) ||
                     item.is(FunctionDeclSyntax.self) || item.is(WhileStmtSyntax.self) || item.is(GuardStmtSyntax.self) || item.is(ForStmtSyntax.self) {
                     statement = try block(arm.statements, offset: arm.statements.offset)
-                } else if let exit = item.as(ReturnStmtSyntax.self), let value = exit.expression {
-                    let result = try expr(value)
-                    statement = tree.append(.exit, at: base + exit.offset, children: [result])
+                } else if let exit = item.as(ReturnStmtSyntax.self) {
+                    let values = try exit.expression.map { [try expr($0)] } ?? []
+                    statement = tree.append(.exit, at: base + exit.offset, children: values)
                 } else if let stop = item.as(BreakStmtSyntax.self), stop.label == nil {
                     statement = tree.append(.breakStmt, at: base + stop.offset)
                 } else if let skip = item.as(ContinueStmtSyntax.self), skip.label == nil {
@@ -682,9 +682,9 @@ private struct Adapter: ~Copyable {
                c.arguments.count == 1, let argument = c.arguments.first, argument.trailingComma == nil,
                let path = argument.expression.as(KeyPathExprSyntax.self), path.root == nil {
                 let method = member.declName.baseName.text
-                guard (["contains", "first", "firstIndex"].contains(method) && argument.label?.text == "where") ||
-                      (["map", "flatMap", "compactMap", "filter", "allSatisfy"].contains(method) && argument.label == nil),
-                      (1...62).contains(path.components.count) else { throw error(path, "unsupported key path transform") }
+                let transform = (["contains", "first", "firstIndex"].contains(method) && argument.label?.text == "where") ||
+                      (["map", "flatMap", "compactMap", "filter", "allSatisfy"].contains(method) && argument.label == nil)
+                guard (1...62).contains(path.components.count) else { throw error(path, "unsupported key path transform") }
                 let callee = try postfix(c.calledExpression)
                 var body = tree.append(.reference, at: base + path.backslash.offset, text: "$0")
                 for component in path.components {
@@ -698,7 +698,14 @@ private struct Adapter: ~Copyable {
                     }
                 }
                 tree.needsValues = true
-                return tree.append(.transform, at: base + paren.offset, text: "$0", children: [callee, body])
+                if transform {
+                    return tree.append(.transform, at: base + paren.offset, text: "$0", children: [callee, body])
+                }
+                var input = tree.append(.keyPath, at: base + path.backslash.offset, children: [body])
+                if let label = argument.label {
+                    input = tree.append(.argument, at: base + label.offset, text: label.text, children: [input])
+                }
+                return tree.append(.invoke, at: base + paren.offset, children: [callee, input])
             }
             let args = try arguments(c.arguments)
             if let ref = c.calledExpression.as(DeclReferenceExprSyntax.self), ref.argumentNames == nil {
@@ -823,10 +830,10 @@ private struct Adapter: ~Copyable {
         }
         expressionDepth += 1
         defer { expressionDepth -= 1 }
-        if let attempt = e.as(TryExprSyntax.self), attempt.questionOrExclamationMark == nil {
+        if let attempt = e.as(TryExprSyntax.self), attempt.questionOrExclamationMark?.text != "!" {
             tree.needsValues = true
             let value = try expr(attempt.expression)
-            return tree.append(.tryExpr, at: base + e.offset, children: [value])
+            return tree.append(.tryExpr, at: base + e.offset, text: attempt.questionOrExclamationMark?.text ?? "", children: [value])
         }
         if let i = e.as(IfExprSyntax.self) {
             var parts = try [condition(i.conditions), block(i.body)]

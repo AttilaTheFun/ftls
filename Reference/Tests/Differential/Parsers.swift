@@ -836,3 +836,25 @@ func applicationSources() throws {
     }
     print("Matched \(matched) of \(names.count) original source files")
 }
+
+@Test func protocolDecodingExpressions() throws {
+    let file = SourceFile(name: "Protocol.swift", source: #"""
+        struct DecoderTest {
+            static let path = "prefix"
+                + "suffix"
+            func decode() throws {
+                let name = (try? input.name()) ?? nil
+                let words = name.split(whereSeparator: \.isWhitespace)
+                let fields = input.compactMapValues(\.string)
+                switch words.count {
+                case 0: return
+                default: output(fields)
+                }
+            }
+        }
+        """#)
+    let tree = try NativeParser().parse(file)
+    #expect(tree.staticProperties.count == 1)
+    #expect(snapshot(tree).contains { $0.hasPrefix("tryExpr ") && $0.hasSuffix(" ? 1") })
+    #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(file)))
+}

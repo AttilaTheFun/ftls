@@ -233,19 +233,20 @@ struct Parser: ~Copyable {
         let property = try name()
         let type = try take(":") ? try typeName() : nil
         try require("=")
-        guard token.kind == .integer || token.kind == .string else {
-            let value = try expression().id
+        let first = token
+        let value = try expression().id
+        let kind = tree[value].kind
+        guard (kind == .string || kind == .integer), Int(tree[value].offset) == first.offset else {
             if let access { tree.restrictions[property.offset] = access }
             tree.staticProperties.append(.init(owner: owner, name: property.text, isPublic: isPublic,
                                                type: type, offset: property.offset, value: value))
             return
         }
-        let string = token.kind == .string
-        let result = type ?? (string ? "String" : "Int")
-        tree.appendLiteralConstant(owner: owner, name: property.text, offset: property.offset,
-                                   literal: token.text, at: token.offset, kind: string ? .string : .integer,
-                                   type: result, isPublic: isPublic)
-        try advance()
+        let result = type ?? (kind == .string ? "String" : "Int")
+        let body = tree.append(.block, at: first.offset, children: [value])
+        tree.functions.append(Function(name: property.text, offset: property.offset, parameters: [], result: result,
+                                       body: body, owner: owner, kind: .typeGetter,
+                                       endOffset: first.offset + first.text.utf8.count, isPublic: isPublic))
     }
 
     mutating func record(isPublic: Bool, parent: String = "", limited: Bool = false) throws {
@@ -728,9 +729,11 @@ struct Parser: ~Copyable {
         let start = token.offset
         if try take("try") {
             tree.needsValues = true
+            let modifier = token.text == "?" && !token.leadingSpace ? "?" : ""
+            if !modifier.isEmpty { try advance() }
             let inner = try expression(minimum)
             guard inner.height < 64 else { throw error("expression exceeds 64 levels") }
-            let id = tree.append(.tryExpr, at: start, children: [inner.id])
+            let id = tree.append(.tryExpr, at: start, text: modifier, children: [inner.id])
             return Expression(id: id, height: inner.height + 1)
         }
         var result = try postfix()
