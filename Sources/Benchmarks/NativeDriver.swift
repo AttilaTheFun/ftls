@@ -1021,6 +1021,48 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 pair[1].level == nil && pair[1].scale == .high && pair[1].peak == 8.75 &&
                 batch.entries[2].level == -2.5 && batch.entries[2].label == value && pair[1].label == value
         }
+        public func headWord(_ text: String, _ fallback: String) -> String {
+            text.split(separator: "[").first.map(String.init) ?? fallback
+        }
+        public func expandChannels(_ text: String) -> Bool {
+            let input: [Meter] = [Meter(label: text), Meter(label: "tail")]
+            let output: [Meter] = Channel.allCases.flatMap { channel in
+                [Meter(label: channel.rawValue)] + input.map { Meter(label: $0.label + channel.rawValue) }
+            }
+            return input.count == 2 && input[0].label == text && output.count == 6 &&
+                output[0].label == "priority" && output[1].label == text + "priority" &&
+                output[3].label == "normal" && output[5].label == "tailnormal"
+        }
+        public func formatWords(_ text: String) -> String {
+            let parts = text.split(separator: "-").map(String.init)
+            var words: [String] = []
+            for part in parts {
+                if part.allSatisfy(\.isNumber) {
+                    words.append(part)
+                } else {
+                    words.append(part.prefix(1).uppercased() + part.dropFirst())
+                }
+            }
+            return words.joined(separator: " ")
+        }
+        public func inspectBatch(_ value: String) -> Bool {
+            var batch = Batch(label: value)
+            batch.entries = [Meter(label: value, level: 1), Meter(label: "second"), Meter(label: value, level: 3)]
+            let chosen = batch.entries.filter { $0.level != nil }
+            guard chosen.count == 2, let first = chosen.first(where: { $0.level == 3 }),
+                  first.label == value, chosen.contains(where: { $0.level == 1 }),
+                  chosen.allSatisfy({ $0.label == value }) else { return false }
+            var total = 0
+            for entry in batch.entries where entry.level != nil {
+                total += 1
+                batch.entries.append(entry)
+            }
+            guard total == 2, batch.entries.count == 5 else { return false }
+            for channel in Channel.allCases where channel.rawValue == "normal" {
+                return Channel.allCases.first { $0.rawValue == "priority" } == .priority
+            }
+            return false
+        }
         public func mapBatch(_ value: String) -> Bool {
             var batch = Batch(label: value)
             batch.entries.append(Meter(label: value, level: 2.5))
@@ -1087,6 +1129,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        precondition(formatWords("-hello-ßeta-１２--") == "Hello SSeta １２")
+        precondition(formatWords("---") == "")
+        precondition(headWord("α[large]", long) == "α")
+        precondition(headWord("[[", long) == long)
+        precondition(headWord("[[abc[tail", "") == "abc")
+        precondition(expandChannels(long))
+        precondition(formatWords("🦉test-owl") == "🦉test Owl")
         func instances<T: CaseIterable>(_ type: T.Type) -> [T] { Array(T.allCases) }
         precondition(Channel.allCases == [.priority, .normal])
         precondition(instances(Channel.self) == [.priority, .normal])
@@ -1130,6 +1179,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let before = references(tracked)
         for _ in 0..<32 {
             try checkTags(tracked)
+            precondition(inspectBatch(tracked))
             precondition(appendBatch(tracked))
             precondition(mapBatch(tracked))
         }

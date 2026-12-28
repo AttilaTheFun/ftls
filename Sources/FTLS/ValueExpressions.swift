@@ -170,7 +170,8 @@ extension ValueChecker {
         let name = tree.text(id)
         if name == "nil", let expected, case .optional = expected { return zero(expected) }
         if let value = local(name) { return try read(value, at: id) }
-        if info.function.kind == .typeGetter, let owner = info.owner, let slot = getter(name, owner: owner, static: true) {
+        if info.function.kind == .typeGetter || info.function.kind == .typeMethod, let owner = info.owner,
+           let slot = getter(name, owner: owner, static: true) {
             return try emitCall(slot, nil, [], at: id)
         }
         if name == "rawValue", let receiver, index.stringRawValues[receiver.value.type] != nil {
@@ -331,7 +332,7 @@ extension ValueChecker {
         let context = expected?.payload ?? hint(rhs)?.payload
         let left = try expr(lhs, expected: context.map(ValueType.optional))
         guard case .optional(let payload) = left.type else { throw error(id, "expected an optional") }
-        if expected == left.type {
+        if expected == left.type || (expected == nil && hint(rhs) == left.type) {
             // A failable fallback can itself be nil. Keep the existing
             // discriminator and evaluate that fallback only on the nil path.
             let result = allocate(left.type)
@@ -381,7 +382,11 @@ extension ValueChecker {
         let comparison = Binary(rawValue: name)?.comparison == true
         let context = comparison ? nil : expected
         let left = try expr(lhs, expected: hint(rhs) ?? context)
-        let right = try expr(rhs, expected: left.type)
+        let right: Value
+        if name == "+", left.type == .string, tree[rhs].kind == .invoke,
+           let method = tree.children(rhs).first, tree.text(method) == "dropFirst" {
+            right = try stringConversion(rhs, at: id)
+        } else { right = try expr(rhs, expected: left.type) }
         if (name == "==" || name == "!="), left.type != right.type, index.overloads[name] == nil {
             if case .optional(let wrapped) = left.type, wrapped == right.type {
                 return try binary(name, left, coerce(right, to: left.type, at: rhs), at: id)
@@ -557,6 +562,11 @@ extension ValueChecker {
             try equal(lhs, rhs, at: id)
             if op == .ne { body.code.append(.not) }
             return scalar(.bool)
+        }
+        if case .collection(let item, false) = lhs.type, lhs.type == rhs.type, op == .add {
+            let result = ownedCopy(lhs)
+            try appendContents(rhs, to: result, item: item, at: id)
+            return try acceptOwned(result, at: id)
         }
         if case .array(let element) = lhs.type, lhs.type == rhs.type, op == .add {
             arrayCall(element, .concat, lhs, rhs)

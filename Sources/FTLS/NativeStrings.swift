@@ -5,6 +5,7 @@ import FTLSCore
 enum StringOperation: String, CaseIterable {
     case copy, release, concat, append, removeLast, uppercase, lowercase, utf8, decode
     case signed, unsigned, boolean, splitCount, splitContains, dropFirst
+    case splitStrings, splitHead, allNumbers, uppercasePrefix
     case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty, splitFirst, join
 
     case firstIndex, indexAfter, before, through, from
@@ -34,13 +35,17 @@ enum StringOperation: String, CaseIterable {
         case .signed, .unsigned, .boolean:
             let input: Scalar = self == .boolean ? .bool : (self == .signed ? .i64 : .u64)
             return Signature(parameters: [input], result: .u64, moreResults: [.u64], swiftString: true)
+        case .splitHead:
+            return Signature(parameters: string + string, result: .bool, moreResults: string, nullableResult: true)
         case .splitFirst:
             return Signature(parameters: string + string + [.bool] + string, result: .u64,
                              moreResults: [.u64], swiftString: true)
         case .indexAfter: return Signature(parameters: string + [.nativeInt], result: .nativeInt)
         case .firstIndex, .splitCount: return Signature(parameters: string + string, result: .nativeInt)
+        case .splitStrings: return Signature(parameters: string + string, result: .nativeUInt)
+        case .allNumbers: return Signature(parameters: string, result: .bool)
         case .splitContains: return Signature(parameters: string + string + string, result: .bool)
-        case .from, .through, .before, .dropFirst, .repeating: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
+        case .from, .through, .before, .dropFirst, .repeating, .uppercasePrefix: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64], swiftString: true)
         case .release: return Signature(parameters: string, result: .void)
         case .utf8, .unicodeScalars: return Signature(parameters: string, result: .nativeUInt)
         case .join: return Signature(parameters: [.nativeUInt] + string, result: .u64, moreResults: [.u64], swiftString: true)

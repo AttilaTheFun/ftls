@@ -272,6 +272,33 @@ extension ValueChecker {
             }
             let name = tree.text(member)
             if name == "map", args.count == 1, args[0].label == "_",
+               tree[args[0].value].kind == .member, tree.text(args[0].value) == "init",
+               let type = tree.children(args[0].value).first, staticBase(type) == .string {
+                if tree[base].kind == .member, tree.text(base) == "first", let split = tree.children(base).first,
+                   let (input, separator) = try splitOperands(split) {
+                    stringCall(.splitHead, input, separator)
+                    let result = allocate(.optional(.string))
+                    pop(result)
+                    return try acceptOwned(result, at: id)
+                }
+                if let (input, separator) = try splitOperands(base) {
+                    stringCall(.splitStrings, input, separator)
+                    let result = allocate(.array(.string))
+                    pop(result)
+                    return try acceptOwned(result, at: id)
+                }
+            }
+            if name == "uppercased", args.isEmpty, tree[base].kind == .invoke, tree.children(base).count == 2,
+               let prefix = tree.children(base).first, tree.text(prefix) == "prefix",
+               let input = tree.children(prefix).first, let count = tree.children(base).last,
+               tree[count].kind != .argument, index.runtime {
+                let value = try require(input, .string)
+                stringCall(.uppercasePrefix, value, try require(count, .scalar(.nativeInt)))
+                let result = allocate(.string)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if name == "map", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .member, let qualifier = tree.children(args[0].value).first,
                let owner = staticBase(qualifier), case .record(let item) = owner,
                index.nativeUnions[item] != nil, let fields = index.payloads[owner],
