@@ -836,7 +836,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func narrow(_ x: Double) -> Int { Int(bounded: x) }
         public func wide(_ x: Double) -> Int64 { Int64(bounded: x) }
         """)
-    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer"]
+    try write("Tree.swift", """
+        public enum Tree: Equatable, Sendable {
+            case empty
+            case name(String)
+            case text(String)
+            case number(Double)
+            case flag(Bool)
+            case children([Tree])
+            case fields([String: Tree])
+        }
+        """)
+    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "Tree"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -850,6 +861,29 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("main.swift", #"""
         import Foundation
         import WireABI
+        @inline(never) func indirect<T: Equatable>(_ item: T, _ other: T) {
+            let erased: Any = item
+            precondition(erased as? T == item && erased is any Equatable)
+            var a: [T???] = [nil, .some(nil), .some(.some(nil)), .some(.some(.some(item)))]
+            let clone = a
+            a[3] = other
+            precondition(a != clone && a[0] != a[1] && a[1] != a[2] && a[2] != a[3])
+        }
+        let long = String(repeating: CommandLine.arguments[1], count: 48)
+        let nodes: [Tree] = [.empty, .flag(true), .name(long), .text(long), .number(1.25),
+                             .children([.text(long)]), .fields(["x": .children([.name(long)])])]
+        let labels = [nil, "flag", "name", "text", "number", "children", "fields"]
+        var index = 0
+        for node in nodes {
+            precondition(index < labels.count)
+            precondition(Mirror(reflecting: node).children.first?.label == labels[index])
+            let other = nodes[(index + 1) % nodes.count]
+            precondition(node == node && node != other)
+            indirect(node, other)
+            index += 1
+        }
+        precondition(index == nodes.count && Tree.number(.nan) != Tree.number(.nan))
+        precondition(Tree.text("é") == Tree.text("e\u{301}"))
         @inline(never) func bounded<T: FixedWidthInteger>(_ type: T.Type, _ x: Double) {
             let expected = T(exactly: x.rounded(.towardZero)) ?? (x.isNaN ? .zero : x < 0 ? .min : .max)
             precondition(T(bounded: x) == expected)
@@ -928,7 +962,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         print("ok")
         """#)
-    let runtime = ["Arrays", "Strings", "Records", "IntegerValues"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+    let runtime = ["Arrays", "Strings", "Records", "IntegerValues", "EnumPayloads"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
     for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects)] {
         try run(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
         guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
