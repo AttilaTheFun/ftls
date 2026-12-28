@@ -92,6 +92,8 @@ struct Callable: Sendable {
 struct ValueIndex: Sendable {
     let target: Target
     private var types: [String: ValueType] = [:]
+    // File-local names never enter the module-wide type namespace.
+    private var fileTypes: [String: [String: String]] = [:]
     private(set) var wordRecords: [String: WordRecord] = [:]
     private(set) var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
@@ -131,9 +133,16 @@ struct ValueIndex: Sendable {
                 imports.append(ImportedFunction(array: element, operation))
             }
         }
-        for tree in trees {
-            if let name = tree.privateNominals.sorted().first {
-                throw tree.file.error(0, "file-scoped type lookup is unsupported for '\(name)'")
+        for (fileIndex, tree) in trees.enumerated() {
+            for name in tree.privateNominals.sorted() {
+                guard isIdentifier(name), Scalar.resolve(name, target) == nil,
+                      !tree.records.contains(where: { $0.name.hasPrefix(name + ".") }),
+                      !tree.enumerations.contains(where: { tree.text($0).hasPrefix(name + ".") }),
+                      !tree.functions.contains(where: { $0.owner == name && $0.isPublic }) else {
+                    throw tree.file.error(0, "unsupported file-scoped type '\(name)'")
+                }
+                // Keep nominal identities distinct even when two files reuse a name.
+                fileTypes[tree.file.name, default: [:]][name] = "$file\(fileIndex)_\(name)"
             }
             if let property = tree.staticProperties.first {
                 throw tree.file.error(property.offset, "lazy static property initialization is unsupported")
@@ -199,9 +208,14 @@ struct ValueIndex: Sendable {
                 }
             }
             for record in tree.records {
-                try reserve(record.name, tree.file, record.offset)
-                records[record.name] = (tree, record)
-                types[record.name] = .record(record.name)
+                if let key = fileTypes[tree.file.name]?[record.name] {
+                    guard records[key] == nil else { throw tree.file.error(record.offset, "duplicate file-local type") }
+                    records[key] = (tree, record)
+                } else {
+                    try reserve(record.name, tree.file, record.offset)
+                    records[record.name] = (tree, record)
+                    types[record.name] = .record(record.name)
+                }
             }
             for alias in tree.aliases {
                 try reserve(tree.text(alias), tree.file, Int(tree[alias].offset))
@@ -209,6 +223,9 @@ struct ValueIndex: Sendable {
             }
         }
         for tree in trees {
+            for name in tree.privateNominals where types[name] != nil || aliases[name] != nil {
+                throw tree.file.error(0, "shadowing a module type with a file-local type is unsupported")
+            }
             for alias in tree.aliases {
                 let name = tree.text(alias)
                 guard let type = resolve(name), type != .void else {
@@ -217,7 +234,9 @@ struct ValueIndex: Sendable {
                 types[name] = type
             }
             for id in tree.enumerations { try layout(tree.text(id), path: []) }
-            for record in tree.records { try layout(record.name, path: []) }
+            for record in tree.records {
+                try layout(fileTypes[tree.file.name]?[record.name] ?? record.name, path: [])
+            }
         }
         for tree in trees {
             for fn in tree.functions {
@@ -270,8 +289,9 @@ struct ValueIndex: Sendable {
         return name[name.index(after: dot)...] == child.name
     }
 
-    func resolve(_ name: String, owner: ValueType? = nil, depth: Int = 0) -> ValueType? {
+    func resolve(_ name: String, owner: ValueType? = nil, file: String? = nil, depth: Int = 0) -> ValueType? {
         if name == "Self" { return owner }
+        if let file, let key = fileTypes[file]?[name] { return .record(key) }
         if let owner {
             var context = owner.name
             while true {
@@ -292,7 +312,7 @@ struct ValueIndex: Sendable {
                 let label = pieces.count == 2 ? String(pieces[0]) : nil
                 if let label, !isIdentifier(label) || label == "_" || !labels.insert(label).inserted { return nil }
                 let spelling = String(pieces.last!)
-                guard !spelling.contains("("), let type = resolve(spelling, owner: owner, depth: depth + 1),
+                guard !spelling.contains("("), let type = resolve(spelling, owner: owner, file: file, depth: depth + 1),
                       type != .void else { return nil }
                 if case .tuple = type.payload { return nil }
                 values.append(TupleElement(label: label, type: type))
@@ -304,7 +324,7 @@ struct ValueIndex: Sendable {
         if let (tree, id) = aliases[name] {
             return resolve(tree.text(tree.children(id).first!), depth: depth + 1)
         }
-        if name.last == "?", let type = resolve(String(name.dropLast()), owner: owner, depth: depth + 1),
+        if name.last == "?", let type = resolve(String(name.dropLast()), owner: owner, file: file, depth: depth + 1),
            type != .void, type.payload == type { return .optional(type) }
         if name.hasPrefix("SIMD"), name.hasSuffix(">"), let split = name.firstIndex(of: "<"),
            let count = Int(name[..<split].dropFirst(4)), (2...4).contains(count),
@@ -428,7 +448,8 @@ struct ValueIndex: Sendable {
                 default: throw tree.file.error(Int(tree[value].offset), "expected a literal field default or explicit type")
                 }
             }
-            guard let fieldType = resolve(spelling, owner: type), fieldType != .void,
+            let file = tree.privateNominals.contains(record.name) ? tree.file.name : nil
+            guard let fieldType = resolve(spelling, owner: type, file: file), fieldType != .void,
                   !layout.fields.contains(where: { $0.name == fieldName }) else {
                 throw tree.file.error(Int(tree[id].offset), "invalid or duplicate field '\(fieldName): \(spelling)'")
             }
@@ -463,10 +484,12 @@ struct ValueIndex: Sendable {
     }
 
     private mutating func declare(_ tree: FileTree, _ fn: Function) throws {
-        let owner = resolve(fn.owner)
+        let owner = resolve(fn.owner, file: tree.file.name)
+        let scope = tree.privateNominals.contains(fn.owner) || tree.restrictions[fn.offset] != nil
+            ? tree.file.name : nil
         func error(_ message: String) -> CompilerDiagnostic { tree.file.error(fn.offset, message) }
         if !fn.owner.isEmpty && (owner == nil || owner == .void) { throw error("unknown type '\(fn.owner)'") }
-        if fn.kind == .free && resolve(fn.name) != nil { throw error("reserved function name '\(fn.name)'") }
+        if fn.kind == .free && resolve(fn.name, file: tree.file.name) != nil { throw error("reserved function name '\(fn.name)'") }
         if fn.isThrowing { throw error("throwing function lowering is unsupported") }
         if fn.kind == .initializer, let owner, layouts[owner] == nil || cases[owner]?.isEmpty == true {
             throw error("expected an inhabited nominal initializer")
@@ -484,7 +507,7 @@ struct ValueIndex: Sendable {
         let parameters = try fn.parameters.map { p -> Parameter in
             let parts = tree.children(p)
             let name = tree.text(parts.first!)
-            guard let type = resolve(name, owner: owner), type != .void else {
+            guard let type = resolve(name, owner: owner, file: scope), type != .void else {
                 throw error("unknown value type '\(name)'")
             }
             let label = parts.count > 1 ? tree.text(parts[parts.startIndex + 1]) : "_"
@@ -494,7 +517,7 @@ struct ValueIndex: Sendable {
            parameters.map(\.label) == ["rawValue"] {
             throw error("custom String raw initializer is unsupported")
         }
-        guard let result = resolve(fn.result, owner: owner) else {
+        guard let result = resolve(fn.result, owner: owner, file: scope) else {
             throw error("unknown result type '\(fn.result)'")
         }
         let info = Callable(tree: tree, function: fn, owner: owner, parameters: parameters, result: result)
