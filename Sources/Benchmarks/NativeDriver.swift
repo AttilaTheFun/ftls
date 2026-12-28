@@ -926,6 +926,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
+    try write("Timing.swift", """
+        public struct Timing: Codable, Hashable {
+            public var label: String
+            public var note: String?
+            public var end: Double?
+            public init(label: String, note: String?, end: Double?) {
+                self.label = label
+                self.note = note
+                self.end = end
+            }
+        }
+        """)
     try write("Span.swift", """
         public struct Span: Codable, Hashable {
             public enum Mode: String, Codable { case active, paused }
@@ -947,6 +959,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public var active: Bool { mode == .active }
         }
         """)
+    try write("Batch.swift", """
+        public struct Batch: Codable, Hashable {
+            public var note: String?
+            public var entries: [Meter]
+            public var label: String
+            public init(note: String? = nil, entries: [Meter] = [], label: String) {
+                self.note = note
+                self.entries = entries
+                self.label = label
+            }
+        }
+        """)
     try write("Meter.swift", """
         public struct Meter: Codable, Hashable {
             public enum Scale: String, Codable { case low, high }
@@ -963,7 +987,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Span", "Meter"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "Batch"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -997,7 +1021,35 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             meter.level = nil
             precondition(meter.scale == scale && meter != decoded)
             indirect(meter, decoded)
+            var batch = Batch(label: long)
+            precondition(batch.entries.isEmpty)
+            batch.entries = [meter, decoded]
+            let other = batch
+            batch.entries.removeLast()
+            let data = try JSONEncoder().encode(other)
+            let clone = try JSONDecoder().decode(Batch.self, from: data)
+            precondition(clone == other && clone.entries.count == 2 && Set([batch, clone, other]).count == 2)
+            indirect(batch, other)
         }
+        struct StockTiming: Hashable {
+            var label: String
+            var note: String?
+            var end: Double?
+        }
+        var leftTiming = Timing(label: long, note: nil, end: 0.0)
+        var rightTiming = Timing(label: long, note: nil, end: -0.0)
+        func checkTiming() {
+            let stock = StockTiming(label: long, note: nil, end: leftTiming.end)
+            precondition(leftTiming == rightTiming && leftTiming.hashValue == rightTiming.hashValue && Set([leftTiming]).contains(rightTiming))
+            precondition(leftTiming.hashValue == stock.hashValue)
+        }
+        checkTiming()
+        leftTiming.end = 3.25
+        rightTiming.end = -4
+        precondition(leftTiming.hashValue == StockTiming(label: long, note: nil, end: 3.25).hashValue)
+        leftTiming.end = nil
+        rightTiming.end = nil
+        checkTiming()
         var span = Span(label: long, start: -3.5)
         precondition(span.active && span.elapsed == nil && span.end == nil && span.reason == nil)
         precondition(MemoryLayout<Span>.offset(of: \Span.mode) == 33)

@@ -298,6 +298,10 @@ public func hashWords(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ shap
             hasher.combine((source + offset).assumingMemoryBound(to: String?.self).pointee)
         } else if layout.string(i) {
             hasher.combine((source + offset).assumingMemoryBound(to: String.self).pointee)
+        } else if layout.real(i) {
+            hasher.combine(source.load(fromByteOffset: offset, as: Double.self))
+        } else if layout.packed && layout.code(i) == 3 {
+            hasher.combine(optionalDouble(source, offset))
         } else if layout.optional(i) {
             hasher.combine(optionalInt(source, offset))
         } else if layout.byte(i) {
