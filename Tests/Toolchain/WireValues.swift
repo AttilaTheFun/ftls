@@ -74,3 +74,42 @@ public struct RangePair: Codable, Hashable {
         self.end = end
     }
 }
+
+public struct Maybe: Codable, Hashable {
+    public var value: Int?
+    public init(value: Int?) { self.value = value }
+}
+
+public struct Trailing: Codable, Hashable {
+    public var index: Int
+    public var value: Int?
+    public init(index: Int, value: Int?) { self.index = index; self.value = value }
+}
+
+public struct Leading: Codable, Hashable {
+    public var value: Int?
+    public var index: Int
+    public init(value: Int?, index: Int) { self.value = value; self.index = index }
+}
+
+public struct Entry: Codable, Hashable, Sendable {
+    public var index: Int
+    public var title: String
+    public var body: String
+    public init(index: Int, title: String, body: String = "") {
+        self.index = index
+        self.title = title
+        self.body = body
+    }
+}
+
+public struct Message: Codable, Hashable, Sendable {
+    public var sender: String
+    public var title: String
+    public var body: String
+    public init(sender: String, title: String = "", body: String = "") {
+        self.sender = sender
+        self.title = title
+        self.body = body
+    }
+}

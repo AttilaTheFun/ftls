@@ -1,14 +1,19 @@
 import FTLSCore
 
-/// A frozen record of Int and Int? fields occupying at most four Swift
-/// argument registers. An optional has an eight-byte payload and one tag
-/// byte. Only the following field requires the alignment padding.
+/// Frozen records of Int, Int? and String. Small integer layouts have a
+/// direct ABI. Larger records containing Strings use an indirect result.
 struct WordRecord: Codable, Equatable, Sendable {
     let name: String
     let fields: [String]
     let mutable: UInt8
     let optional: UInt8
     let parameters: [Int]
+    let managed: Managed?
+
+    struct Managed: Codable, Equatable, Sendable {
+        let strings: UInt8
+        let emptyDefaults: UInt8
+    }
     let coding: [Coding]
     let sendable: Bool
     let hashable: Bool
@@ -21,21 +26,30 @@ struct WordRecord: Codable, Equatable, Sendable {
         let value: Int?
     }
 
-    var words: Int { fields.count + optional.nonzeroBitCount }
+    var strings: UInt8 { managed?.strings ?? 0 }
+    var words: Int { fields.count + (optional | strings).nonzeroBitCount }
+    func isString(_ i: Int) -> Bool { strings & (1 << i) != 0 }
+    var shape: Int { fields.count | (Int(optional) << 8) | (Int(strings) << 12) }
     func isOptional(_ i: Int) -> Bool { optional & (1 << i) != 0 }
     func isMutable(_ i: Int) -> Bool { mutable & (1 << i) != 0 }
-    func spelling(_ i: Int) -> String { isOptional(i) ? "Int?" : "Int" }
-    func slot(_ i: Int) -> Int { i + (Int(optional) & ((1 << i) - 1)).nonzeroBitCount }
+    func spelling(_ i: Int) -> String { isString(i) ? "String" : isOptional(i) ? "Int?" : "Int" }
+    func slot(_ i: Int) -> Int { i + (Int(optional | strings) & ((1 << i) - 1)).nonzeroBitCount }
     var size: Int { words * 8 - (isOptional(fields.count - 1) ? 7 : 0) }
 
     func valid(module: String) -> Bool {
-        guard isIdentifier(name), name != "_", (1...4).contains(words), !fields.isEmpty,
-              Int(mutable | optional) < (1 << fields.count), !hashable || equatable,
+        guard isIdentifier(name), name != "_", (1...4).contains(fields.count),
+              Int(mutable | optional | strings) < (1 << fields.count), !hashable || equatable,
               fields.allSatisfy({ isIdentifier($0) && $0 != "_" }),
               Set(fields).count == fields.count,
               parameters.allSatisfy(fields.indices.contains), Set(parameters).count == parameters.count,
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
+        if let managed {
+            guard strings != 0, optional == 0, words > 4,
+                  managed.emptyDefaults & ~strings == 0,
+                  coding.allSatisfy({ !isString($0.index) || ($0.key != nil && !$0.decodeDefault) })
+            else { return false }
+        } else if words > 4 { return false }
         return SwiftSymbol.recordInitializer(module: module, type: self) != nil
     }
 
@@ -78,7 +92,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             order = Array(fields.indices)
             for i in order { keys[i] = fields[i] }
         }
-        var mutable: UInt8 = 0, optional: UInt8 = 0
+        var mutable: UInt8 = 0, optional: UInt8 = 0, strings: UInt8 = 0
         var coding: [Coding] = []
         for i in order {
             let field = record.fields[i]
@@ -88,7 +102,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             let spelling = tree.text(parts.first!)
             let nullable = spelling == "Int?"
             let variable = tree[field].kind == .variable
-            guard nullable || spelling == "Int" else { return nil }
+            guard nullable || spelling == "Int" || spelling == "String" else { return nil }
+            if spelling == "String" {
+                guard parts.count == 1 else { return nil }
+                strings |= 1 << i
+            }
             if variable { mutable |= 1 << i }
             if nullable { optional |= 1 << i }
             let initial = parts.dropFirst().first
@@ -105,14 +123,23 @@ struct WordRecord: Codable, Equatable, Sendable {
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer }
         guard initializers.count == 1, let initializer = initializers.first else { return nil }
         var parameters: [Int] = []
+        var defaults: UInt8 = 0
         for param in initializer.parameters {
             let parts = tree.children(param)
-            guard parts.count == 2, let label = parts.last, let i = fields.firstIndex(of: tree.text(label)),
-                  tree.text(parts.first!) == (optional & (1 << i) == 0 ? "Int" : "Int?") else { return nil }
+            guard (2...3).contains(parts.count), let label = parts.dropFirst().first,
+                  let i = fields.firstIndex(of: tree.text(label)),
+                  let declared = tree.children(record.fields[i]).first,
+                  tree.text(parts.first!) == tree.text(declared) else { return nil }
+            if parts.count == 3, let node = parts.last {
+                guard strings & (1 << i) != 0, tree[node].kind == .string, tree.text(node) == "\"\"" else { return nil }
+                defaults |= 1 << i
+            }
             parameters.append(i)
         }
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
-                        parameters: parameters, coding: coding, sendable: bases.contains("Sendable"),
+                        parameters: parameters,
+                        managed: strings == 0 ? nil : Managed(strings: strings, emptyDefaults: defaults),
+                        coding: coding, sendable: bases.contains("Sendable"),
                         hashable: bases.contains("Hashable"), equatable: record.equatable)
         return type.valid(module: module) ? type : nil
     }
@@ -127,7 +154,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             let keyword = isMutable(i) ? "var" : "let"
             source += "  public \(keyword) \(quoted(field)): Swift.\(spelling(i))\n"
         }
-        let labels = parameters.map { quoted(fields[$0]) + ": Swift." + spelling($0) }.joined(separator: ", ")
+        let labels = parameters.map { i in
+            let initial = (managed?.emptyDefaults ?? 0) & (1 << i) == 0 ? "" : " = \"\""
+            return quoted(fields[i]) + ": Swift." + spelling(i) + initial
+        }.joined(separator: ", ")
         source += "  public init(\(labels))\n"
         source += "  public init(from decoder: any Swift.Decoder) throws\n"
         source += "  public func encode(to encoder: any Swift.Encoder) throws\n"
