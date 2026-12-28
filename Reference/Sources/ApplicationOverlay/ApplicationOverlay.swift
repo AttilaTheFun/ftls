@@ -577,6 +577,35 @@ private struct Overlay {
             """
     }
 
+    mutating func mixedServices() throws {
+        let path = "libraries/visor_services/BUILD.bazel"
+        let original = try read(path)
+        guard original.contains(#"module_name = "VisorServices""#),
+              let native = original.range(of: "# The portable implementations as sources"),
+              original[native.lowerBound...].contains(#"name = "native_srcs""#) else {
+            throw ValidationError("unexpected VisorServices build rule")
+        }
+        changes[path] = """
+            load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
+
+            package(default_visibility = ["//visibility:public"])
+
+            VALUES = [
+                "Sources/NotificationTarget.swift",
+                "Sources/VisorDictationDownload.swift",
+                "Sources/VisorDictationResult.swift",
+                "Sources/VisorSSHHop.swift",
+            ]
+
+            ftls_mixed_library(
+                name = "visor_services",
+                ftls_srcs = VALUES,
+                stock_srcs = glob(["Sources/*.swift"], exclude = VALUES),
+                module_name = "VisorServices",
+            )
+            """ + "\n\n" + original[native.lowerBound...]
+    }
+
     mutating func prepare(ftls: String, includeViews: Bool, includeControls: Bool, includePaths: Bool) throws {
         let module = app.prefix + "MODULE.bazel"
         let temporary = app.prefix + "ftls_extracted/"
@@ -744,7 +773,8 @@ struct ApplicationOverlay: ParsableCommand {
     @Argument(help: "storybook or visor.") var application: Application
     @Option(help: "Disposable clean checkout of the pinned app revision.") var checkout: String
     @Option(help: "Path to the FTLS checkout.") var ftls: String
-    @Flag(help: "Replace only the full VisorProtocol Bazel rule. No extractions or stock fallback.") var wholeProtocol = false
+    @Flag(help: "Compile four VisorServices implementations with FTLS alongside --whole-protocol.") var mixedServices = false
+    @Flag(help: "Replace the full VisorProtocol Bazel rule. No extractions or stock fallback.") var wholeProtocol = false
     @Flag(help: "Also compile Visor path, status and appearance enum members.") var paths = false
     @Flag(help: "Also compile selected stateless Storybook views from Text, Layout and Shapes.") var views = false
     @Flag(help: "With --views, also project Storybook ToggleStory's Bool bindings.") var controls = false
@@ -767,6 +797,9 @@ struct ApplicationOverlay: ParsableCommand {
         guard !wholeProtocol || (application == .visor && !views && !paths && !controls) else {
             throw ValidationError("--whole-protocol requires visor without extraction options")
         }
+        guard !mixedServices || wholeProtocol else {
+            throw ValidationError("--mixed-services requires --whole-protocol")
+        }
         let revision = wholeProtocol ? "e9b66cf2ae4278640605328dca39d8d7459c1d3e" : application.revision
         guard try git("rev-parse", "HEAD") == revision,
               try git("status", "--porcelain").isEmpty,
@@ -778,16 +811,23 @@ struct ApplicationOverlay: ParsableCommand {
         guard !controls || views else { throw ValidationError("--controls requires --views") }
         guard !paths || application == .visor else { throw ValidationError("--paths requires visor") }
         if wholeProtocol {
-            let folder = "libraries/visor_protocol/Sources"
-            let tracked = try git("ls-tree", "--name-only", "HEAD:" + folder)
-                .split(separator: "\n").map(String.init).filter { $0.hasSuffix(".swift") }.sorted()
-            let disk = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(folder).path)
-                .filter { $0.hasSuffix(".swift") }.sorted()
-            guard disk == tracked, tracked.count == 123 else {
-                throw ValidationError("expected exactly the 123 original VisorProtocol sources")
+            func verifyInputs(_ folder: String, count: Int) throws {
+                let tracked = try git("ls-tree", "--name-only", "HEAD:" + folder)
+                    .split(separator: "\n").map(String.init).filter { $0.hasSuffix(".swift") }.sorted()
+                let disk = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(folder).path)
+                    .filter { $0.hasSuffix(".swift") }.sorted()
+                guard disk == tracked, tracked.count == count else {
+                    throw ValidationError("expected exactly the \(count) original Swift files under \(folder)")
+                }
+                print("\(folder) input tree \(try git("rev-parse", "HEAD:" + folder)), \(count) Swift files")
             }
+            try verifyInputs("libraries/visor_protocol/Sources", count: 123)
             try overlay.wholeProtocol(ftls: compiler.path)
-            print("VisorProtocol input tree \(try git("rev-parse", "HEAD:" + folder)), \(tracked.count) Swift files")
+            if mixedServices {
+                try verifyInputs("libraries/visor_services/Sources", count: 20)
+                try overlay.mixedServices()
+                print("VisorServices implementations split between FTLS (4) and official Swift (16).")
+            }
         } else {
             try overlay.prepare(ftls: compiler.path, includeViews: views, includeControls: controls, includePaths: paths)
         }
@@ -799,7 +839,7 @@ struct ApplicationOverlay: ParsableCommand {
                 try overlay.changes[path]!.write(to: url, atomically: true, encoding: .utf8)
             }
         }
-        let scope = wholeProtocol ? "Whole module." : "\(overlay.records.count) original declarations."
+        let scope = wholeProtocol ? "Whole VisorProtocol." : "\(overlay.records.count) original declarations."
         print("\(scope) \(apply ? "Applied." : "Dry run.")")
     }
 }

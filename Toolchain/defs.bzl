@@ -5,6 +5,7 @@ load("@build_bazel_rules_swift//swift:providers.bzl", "SwiftInfo")
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_import", "swift_library")
 load(":Toolchain.bzl", "FTLSFlagInfo")
 
+_SWIFT = Label("@build_bazel_rules_swift//toolchains:toolchain_type")
 _TYPE = Label("//Toolchain:type")
 _ENABLED = Label("//Toolchain:use_ftls")
 
@@ -217,6 +218,135 @@ def ftls_swift_library(
             _ENABLED: ":" + name + "_ftls",
             "//conditions:default": ":" + name + "_stock",
         }),
+        visibility = visibility,
+        tags = tags,
+    )
+
+def _primary_impl(ctx):
+    # The official frontend needs all declarations, but only generates code
+    # for files marked primary. It also writes the complete binary module in
+    # a separate action. Both compilers therefore use the same nominal types.
+    module = ctx.attr.module_name
+    triple = ctx.toolchains[_TYPE].triple
+    if triple != "aarch64-unknown-linux-gnu":
+        fail("Mixed primary files require Linux ARM64")
+    toolchain = ctx.toolchains[_SWIFT].swift_toolchain
+    tools = depset([
+        tool
+        for config in toolchain.tool_configs.values()
+        for tool in config.additional_tools
+        if type(tool) == "File"
+    ])
+    frontends = [f for f in tools.to_list() if f.path.endswith("/usr/bin/swift-frontend")]
+    if len(frontends) != 1:
+        fail("Expected one swift-frontend in the registered Swift toolchain")
+    frontend = frontends[0]
+    swift_files = ctx.files.stock_srcs
+    all_files = swift_files + ctx.files.ftls_srcs
+    if len({f.basename: True for f in all_files}) != len(all_files):
+        fail("Each source basename must occur once across the two partitions")
+    inputs = depset(all_files, transitive = [tools])
+    base = ctx.label.name + "/"
+    binary = ctx.actions.declare_file(base + module + ".swiftmodule")
+    options = [
+        "-module-name",
+        module,
+        "-parse-as-library",
+        "-target",
+        triple,
+        "-swift-version",
+        "6",
+        "-O" if ctx.var["COMPILATION_MODE"] == "opt" else "-Onone",
+    ]
+    args = ctx.actions.args()
+    # Give each frontend invocation its own writable Clang module cache.
+    # Linux sandboxes may mount the compiler's default home read-only.
+    module_cache = ctx.actions.declare_directory(base + "module-cache")
+    args.add("-module-cache-path", module_cache.path)
+    args.add("-emit-module")
+    args.add_all(options)
+    args.add_all(all_files)
+    args.add("-o", binary)
+    ctx.actions.run(
+        mnemonic = "SwiftMixedModule",
+        executable = frontend,
+        inputs = inputs,
+        arguments = [args],
+        outputs = [binary, module_cache],
+        toolchain = _SWIFT,
+    )
+    objects = [ctx.actions.declare_file(base + f.basename + ".o") for f in swift_files]
+    args = ctx.actions.args()
+    primary_cache = ctx.actions.declare_directory(base + "primary-cache")
+    args.add("-module-cache-path", primary_cache.path)
+    args.add("-c")
+    args.add_all(options)
+    args.add_all(swift_files, before_each = "-primary-file")
+    args.add_all(ctx.files.ftls_srcs)
+    args.add_all(objects, before_each = "-o")
+    ctx.actions.run(
+        mnemonic = "SwiftMixedPrimaries",
+        executable = frontend,
+        inputs = inputs,
+        arguments = [args],
+        outputs = objects + [primary_cache],
+        toolchain = _SWIFT,
+    )
+    return [
+        DefaultInfo(files = depset(objects)),
+        OutputGroupInfo(swiftmodule = depset([binary])),
+    ]
+
+_primary = rule(
+    implementation = _primary_impl,
+    attrs = {
+        "module_name": attr.string(mandatory = True),
+        "ftls_srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
+        "stock_srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
+    },
+    toolchains = [_TYPE, _SWIFT],
+)
+
+def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = None, tags = []):
+    """One Linux ARM64 Swift module, with explicit implementation ownership.
+
+    FTLS files must form a self-contained subset. Official Swift reads all
+    files for type information and emits code only for stock_srcs. Supports
+    modules without external package dependencies or special frontend flags.
+    """
+    private = ["//visibility:private"]
+    internal = tags + ["manual"]
+    _native_library(
+        name, ftls_srcs, module_name, [], [], visibility, tags, False,
+        runtime = True,
+        type_checking = "compatible",
+    )
+    _primary(
+        name = name + "_primaries",
+        module_name = module_name,
+        ftls_srcs = ftls_srcs,
+        stock_srcs = stock_srcs,
+        visibility = private,
+        tags = internal,
+    )
+    native.filegroup(
+        name = name + "_module",
+        srcs = [":" + name + "_primaries"],
+        output_group = "swiftmodule",
+        visibility = private,
+        tags = internal,
+    )
+    cc_library(
+        name = name + "_stock_objects",
+        srcs = [":" + name + "_primaries"],
+        visibility = private,
+        tags = internal,
+    )
+    swift_import(
+        name = name,
+        module_name = module_name,
+        swiftmodule = ":" + name + "_module",
+        deps = [":" + name + "_stock_objects", ":" + name + "_objects", Label("//:FTLSRuntime")],
         visibility = visibility,
         tags = tags,
     )

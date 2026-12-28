@@ -184,3 +184,34 @@ import Testing
         #expect(throws: ActionGraph.Problem.self) { try check(source, changed) }
     }
 }
+
+@Test func traceMixedModuleToClient() throws {
+    let source = #"""
+        {"actions":[
+          {"mnemonic":"FTLSCompile","arguments":["-module-name","Types","--compatible","--ftls-runtime",
+            "-c","-o","bin/Types.o","-emit-module-interface-path","bin/Types.swiftinterface",
+            "--ftls-manifest","bin/Types.json","Value.swift"],"outputIds":[1,2]},
+          {"mnemonic":"SwiftMixedPrimaries","arguments":["-module-name","Types","-c",
+            "-primary-file","Service.swift","Value.swift","-o","Service.o"]},
+          {"mnemonic":"SwiftMixedModule","arguments":["-module-name","Types","-emit-module",
+            "Value.swift","Service.swift","-o","bin/Types.swiftmodule"],"outputIds":[5]},
+          {"mnemonic":"SwiftCompile","arguments":["-module-name","Client","Main.swift"],"inputDepSetIds":[6]}],
+         "artifacts":[{"id":5,"pathFragmentId":4}],"pathFragments":[{"id":4,"label":"Types.swiftmodule"}],
+         "depSetOfFiles":[{"id":6,"directArtifactIds":[5]}]}
+        """#
+    func check(_ text: String, stock: [String] = ["Service.swift"]) throws {
+        let graph = try JSONDecoder().decode(ActionGraph.self, from: Data(text.utf8))
+        try graph.auditFTLS(module: "Types", consumer: "Client", originals: ["Value.swift"], stockPrimaries: stock)
+    }
+    try check(source)
+    #expect(throws: ActionGraph.Problem.self) { try check(source, stock: []) }
+    #expect(throws: ActionGraph.Problem.self) { try check(source, stock: ["Value.swift"]) }
+    for (before, after) in [
+        ("SwiftMixedPrimaries", "Other"), ("SwiftMixedModule", "SwiftCompile"),
+        (#""Service.swift","Value.swift""#, #""Value.swift","Service.swift""#),
+        ("Service.swift", "Missing.swift"), ("-primary-file", "-primary-filelist"),
+        ("Main.swift", "Service.swift"), ("-emit-module\"", "-c\""), ("[6]", "[7]")
+    ] {
+        #expect(throws: ActionGraph.Problem.self) { try check(source.replacingOccurrences(of: before, with: after)) }
+    }
+}

@@ -2444,6 +2444,29 @@ matched the 123 pinned VisorProtocol sources. Node passed the Unicode
 sweep in Fast and Compatible. Debug and optimized Chromium checks
 passed the scalar and screen tests including checked overflow.
 
+### Mixed VisorServices implementations
+
+At ef7a80b, the unmodified Visor e9b66cf sources built into the Linux
+ARM64 headless client on Nimbus. The action and manifest audit found
+123 FTLS VisorProtocol sources and four FTLS VisorServices sources.
+Stock Swift compiled the remaining 16 service primaries and emitted
+the complete VisorServices module. Both modules reached VisorClient.
+The 168,220,528-byte executable contained all four initializers from
+the 28,048-byte FTLS service object. All five client protocol tests
+and all 54 feature map tests passed. A separate Swift client compared
+the four value types with stock for copying, equality, hashing and
+identity, including long strings.
+
+Official Swift still reads the full services source list. Compiling
+the whole module directly first stops at the labeled enum payload in
+VisorDictationReadiness.swift at 7:30. Actor protocols and Error also
+remain. These are correctness results. No build timings were taken.
+
+SwiftPM passed 153 compiler, 10 inventory and 32 reference tests.
+Both parsers matched all 123 pinned sources. Both drivers, both Bazel
+targets, both worker modes and the Fast and Compatible Node Unicode
+sweeps passed. See [the overlay instructions](Documentation/Applications.md).
+
 ### New VisorProtocol changes
 
 For each subsequent first-parent commit touching the source directory,

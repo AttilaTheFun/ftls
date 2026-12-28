@@ -64,9 +64,13 @@ new language frontends.
    and systems. Test edits between evaluations with the host retaining
    scene identity, inspector values and undo history. Investigate
    specialization of generic modifier chains and opt-in native replacement.
-   Track each new VisorProtocol revision before compiler changes. Target
-   VisorServices, MessageCache, VisorClient and VisorUI one module at a
-   time with the headless app and test suites.
+   Track each new VisorProtocol revision before compiler changes. Use
+   [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
+   to bring more of VisorServices across the ABI boundary. Prioritize
+   labeled payloads, Error conformances, service protocols and actor
+   isolation. Measure the cost of the shared module step. Extend dependency
+   imports for MessageCache, VisorClient and VisorUI with the headless
+   app and test suites.
 
 ## C and Objective-C
 
