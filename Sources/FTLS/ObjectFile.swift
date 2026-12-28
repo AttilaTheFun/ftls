@@ -117,7 +117,11 @@ struct ObjectFile {
                       included?.contains(item.symbol) != false else { continue }
                 owners.append(EnumDescriptor(name: owner, cases: []))
             }
-            try metadata.emit(module: api.name, owners: owners, text: &table.text,
+            let records = (api.wordRecords ?? []).filter { record in
+                guard let source else { return true }
+                return index.values?.records[record.name]?.0.file.name == source
+            }
+            try metadata.emit(module: api.name, owners: owners, records: records, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count)
         }
         // Mach-O's r_symbolnum is 24 bits and r_address is signed. Keep

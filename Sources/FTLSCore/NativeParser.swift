@@ -69,7 +69,7 @@ struct Parser: ~Copyable {
                 try advance()
                 guard ["struct", "extension"].contains(token.text) else { throw error("expected a struct or extension") }
             }
-            if isPublic && token.text != "func" && token.text != "enum" { tree.publicTypeOffset = token.offset }
+            if isPublic && token.text != "func" && token.text != "enum" && token.text != "struct" { tree.publicTypeOffset = token.offset }
             switch token.text {
             case "import":
                 try advance()

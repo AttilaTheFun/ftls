@@ -185,16 +185,16 @@ struct ELFMetadata {
                          rawTable: rawTable, rawGetter: rawGetter, rawInit: rawInit, allCases: allCases, text: &text, strings: &strings)
     }
 
-    mutating func emit(module: String, owners: [EnumDescriptor], text: inout Bytes,
+    mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int) throws {
-        guard !owners.isEmpty else { return }
+        guard !owners.isEmpty || !records.isEmpty else { return }
         for section in Section.allCases {
             parts.append(Part())
             locals.words(0, (section.index << 16) | 3) // STB_LOCAL, STT_SECTION
             locals.quads(0, 0)
         }
 
-        let hasCases = owners.contains { !$0.cases.isEmpty }
+        let hasCases = !records.isEmpty || owners.contains { !$0.cases.isEmpty }
         if hasCases {
             locals.words(0, (1 << 16) | 3) // .text section symbol
             locals.quads(0, 0)
@@ -236,6 +236,10 @@ struct ELFMetadata {
         // Module context descriptor. All namespaces in this object share it.
         parts[ro].data.words(0, 0, 4)
         _ = parts[ro].data.string(module)
+        for record in records {
+            exported = true
+            try emit(record, module: module, getTag: getTag, storeTag: getTag + 1, text: &text, strings: &strings)
+        }
         for type in owners {
             exported = type.exported
             let owner = type.name
@@ -533,5 +537,215 @@ extension ELFMetadata {
                 Witness("s12CaseIterableP8allCases03AllD0QzvgZTq", function: list),
             ], strings: &strings)
         }
+    }
+}
+
+extension ELFMetadata {
+    private mutating func recordMethod(_ name: String, _ start: Int, _ end: Int, strings: inout Bytes) {
+        globals.words(strings.string(name), 0x00010312)
+        globals.quads(start, end - start)
+    }
+
+    private mutating func trivialWitnesses(words: Int, getTag: Int, storeTag: Int, text: inout Bytes) -> Int {
+        let copy = text.count
+        for field in 0..<words {
+            text.words(0xf9400022 | (field << 10), 0xf9000002 | (field << 10)) // copy via x2
+        }
+        let noop = text.count
+        text.words(0xd65f03c0)
+        // No spare inhabitants. The standard library handles the tag bytes
+        // following the payload, including nested Optional<T>.
+        let get = text.count
+        text.words(0x10000043)
+        textRelocations.quads(text.count, (getTag << 32) | 282, 0)
+        text.words(0x14000000, 0x2a1f03e0, 0xd65f03c0)
+        let store = text.count
+        text.words(0x10000044)
+        textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
+        text.words(0x14000000, 0xd65f03c0)
+        let rw = Section.metadata.rawValue
+        let offset = parts[rw].data.count
+        for function in [copy, noop, copy, copy, copy, copy, get, store] {
+            parts[rw].pointer(to: localCount, offset: function, absolute: true)
+        }
+        parts[rw].data.quads(words * 8, words * 8)
+        parts[rw].data.words(7, 0)
+        return offset
+    }
+
+    private mutating func emit(_ record: WordRecord, module: String, getTag: Int, storeTag: Int,
+                               text: inout Bytes, strings: inout Bytes) throws {
+        guard let prefix = SwiftSymbol.recordContext(module: module, name: record.name) else {
+            throw SourceFile(name: module, source: "").error(0, "cannot encode struct name")
+        }
+        let ro = Section.descriptors.rawValue
+        let rw = Section.metadata.rawValue
+        let refs = Section.typeRefs.rawValue
+        let fields = Section.fields.rawValue
+        let count = record.fields.count
+        let table = trivialWitnesses(words: count, getTag: getTag, storeTag: storeTag, text: &text)
+        let name = parts[ro].data.string(record.name)
+        parts[ro].data.align(4)
+        let descriptor = parts[ro].data.count
+        let metadata = parts[rw].data.count + 16
+        let accessor = firstGlobal + globals.count / 24
+        recordMethod(prefix + "Ma", text.count, text.count + 16, strings: &strings)
+        address(.metadata, metadata, register: 0, text: &text)
+        text.words(0xaa1f03e1, 0xd65f03c0)
+        globals.words(strings.string(prefix + "Mn"), (Section.descriptors.index << 16) | 0x311)
+        globals.quads(descriptor, 28)
+        globals.words(strings.string(prefix + "N"), (Section.metadata.index << 16) | 0x311)
+        globals.quads(metadata, 16 + 4 * count)
+
+        parts[ro].data.words(0x51) // unique struct
+        parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4))
+        parts[ro].data.u32(UInt32(truncatingIfNeeded: name - descriptor - 8))
+        parts[ro].pointer(to: accessor)
+        let fieldOffset = parts[fields].data.count
+        parts[ro].pointer(to: Section.fields.symbol, offset: fieldOffset)
+        parts[ro].data.words(count, 2) // field offset vector starts two words into the metadata
+        parts[rw].data.quads(0)
+        parts[rw].pointer(to: Section.metadata.symbol, offset: table, absolute: true)
+        parts[rw].data.quads(0x200)
+        parts[rw].pointer(to: Section.descriptors.symbol, offset: descriptor, absolute: true)
+        for field in 0..<count { parts[rw].data.words(field * 8) }
+        parts[rw].data.align(8)
+        parts[Section.registrations.rawValue].pointer(to: Section.descriptors.symbol, offset: descriptor)
+
+        parts[refs].data.align(2)
+        let typeRef = parts[refs].data.count
+        parts[refs].data.data.append(1)
+        parts[refs].pointer(to: Section.descriptors.symbol, offset: descriptor)
+        parts[refs].data.zeroes(1)
+        let intRef = parts[refs].data.string("Si")
+        parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
+        parts[fields].data.words(0, 12 << 16, count)
+        for (i, field) in record.fields.enumerated() {
+            guard let base = SwiftSymbol.recordContext(module: module, name: record.name, member: field) else {
+                throw SourceFile(name: module, source: "").error(0, "unsupported stored property symbol")
+            }
+            let writable = record.mutable & (1 << i) != 0
+            let label = parts[ro].data.string(field)
+            parts[fields].data.words(writable ? 2 : 0)
+            parts[fields].pointer(to: Section.typeRefs.symbol, offset: intRef)
+            parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
+            let get = text.count
+            text.words(0xaa0003e0 | (i << 16), 0xd65f03c0) // mov x0, xi ; ret
+            recordMethod(base + "Sivg", get, text.count, strings: &strings)
+            if writable {
+                let set = text.count
+                text.words(0xf9000280 | (i << 10), 0xd65f03c0) // str x0, [x20, #offset]
+                recordMethod(base + "Sivs", set, text.count, strings: &strings)
+                let modify = text.count
+                // Yield (&resume, &self.field) for in-place mutation.
+                text.words(0x91000281 | (i << 13), 0x10000040, 0xd65f03c0, 0xd65f03c0)
+                recordMethod(base + "SivM", modify, text.count - 4, strings: &strings)
+            }
+        }
+
+        parts[ro].data.align(4)
+        let keys = parts[ro].data.count
+        var cursor = 4 * (count + 2)
+        parts[ro].data.words(count, cursor)
+        for field in record.fields {
+            cursor += field.utf8.count
+            parts[ro].data.words(cursor)
+        }
+        for field in record.fields { parts[ro].data.data += field.utf8 }
+        recordProtocols(record, prefix: prefix, descriptor: descriptor, value: metadata,
+                        keys: keys, text: &text, strings: &strings)
+    }
+
+    // Direct methods take up to four word arguments. Spill them to a
+    // contiguous buffer for the same runtime operation as the indirect
+    // witness. x20 (self) and the throwing convention's x21 stay intact.
+    private mutating func wordCall(_ target: String, first: Int, count: Int, keys: Int? = nil,
+                                    result: Bool = false, text: inout Bytes, strings: inout Bytes) {
+        text.words(0xd100c3ff, 0xf90013fe) // sub sp, sp, #48 ; str lr, [sp, #32]
+        if !result {
+            for i in 0..<count { text.words(0xf90003e0 | (i << 10) | (i + first)) }
+        }
+        text.words(0x910003e0 | first) // add xN, sp, #0
+        if let keys { address(.descriptors, keys, register: first + 1, text: &text) }
+        else { text.words(0xd2800000 | (count << 5) | (first + 1)) }
+        let symbol = external(target, strings: &strings)
+        textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+        text.words(0x94000000)
+        if result {
+            // Skip loads of uninitialized results on the throwing path.
+            text.words(0xb5000015 | ((count + 1) << 5)) // cbnz x21, restore
+            for i in 0..<count { text.words(0xf94003e0 | (i << 10) | i) }
+        }
+        text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
+    }
+
+    private mutating func recordProtocols(_ record: WordRecord, prefix: String, descriptor: Int, value: Int,
+                                          keys: Int, text: inout Bytes, strings: inout Bytes) {
+        let count = record.fields.count
+        let initStart = text.count
+        wordCall("ftls1_record_decode", first: 1, count: count, keys: keys, result: true, text: &text, strings: &strings)
+        recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", initStart, text.count, strings: &strings)
+        let encodeStart = text.count
+        wordCall("ftls1_record_encode", first: 1, count: count, keys: keys, text: &text, strings: &strings)
+        recordMethod(prefix + "6encode2toys7Encoder_p_tKF", encodeStart, text.count, strings: &strings)
+
+        let decode = text.count
+        text.words(0xaa0803e1) // mov x1, x8
+        address(.descriptors, keys, register: 2, text: &text)
+        tailCall("ftls1_record_decode", text: &text, strings: &strings)
+        let encode = text.count
+        text.words(0xaa1403e1) // mov x1, x20
+        address(.descriptors, keys, register: 2, text: &text)
+        tailCall("ftls1_record_encode", text: &text, strings: &strings)
+        conformance("Se", prefix: prefix, descriptor: descriptor, requirements: [
+            Witness("Se4fromxs7Decoder_p_tKcfCTq", function: decode)
+        ], strings: &strings)
+        conformance("SE", prefix: prefix, descriptor: descriptor, requirements: [
+            Witness("SE6encode2toys7Encoder_p_tKFTq", function: encode)
+        ], strings: &strings)
+
+        guard record.equatable else { return }
+        let compare = text.count
+        for i in 0..<count {
+            text.words(0xca000009 | ((i + count) << 16) | (i << 5) | (i == 0 ? 0 : 2))
+            if i > 0 { text.words(0xaa0b0129) } // orr x9, x9, x11
+        }
+        text.words(0xf100013f, 0x1a9f17e0, 0xd65f03c0) // cmp x9, #0 ; cset w0, eq
+        recordMethod(prefix + "23__derived_struct_equalsySbAC_ACtFZ", compare, text.count, strings: &strings)
+        let equal = text.count
+        text.words(0xaa0003e9, 0xaa0103ea) // save lhs/rhs addresses in x9/x10
+        for i in 0..<count {
+            text.words(0xf9400120 | (i << 10) | i, 0xf9400140 | (i << 10) | (count + i))
+        }
+        text.u32(0x14000000 | (UInt32(truncatingIfNeeded: (compare - text.count) / 4) & 0x03ffffff))
+        let equality = conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
+            Witness("SQ2eeoiySbx_xtFZTq", function: equal)
+        ], strings: &strings)
+        guard record.hashable else { return }
+        let hashStart = text.count
+        wordCall("ftls1_record_hash", first: 1, count: count, text: &text, strings: &strings)
+        recordMethod(prefix + "4hash4intoys6HasherVz_tF", hashStart, text.count, strings: &strings)
+        let hashValueStart = text.count
+        wordCall("ftls1_record_hashValue", first: 0, count: count, text: &text, strings: &strings)
+        recordMethod(prefix + "9hashValueSivg", hashValueStart, text.count, strings: &strings)
+        let base = accessorRef(text.count)
+        address(.descriptors, equality, register: 0, text: &text)
+        address(.metadata, value, register: 1, text: &text)
+        text.words(0xaa1f03e2)
+        tailCall("swift_getWitnessTable", text: &text, strings: &strings)
+        let hash = text.count
+        text.words(0xaa1403e0, 0xd2800001 | (count << 5))
+        tailCall("ftls1_record_hashValue", text: &text, strings: &strings)
+        let combine = text.count
+        text.words(0xaa1403e1, 0xd2800002 | (count << 5))
+        tailCall("ftls1_record_hash", text: &text, strings: &strings)
+        let seeded = text.count
+        tailCall("$sSHsE13_rawHashValue4seedS2i_tF", text: &text, strings: &strings)
+        conformance("SH", prefix: prefix, descriptor: descriptor, requirements: [
+            Witness("SHSQTb", reference: base),
+            Witness("SH9hashValueSivgTq", function: hash),
+            Witness("SH4hash4intoys6HasherVz_tFTq", function: combine),
+            Witness("SH13_rawHashValue4seedS2i_tFTq", function: seeded),
+        ], strings: &strings)
     }
 }

@@ -7,6 +7,30 @@ public enum SwiftSymbol {
         encode(module: module, enumOwner: nil, name: name, labels: labels, parameters: parameters, result: result)
     }
 
+    static func recordContext(module: String, name: String, member: String? = nil) -> String? {
+        var words = Words()
+        guard let parent = words.encode(module), let type = words.encode(name) else { return nil }
+        var symbol = "$s" + parent + type + "V"
+        if let member {
+            guard let suffix = words.encode(member) else { return nil }
+            symbol += suffix
+        }
+        return symbol
+    }
+
+    static func recordInitializer(module: String, type: WordRecord) -> String? {
+        var words = Words()
+        guard let parent = words.encode(module), let name = words.encode(type.name) else { return nil }
+        var symbol = "$s" + parent + name + "V"
+        for field in type.fields {
+            guard let suffix = words.encode(field) else { return nil }
+            symbol += suffix
+        }
+        let rest = ["", "Si", "S2i", "S3i"]
+        guard rest.indices.contains(type.fields.count - 1) else { return nil }
+        return symbol + "ACSi_" + rest[type.fields.count - 1] + "tcfC"
+    }
+
     static func enumContext(module: String, name: String) -> String? {
         var words = Words()
         guard let context = words.encode(module), let owner = words.encode(name) else { return nil }

@@ -231,3 +231,35 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
     }
 }
+
+@Test func keyedStructSignatures() throws {
+    let source = """
+        public struct Pair: Codable, Hashable {
+            public var x: Int
+            public var y: Int
+            public init(x: Int, y: Int) { self.x = y; self.y = x }
+        }
+        """
+    let module = NativeModule("Values", runtime: true)
+    let compiler = Compiler(module: module)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Pair.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 4)
+    #expect(try api.swiftDeclarations().contains("@frozen public struct"))
+    let symbols = try session.definitions()
+    #expect(symbols == [["$s6Values4PairV1x1yACSi_SitcfC"]])
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    for replacement in [
+        "public var x: Int?",
+        "public var x: Int = 0",
+        "public let x: Int = 1",
+        "var x: Int",
+        "public var x: Int\n    enum CodingKeys: String { case x, y }",
+    ] {
+        let invalid = source.replacingOccurrences(of: "public var x: Int", with: replacement)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}

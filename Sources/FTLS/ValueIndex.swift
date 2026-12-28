@@ -92,6 +92,7 @@ struct Callable: Sendable {
 struct ValueIndex: Sendable {
     let target: Target
     private var types: [String: ValueType] = [:]
+    private(set) var wordRecords: [String: WordRecord] = [:]
     private(set) var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
@@ -137,13 +138,21 @@ struct ValueIndex: Sendable {
             if let property = tree.staticProperties.first {
                 throw tree.file.error(property.offset, "lazy static property initialization is unsupported")
             }
+            if let module, runtime, target == .arm64(.linux), !module.enumBodies {
+                for record in tree.records {
+                    if let type = WordRecord.candidate(record, in: tree, module: module.name) {
+                        wordRecords[record.name] = type
+                    }
+                }
+            }
             let rawEnums = Set(tree.stringRawValues.keys.filter { id in
                 runtime && target == .arm64(.linux) && module?.enumBodies == false
                     && isIdentifier(tree.text(id)) && (2...256).contains(tree.children(id).count)
             }.map(tree.text))
             for inheritance in tree.inheritances {
                 for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(tree.text(base)) {
-                    if rawEnums.contains(tree.text(inheritance)), ["Hashable", "Codable"].contains(tree.text(base)) { continue }
+                    if rawEnums.contains(tree.text(inheritance)) || wordRecords[tree.text(inheritance)] != nil,
+                       ["Hashable", "Codable"].contains(tree.text(base)) { continue }
                     throw tree.file.error(Int(tree[base].offset), "unsupported conformance '\(tree.text(base))' on '\(tree.text(inheritance))'")
                 }
             }

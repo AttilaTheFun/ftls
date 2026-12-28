@@ -68,3 +68,46 @@ import WireValues
     }
 }
 #endif
+
+#if os(Linux)
+@Test func importedKeyedRecords() throws {
+    @inline(never) func check<T: Codable & Equatable>(_ value: T, _ wire: String, _ count: Int) throws {
+        #expect(MemoryLayout<T>.size == count * 8)
+        #expect(MemoryLayout<T>.alignment == 8)
+        #expect(MemoryLayout<T?>.size == count * 8 + 1)
+        #expect(Mirror(reflecting: value).children.count == count)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let encoded = try encoder.encode(value)
+        #expect(String(decoding: encoded, as: UTF8.self) == wire)
+        let copy = try JSONDecoder().decode(T.self, from: encoded)
+        #expect(copy == value)
+        let items: [T??] = [nil, .some(nil), .some(.some(copy))]
+        guard case .none = items[0], case .some(.none) = items[1], case .some(.some(let last)) = items[2] else {
+            Issue.record("nested Optional layout")
+            return
+        }
+        #expect(last == value)
+    }
+    try check(Count(value: -2), #"{"value":-2}"#, 1)
+    var size = Dimensions(columns: 6, rows: 10)
+    let original = size
+    size.rows += 3
+    #expect(size.rows == 13 && original.rows == 10)
+    #expect(size != original)
+    #expect(Set([size, original, size]).count == 2)
+    #expect([size: 1][Dimensions(columns: 6, rows: 13)] == 1)
+    try check(size, #"{"columns":6,"rows":13}"#, 2)
+    try check(Triple(a: 1, b: 2, c: 3), #"{"a":1,"b":2,"c":3}"#, 3)
+    let bounds = Bounds(left: -2, top: 5, right: 20, bottom: 4)
+    try check(bounds, #"{"bottom":4,"left":-2,"right":20,"top":5}"#, 4)
+    #expect(bounds != Bounds(left: -2, top: 5, right: 20, bottom: 7))
+    do {
+        _ = try JSONDecoder().decode([Dimensions].self, from: Data(#"[{"columns":6}]"#.utf8))
+        Issue.record("missing key accepted")
+    } catch DecodingError.keyNotFound(let key, let context) {
+        #expect(key.stringValue == "rows")
+        #expect(context.codingPath.last?.intValue == 0)
+    }
+}
+#endif

@@ -69,7 +69,7 @@ private struct Adapter: ~Copyable {
             return
         }
         tree.needsValues = true
-        if !item.item.is(EnumDeclSyntax.self), item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" {
+        if !item.item.is(EnumDeclSyntax.self), !item.item.is(StructDeclSyntax.self), item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" {
             tree.publicTypeOffset = item.offset
         }
         if let module = item.item.as(ImportDeclSyntax.self) {
