@@ -104,6 +104,14 @@ extension ValueChecker {
     }
 
     func readCell(_ base: Value, item: String, keyed: Bool, key: Value, at id: NodeID) throws -> Value {
+        if item == "String", keyed, let slot = index.stringMapAccess {
+            push(base)
+            push(key)
+            body.code.append(.call(index.functions.count + slot + 1))
+            let result = allocate(.optional(.string))
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
         if let accessor = index.enumAccessors[item] {
             push(base)
             push(key)
@@ -147,6 +155,14 @@ extension ValueChecker {
     }
 
     func storeCell(_ target: Value, key: Value?, item: Value, unique: Bool, at id: NodeID) throws {
+        if item.type == .string, let key, let slot = index.stringMapAccess {
+            push(target)
+            push(key)
+            push(item)
+            body.code += [.literal(.bool, unique ? 1 : 0), .call(index.functions.count + slot + 2)]
+            pop(target)
+            return
+        }
         if case .record(let name) = item.type, let native = index.nativeUnions[name] {
             return nativeStore(target, key: key, item: item, unique: unique, layout: native.layout)
         }
@@ -188,7 +204,7 @@ extension ValueChecker {
         for i in stride(from: 0, to: parts.count, by: keyed ? 2 : 1) {
             let mark = temporaries.count
             let key = keyed ? try require(parts[i], .string) : nil
-            let element = try require(parts[keyed ? i + 1 : i], .record(item))
+            let element = try require(parts[keyed ? i + 1 : i], item == "String" ? .string : .record(item))
             try storeCell(result, key: key, item: element, unique: true, at: id)
             _ = endOperands(mark, preserving: .void)
         }

@@ -879,7 +879,7 @@ struct Parser: ~Copyable {
                   let value = tree.children(arg).first else { return nil }
             input = value
         } else {
-            guard ["map", "flatMap", "compactMap", "filter", "allSatisfy"].contains(method) else { return nil }
+            guard ["map", "flatMap", "compactMap", "mapValues", "compactMapValues", "filter", "allSatisfy"].contains(method) else { return nil }
             input = arg
         }
         switch tree[input].kind {
@@ -928,7 +928,7 @@ struct Parser: ~Copyable {
                 }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", [.member, .reference].contains(tree[e.id].kind),
-                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "prefix", "max", "mapValues"].contains(tree.text(e.id)) {
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "prefix", "max", "mapValues", "compactMapValues"].contains(tree.text(e.id)) {
                 tree.needsValues = true
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])

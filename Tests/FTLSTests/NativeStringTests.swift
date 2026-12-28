@@ -910,3 +910,40 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
     }
 }
+
+@Test func stringDictionaryInterfaceValidation() throws {
+    let source = """
+        public struct Mapping: Codable {
+            public var name: String
+            public var title: String
+            public var labels: [String: String]
+            public init(name: String, title: String, labels: [String: String] = [:]) {
+                self.name = name
+                self.title = title
+                self.labels = labels
+            }
+        }
+        """
+    var session = Compiler(module: NativeModule("Values", runtime: true)).makeSession()
+    session.update(SourceFile(name: "Mapping.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    _ = try api.swiftDeclarations()
+    let data = try JSONEncoder().encode(api)
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let records = try #require(object["wordRecords"] as? [[String: Any]])
+    for key in ["arrayDefault", "enumeration", "element"] {
+        var record = records[0]
+        var list = try #require(record["list"] as? [String: Any])
+        switch key {
+        case "arrayDefault": record[key] = ["index": 2, "values": ["unexpected"]]
+        case "enumeration": list["dictionary"] = nil; list[key] = true
+        default: list[key] = "StringPair"
+        }
+        record["list"] = list
+        object["wordRecords"] = [record]
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+}

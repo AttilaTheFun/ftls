@@ -178,7 +178,7 @@ public enum SwiftSymbol {
                     let local = list.element.hasPrefix(type.name + ".")
                     let item = local ? String(list.element.dropFirst(type.name.count + 1)) : list.element
                     guard let name = encoder.words.encode(item) else { return false }
-                    encoder.tokens.append(.literal((local ? "SayAC" : "SayAA") + name + "VG"))
+                    encoder.tokens.append(.literal((local ? "SayAC" : "SayAA") + name + (list.enumeration == true ? "OG" : "VG")))
                     encoder.positions[list.element] = encoder.next + 1
                     encoder.positions[array] = encoder.next + 2
                     encoder.next += 3 // element identifier, nominal type and specialized array
@@ -262,14 +262,14 @@ public enum SwiftSymbol {
         return symbol + leaf + (enumeration ? "O" : "V")
     }
 
-    static func listField(module: String, record: String, field: String, element: String) -> String? {
+    static func listField(module: String, record: String, field: String, element: String, enumeration: Bool = false) -> String? {
         var words = Words()
         guard let module = words.encode(module), let parent = words.encode(record),
               let member = words.encode(field) else { return nil }
         let local = element.hasPrefix(record + ".")
         let item = local ? String(element.dropFirst(record.count + 1)) : element
         guard let type = words.encode(item) else { return nil }
-        return "$s" + module + parent + "V" + member + (local ? "SayAC" : "SayAA") + type + "VG"
+        return "$s" + module + parent + "V" + member + (local ? "SayAC" : "SayAA") + type + (enumeration ? "OG" : "VG")
     }
 
     static func nestedField(module: String, record: String, field: String, child: String) -> String? {
@@ -364,11 +364,12 @@ public enum SwiftSymbol {
                 guard let module = words.encode("FoundationEssentials"), let date = words.encode("Date") else { return false }
                 tokens.append(.literal(module + date + "V"))
                 next += 2
+            case "[String:String]": tokens.append(.literal("SDyS2SG"))
             case "[Int]", "[UInt8]", "[Bool]", "[String]", "[Unicode.Scalar]":
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
                 tokens.append(.literal("G"))
-            case "Bool?", "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
+            case "[String:String]?", "Bool?", "Double?", "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?", "[Unicode.Scalar]?":
                 guard append(String(type.dropLast())) else { return false }
                 tokens.append(.literal("Sg"))
             case "Unicode.Scalar":

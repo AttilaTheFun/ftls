@@ -110,6 +110,7 @@ struct ValueIndex: Sendable {
     private(set) var enumAccessors: [String: Int] = [:]
     private(set) var enumRead = 0
     private(set) var listReaders: [String: Int] = [:]
+    private(set) var stringMapAccess: Int?
     private(set) var shapeAccessors: [String: Int] = [:]
     private(set) var listAccessors: [String: Int] = [:]
     private(set) var nativeOperations: [CellOperation: Int] = [:]
@@ -351,7 +352,15 @@ struct ValueIndex: Sendable {
                                                     Signature(parameters: [.nativeUInt], result: .nativeUInt)))
                 }
             }
-            let elements = Set(wordRecords.values.flatMap { $0.lists.map(\.element) })
+            if wordRecords.values.contains(where: { $0.lists.contains { $0.dictionary == true } }) {
+                stringMapAccess = imports.count
+                imports.append(ImportedFunction(payload: "ftls1_stringMetadata", Signature(parameters: [], result: .nativeUInt)))
+                imports.append(ImportedFunction(payload: "ftls1_dictionaryGet",
+                    Signature(parameters: [.nativeUInt, .u64, .u64], result: .bool, moreResults: [.u64, .u64], swiftTuple: true)))
+                imports.append(ImportedFunction(payload: "ftls1_dictionaryPut",
+                    Signature(parameters: [.nativeUInt, .u64, .u64, .u64, .u64, .bool], result: .nativeUInt)))
+            }
+            let elements = Set(wordRecords.values.flatMap { $0.lists.filter { $0.enumeration != true }.map(\.element) })
                 .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.embedded != nil ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
                 guard let elementRecord = wordRecords[element],
@@ -389,7 +398,7 @@ struct ValueIndex: Sendable {
                 imports.append(ImportedFunction(payload: "ftls1_enum_append",
                     Signature(parameters: [.nativeUInt, .i32, .nativeUInt], result: .nativeUInt)))
             }
-            if !nativeUnions.isEmpty || !listAccessors.isEmpty || !enumAccessors.isEmpty {
+            if stringMapAccess != nil || !nativeUnions.isEmpty || !listAccessors.isEmpty || !enumAccessors.isEmpty {
                 for op in CellOperation.allCases {
                     guard let signature = op.nativeSignature else { continue }
                     nativeOperations[op] = imports.count
@@ -462,6 +471,10 @@ struct ValueIndex: Sendable {
             let keyed = name.hasPrefix("[String:")
             var item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
             if let owner, wordRecords[owner.name + "." + item] != nil { item = owner.name + "." + item }
+            if keyed && item == "String" && target == .arm64(.linux) &&
+                wordRecords.values.contains(where: { $0.lists.contains { $0.dictionary == true } }) {
+                return .collection(item, keyed: true)
+            }
             if !keyed, caseIterableEnums.contains(.record(item)), stringRawValues[.record(item)] != nil,
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)

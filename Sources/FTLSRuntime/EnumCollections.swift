@@ -112,3 +112,20 @@ public func appendEnum<T>(_ list: consuming [T], _ tag: UInt32) -> [T] {
 public func enumInput(_ decoder: consuming any Decoder) throws -> String {
     try decoder.singleValueContainer().decode(String.self)
 }
+
+
+@_silgen_name("ftls1_stringMetadata")
+public func stringMetadata() -> Any.Type { String.self }
+
+@_silgen_name("ftls1_dictionaryGet")
+public func dictionaryGet(_ map: [String: String], _ key: String) -> (Bool, String) {
+    guard let value = map[key] else { return (false, "") }
+    return (true, value)
+}
+
+@_silgen_name("ftls1_dictionaryPut")
+public func dictionaryPut(_ map: consuming [String: String], _ key: String, _ value: String, _ unique: Bool) -> [String: String] {
+    let previous = map.updateValue(value, forKey: key)
+    precondition(!unique || previous == nil, "duplicate key in dictionary literal")
+    return map
+}

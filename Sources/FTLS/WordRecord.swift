@@ -58,6 +58,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
         }
 
+        init(staticString: String) {
+            name = staticString
+            form = .staticString
+        }
+
         init(constant: String) {
             name = constant
             form = .constant
@@ -279,6 +284,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         let index: Int
         let element: String
         var nullable: Bool?
+        var dictionary: Bool?
+        var enumeration: Bool?
     }
     struct Embedded: Codable, Equatable, Sendable {
         let index: Int
@@ -498,7 +505,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let group = group(i) { return group.type }
         if let embedded, embedded.index == i { return embedded.type + "?" }
         if let wrapper, wrapper.index == i { return wrapper.type + (isNullableString(i) ? "?" : "") }
-        if let list = arrayField(i) { return "[" + list.element + (isOptionalList(i) ? "]?" : "]") }
+        if let list = arrayField(i) { return (list.dictionary == true ? "[String:" : "[") + list.element + (isOptionalList(i) ? "]?" : "]") }
         if let nested = tagField(i) { return nested.name + (isOptionalTag(i) ? "?" : "") }
         if isDate(i) { return "Date" }
         if isDouble(i) { return "Double" }
@@ -566,13 +573,14 @@ struct WordRecord: Codable, Equatable, Sendable {
             if let tag = tagField(i) {
                 guard tag.external != true, !isOptionalTag(i), tag.cases.indices.contains(fallback) else { return false }
             } else {
-                guard fallback == 0, (isList(i) && !isOptionalList(i)) ||
+                guard fallback == 0, (isList(i) && !isOptionalList(i) && arrayField(i)?.dictionary != true) ||
                       (isString(i) && !isNullableString(i) && wrapper?.index != i) else { return false }
             }
         }
         if let arrayDefault {
             let i = arrayDefault.index
             guard fields.indices.contains(i), arrayField(i)?.element == "String",
+                  arrayField(i)?.dictionary != true, !isOptionalList(i),
                   arrayDefault.valid, let managed, managed.defaults & (1 << i) != 0 else { return false }
         }
         if let integerDefault {
@@ -636,6 +644,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         for list in lists {
             // Self arrays use a nominal substitution in both accessor and
             // initializer symbols. Do not emit a regular element reference.
+            if list.enumeration == true && (list.element == "String" || list.element.contains(".")) { return false }
+            if list.dictionary == true && (list.element != "String" || list.enumeration == true) { return false }
             guard list.nullable != true || embedded == nil,
                   list.element != name, fields.indices.contains(list.index),
                   (isIdentifier(list.element) || (list.element.hasPrefix(name + ".") &&
@@ -687,7 +697,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         if let managed {
             let defaultIndex = literalDefault?.index ?? integerDefault.flatMap { fields.firstIndex(of: $0) }
-            let integerMask: UInt128 = defaultIndex.map { 1 << $0 } ?? 0
+            var integerMask: UInt128 = defaultIndex.map { 1 << $0 } ?? 0
+            for i in fields.indices where spelling(i) == "Int" { integerMask |= 1 << i }
             guard strings != 0, (packed || optional == 0), strings & booleans == 0,
                   managed.defaults & ~(strings | booleans | optional | integerMask | listMask | (embedded.map { 1 << $0.index } ?? 0) | (defaultCase == nil && !tags.contains(where: { $0.nullable == true }) ? 0 : bytes)) == 0,
                   managed.trueDefaults & ~(managed.defaults & booleans) == 0,
@@ -827,9 +838,15 @@ struct WordRecord: Codable, Equatable, Sendable {
                     guard !optionalList, variable, tree[initial].kind == .array, tree.children(initial).isEmpty else { return nil }
                 }
                 let element = String(spelling.dropFirst().dropLast(optionalList ? 2 : 1))
+                if element == "String:String" {
+                    guard parts.count == 1 else { return nil }
+                    arrays.append(List(index: i, element: "String", nullable: optionalList ? true : nil, dictionary: true))
+                    break
+                }
                 let qualified = name + "." + element
                 let local = tree.records.contains { $0.name == qualified }
-                arrays.append(List(index: i, element: local ? qualified : element, nullable: optionalList ? true : nil))
+                arrays.append(List(index: i, element: local ? qualified : element, nullable: optionalList ? true : nil,
+                                   enumeration: !local && enums[element] != nil ? true : nil))
             case _ where (child?.index == i || extraTags.contains { $0.index == i }) && parts.count == 1: break
             case _ where enums[unwrapped] != nil && parts.count == 1:
                 let tag = enums[unwrapped]!
@@ -896,7 +913,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             if parts.count == 3, let node = parts.last {
                 switch tree[node].kind {
                 case .reference where tree.text(node) == "nil" && arrays.contains(where: { $0.index == i && $0.nullable == true }): break
-                case .array where arrays.contains(where: { $0.index == i && $0.nullable != true }) && tree.children(node).isEmpty: break
+                case .dictionary where tree.text(declared) == "[String:String]" && tree.children(node).isEmpty: break
+                case .array where arrays.contains(where: { $0.index == i && $0.nullable != true && $0.dictionary != true }) && tree.children(node).isEmpty: break
                 case .array where tree.text(declared) == "[String]":
                     guard arrayDefault == nil, tree.children(node).allSatisfy({
                         tree[$0].kind == .string && tree.text($0).first == "\"" && tree.text($0).last == "\""
@@ -914,7 +932,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                     integerDefault = fields[i]
                 case .member where child?.index == i && tree.children(node).isEmpty:
                     defaultCase = tree.text(node)
-                case .integer where tree.text(declared) == "Int" && strings != 0:
+                case .integer where tree.text(declared) == "Int" && strings != 0 && tree.text(node) != "0":
                     guard literalDefault == nil, let value = number(node, tree: tree) else { return nil }
                     literalDefault = IntDefault(index: i, value: value)
                 case .integer where tree.text(node) == "0" && ["Int", "Int64"].contains(tree.text(declared)): break
@@ -991,7 +1009,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             if let wrapper, wrapper.index == i { return quoted(wrapper.type) + (isNullableString(i) ? "?" : "") }
             if let list = arrayField(i) {
                 let item = list.element == "String" ? "Swift.String" : list.element.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")
-                return "[" + item + (isOptionalList(i) ? "]?" : "]")
+                return (list.dictionary == true ? "[Swift.String: " : "[") + item + (isOptionalList(i) ? "]?" : "]")
             }
             if let nested = tagField(i) {
                 let path = nested.name.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")
@@ -1020,7 +1038,9 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return parameter + " = [" + list + "]"
             }
             if isOptionalList(i) { return parameter + " = nil" }
+            if arrayField(i)?.dictionary == true { return parameter + " = [:]" }
             if isList(i) { return parameter + " = []" }
+            if spelling(i) == "Int" { return parameter + " = 0" }
             if isString(i) { return parameter + " = \"\"" }
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")

@@ -937,6 +937,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("Kind.swift", """
         public enum Kind: String, Codable, CaseIterable, Sendable {
             case local, remote = "on-another-computer", special = "⚠️"
+            public static let legacy = "previous-generation-channel"
+            public static var everyKind: [String] { allCases.map(\\.rawValue) + [legacy] }
         }
         """)
     try write("Swapped.swift", """
@@ -1100,6 +1102,26 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Projection.swift", """
+        public struct Directory: Codable, Hashable {
+            public var name: String
+            public var channels: [Channel]
+            public var names: [String: String]
+            public var answers: [String: String]?
+            public init(name: String, channels: [Channel], names: [String: String] = [:], answers: [String: String]? = nil) {
+                self.name = name
+                self.channels = channels
+                self.names = names
+                self.answers = answers
+            }
+        }
+        public func dictionaryText(_ label: String) -> String {
+            var names: [String: String] = ["one": label]
+            names["two"] = "b"
+            var values = names.mapValues(Tree.text)
+            values["three"] = .flag(false)
+            let strings = values.compactMapValues { $0.text }
+            return (strings["one"] ?? "") + (strings["two"] ?? "") + (strings["three"] ?? "!")
+        }
         public struct PartFirst: Codable, Hashable {
             public var source: BundlePart
             public var name: String
@@ -1647,6 +1669,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         alternate.volume = volume
         alternate.volume?.count = 4
         precondition(alternate.volume?.count == 4 && mount.volume?.count == 3)
+        precondition(dictionaryText(long) == long + "b!")
+        let defaults = Directory(name: long, channels: [])
+        precondition(defaults.names.isEmpty && defaults.answers == nil)
+        let directoryValue = Directory(name: long, channels: [.priority, .normal], names: [long:"first"], answers: ["q": long])
+        for directory in [defaults, directoryValue] {
+            let bytes = try JSONEncoder().encode(directory)
+            let restored = try JSONDecoder().decode(Directory.self, from: bytes)
+            precondition(restored.answers == directory.answers && restored.channels == directory.channels)
+            precondition(restored.names == directory.names && Set([directory, restored]).count == 1)
+        }
         let leftPart = BundlePart(label: long, source: "one", text: long)
         let rightPart = BundlePart(label: "two", source: long, text: "ok")
         struct StockPart: Codable, Hashable {
@@ -2077,6 +2109,11 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         guard case .t255? = Full(key: b), case nil = Full(key: bad),
               case nil = Full(key: long) else { fatalError("full failable initializer") }
         try check(Kind.self)
+        precondition(Kind.legacy == "previous-generation-channel")
+        var names = Kind.everyKind
+        precondition(names.removeLast() == Kind.legacy)
+        precondition(names == Kind.allCases.map(\.rawValue))
+        precondition(Kind.everyKind.count == 4)
         let swapped = Swapped(x: 21, y: -4)
         precondition(swapped.x == -4 && swapped.y == 21)
         // Call the concrete methods as well as the indirect protocol witnesses.

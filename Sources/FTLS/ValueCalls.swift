@@ -333,12 +333,22 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
-            if name == "map", args.count == 1, args[0].label == "_",
+            if (name == "map" || name == "mapValues"), args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .member, let qualifier = tree.children(args[0].value).first,
                let owner = staticBase(qualifier), case .record(let item) = owner,
                index.nativeUnions[item] != nil, let fields = index.payloads[owner],
                let tag = index.cases[owner]?.firstIndex(of: tree.text(args[0].value)),
                let field = fields[tag], field.type == .string {
+                if name == "mapValues" {
+                    guard index.stringMapAccess != nil else { throw error(id, "expected a String dictionary") }
+                    let source = try require(base, .collection("String", keyed: true))
+                    return try mapDictionary(source, item: "String", target: item, compact: false, at: id) { input in
+                        let value = self.zero(owner)
+                        self.body.code += [.literal(.i32, UInt64(tag)), .set(value.first)]
+                        self.copy(input, to: value.first + field.first)
+                        return value
+                    }
+                }
                 let source = try require(base, .array(.string))
                 let output = allocate(.collection(item, keyed: false))
                 collectionCall(.makeList, item: item)
@@ -836,6 +846,7 @@ extension ValueChecker {
             case .member:
                 callee.tree.children(node).isEmpty &&
                     (index.cases[p.type] != nil || callee.tree.text(node) == "zero" && p.type.payload.element != nil)
+            case .dictionary: p.type.name == "[String:String]" && callee.tree.children(node).isEmpty
             case .array, .prefix: callee.tree.children(node).allSatisfy(isLiteral)
             default: false
             }
@@ -861,9 +872,9 @@ extension ValueChecker {
         tree = callee.tree
         scopes = [[:]]
         receiver = nil
-        // Literal strings and empty arrays cannot capture caller
+        // Literal strings and empty collections cannot capture caller
         // state. Register its owned buffer on the normal cleanup stack.
-        if stringArray || (tree[node].kind == .array && tree.children(node).isEmpty) { inDefault = false }
+        if stringArray || ([.array, .dictionary].contains(tree[node].kind) && tree.children(node).isEmpty) { inDefault = false }
         return try require(node, p.type)
     }
 

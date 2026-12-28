@@ -10,14 +10,16 @@ private struct CodingEntry {
     var optional: Bool { flags & 1 != 0 }
     var omitted: Bool { flags & 2 != 0 }
     var useDefault: Bool { flags & 4 != 0 }
+    var dictionary: Bool { flags & 0xf0 == 0x70 }
     var list: Bool { flags & 48 == 48 }
     var string: Bool { flags & 48 == 16 }
     var embedded: Bool { flags & 0xf0 == 0x60 }
     var date: Bool { flags & 0xf0 == 0xa0 }
-    var usesWitness: Bool { date || embedded || (string && table[index + 4] == 1) || (enumeration && caseCount == 0) }
+    var usesWitness: Bool { dictionary || date || embedded || (string && table[index + 4] == 1) || (enumeration && caseCount == 0) }
     // The relative reference points at the element's Swift metadata.
     // String has a reserved zero offset and needs no relocation.
     var element: Any.Type {
+        if dictionary { return [String: String].self }
         let ref = table + index + 3
         let delta = Int(Int32(bitPattern: ref.pointee))
         if delta == 0 { return String.self }
@@ -96,7 +98,7 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
     }
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
-        if entry.list {
+        if entry.list && !entry.dictionary {
             func decode<T: Decodable>(_ element: T.Type) throws {
                 if entry.optional {
                     let array = try container.decodeIfPresent([T].self, forKey: entry.key)
@@ -205,7 +207,7 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
         if entry.omitted { continue }
-        if entry.list {
+        if entry.list && !entry.dictionary {
             func encode<T: Encodable>(_ element: T.Type) throws {
                 if entry.optional {
                     let array = (source + entry.offset).assumingMemoryBound(to: [T]?.self).pointee
@@ -338,6 +340,14 @@ private func equalFields(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ sha
             if !_openExistential(entry.element as! any Equatable.Type, do: equal) { return false }
         } else if layout.list(i) {
             let entry = CodingEntry(table: keys!, index: 1 + i * 5)
+            if entry.dictionary {
+                if entry.optional {
+                    if (lhs + offset).assumingMemoryBound(to: [String: String]?.self).pointee !=
+                        (rhs + offset).assumingMemoryBound(to: [String: String]?.self).pointee { return false }
+                } else if (lhs + offset).assumingMemoryBound(to: [String: String].self).pointee !=
+                            (rhs + offset).assumingMemoryBound(to: [String: String].self).pointee { return false }
+                continue
+            }
             func equal<T: Equatable>(_ element: T.Type) -> Bool {
                 if entry.optional {
                     return (lhs + offset).assumingMemoryBound(to: [T]?.self).pointee ==
@@ -423,7 +433,7 @@ public func hashValueWords(_ source: UnsafeRawPointer, _ shape: Int) -> Int {
 public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys: UnsafePointer<UInt32>) {
     for i in 0..<Int(keys[0]) {
         let entry = CodingEntry(table: keys, index: 1 + i * 5)
-        if entry.list {
+        if entry.list && !entry.dictionary {
             func combine<T: Hashable>(_ element: T.Type) {
                 if entry.optional {
                     hasher.combine((source + entry.offset).assumingMemoryBound(to: [T]?.self).pointee)
@@ -432,7 +442,7 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
                 hasher.combine((source + entry.offset).assumingMemoryBound(to: [T].self).pointee)
             }
             _openExistential(entry.element as! any Hashable.Type, do: combine)
-        } else if entry.embedded {
+        } else if entry.embedded || entry.dictionary {
             func combine<T: Hashable>(_ type: T.Type) {
                 let field = source + entry.offset
                 if entry.optional { hasher.combine(field.assumingMemoryBound(to: T?.self).pointee) }
