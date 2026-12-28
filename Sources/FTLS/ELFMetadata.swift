@@ -595,13 +595,15 @@ extension ELFMetadata {
         if record.managed != nil {
             // The Swift initializer consumes every String parameter. Save
             // each bridge object while the FTLS body borrows it. The body
-            // writes its independently owned result to the caller's x8.
+            // writes its independently owned result to x8. Direct returns
+            // need a scratch buffer while the bridge references are released.
             let release = external("swift_bridgeObjectRelease", strings: &strings)
-            text.words(0xd100c3ff, 0xf90013fe) // reserve 48, save LR
+            text.words(0xd10143ff, 0xf90013fe) // reserve 80, save LR at 32
+            if !record.indirect { text.words(0x910003e8) } // mov x8, sp
             var count = 0
             for i in record.parameters {
                 if record.isString(i) {
-                    text.words(0xf90003e0 | (count << 10) | (register + 1))
+                    text.words(0xf90003e0 | ((5 + count) << 10) | (register + 1))
                     count += 1
                     register += 1
                 }
@@ -610,11 +612,12 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (symbol << 32) | 283, 0)
             text.words(0x94000000)
             for slot in (0..<count).reversed() {
-                text.words(0xf94003e0 | (slot << 10))
+                text.words(0xf94003e0 | ((5 + slot) << 10))
                 textRelocations.quads(text.count, (release << 32) | 283, 0)
                 text.words(0x94000000)
             }
-            text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
+            if !record.indirect { loadDirectResult(record, text: &text) }
+            text.words(0xf94013fe, 0x910143ff, 0xd65f03c0)
             recordMethod(name, start, text.count, strings: &strings)
             return
         }
@@ -705,11 +708,14 @@ extension ELFMetadata {
         text.words(0xd65f03c0)
         let rw = Section.metadata.rawValue
         let offset = parts[rw].data.count
-        for function in [bufferCopy, destroy, initialize, assign, copy, takeAssign, get, store] {
+        // An inline value buffer holds the value itself. Copying that
+        // buffer must retain any managed fields just like initializeWithCopy.
+        let initializeBuffer = size > 24 ? bufferCopy : initialize
+        for function in [initializeBuffer, destroy, initialize, assign, copy, takeAssign, get, store] {
             parts[rw].pointer(to: localCount, offset: function, absolute: true)
         }
         parts[rw].data.quads(size, (size + 7) & ~7)
-        if spare != nil { parts[rw].data.words(0x2030007, 4096) }
+        if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, 4096) }
         else { parts[rw].data.words(size > 24 ? 0x20007 : 7, 0) }
         return offset
     }
@@ -784,11 +790,17 @@ extension ELFMetadata {
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
             if string {
-                text.words(0xa9400680 | (slot << 15)) // ldp x0,x1,[x20,#offset]
+                if record.indirect {
+                    text.words(0xa9400680 | (slot << 15)) // ldp x0,x1,[x20,#offset]
+                } else if slot > 0 {
+                    text.words(0xaa0003e0 | (slot << 16), 0xaa0003e1 | ((slot + 1) << 16))
+                }
                 tailCall("ftls1_string_copy", text: &text, strings: &strings)
+            } else if boolean && !record.indirect {
+                text.words(0x53001c00 | (slot << 5), 0xd65f03c0)
             } else if boolean {
                 text.words(0x39400280 | (slot << 13), 0xd65f03c0)
-            } else if record.managed != nil {
+            } else if record.indirect {
                 text.words(0xf9400280 | (slot << 10), 0xd65f03c0)
             } else {
                 text.words(0xaa0003e0 | (slot << 16))
@@ -840,6 +852,16 @@ extension ELFMetadata {
                         keys: keys, text: &text, strings: &strings)
     }
 
+    private func loadDirectResult(_ record: WordRecord, text: inout Bytes) {
+        for i in record.fields.indices {
+            let slot = record.slot(i)
+            if record.isBool(i) { text.words(0x394003e0 | (slot << 13) | slot) }
+            else { text.words(0xf94003e0 | (slot << 10) | slot) }
+            if record.isOptional(i) { text.words(0x394003e0 | ((slot + 1) << 13) | (slot + 1)) }
+            if record.isString(i) { text.words(0xf94003e0 | ((slot + 1) << 10) | (slot + 1)) }
+        }
+    }
+
     // Direct methods take up to four word arguments. Spill them to a
     // contiguous buffer for the same runtime operation as the indirect
     // witness. x20 (self) and the throwing convention's x21 stay intact.
@@ -847,7 +869,7 @@ extension ELFMetadata {
                                     result: Bool = false, text: inout Bytes, strings: inout Bytes) {
         let count = record.words
         let shape = record.shape
-        if record.managed != nil {
+        if record.indirect {
             // Large concrete results arrive indirectly in x8, and methods
             // receive the address of self in x20 just like their witnesses.
             if result { text.words(0xaa0803e1) }
@@ -870,11 +892,7 @@ extension ELFMetadata {
         if result {
             // Skip loads of uninitialized results on the throwing path.
             text.words(0xb5000015 | ((count + 1) << 5)) // cbnz x21, restore
-            for i in record.fields.indices {
-                let slot = record.slot(i)
-                text.words(0xf94003e0 | (slot << 10) | slot)
-                if record.isOptional(i) { text.words(0x394003e0 | ((slot + 1) << 13) | (slot + 1)) }
-            }
+            loadDirectResult(record, text: &text)
         }
         text.words(0xf94013fe, 0x9100c3ff, 0xd65f03c0)
     }
@@ -908,13 +926,13 @@ extension ELFMetadata {
         guard record.equatable else { return }
         let compare = text.count
         let equal: Int
-        if record.managed != nil {
+        if record.indirect {
             text.words(0xd2800002 | (shape << 5))
             tailCall("ftls1_record_equal", text: &text, strings: &strings)
             equal = text.count
             text.words(0xd2800002 | (shape << 5))
             tailCall("ftls1_record_equal", text: &text, strings: &strings)
-        } else if record.optional != 0 {
+        } else if record.optional != 0 || record.managed != nil {
             // Never compare the unspecified payload of nil or alignment
             // padding. Reconstitute both values for the field-wise helper.
             text.words(0xd10143ff, 0xf90023fe) // reserve 80, save LR at 64

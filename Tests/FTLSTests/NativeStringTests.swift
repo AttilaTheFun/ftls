@@ -301,7 +301,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         ("number: Int", "number: Int?"),
         ("title: String", "title: String?"),
         ("body: String = \"\"", "body: String = \"text\""),
-        ("title: String", "title: Int"),
+        ("title: String", "title: UInt"),
         ("var body: String", "var body: String = \"\""),
     ] {
         let bad = source.replacingOccurrences(of: from, with: to)
