@@ -1880,6 +1880,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let legacyData = try JSONSerialization.data(withJSONObject: [
             "name": long, "local": true, "visible": false, "kind": "future", "attachment": 42,
         ])
+        // The private Swift ABI writes a single byte into each tag slot.
+        // Poison the upper bytes so an accidental word read sees nonzero.
+        var absent = [UInt](repeating: UInt.max & ~255, count: 4)
+        var childBytes = [UInt](repeating: 0, count: 4)
+        childBytes.withUnsafeMutableBytes { buffer in
+            writeChild(buffer.baseAddress!, (1 << 62) | 0x6012, &absent)
+            precondition(buffer[17] == 1)
+        }
         var settings = FilterSettings(title: long, timestamp: 1.25)
         precondition(!settings.favorite && settings.display == long && !settings.filtered && settings.allows(.local))
         settings.favorite = true

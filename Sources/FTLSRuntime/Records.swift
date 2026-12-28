@@ -666,10 +666,16 @@ public func finishRecord(_ result: UnsafeMutableRawPointer, _ shape: Int, _ inpu
     writeLanes(RecordShape(bits: shape), result, 0, input)
 }
 
+// Swift record returns only initialize the low byte of a discriminator
+// slot. Its remaining bytes may still hold an earlier call's arguments.
+private func discriminator(_ input: UnsafePointer<UInt>, _ lane: Int) -> UInt {
+    UInt(UnsafeRawPointer(input + lane).load(as: UInt8.self))
+}
+
 @_cdecl("ftls1_record_finishOptional")
 public func finishOptionalRecord(_ result: UnsafeMutableRawPointer, _ shape: Int, _ input: UnsafePointer<UInt>) {
     // The first field is a nonoptional String. Its object word supplies nil.
-    if input[0] == 0 { result.storeBytes(of: 0 as UInt, toByteOffset: 8, as: UInt.self) }
+    if discriminator(input, 0) == 0 { result.storeBytes(of: 0 as UInt, toByteOffset: 8, as: UInt.self) }
     else { finishRecord(result, shape, input + 1) }
 }
 
@@ -687,8 +693,9 @@ public func readChild(_ field: UnsafeRawPointer, _ shape: Int, _ output: UnsafeM
 @_cdecl("ftls1_record_writeChild")
 public func writeChild(_ field: UnsafeMutableRawPointer, _ shape: Int, _ input: UnsafePointer<UInt>) {
     let child = RecordShape(bits: shape)
-    child.setPresence(field, input[0] != 0)
-    if input[0] != 0 { writeLanes(child, field, 0, input + 1) }
+    let present = discriminator(input, 0) != 0
+    child.setPresence(field, present)
+    if present { writeLanes(child, field, 0, input + 1) }
 }
 
 private func readLanes(_ layout: RecordShape, _ base: UnsafeRawPointer, _ spare: Int,
@@ -744,23 +751,23 @@ private func writeLanes(_ layout: RecordShape, _ base: UnsafeMutableRawPointer, 
         } else if layout.inlineWords(i) > 0 {
             let n = layout.inlineWords(i)
             for j in 0..<n { field.storeBytes(of: input[lane + j + 1], toByteOffset: 8 * j, as: UInt.self) }
-            field.storeBytes(of: input[lane] == 0 ? UInt8(1) : 0, toByteOffset: 8 * n, as: UInt8.self)
+            field.storeBytes(of: discriminator(input, lane) == 0 ? UInt8(1) : 0, toByteOffset: 8 * n, as: UInt8.self)
             lane += n + 1
         } else if layout.optional(i) {
             field.storeBytes(of: input[lane + 1], as: UInt.self)
-            field.storeBytes(of: input[lane] == 0 ? UInt8(1) : 0, toByteOffset: 8, as: UInt8.self)
+            field.storeBytes(of: discriminator(input, lane) == 0 ? UInt8(1) : 0, toByteOffset: 8, as: UInt8.self)
             lane += 2
         } else if layout.byte(i) {
-            var tag = input[lane]
+            var tag = discriminator(input, lane)
             if let nilTag = layout.nilTag(i, spare: spare) {
-                tag = tag == 0 ? nilTag : input[lane + 1]
+                tag = tag == 0 ? nilTag : discriminator(input, lane + 1)
                 lane += 1
             }
             field.storeBytes(of: UInt8(truncatingIfNeeded: tag), as: UInt8.self)
             lane += 1
         } else {
             let nullable = layout.nullableString(i) || layout.optionalList(i)
-            let absent = nullable && input[lane] == 0
+            let absent = nullable && discriminator(input, lane) == 0
             if nullable { lane += 1 }
             field.storeBytes(of: absent ? 0 : input[lane], as: UInt.self)
             lane += 1
