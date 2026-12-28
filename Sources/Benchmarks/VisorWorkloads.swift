@@ -2,7 +2,8 @@ import ArgumentParser
 import Foundation
 
 struct VisorWorkloads: ParsableCommand {
-    @Option(help: "Path to the generated Visor ftls_extracted directory.") var sources: String
+    @Option(help: "VisorProtocol Sources for --protocol-edits, otherwise the generated Visor ftls_extracted directory.") var sources: String
+    @Flag(help: "Check untimed VisorProtocol edits against fresh outputs and a Swift client.") var protocolEdits = false
     @Option var driver: String
     @Flag(help: "Time interleaved worker edits instead of execution.") var worker = false
     @Flag(help: "Cross-link QR multiplication and the remaining functions to isolate their cost.")
@@ -12,6 +13,13 @@ struct VisorWorkloads: ParsableCommand {
     func run() throws {
         guard hostPlatform != nil, (1...100).contains(runs) else {
             throw ValidationError("expected 1 to 100 runs on an ARM64 host")
+        }
+        if protocolEdits {
+            guard hostPlatform == .linux, !worker, !isolateQR else {
+                throw ValidationError("--protocol-edits requires Linux ARM64 and no other experiment")
+            }
+            try replayProtocolEdits(sources: URL(fileURLWithPath: sources), driver: driver)
+            return
         }
         if isolateQR {
             guard !worker else { throw ValidationError("choose one Visor experiment") }
