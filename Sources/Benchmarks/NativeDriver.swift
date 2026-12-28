@@ -1021,6 +1021,29 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         public func groupCount(_ label: String) -> Int { Contact(label: label).groups.count }
+        import Foundation
+        public struct Notice: Codable, Hashable {
+            public enum State: String, Codable { case started, finished }
+            public enum Reason: String, Codable { case user, timeout = "time-out" }
+            public var label: String
+            public var state: State
+            public var summary: String
+            public var done: Bool?
+            public var reason: Reason?
+            public var stamp: Date
+            public init(label: String, state: State, summary: String, done: Bool? = nil,
+                        reason: Reason? = nil, stamp: Date) {
+                self.label = label
+                self.state = state
+                self.summary = summary
+                self.done = done
+                self.reason = reason
+                self.stamp = stamp
+            }
+        }
+        public func seconds(_ input: Double) -> Double {
+            Date(timeIntervalSince1970: input).timeIntervalSince1970
+        }
         public struct Poll: Codable, Hashable {
             public struct Answer: Codable, Hashable {
                 public var label: String
@@ -1318,6 +1341,23 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
         contact.label = "new"
         precondition(identity(contact) == "new")
+        let stamp = Date(timeIntervalSince1970: -8.75)
+        precondition(seconds(-8.75) == stamp.timeIntervalSince1970)
+        for done: Bool? in [nil, true, false] {
+            for reason: Notice.Reason? in [nil, .user, .timeout] {
+                let event = Notice(label: long, state: .started, summary: long, done: done, reason: reason, stamp: stamp)
+                precondition(event.done == done && event.reason == reason && event.stamp == stamp)
+                let writer = JSONEncoder()
+                writer.dateEncodingStrategy = .millisecondsSince1970
+                let data = try writer.encode(event)
+                let attributes = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+                precondition(attributes["stamp"] as? Double == -8750)
+                let reader = JSONDecoder()
+                reader.dateDecodingStrategy = .millisecondsSince1970
+                let copy = try reader.decode(Notice.self, from: data)
+                precondition(Set([event, copy]).count == 1)
+            }
+        }
         let answer = Poll.Answer(label: long)
         let poll = Poll(title: "How?", answers: [answer])
         let encodedPoll = try JSONEncoder().encode(poll)
