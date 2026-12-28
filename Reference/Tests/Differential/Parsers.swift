@@ -468,6 +468,14 @@ func rejection(_ source: String) {
             if catalog.revision != Catalog.base || Catalog.prefix.isEmpty { return nil }
             return catalog.names.first { $0.count >= minimum }
         }
+        public func wordLength(_ input: [String], _ seed: Int) -> Int {
+            input.reduce(seed) { $0 + $1.count }
+        }
+        public func lastWord(_ input: [String]) -> String? {
+            var found: String?
+            for word in input where !word.isEmpty { found = word }
+            return found
+        }
         public func firstWord(_ input: [String]) -> Int {
             input.firstIndex(where: { !$0.isEmpty }) ?? -1
         }
@@ -722,5 +730,61 @@ func rejection(_ source: String) {
     let tree = try NativeParser().parse(source)
     #expect(tree.restrictions.count == 3)
     #expect(tree.privateNominals == ["Storage"])
+    #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(source)))
+}
+
+@Test func filteredControlFlow() throws {
+    try compare([SourceFile(name: "Filter.swift", source: """
+        enum Item { case number(Int32), empty }
+        struct Filter {
+            var enabled = true
+            var minimum = 0
+            init(_ active: Bool) { enabled = active }
+        }
+        func scoreItem(_ item: Item) -> Int32 {
+            switch item {
+            case .number(let value) where value > 0: return value
+            case .number(let value): return -value
+            case .empty: return 0
+            }
+        }
+        public func filtered(_ count: Int32) -> Int32 {
+            let filter = Filter(count > 0)
+            var sum: Int32?
+            if filter.enabled && filter.minimum == 0 {
+                for i in 0..<count where i % 2 == 0 {
+                    sum = (sum ?? 0) + scoreItem(.number(i - 5))
+                }
+            }
+            return sum ?? -1
+        }
+        """)], configuration: .init(typeChecking: .fast))
+}
+
+@Test func tupleAndClosureSyntax() throws {
+    let source = SourceFile(name: "Route.swift", source: """
+        extension Array where Element == Pair {
+            func best() -> Int? {
+                compactMap { item in item.score }.max { $0.0 < $1.0 }?.1
+            }
+        }
+        struct State {
+            var flag: Bool?
+            var enabled: Bool {
+                get { flag == true }
+                set { flag = newValue ? true : nil }
+            }
+        }
+        func route(_ tasks: [Task]) -> (name: String, code: Int?)? {
+            let names = tasks.compactMap { task -> String? in
+                guard task.active else { return nil }
+                return task.name
+            }
+            for (key, value) in [("name", names)] { consume(key, value) }
+            return nil
+        }
+        """)
+    let tree = try NativeParser().parse(source)
+    #expect(tree.functions.last?.result == "(name:String,code:Int?)?")
     #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(source)))
 }

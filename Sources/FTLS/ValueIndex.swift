@@ -100,12 +100,13 @@ struct ValueIndex: Sendable {
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
 
-    private let compatible: Bool
+    private let checking: Configuration.TypeChecking
+    private var compatible: Bool { checking == .compatible }
     let runtime: Bool
 
-    init(_ trees: [FileTree], target: Target, module: NativeModule?, compatible: Bool) throws {
+    init(_ trees: [FileTree], target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
         runtime = module?.runtime == true
-        self.compatible = compatible
+        self.checking = checking
         self.target = target
         if runtime {
             types["String"] = .string
@@ -193,7 +194,10 @@ struct ValueIndex: Sendable {
             for record in tree.records { try layout(record.name, path: []) }
         }
         for tree in trees {
-            for fn in tree.functions { try declare(tree, fn) }
+            for fn in tree.functions {
+                guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
+                try declare(tree, fn)
+            }
         }
         var calls: Set<String> = []
         for tree in trees where tree.importsFoundation { calls.formUnion(tree.calledNames) }
@@ -352,7 +356,20 @@ struct ValueIndex: Sendable {
         var layout = Layout(memberwise: !record.hasInitializer, equatable: record.equatable)
         for id in record.fields {
             let fieldName = tree.text(id)
-            let spelling = tree.text(tree.children(id).first!)
+            let parts = tree.children(id)
+            var spelling = tree.text(parts.first!)
+            if spelling.isEmpty, parts.count == 2, let value = parts.last {
+                guard checking != .explicit else {
+                    throw tree.file.error(Int(tree[id].offset), "Explicit requires a field type annotation")
+                }
+                switch tree[value].kind {
+                case .integer: spelling = "Int"
+                case .floating: spelling = "Double"
+                case .boolean: spelling = "Bool"
+                case .string: spelling = "String"
+                default: throw tree.file.error(Int(tree[value].offset), "expected a literal field default or explicit type")
+                }
+            }
             guard let fieldType = resolve(spelling, owner: type), fieldType != .void,
                   !layout.fields.contains(where: { $0.name == fieldName }) else {
                 throw tree.file.error(Int(tree[id].offset), "invalid or duplicate field '\(fieldName): \(spelling)'")

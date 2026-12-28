@@ -197,7 +197,7 @@ struct Parser: ~Copyable {
                 let getter = try name()
                 try require(":")
                 let result = try typeName()
-                let code = try block()
+                let code = try block(property: true)
                 tree.functions.append(Function(name: getter.text, offset: getter.offset, parameters: [],
                                                result: result, body: code, owner: full, kind: isStatic ? .typeGetter : .getter,
                                                endOffset: blockEnd, isPublic: visible))
@@ -261,10 +261,10 @@ struct Parser: ~Copyable {
         if !ext && limited { tree.privateNominals.insert(owner) }
         var equatable = false
         if ext, try take("where") {
-            guard ["SIMD2", "SIMD3", "SIMD4"].contains(owner) else {
-                throw error("only SIMD scalar constraints are supported")
+            guard ["SIMD2", "SIMD3", "SIMD4", "Array"].contains(owner) else {
+                throw error("expected Array element or SIMD scalar constraint")
             }
-            try require("Scalar")
+            try require(owner == "Array" ? "Element" : "Scalar")
             try require("==")
             owner += "<" + (try name().text) + ">"
         } else if !ext, try take(":") {
@@ -312,11 +312,16 @@ struct Parser: ~Copyable {
                 try advance()
                 var names = [try name()]
                 while try take(",") { names.append(try name()) }
-                try require(":")
-                let fieldType = try typeNode()
+                let fieldType: NodeID
+                if names.count == 1 && token.text == "=" {
+                    fieldType = tree.append(.reference, at: names[0].offset)
+                } else {
+                    try require(":")
+                    fieldType = try typeNode()
+                }
                 if token.text == "{" {
                     guard mutable, names.count == 1 else { throw error("expected one computed var") }
-                    let body = try block()
+                    let body = try block(property: true)
                     tree.functions.append(Function(name: names[0].text, offset: names[0].offset, parameters: [],
                         result: tree.text(fieldType), body: body, owner: owner, kind: isStatic ? .typeGetter : .getter,
                         endOffset: blockEnd, isPublic: visible))
@@ -422,10 +427,14 @@ struct Parser: ~Copyable {
         }
         if try take("(") {
             tree.needsValues = true
-            var parts = [try name().text]
-            while try take(",") { parts.append(try name().text) }
+            var parts: [String] = []
+            repeat {
+                var item = try typeName(depth: depth + 1)
+                if try take(":") { item += ":" + (try typeName(depth: depth + 1)) }
+                parts.append(item)
+            } while try take(",")
             try require(")")
-            return "(" + parts.joined(separator: ",") + ")"
+            return "(" + parts.joined(separator: ",") + ")" + (try take("?") ? "?" : "")
         }
         var text = try name().text
         if try take(".") {
@@ -457,12 +466,21 @@ struct Parser: ~Copyable {
         return tree.append(.reference, at: offset, text: type)
     }
 
-    mutating func block(caseBody: Bool = false) throws -> NodeID {
+    mutating func block(caseBody: Bool = false, opened: Bool = false, property: Bool = false) throws -> NodeID {
         let start = token.offset
         guard nesting < 40 else { throw error("block nesting exceeds 40 levels") }
         nesting += 1
         defer { nesting -= 1 }
-        if !caseBody { try require("{") }
+        if !caseBody && !opened { try require("{") }
+        if property, token.text == "get", lexer.followedByBrace {
+            try advance()
+            let getter = try block()
+            var bodies = [getter]
+            if try take("set") { bodies.append(try block()) }
+            blockEnd = token.offset + 1
+            try require("}")
+            return bodies.count == 1 ? getter : tree.append(.accessors, at: start, children: bodies)
+        }
         var statements: [NodeID] = []
         while token.text != "}" && (!caseBody || (token.text != "case" && token.text != "default")) {
             guard token.kind != .end else { throw error("expected '}'") }
@@ -508,6 +526,10 @@ struct Parser: ~Copyable {
         let type = try take(":") ? typeNode() : tree.append(.reference, at: binding.offset)
         if token.text == "=" && token.leadingSpace != token.trailingSpace {
             throw error("inconsistent whitespace around '='")
+        }
+        if token.text != "=", mutable, tree.text(type).hasSuffix("?") {
+            let empty = tree.append(.reference, at: binding.offset, text: "nil")
+            return tree.append(.variable, at: binding.offset, text: binding.text, children: [type, empty])
         }
         if token.text != "=" && !mutable && !tree.text(type).isEmpty {
             tree.needsValues = true
@@ -581,10 +603,23 @@ struct Parser: ~Copyable {
             tree.needsValues = true
             try advance()
             let variable = token
-            if try !take("_") { _ = try name() }
+            var pattern: [NodeID] = []
+            if try take("(") {
+                repeat {
+                    let item = token
+                    if try !take("_") { _ = try name() }
+                    pattern.append(tree.append(.reference, at: item.offset, text: item.text))
+                } while try take(",")
+                try require(")")
+                guard pattern.count >= 2 else { throw error("expected tuple pattern") }
+            } else if try !take("_") { _ = try name() }
             try require("in")
             let range = try controlOperand()
-            let body = try block()
+            let offset = token.offset
+            let condition = try take("where") ? try controlOperand() : nil
+            let loop = try block()
+            let body = tree.filteredLoop(loop, predicate: condition, at: offset)
+            if !pattern.isEmpty { return tree.append(.tupleLoop, at: first.offset, children: pattern + [range, body]) }
             return tree.append(.forRange, at: first.offset, text: variable.text, children: [range, body])
         case "guard":
             tree.needsValues = true
@@ -609,8 +644,12 @@ struct Parser: ~Copyable {
                 if try take("case") {
                     repeat {
                         guard patterns.count < 64 else { throw error("too many switch patterns") }
-                        if token.text == "." || token.text == "let" { patterns.append(try enumPattern()) }
-                        else { patterns.append(try expression().id) }
+                        let key = (token.text == "." || token.text == "let") ? try enumPattern() : try expression().id
+                        let location = token.offset
+                        if try take("where") {
+                            let predicate = try expression().id
+                            patterns.append(tree.append(.guardedPattern, at: location, children: [key, predicate]))
+                        } else { patterns.append(key) }
                     } while try take(",")
                 } else { try advance() }
                 try require(":")
@@ -696,7 +735,7 @@ struct Parser: ~Copyable {
         }
         var result = try postfix()
         var compared = false, shifted = false
-        while token.kind == .oper {
+        while token.kind == .oper && token.text != "->" {
             if token.newline && !token.trailingSpace && (token.text == "-" || token.text == "!" || token.text == "~") { break }
             let op = token
             let precedenceValue = precedence(op.text)
@@ -778,11 +817,19 @@ struct Parser: ~Copyable {
         try advance()
         var parameter = "$0"
         var body = try expression()
-        if tree[body.id].kind == .reference, try take("in") {
+        if tree[body.id].kind == .reference, token.text == "in" || token.text == "->" {
             parameter = tree.text(body.id)
             guard parameter != "$0", parameter != "nil", parameter != "self" else {
                 throw error("expected a closure parameter")
             }
+            if try take("->") {
+                let type = try typeNode()
+                try require("in")
+                let code = try block(opened: true)
+                let node = tree.append(.typedClosure, at: Int(tree[type].offset), children: [type, code])
+                return (parameter, Expression(id: node, height: 2))
+            }
+            try require("in")
             body = try expression()
         }
         try require("}")
@@ -841,7 +888,10 @@ struct Parser: ~Copyable {
             let whereAt = token.offset
             if try take(".") {
                 tree.needsValues = true
-                let member = try name()
+                let member = token
+                if member.kind == .integer && member.text.utf8.allSatisfy({ (48...57).contains($0) }) {
+                    try advance()
+                } else { _ = try name() }
                 e.id = tree.append(.member, at: member.offset, text: member.text, children: [e.id])
             } else if token.text == "...", !token.leadingSpace, lexer.closesSubscript {
                 tree.needsValues = true
@@ -854,7 +904,13 @@ struct Parser: ~Copyable {
                 var height = e.height
                 let member = !subscripted && tree[e.id].kind == .member
                 let args = try arguments(subscripted ? "]" : ")", height: &height, member: member)
-                if member, let arg = args.first, tree[arg].kind == .functionReference, tree.children(arg).isEmpty {
+                if member, tree.text(e.id) == "reduce", args.count == 1, !beforeBlock, token.text == "{",
+                   tree[args[0]].kind != .argument {
+                    let (parameter, body) = try transformClosure()
+                    guard parameter == "$0" else { throw error("expected shorthand reduce closure") }
+                    e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, args[0], body.id])
+                    height = max(height, body.height + 1)
+                } else if member, let arg = args.first, tree[arg].kind == .functionReference, tree.children(arg).isEmpty {
                     e.id = tree.append(.functionReference, at: whereAt, text: tree.text(arg), children: [e.id])
                 } else if member, args.count == 1, let arg = args.first,
                    let (name, body) = transformArgument(arg, for: tree.text(e.id)) {
@@ -863,8 +919,9 @@ struct Parser: ~Copyable {
                     e.id = tree.append(subscripted ? .subscriptCall : .invoke, at: whereAt, children: [e.id] + args)
                 }
                 e.height = max(e.height, height - 1)
-            } else if !beforeBlock, token.text == "{", tree[e.id].kind == .member,
-                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "mapValues"].contains(tree.text(e.id)) {
+            } else if !beforeBlock, token.text == "{", [.member, .reference].contains(tree[e.id].kind),
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "prefix", "max", "mapValues"].contains(tree.text(e.id)) {
+                tree.needsValues = true
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
                 e.height = max(e.height, body.height)
@@ -988,7 +1045,7 @@ struct Parser: ~Copyable {
             guard !token.leadingSpace else { throw error("expected projected property name") }
             let property = try name()
             return Expression(id: tree.append(.reference, at: first.offset, text: "$" + property.text))
-        case .symbol where first.text == "$0":
+        case .symbol where first.text == "$0" || first.text == "$1":
             kind = .reference
         case .symbol where first.text == ".":
             tree.needsValues = true

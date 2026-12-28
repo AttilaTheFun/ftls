@@ -315,3 +315,25 @@ func rejectInvalidInitializationOrEffect(_ source: String) {
         #expect(throws: CompilerDiagnostic.self) { try fast.compile(sources: [source, other], to: .wasm) }
     }
 }
+
+@Test func literalFieldDefaults() throws {
+    let source = """
+        struct Flags {
+            var on = true
+            var n = 1
+            init() {}
+        }
+        func sample() -> Int { let f = Flags(); return f.on ? f.n : 0 }
+        """
+    _ = try fast.compile(source)
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile("struct A { var on = true; init() {} }") }
+}
+
+@Test(arguments: [
+    "enum A { case x(Int32) }\nfunc f(_ a: A) -> Int32 { switch a { case .x(let v) where v > 2: return v } }",
+    "func f(_ n: Int) { for i in 0..<n where i { } }",
+    "func f(_ n: Int) -> Int { switch n { case 2 where 3: return 1; default: return 0 } }",
+])
+func invalidWhereConditions(_ source: String) {
+    #expect(throws: CompilerDiagnostic.self) { try fast.compile(source) }
+}

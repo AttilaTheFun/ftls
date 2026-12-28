@@ -34,7 +34,7 @@ public struct NodeID: Sendable, Hashable {
 }
 
 public enum Operation: UInt8, Sendable {
-    case dictionary, functionReference, tryExpr
+    case accessors, typedClosure, tupleLoop, guardedPattern, dictionary, functionReference, tryExpr
     case optionalChain, chainInput, casePattern, caseBinding
     case block, parameter, variable, constant, assign, branch, loop, forRange, exit, call
     case reference, integer, floating, boolean, prefix, partialRange, binary
@@ -261,6 +261,13 @@ public struct FileTree: Sendable {
 }
 
 extension FileTree {
+    /// A for-where condition runs after element binding, once per iteration.
+    public mutating func filteredLoop(_ block: NodeID, predicate: NodeID?, at offset: Int) -> NodeID {
+        guard let predicate else { return block }
+        let branch = append(.branch, at: offset, children: [predicate, block])
+        return append(.block, at: offset, children: [branch])
+    }
+
     /// Preserve the compact representation for a switch with one
     /// expression per arm or consistent explicit returns. A statement
     /// switch gets a lexical scope for each alternative.
