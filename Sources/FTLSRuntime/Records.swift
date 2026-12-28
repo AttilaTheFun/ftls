@@ -81,7 +81,9 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
                     (destination + entry.offset).assumingMemoryBound(to: AnyObject.self).deinitialize(count: 1)
                 } else if entry.embedded {
                     func destroy<T>(_ type: T.Type) {
-                        (destination + entry.offset).assumingMemoryBound(to: T?.self).deinitialize(count: 1)
+                        let field = destination + entry.offset
+                        if entry.optional { field.assumingMemoryBound(to: T?.self).deinitialize(count: 1) }
+                        else { field.assumingMemoryBound(to: T.self).deinitialize(count: 1) }
                     }
                     _openExistential(entry.element, do: destroy)
                 } else if entry.string && entry.optional {
@@ -432,7 +434,9 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
             _openExistential(entry.element as! any Hashable.Type, do: combine)
         } else if entry.embedded {
             func combine<T: Hashable>(_ type: T.Type) {
-                hasher.combine((source + entry.offset).assumingMemoryBound(to: T?.self).pointee)
+                let field = source + entry.offset
+                if entry.optional { hasher.combine(field.assumingMemoryBound(to: T?.self).pointee) }
+                else { hasher.combine(field.assumingMemoryBound(to: T.self).pointee) }
             }
             _openExistential(entry.element as! any Hashable.Type, do: combine)
         } else if entry.date || (entry.enumeration && entry.usesWitness) {
