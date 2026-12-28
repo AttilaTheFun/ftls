@@ -389,6 +389,11 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             var result = "x"
             if scalar == "a" { result.append("b") }
             if "c" != scalar { result.append("d") }
+            switch scalar {
+            case "a", "c": result.append("!")
+            case nil: result.append("?")
+            default: result.append(".")
+            }
             return result
         }
         enum Link: String, CaseIterable {
@@ -525,7 +530,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         for (i, value) in results.enumerated() {
             precondition(value == String(repeating: "λ", count: i + 16) + String(i + 16))
         }
-        precondition(matching(97) == "xbd" && matching(99) == "x" && matching(0xd800) == "xd")
+        precondition(matching(97) == "xbd!" && matching(99) == "x!" && matching(0xd800) == "xd?")
         precondition(inspect("🌿", 3) == 26)
         precondition(linkNames(false) == ["local", "remote-link"])
         precondition(linkNames(true) == ["local", "remote-link", "older connection type"])

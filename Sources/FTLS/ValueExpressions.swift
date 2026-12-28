@@ -466,8 +466,11 @@ extension ValueChecker {
         }
         switch type {
         case .collection(let item, let keyed):
-            guard index.layouts[.record(item)]?.equatable == true else {
-                throw error(id, "collection equality requires Equatable elements")
+            let custom = index.overloads["=="]?.contains {
+                index.functions[$0].parameters.map(\.type) == [.record(item), .record(item)]
+            } ?? false
+            guard !custom, index.layouts[.record(item)]?.equatable == true else {
+                throw error(id, "collection equality requires synthesized Equatable elements")
             }
             cellCall(keyed ? .equalMap : .equalList, a, b)
         case .array(let element): arrayCall(element, .equal, a, b)
