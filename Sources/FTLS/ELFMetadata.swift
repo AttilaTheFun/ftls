@@ -10,6 +10,9 @@ struct EnumDescriptor: Sendable {
     var exported = false
     var codable = false
     var union: UnionLayout?
+    var customCases = false
+    var customDecoder = false
+    var constructors: [String] = []
 }
 
 /// Swift ABI records for payload-free enums and frozen records on AArch64 ELF.
@@ -251,10 +254,25 @@ struct ELFMetadata {
            let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "allCases") {
             let getter = text.count
             allCases = getter
-            text.words(0xd2800000 | (count << 5)) // mov x0, #count
-            address(.metadata, value, register: 1, text: &text)
-            text.words(0xaa0103e2) // mov x2, x1
-            forward(property + "SayACGvgZ", start: getter, helper: cases, text: &text, strings: &strings)
+            let helper: Int
+            if type.customCases {
+                helper = external(prefix + "_ftls_cases", strings: &strings)
+            } else {
+                text.words(0xd2800000 | (count << 5)) // mov x0, #count
+                address(.metadata, value, register: 1, text: &text)
+                text.words(0xaa0103e2) // mov x2, x1
+                helper = cases
+            }
+            forward(property + "SayACGvgZ", start: getter, helper: helper, text: &text, strings: &strings)
+        }
+        for label in type.constructors {
+            guard let stem = SwiftSymbol.enumProperty(module: module, name: type.name, property: label) else {
+                throw SourceFile(name: module, source: "").error(0, "unsupported enum initializer")
+            }
+            let symbol = stem + "ACSgSS_tcfC"
+            let start = text.count
+            stringConstructor(symbol + "_ftls", missing: count, text: &text, strings: &strings)
+            recordMethod(symbol, start, text.count, strings: &strings)
         }
         guard count > 0 else { return }
         conformances(type, prefix: prefix, descriptor: descriptor, value: value, typeRef: typeRef,
@@ -568,6 +586,29 @@ extension ELFMetadata {
         text.words(0xa8c17be8, store, 0xd65f03c0) // ldp x8, x30, [sp], #16 ; store ; ret
     }
 
+    // FTLS borrows a String and returns either a tag or (presence, tag).
+    // Both Swift entry points consume their input. Preserve the result
+    // while releasing the String object and propagate a decoder error.
+    private mutating func stringConstructor(_ target: String, missing: Int?, text: inout Bytes, strings: inout Bytes) {
+        func call(_ index: Int) {
+            textRelocations.quads(text.count, (index << 32) | 283, 0)
+            text.words(0x94000000)
+        }
+        text.words(0xa9be7be8) // stp x8,lr,[sp,#-32]!
+        if missing == nil {
+            call(external("ftls1_enum_input", strings: &strings))
+            text.words(0xb50000f5) // cbnz x21,restore
+        }
+        text.words(0xf9000be1)
+        call(external(target, strings: &strings))
+        if let missing {
+            text.words(0x7100001f, 0x52800009 | (missing << 5), 0x1a810120) // csel w0,w9,w1,eq
+        }
+        text.words(0xf9000fe0, 0xf9400be0)
+        call(external("swift_bridgeObjectRelease", strings: &strings))
+        text.words(0xf9400fe0, 0xa8c27be8, 0xd65f03c0)
+    }
+
     private mutating func conformances(_ type: EnumDescriptor, prefix: String, descriptor: Int, value: Int,
                                         typeRef: Int, rawTable: Int?, rawGetter: Int?, rawInit: Int?,
                                         allCases: Int?, text: inout Bytes, strings: inout Bytes) {
@@ -594,11 +635,23 @@ extension ELFMetadata {
                 Witness("SY8rawValue03RawB0QzvgTq", function: getter),
             ], strings: &strings)
             if type.codable {
-                let decode = text.count
-                text.words(0xaa0803e1) // mov x1, x8 (uninitialized result)
-                address(.descriptors, rawTable, register: 2, text: &text)
-                text.words(0xd2800003 | (type.cases.count << 5))
-                tailCall("ftls1_enum_decode", text: &text, strings: &strings)
+                let decode: Int
+                if type.customDecoder {
+                    let start = text.count
+                    stringConstructor(prefix + "_ftls_decode", missing: nil, text: &text, strings: &strings)
+                    recordMethod(prefix + "4fromACs7Decoder_p_tKcfC", start, text.count, strings: &strings)
+                    decode = text.count
+                    text.words(0xa9bf7be8)
+                    let delta = UInt32(truncatingIfNeeded: (start - text.count) / 4)
+                    text.u32(0x94000000 | (delta & 0x03ffffff))
+                    text.words(0xa8c17be8, 0xb5000055, 0x39000100, 0xd65f03c0)
+                } else {
+                    decode = text.count
+                    text.words(0xaa0803e1)
+                    address(.descriptors, rawTable, register: 2, text: &text)
+                    text.words(0xd2800003 | (type.cases.count << 5))
+                    tailCall("ftls1_enum_decode", text: &text, strings: &strings)
+                }
                 let encode = text.count
                 text.words(0x39400281) // ldrb w1, [x20]
                 address(.descriptors, rawTable, register: 2, text: &text)

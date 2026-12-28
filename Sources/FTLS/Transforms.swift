@@ -32,7 +32,7 @@ extension ValueChecker {
         } else if tree[base].kind == .reference, local("allCases") == nil, info.function.kind == .typeGetter {
             type = info.owner
         } else { return nil }
-        guard let type, index.caseIterableEnums.contains(type), let names = index.stringRawValues[type] else {
+        guard let type, index.enumAccessors[type.name] == nil, index.caseIterableEnums.contains(type), let names = index.stringRawValues[type] else {
             return nil
         }
         return try initializedArray(id, .string, count: names.count) { i in

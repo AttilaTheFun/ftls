@@ -309,6 +309,23 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func recursiveRecordArrayRequiresSelfSubstitution() {
+    let source = """
+        public struct Tree: Codable, Hashable {
+            public var label: String
+            public var note: String?
+            public var kids: [Tree]
+            public init(label: String, note: String? = nil, kids: [Tree] = []) {
+                self.label = label
+                self.note = note
+                self.kids = kids
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+}
+
 @Test func packedBooleanRecordLayout() throws {
     let source = """
         public struct Packed: Codable {

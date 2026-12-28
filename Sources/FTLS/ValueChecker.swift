@@ -185,7 +185,24 @@ final class ValueChecker {
             receiver = Place(value: allocate(owner), mutable: info.mutates)
         }
         for (id, parameter) in zip(fn.parameters, info.parameters) {
-            try bind(id, allocate(parameter.type), mutable: false)
+            if fn.isThrowing {
+                // The throwing entry consumes Decoder and passes the decoded
+                // String into this body. Accept exactly that first binding.
+                let nodes = tree.children(fn.body)
+                guard let letID = nodes.first, tree[letID].kind == .constant,
+                      let rhs = tree.children(letID).last, tree[rhs].kind == .tryExpr, tree.text(rhs).isEmpty,
+                      let call = tree.children(rhs).first, tree[call].kind == .invoke, tree.children(call).count == 2,
+                      let type = tree.children(call).last, tree[type].kind == .member, tree.text(type) == "self",
+                      let string = tree.children(type).first, tree.text(string) == "String",
+                      let decode = tree.children(call).first, tree.text(decode) == "decode",
+                      let container = tree.children(decode).first, tree[container].kind == .invoke,
+                      tree.children(container).count == 1, let getter = tree.children(container).first,
+                      tree.text(getter) == "singleValueContainer", let decoder = tree.children(getter).first,
+                      tree[decoder].kind == .reference, tree.text(decoder) == tree.text(id),
+                      let annotation = tree.children(letID).first, ["", "String"].contains(tree.text(annotation))
+                else { throw error(id, "expected single value String decoding") }
+                try bind(letID, allocate(.string), mutable: false)
+            } else { try bind(id, allocate(parameter.type), mutable: false) }
         }
         if info.owner == .fixedInteger {
             _ = allocate(.scalar(.nativeUInt)) // Self metadata
@@ -466,7 +483,7 @@ final class ValueChecker {
             scopes.removeLast()
             localFunctions = visible
         }
-        let statements = tree.children(block)
+        let statements = tree.children(block).dropFirst(info.function.isThrowing && block == info.function.body ? 1 : 0)
         var returned = false
         var skippedResult = false
         for id in statements {

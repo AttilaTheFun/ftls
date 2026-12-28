@@ -973,6 +973,26 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
+    try write("Channel.swift", """
+        public enum Channel: String, CaseIterable, Codable {
+            case normal, priority, retired
+
+            public static var allCases: [Channel] { [.priority, .normal] }
+
+            public init?(key: String) {
+                switch key {
+                case "default": self = .normal
+                case "urgent": self = .priority
+                default: self.init(rawValue: key)
+                }
+            }
+
+            public init(from input: Decoder) throws {
+                let raw = try input.singleValueContainer().decode(String.self)
+                self = Channel(key: raw) ?? .retired
+            }
+        }
+        """)
     try write("Map.swift", #"""
         extension Meter {
             var tree: Tree { .text(label) }
@@ -980,6 +1000,26 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 guard let value = tree.text else { return nil }
                 self.init(label: value, level: 3.5, scale: .high)
             }
+        }
+        // Each Meter has eight private lanes. The array, layout and spare
+        // discriminator are live across the metadata call. With metadata
+        // on the stack only the first lane still fits a register.
+        public func appendBatch(_ value: String) -> Bool {
+            var first = Meter(label: value, level: -2.5, scale: .low)
+            first.peak = 5.25
+            var batch = Batch(entries: [first], label: value)
+            let previous = batch.entries
+            var next = previous[0]
+            next.scale = .high
+            next.level = nil
+            next.peak = 8.75
+            batch.entries.append(next)
+            let pair = batch.entries
+            batch.entries.append(previous[0])
+            return previous.count == 1 && pair.count == 2 && batch.entries.count == 3 &&
+                previous[0].peak == 5.25 && previous[0].scale == .low && previous[0].level == -2.5 &&
+                pair[1].level == nil && pair[1].scale == .high && pair[1].peak == 8.75 &&
+                batch.entries[2].level == -2.5 && batch.entries[2].label == value && pair[1].label == value
         }
         public func mapBatch(_ value: String) -> Bool {
             var batch = Batch(label: value)
@@ -1022,7 +1062,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -1047,6 +1087,21 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         precondition(roundTripTree(long) == long.count)
+        func instances<T: CaseIterable>(_ type: T.Type) -> [T] { Array(T.allCases) }
+        precondition(Channel.allCases == [.priority, .normal])
+        precondition(instances(Channel.self) == [.priority, .normal])
+        precondition(Channel(rawValue: "default") == nil)
+        for (key, expected): (String, Channel?) in [("default", .normal), ("urgent", .priority),
+                                                    ("normal", .normal), ("retired", .retired), (long, nil)] {
+            precondition(Channel(key: key) == expected)
+            let raw = try JSONEncoder().encode(key)
+            let value = try JSONDecoder().decode(Channel.self, from: raw)
+            precondition(value == expected ?? .retired)
+        }
+        do {
+            _ = try JSONDecoder().decode(Channel.self, from: Data("42".utf8))
+            fatalError("expected decoder type mismatch")
+        } catch DecodingError.typeMismatch { }
         @inline(never) func references(_ value: String) -> Int {
             let bits = unsafeBitCast(value, to: (UInt, UInt).self)
             precondition(bits.1 >> 60 == 0)
@@ -1075,6 +1130,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let before = references(tracked)
         for _ in 0..<32 {
             try checkTags(tracked)
+            precondition(appendBatch(tracked))
             precondition(mapBatch(tracked))
         }
         // Measure outside precondition's autoclosure, which can retain tracked.

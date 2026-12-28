@@ -654,7 +654,7 @@ extension ValueChecker {
         let searching = configuration.typeChecking == .compatible && candidates.count > 1
         for slot in candidates {
             let fn = index.functions[slot]
-            guard fn.owner == owner, visible(fn), (fn.receiver == nil) == (base == nil),
+            guard !fn.function.isThrowing, fn.owner == owner, visible(fn), (fn.receiver == nil) == (base == nil),
                   fn.function.kind != .getter, fn.function.kind != .typeGetter else { continue }
             var penalty = 0
             if searching {
