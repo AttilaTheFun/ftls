@@ -332,7 +332,7 @@ extension ValueChecker {
         let context = expected?.payload ?? hint(rhs)?.payload
         let left = try expr(lhs, expected: context.map(ValueType.optional))
         guard case .optional(let payload) = left.type else { throw error(id, "expected an optional") }
-        if expected == left.type {
+        if expected == left.type || (expected == nil && hint(rhs) == left.type) {
             // A failable fallback can itself be nil. Keep the existing
             // discriminator and evaluate that fallback only on the nil path.
             let result = allocate(left.type)
@@ -562,6 +562,11 @@ extension ValueChecker {
             try equal(lhs, rhs, at: id)
             if op == .ne { body.code.append(.not) }
             return scalar(.bool)
+        }
+        if case .collection(let item, false) = lhs.type, lhs.type == rhs.type, op == .add {
+            let result = ownedCopy(lhs)
+            try appendContents(rhs, to: result, item: item, at: id)
+            return try acceptOwned(result, at: id)
         }
         if case .array(let element) = lhs.type, lhs.type == rhs.type, op == .add {
             arrayCall(element, .concat, lhs, rhs)

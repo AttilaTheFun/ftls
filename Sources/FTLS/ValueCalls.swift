@@ -273,12 +273,20 @@ extension ValueChecker {
             let name = tree.text(member)
             if name == "map", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .member, tree.text(args[0].value) == "init",
-               let type = tree.children(args[0].value).first, staticBase(type) == .string,
-               let (input, separator) = try splitOperands(base) {
-                stringCall(.splitStrings, input, separator)
-                let result = allocate(.array(.string))
-                pop(result)
-                return try acceptOwned(result, at: id)
+               let type = tree.children(args[0].value).first, staticBase(type) == .string {
+                if tree[base].kind == .member, tree.text(base) == "first", let split = tree.children(base).first,
+                   let (input, separator) = try splitOperands(split) {
+                    stringCall(.splitHead, input, separator)
+                    let result = allocate(.optional(.string))
+                    pop(result)
+                    return try acceptOwned(result, at: id)
+                }
+                if let (input, separator) = try splitOperands(base) {
+                    stringCall(.splitStrings, input, separator)
+                    let result = allocate(.array(.string))
+                    pop(result)
+                    return try acceptOwned(result, at: id)
+                }
             }
             if name == "uppercased", args.isEmpty, tree[base].kind == .invoke, tree.children(base).count == 2,
                let prefix = tree.children(base).first, tree.text(prefix) == "prefix",

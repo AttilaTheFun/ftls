@@ -1057,6 +1057,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 pair[1].level == nil && pair[1].scale == .high && pair[1].peak == 8.75 &&
                 batch.entries[2].level == -2.5 && batch.entries[2].label == value && pair[1].label == value
         }
+        public func headWord(_ text: String, _ fallback: String) -> String {
+            text.split(separator: "[").first.map(String.init) ?? fallback
+        }
+        public func expandChannels(_ text: String) -> Bool {
+            let input: [Meter] = [Meter(label: text), Meter(label: "tail")]
+            let output: [Meter] = Channel.allCases.flatMap { channel in
+                [Meter(label: channel.rawValue)] + input.map { Meter(label: $0.label + channel.rawValue) }
+            }
+            return input.count == 2 && input[0].label == text && output.count == 6 &&
+                output[0].label == "priority" && output[1].label == text + "priority" &&
+                output[3].label == "normal" && output[5].label == "tailnormal"
+        }
         public func formatWords(_ text: String) -> String {
             let parts = text.split(separator: "-").map(String.init)
             var words: [String] = []
@@ -1155,6 +1167,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(roundTripTree(long) == long.count)
         precondition(formatWords("-hello-ßeta-１２--") == "Hello SSeta １２")
         precondition(formatWords("---") == "")
+        precondition(headWord("α[large]", long) == "α")
+        precondition(headWord("[[", long) == long)
+        precondition(headWord("[[abc[tail", "") == "abc")
+        precondition(expandChannels(long))
         precondition(formatWords("🦉test-owl") == "🦉test Owl")
         @inline(never) func make<T: RawRepresentable>(_ type: T.Type, _ value: T.RawValue) -> T.RawValue {
             type.init(rawValue: value)!.rawValue

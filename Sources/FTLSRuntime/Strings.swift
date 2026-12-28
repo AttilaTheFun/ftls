@@ -231,6 +231,11 @@ public func truncateDouble(_ value: Double) -> Double { value.rounded(.towardZer
 @_silgen_name("ftls1_string_integerDouble")
 public func integerDouble(_ value: Double) -> Int64 { Int64(value) }
 
+@_silgen_name("ftls1_string_splitHead")
+public func splitHead(_ text: String, _ separator: String) -> String? {
+    text.split(separator: Character(separator), maxSplits: 1).first.map(String.init)
+}
+
 @_silgen_name("ftls1_string_splitStrings")
 public func splitStrings(_ text: String, _ separator: String) -> [String] {
     text.split(separator: Character(separator)).map(String.init)

@@ -5,7 +5,7 @@ import FTLSCore
 enum StringOperation: String, CaseIterable {
     case copy, release, concat, append, removeLast, uppercase, lowercase, utf8, decode
     case signed, unsigned, boolean, splitCount, splitContains, dropFirst
-    case splitStrings, allNumbers, uppercasePrefix
+    case splitStrings, splitHead, allNumbers, uppercasePrefix
     case equal, less, hasPrefix, hasSuffix, contains, count, isEmpty, splitFirst, join
 
     case firstIndex, indexAfter, before, through, from
@@ -35,6 +35,8 @@ enum StringOperation: String, CaseIterable {
         case .signed, .unsigned, .boolean:
             let input: Scalar = self == .boolean ? .bool : (self == .signed ? .i64 : .u64)
             return Signature(parameters: [input], result: .u64, moreResults: [.u64], swiftString: true)
+        case .splitHead:
+            return Signature(parameters: string + string, result: .bool, moreResults: string, nullableResult: true)
         case .splitFirst:
             return Signature(parameters: string + string + [.bool] + string, result: .u64,
                              moreResults: [.u64], swiftString: true)

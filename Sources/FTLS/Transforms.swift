@@ -158,6 +158,19 @@ extension ValueChecker {
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]
             return index.managed(output.type) ? try acceptOwned(output, at: id) : output
+        case .collection(let item, false) where flat:
+            guard case .collection(let target, false) = expected?.payload else {
+                throw error(id, "expected a concrete array result for flatMap")
+            }
+            let output = allocate(.collection(target, keyed: false))
+            collectionCall(.makeList, item: target)
+            pop(output)
+            try forEachElement(source, item: item, at: id) { input in
+                self.scopes[self.scopes.count - 1][name] = Place(value: input, mutable: false)
+                let group = try self.require(expression, output.type)
+                try self.appendContents(group, to: output, item: target, at: id)
+            }
+            return try acceptOwned(output, at: id)
         case .collection(let item, false) where method == "compactMap":
             let i = zero(.scalar(.nativeInt))
             cellCall(.countList, source)
@@ -177,10 +190,8 @@ extension ValueChecker {
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]
             return try acceptOwned(output, at: id)
-        case .collection(let item, false) where method == "map" && index.listAccessors[item] != nil:
-            guard case .collection(let target, false) = expected?.payload else {
-                throw error(id, "expected a concrete array result for record map")
-            }
+        case .collection(let item, false) where method == "map" && expected?.payload.isNominalArray == true:
+            guard case .collection(let target, false) = expected?.payload else { throw error(id, "expected a nominal array") }
             return try mapCollection(source, item: item, target: target, compact: false, at: id) { input in
                 self.scopes[self.scopes.count - 1][name] = Place(value: input, mutable: false)
                 return try self.require(expression, .record(target))
@@ -320,6 +331,27 @@ extension ValueChecker {
 }
 
 extension ValueChecker {
+    // A nested traversal must unwind only the current iteration. An
+    // outer capture or group array may still be read by the next iteration.
+    private func forEachElement(_ source: Value, item: String, at id: NodeID,
+                                visit: (Value) throws -> Void) throws {
+        let i = zero(.scalar(.nativeInt))
+        cellCall(.countList, source)
+        let count = scalar(.nativeInt)
+        body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+        let mark = temporaries.count
+        try visit(readCell(source, item: item, keyed: false, key: i, at: id))
+        _ = endOperands(mark, preserving: .void)
+        body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
+                      .set(i.first), .repeatLoop]
+    }
+
+    func appendContents(_ source: Value, to output: Value, item: String, at id: NodeID) throws {
+        try forEachElement(source, item: item, at: id) { value in
+            try self.storeCell(output, key: nil, item: value, unique: false, at: id)
+        }
+    }
+
     // Both arrays hold their concrete Swift element type. Each iteration
     // owns the subscript copy and the projected value until append copies it.
     func mapCollection(_ source: Value, item: String, target: String, compact: Bool,
@@ -327,24 +359,24 @@ extension ValueChecker {
         let output = allocate(.collection(target, keyed: false))
         collectionCall(.makeList, item: target)
         pop(output)
-        let i = zero(.scalar(.nativeInt))
-        cellCall(.countList, source)
-        let count = scalar(.nativeInt)
-        body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
-        let mark = temporaries.count
-        let input = try readCell(source, item: item, keyed: false, key: i, at: id)
-        let value = try project(input)
-        if compact {
-            body.code += [.get(value.first), .branch]
-            let payload = Value(type: value.type.payload, first: value.first + 1, count: value.count - 1)
-            try storeCell(output, key: nil, item: payload, unique: false, at: id)
-            body.code.append(.end)
-        } else {
-            try storeCell(output, key: nil, item: value, unique: false, at: id)
+        try forEachElement(source, item: item, at: id) { input in
+            let value = try project(input)
+            if compact {
+                self.body.code += [.get(value.first), .branch]
+                let payload = Value(type: value.type.payload, first: value.first + 1, count: value.count - 1)
+                try self.storeCell(output, key: nil, item: payload, unique: false, at: id)
+                self.body.code.append(.end)
+            } else {
+                try self.storeCell(output, key: nil, item: value, unique: false, at: id)
+            }
         }
-        _ = endOperands(mark, preserving: .void)
-        body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
-                      .set(i.first), .repeatLoop]
         return try acceptOwned(output, at: id)
+    }
+}
+
+private extension ValueType {
+    var isNominalArray: Bool {
+        if case .collection(_, false) = self { return true }
+        return false
     }
 }
