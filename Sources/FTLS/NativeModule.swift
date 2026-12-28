@@ -114,21 +114,23 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = []) {
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = Self.format(exports: exports, hasEnums: !rawEnums.isEmpty, hasRecords: !wordRecords.isEmpty)
+        self.version = Self.format(exports: exports, hasEnums: !rawEnums.isEmpty, records: self.wordRecords)
         self.name = name
         self.platform = platform
         self.exports = exports
     }
 
-    private static func format(exports: [Export], hasEnums: Bool, hasRecords: Bool) -> Int {
-        if hasRecords { return 4 }
+    private static func format(exports: [Export], hasEnums: Bool, records: [WordRecord]?) -> Int {
+        // Version 4 readers would discard managed layout information and
+        // interpret an owning String field as an Int.
+        if let records { return records.contains { $0.managed != nil } ? 5 : 4 }
         if hasEnums { return 3 }
         return exports.contains { $0.enumOwner != nil } ? 2 : 1
     }
 
     func validate() throws {
         let file = SourceFile(name: "<module interface>", source: "")
-        let expected = Self.format(exports: exports, hasEnums: rawEnums != nil, hasRecords: wordRecords != nil)
+        let expected = Self.format(exports: exports, hasEnums: rawEnums != nil, records: wordRecords)
         guard version == expected, isIdentifier(name), name != "_", !["Swift", "Foundation"].contains(name) else {
             throw file.error(0, "invalid native module name or interface version")
         }

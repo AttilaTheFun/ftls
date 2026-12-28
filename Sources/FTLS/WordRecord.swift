@@ -9,15 +9,15 @@ struct WordRecord: Codable, Equatable, Sendable {
     let optional: UInt8
     let parameters: [Int]
     let managed: Managed?
+    let coding: [Coding]
+    let sendable: Bool
+    let hashable: Bool
+    let equatable: Bool
 
     struct Managed: Codable, Equatable, Sendable {
         let strings: UInt8
         let emptyDefaults: UInt8
     }
-    let coding: [Coding]
-    let sendable: Bool
-    let hashable: Bool
-    let equatable: Bool
 
     struct Coding: Codable, Equatable, Sendable {
         let index: Int
@@ -47,6 +47,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let managed {
             guard strings != 0, optional == 0, words > 4,
                   managed.emptyDefaults & ~strings == 0,
+                  fields.indices.allSatisfy({ managed.emptyDefaults & (1 << $0) == 0 || parameters.contains($0) }),
                   coding.allSatisfy({ !isString($0.index) || ($0.key != nil && !$0.decodeDefault) })
             else { return false }
         } else if words > 4 { return false }
