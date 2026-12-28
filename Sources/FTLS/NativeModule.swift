@@ -309,6 +309,7 @@ extension Index {
                     } else {
                         declarations[slot].linkName = symbol
                         declarations[slot].signature.swiftTuple = signature.resultCount > 1 && signature.resultCount <= 4
+                        declarations[slot].signature.swiftRecord = record.managed != nil
                     }
                     continue
                 }

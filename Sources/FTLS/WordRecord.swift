@@ -1,6 +1,6 @@
 import FTLSCore
 
-/// Frozen records of Int, Int? and String. Small integer layouts have a
+/// Frozen records of Int, Int?, Bool and String. Small integer layouts have a
 /// direct ABI. Larger records containing Strings use an indirect result.
 struct WordRecord: Codable, Equatable, Sendable {
     let name: String
@@ -16,6 +16,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     struct Managed: Codable, Equatable, Sendable {
         let strings: UInt8
+        let booleans: UInt8
         let emptyDefaults: UInt8
     }
 
@@ -27,28 +28,41 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
 
     var strings: UInt8 { managed?.strings ?? 0 }
+    var booleans: UInt8 { managed?.booleans ?? 0 }
     var words: Int { fields.count + (optional | strings).nonzeroBitCount }
     func isString(_ i: Int) -> Bool { strings & (1 << i) != 0 }
-    var shape: Int { fields.count | (Int(optional) << 8) | (Int(strings) << 12) }
+    func isBool(_ i: Int) -> Bool { booleans & (1 << i) != 0 }
+    // Four nibbles shared with FTLSRuntime.RecordShape.
+    var shape: Int { fields.count | (Int(booleans) << 4) | (Int(optional) << 8) | (Int(strings) << 12) }
     func isOptional(_ i: Int) -> Bool { optional & (1 << i) != 0 }
     func isMutable(_ i: Int) -> Bool { mutable & (1 << i) != 0 }
-    func spelling(_ i: Int) -> String { isString(i) ? "String" : isOptional(i) ? "Int?" : "Int" }
+    func spelling(_ i: Int) -> String {
+        if isString(i) { return "String" }
+        if isBool(i) { return "Bool" }
+        return isOptional(i) ? "Int?" : "Int"
+    }
     func slot(_ i: Int) -> Int { i + (Int(optional | strings) & ((1 << i) - 1)).nonzeroBitCount }
-    var size: Int { words * 8 - (isOptional(fields.count - 1) ? 7 : 0) }
+    var size: Int {
+        let last = fields.count - 1
+        return words * 8 - (isOptional(last) || isBool(last) ? 7 : 0)
+    }
 
     func valid(module: String) -> Bool {
         guard isIdentifier(name), name != "_", (1...4).contains(fields.count),
-              Int(mutable | optional | strings) < (1 << fields.count), !hashable || equatable,
+              Int(mutable | optional | strings | booleans) < (1 << fields.count), !hashable || equatable,
               fields.allSatisfy({ isIdentifier($0) && $0 != "_" }),
               Set(fields).count == fields.count,
               parameters.allSatisfy(fields.indices.contains), Set(parameters).count == parameters.count,
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
         if let managed {
-            guard strings != 0, optional == 0, words > 4,
+            // Adjacent byte fields require packed offsets. Reject that layout
+            // until the register slots and memory offsets are independent.
+            guard strings != 0, optional == 0, words > 4, strings & booleans == 0,
+                  booleans & (booleans >> 1) == 0,
                   managed.emptyDefaults & ~strings == 0,
                   fields.indices.allSatisfy({ managed.emptyDefaults & (1 << $0) == 0 || parameters.contains($0) }),
-                  coding.allSatisfy({ !isString($0.index) || ($0.key != nil && !$0.decodeDefault) })
+                  coding.allSatisfy({ (!isString($0.index) && !isBool($0.index)) || ($0.key != nil && !$0.decodeDefault) })
             else { return false }
         } else if words > 4 { return false }
         return SwiftSymbol.recordInitializer(module: module, type: self) != nil
@@ -93,7 +107,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             order = Array(fields.indices)
             for i in order { keys[i] = fields[i] }
         }
-        var mutable: UInt8 = 0, optional: UInt8 = 0, strings: UInt8 = 0
+        var mutable: UInt8 = 0, optional: UInt8 = 0
+        var strings: UInt8 = 0, booleans: UInt8 = 0
         var coding: [Coding] = []
         for i in order {
             let field = record.fields[i]
@@ -103,10 +118,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             let spelling = tree.text(parts.first!)
             let nullable = spelling == "Int?"
             let variable = tree[field].kind == .variable
-            guard nullable || spelling == "Int" || spelling == "String" else { return nil }
-            if spelling == "String" {
-                guard parts.count == 1 else { return nil }
-                strings |= 1 << i
+            switch spelling {
+            case "Int", "Int?": break
+            case "String" where parts.count == 1: strings |= 1 << i
+            case "Bool" where parts.count == 1: booleans |= 1 << i
+            default: return nil
             }
             if variable { mutable |= 1 << i }
             if nullable { optional |= 1 << i }
@@ -137,9 +153,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             parameters.append(i)
         }
+        guard strings != 0 || booleans == 0 else { return nil }
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters,
-                        managed: strings == 0 ? nil : Managed(strings: strings, emptyDefaults: defaults),
+                        managed: strings == 0 ? nil : Managed(strings: strings, booleans: booleans, emptyDefaults: defaults),
                         coding: coding, sendable: bases.contains("Sendable"),
                         hashable: bases.contains("Hashable"), equatable: record.equatable)
         return type.valid(module: module) ? type : nil

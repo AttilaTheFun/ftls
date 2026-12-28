@@ -308,3 +308,22 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: .arm64(.linux)) }
     }
 }
+
+@Test func packedBooleanRecordRejected() throws {
+    let source = """
+        public struct Packed: Codable {
+            public let name: String
+            public let first: Bool
+            public let second: Bool
+            public let body: String
+            public init(name: String, first: Bool, second: Bool, body: String) {
+                self.name = name
+                self.first = first
+                self.second = second
+                self.body = body
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+}

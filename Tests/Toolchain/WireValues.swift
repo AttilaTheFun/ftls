@@ -75,23 +75,6 @@ public struct RangePair: Codable, Hashable {
     }
 }
 
-public struct Maybe: Codable, Hashable {
-    public var value: Int?
-    public init(value: Int?) { self.value = value }
-}
-
-public struct Trailing: Codable, Hashable {
-    public var index: Int
-    public var value: Int?
-    public init(index: Int, value: Int?) { self.index = index; self.value = value }
-}
-
-public struct Leading: Codable, Hashable {
-    public var value: Int?
-    public var index: Int
-    public init(value: Int?, index: Int) { self.value = value; self.index = index }
-}
-
 public struct Entry: Codable, Hashable, Sendable {
     public var index: Int
     public var title: String
@@ -112,4 +95,33 @@ public struct Message: Codable, Hashable, Sendable {
         self.title = title
         self.body = body
     }
+}
+
+public struct Attachment: Codable, Hashable {
+    public var title: String
+    public var location: String
+    public var count: Int
+    public var visible: Bool
+    public init(title: String, location: String, count: Int, visible: Bool) {
+        self.title = title
+        self.location = location
+        self.count = count
+        self.visible = visible
+    }
+}
+
+public struct Header: Codable, Hashable {
+    public var active: Bool
+    public var key: String
+    public var value: String
+    public init(active: Bool, key: String, value: String) {
+        self.active = active
+        self.key = key
+        self.value = value
+    }
+}
+
+public func attachmentFlag(_ value: Bool) -> Bool {
+    let item = Attachment(title: "note", location: "inbox", count: 7, visible: value)
+    return item.visible
 }

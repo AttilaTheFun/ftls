@@ -703,6 +703,8 @@ extension ELFMetadata {
         let optionalRef = parts[refs].data.string("SiSg")
         parts[refs].data.align(2)
         let stringRef = parts[refs].data.string("SS")
+        parts[refs].data.align(2)
+        let boolRef = parts[refs].data.string("Sb")
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
         parts[fields].data.words(0, 12 << 16, count)
         for (i, field) in record.fields.enumerated() {
@@ -712,16 +714,20 @@ extension ELFMetadata {
             let writable = record.isMutable(i)
             let optional = record.isOptional(i)
             let string = record.isString(i)
-            let member = base + (string ? "SS" : optional ? "SiSg" : "Si")
+            let boolean = record.isBool(i)
+            let member = base + (string ? "SS" : boolean ? "Sb" : optional ? "SiSg" : "Si")
             let slot = record.slot(i)
             let label = parts[ro].data.string(field)
             parts[fields].data.words(writable ? 2 : 0)
-            parts[fields].pointer(to: Section.typeRefs.symbol, offset: string ? stringRef : optional ? optionalRef : intRef)
+            let ref = string ? stringRef : boolean ? boolRef : optional ? optionalRef : intRef
+            parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
             if string {
                 text.words(0xa9400680 | (slot << 15)) // ldp x0,x1,[x20,#offset]
                 tailCall("ftls1_string_copy", text: &text, strings: &strings)
+            } else if boolean {
+                text.words(0x39400280 | (slot << 13), 0xd65f03c0)
             } else if record.managed != nil {
                 text.words(0xf9400280 | (slot << 10), 0xd65f03c0)
             } else {
@@ -735,6 +741,8 @@ extension ELFMetadata {
                 if string {
                     text.words(0x91000282 | (slot << 13)) // add x2,x20,#offset
                     tailCall("ftls1_record_setString", text: &text, strings: &strings)
+                } else if boolean {
+                    text.words(0x39000280 | (slot << 13), 0xd65f03c0)
                 } else {
                     text.words(0xf9000280 | (slot << 10))
                     if optional { text.words(0x39000281 | ((slot + 1) << 13)) }
@@ -759,6 +767,7 @@ extension ELFMetadata {
             if entry.decodeDefault { flags |= 4 }
             if entry.value == nil { flags |= 8 }
             if record.isString(entry.index) { flags |= 16 }
+            if record.isBool(entry.index) { flags |= 32 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
             parts[ro].data.words(flags, start, cursor)
