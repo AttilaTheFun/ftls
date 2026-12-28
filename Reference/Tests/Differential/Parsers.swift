@@ -877,3 +877,49 @@ func applicationSources() throws {
         """)
     #expect(try snapshot(NativeParser().parse(file)) == snapshot(SwiftSyntaxParser().parse(file)))
 }
+
+@Test func numericScalars() throws {
+    try compare([SourceFile(name: "Unicode.swift", source: """
+        func render(_ number: UInt32) -> Unicode.Scalar? {
+            Unicode.Scalar(number) ?? Unicode.Scalar(0xFFFD)
+        }
+        public func replaced(_ number: UInt32) -> UInt32 {
+            guard let scalar = render(number) else { return 0 }
+            return scalar.value
+        }
+        public func code(_ number: Int) -> UInt32 {
+            guard let scalar = Unicode.Scalar(number) else { return 0xFFFFFFFF }
+            return scalar.value
+        }
+        """)], configuration: .init(typeChecking: .fast))
+}
+
+@Test func scalarViews() throws {
+    let source = SourceFile(name: "Views.swift", source: #"""
+        func marks(_ text: String) -> String {
+            var rendered = ""
+            let scalars = Array(text.unicodeScalars)
+            for (i, c) in scalars.enumerated() where i != 0 {
+                if c.value < 32 {
+                    let digits = String(c.value, radix: 16, uppercase: true)
+                    rendered += String(repeating: "0", count: 4 - digits.count) + digits
+                } else {
+                    rendered.unicodeScalars.append(c)
+                }
+            }
+            rendered.unicodeScalars.append(contentsOf: scalars[0..<scalars.count])
+            return rendered
+        }
+        public func all(_ s: String) -> String { marks(s) }
+        """#)
+    let config = Configuration(typeChecking: .fast)
+    let module = NativeModule("Views", runtime: true)
+    let reference = Compiler(configuration: config, parser: SwiftSyntaxParser(), module: module)
+    let native = Compiler(configuration: config, module: module)
+    #expect(try snapshot(native.parser.parse(source)) == snapshot(reference.parser.parse(source)))
+    for target in [Target.arm64(.linux), .arm64(.macOS)] {
+        let a = try native.compile(sources: [source], to: target)
+        let b = try reference.compile(sources: [source], to: target)
+        #expect(a.bytes == b.bytes)
+    }
+}
