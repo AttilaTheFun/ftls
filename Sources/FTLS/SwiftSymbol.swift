@@ -270,14 +270,13 @@ public enum SwiftSymbol {
                 let array = "[" + list.element + "]"
                 if encoder.positions[array] != nil {
                     guard encoder.append(array) else { return false }
+                } else if encoder.positions[list.element] != nil {
+                    encoder.tokens.append(.literal("Say"))
+                    guard encoder.append(list.element) else { return false }
+                    encoder.tokens.append(.literal("G"))
+                    encoder.positions[array] = encoder.next
+                    encoder.next += 1
                 } else {
-                    if encoder.positions[list.element] != nil {
-                        encoder.tokens.append(.literal("Say"))
-                        guard encoder.append(list.element) else { return false }
-                        encoder.tokens.append(.literal("G"))
-                        encoder.positions[array] = encoder.next
-                        encoder.next += 1
-                    } else {
                     let local = list.element.hasPrefix(type.name + ".")
                     let item = local ? String(list.element.dropFirst(type.name.count + 1)) : list.element
                     guard let name = encoder.words.encode(item) else { return false }
@@ -285,7 +284,6 @@ public enum SwiftSymbol {
                     encoder.positions[list.element] = encoder.next + 1
                     encoder.positions[array] = encoder.next + 2
                     encoder.next += 3 // element identifier, nominal type and specialized array
-                    }
                 }
                 if list.nullable == true {
                     encoder.tokens.append(.literal("Sg"))

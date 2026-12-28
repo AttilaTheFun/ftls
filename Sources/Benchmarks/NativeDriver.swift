@@ -1909,7 +1909,37 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """#)
-    let names = ["Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    try write("Itinerary.swift", """
+        public struct Itinerary: Hashable, Sendable {
+            public struct Stop: Hashable, Sendable {
+                public var city: String
+                public var code: String
+                public var number: Int
+                public init(city: String, code: String, number: Int) {
+                    self.city = city
+                    self.code = code
+                    self.number = number
+                }
+                public init?(_ text: Substring) {
+                    guard let i = text.lastIndex(of: "#"),
+                          let n = Int(text[text.index(after: i)...]) else { return nil }
+                    self.init(city: String(text[..<i]), code: "XYZ", number: n)
+                }
+                public var label: String { city + code }
+            }
+            public var end: Stop
+            public var earlier: [Stop]
+            public var note: String?
+            public init(end: Stop, earlier: [Stop] = [], note: String? = nil) {
+                self.end = end
+                self.earlier = earlier
+                self.note = note
+            }
+            public var stops: [Stop] { earlier + [end] }
+            public static func title(_ stop: Stop) -> String { stop.label }
+        }
+        """)
+    let names = ["Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2191,6 +2221,11 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
         contact.label = "new"
         precondition(identity(contact) == "new")
+        let stop = Itinerary.Stop(("🪐/" + long + "#42").dropFirst(2))!
+        precondition(stop.number == 42 && Itinerary.title(stop) == long + "XYZ")
+        precondition(Itinerary.Stop("invalid"[...]) == nil)
+        let trip = Itinerary(end: stop, earlier: [stop], note: long)
+        precondition(trip.stops == [stop, stop] && Set([trip, trip]).count == 1)
         let ranked = [Ranked("a"), Ranked(key: "abc", value: long), Ranked(key: "abc", value: "tie")]
         precondition(ranked.match(prefix: "abcd") == long && ranked.match(prefix: "xyz") == nil)
         precondition(ranked[0].match(prefix: "a") == "a" && [Ranked]().match(prefix: "a") == nil)

@@ -142,7 +142,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                     }
                     if info.function.kind == .typeMethod && info.result == .string {
                         if arg?.type == .string { form = .textTransform; return }
-                        if case .record(let child) = arg?.type, child == record.embedded?.type {
+                        if case .record(let child) = arg?.type, child == record.embedded?.type, records[child]?.nestedParser == true {
                             form = .nestedText(child)
                             return
                         }
@@ -328,7 +328,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .parse: return owner.stringLayout || owner.singleString || owner.hasRequiredNested
             case .sliceInit: return owner.nestedParser
             case .textTransform: return owner.hasRequiredNested
-            case .nestedText(let child): return owner.hasRequiredNested && owner.embedded?.type == child
+            case .nestedText(let child): return owner.hasRequiredNested && owner.embedded?.type == child &&
+                records.contains { $0.name == child && $0.nestedParser }
             case .listGetter(let type): return owner.hasRequiredNested && owner.lists.contains { $0.element == type }
             case .indirectText: return owner.stringLayout || owner.nestedParser
             case .staticString: return owner.stringLayout || owner.hasRequiredNested
@@ -380,7 +381,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .stringLookup(let label, _): return "  public func \(base)(`\(label)` value: Swift.String) -> Swift.String?\n"
             case .parse("_"): return "  public init?(_ value: Swift.String)\n"
             case .parse(let label): return "  public init?(`\(label)` value: Swift.String)\n"
-            case .staticString: return "  public static var \(base): Swift.String { get }\n"
+            case .staticString: return "  public static let \(base): Swift.String\n"
             case .staticUInt16: return "  public static var \(base): Swift.UInt16 { get }\n"
             case .renderText: return "  public func \(base)() -> Swift.String\n"
             case .factory(let args), .maybeFactory(let args):
@@ -966,7 +967,14 @@ struct WordRecord: Codable, Equatable, Sendable {
             guard let i = fields.firstIndex(of: integerDefault), spelling(i) == "Int",
                   managed != nil, (managed!.defaults & (1 << i)) != 0 else { return false }
         }
-        let simpleMembers = hasRequiredNested || (members?.allSatisfy({ $0.readsRecord || $0.typeMember }) ?? true)
+        let simpleMembers = members?.allSatisfy { member in
+            if member.readsRecord || member.typeMember { return true }
+            guard hasRequiredNested else { return false }
+            switch member.form {
+            case .parse("_"), .nestedText, .staticString, .textTransform: return true
+            default: return false
+            }
+        } ?? true
         if let additionalEmbedded {
             guard embedded != nil, !additionalEmbedded.isEmpty, simpleMembers,
                   Set(children.map(\.index)).count == children.count,

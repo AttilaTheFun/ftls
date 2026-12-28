@@ -1070,6 +1070,11 @@ extension ELFMetadata {
         text.words(0xd10003ff | (frame << 13))
         store(30, saved)
         store(8, saved + 1)
+        let consumesText: Bool
+        switch member.form {
+        case .sliceInit, .parse: consumesText = true
+        default: consumesText = false
+        }
         switch member.form {
         case .sliceInit:
             call(external("ftls1_string_materializeSlice", strings: &strings))
@@ -1088,10 +1093,7 @@ extension ELFMetadata {
         }
         text.words(0x910003e8 | (output << 13))
         call(1 + localCount + slot)
-        if case .parse = member.form {
-            load(0, saved + 2)
-            call(external("swift_bridgeObjectRelease", strings: &strings))
-        } else if member.form == .sliceInit {
+        if consumesText {
             load(0, saved + 2)
             call(external("swift_bridgeObjectRelease", strings: &strings))
         } else if let source {
