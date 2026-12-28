@@ -2227,3 +2227,55 @@ At 90055d3 local verification passed 145 compiler, 9 inventory and 32
 differential tests, both Bazel test targets, both drivers, both worker
 modes and parser agreement on all 124 originals. Node checked every Unicode
 scalar and invalid boundaries in Fast and Compatible modes.
+
+## VisorProtocol on Linux ARM64, 124 of 124 originals
+
+FTLS d1b8370 compiled every Swift file in VisorProtocol from Visor
+9472e05e48617c7c168b8e6fbebbc301bba9bd60. ServerControlsChange and its
+JSON extension were the last two. Their optional nested enum stores its
+tag in spare bits of the recursive payload. This implementation checks
+the supported layout before emitting its witnesses.
+
+The Bazel action graph and worker manifest matched the 124 original paths
+and traced the FTLS interface to VisorClient, with no second implementation.
+Official Swift compiled the interface, FTLS runtime, dependencies and
+remaining application. Both headless builds and both Linux test commands
+exited zero. Each passed 54 feature-map tests driving the linked app and
+5 client-proto tests. A first combined test invocation also selected
+visor_client_tests, a macOS XCTest bundle unavailable on Linux. That
+invocation exited nonzero during toolchain resolution for the Mac target.
+
+### Busy machine, single runs
+
+These observations describe resource use on a shared machine. They
+cannot establish a compiler speedup. Each run started with a fresh archive
+and Bazel output root, stock first, using --config=headless, --jobs=4,
+--local_resources=memory=12000 and --disk_cache= --repo_contents_cache=.
+The FTLS build also built its compiler and requested the worker manifest.
+
+| Provider | Build wall s | Peak sampled RSS KiB | Protocol object bytes | Headless executable bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Stock | 387.6 | 5,478,956 | 7,099,608 | 167,802,152 |
+| FTLS | 432.8 | 5,592,516 | 4,458,792 | 168,277,456 |
+
+Wall time covers the entire batch build including startup, excluding
+tests. Peak RSS sums the Bazel process and its descendants about every
+0.55 seconds. It can double count shared pages and miss short peaks.
+Protocol totals cover 124 stock objects or one FTLS object, excluding
+the separate runtime. These are fastbuild artifacts.
+See [reproduction steps](Documentation/Applications.md#compiling-all-of-visorprotocol).
+
+At both `-Onone` and `-O`, an official Swift client matched the stock provider
+using whole and split FTLS objects. A consumer object compiled against
+stock linked and ran unchanged against either provider. The client covered
+absent fields, defaults, integer bounds, rejected input preserved as a
+nested value, mutation and equality. The standalone linker warned about
+an RWX segment for both stock and FTLS test executables. Swift warned
+that FoundationEssentials lacks library evolution support. The result
+covers Swift 6.4 on aarch64-unknown-linux-gnu at the pinned revision.
+
+Local verification passed 146 compiler tests, 9 inventory tests, 32
+differential tests, both Bazel targets and both drivers. Worker outputs
+matched with timing disabled and enabled. Both parsers agreed on the
+124 originals. Node passed all Unicode scalar values and invalid
+boundaries in Fast and Compatible modes.

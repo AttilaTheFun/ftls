@@ -346,6 +346,7 @@ private struct RecordShape {
         var result = 0
         for i in 0..<count {
             if let nested = child(i) { result += nested.lanes + (code(i) == 15 ? 0 : 1) }
+            else if code(i) == 17 { result += 10 }
             else if nullableString(i) { result += 3 }
             else if string(i) || optional(i) || optionalList(i) || code(i) == 9 || code(i) == 14 { result += 2 }
             else { result += 1 + inlineWords(i) }
@@ -392,12 +393,19 @@ public func equalLists(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape
     equalFields(lhs, rhs, shape, keys)
 }
 
+@_silgen_name("ftls1_record_equalPacked")
+public func equalPackedFields(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, _ shape: Int, _ type: Any.Type) -> Bool {
+    equalFields(a, b, shape, nil, type)
+}
+
 private func equalFields(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape: Int,
-                         _ keys: UnsafePointer<UInt32>?) -> Bool {
+                         _ keys: UnsafePointer<UInt32>?, _ packedType: Any.Type? = nil) -> Bool {
     let layout = RecordShape(bits: shape)
     for i in 0..<layout.count {
         let offset = layout.offset(i)
-        if layout.child(i) != nil || layout.inlineWords(i) > 0 {
+        if layout.code(i) == 17 {
+            if !equalPacked(lhs + offset, rhs + offset, packedType!) { return false }
+        } else if layout.child(i) != nil || layout.inlineWords(i) > 0 {
             let entry = CodingEntry(table: keys!, index: 1 + i * 5)
             func equal<T: Equatable>(_ type: T.Type) -> Bool {
                 if !entry.optional {
@@ -587,6 +595,8 @@ public func destroyRecord(_ value: UnsafeMutableRawPointer, _ shape: Int) {
         let offset = layout.offset(i)
         if let child = layout.child(i) {
             if layout.code(i) == 15 || child.present(value + offset) { destroyRecord(value + offset, child.bits) }
+        } else if layout.code(i) == 17 {
+            destroyPacked(value + offset)
         } else if layout.optionalList(i) {
             (value + offset).assumingMemoryBound(to: AnyObject?.self).deinitialize(count: 1)
         } else if layout.list(i) {
@@ -609,6 +619,8 @@ public func copyRecord(_ destination: UnsafeMutableRawPointer, _ source: UnsafeR
             let present = layout.code(i) == 15 || child.present(source + offset)
             if layout.code(i) != 15 { child.setPresence(destination + offset, present) }
             if present { _ = copyRecord(destination + offset, source + offset, child.bits) }
+        } else if layout.code(i) == 17 {
+            _ = copyPacked(destination + offset, source + offset)
         } else if layout.optionalList(i) {
             let field = (source + offset).assumingMemoryBound(to: AnyObject?.self)
             (destination + offset).initializeMemory(as: AnyObject?.self, to: field.pointee)
@@ -732,7 +744,10 @@ private func readLanes(_ layout: RecordShape, _ base: UnsafeRawPointer, _ spare:
     var lane = 0
     for i in 0..<layout.count {
         let field = base + layout.offset(i)
-        if let child = layout.child(i) {
+        if layout.code(i) == 17 {
+            readPacked(field, output + lane)
+            lane += 10
+        } else if let child = layout.child(i) {
             if layout.code(i) == 15 { readLanes(child, field, 0, output + lane) }
             else { readChild(field, child.bits, output + lane); lane += 1 }
             lane += child.lanes
@@ -775,7 +790,10 @@ private func writeLanes(_ layout: RecordShape, _ base: UnsafeMutableRawPointer, 
     var lane = 0
     for i in 0..<layout.count {
         let field = base + layout.offset(i)
-        if let child = layout.child(i) {
+        if layout.code(i) == 17 {
+            writePacked(field, input + lane)
+            lane += 10
+        } else if let child = layout.child(i) {
             if layout.code(i) == 15 { writeLanes(child, field, 0, input + lane) }
             else { writeChild(field, child.bits, input + lane); lane += 1 }
             lane += child.lanes

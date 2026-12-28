@@ -97,10 +97,12 @@ public enum SwiftSymbol {
                         guard encoder.append(arg.spelling) else { return nil }
                         break
                     }
-                    guard valid(type), let name = encoder.words.encode(type) else { return nil }
+                    let local = arg.nullable && arg.kind == .tag(type) && type.hasPrefix(owner + ".")
+                    let leaf = local ? String(type.dropFirst(owner.count + 1)) : type
+                    guard valid(leaf), let name = encoder.words.encode(leaf) else { return nil }
                     let array = arg.kind == .array(type)
                     if array { encoder.tokens.append(.literal("Say")) }
-                    encoder.tokens.append(.reference(0))
+                    encoder.tokens.append(.reference(local ? 2 : 0))
                     encoder.tokens.append(.literal(name + (arg.kind == .tag(type) ? "O" : "V")))
                     encoder.next += 2
                     if array { encoder.tokens.append(.literal("G")); encoder.next += 1 }
@@ -313,6 +315,7 @@ public enum SwiftSymbol {
             if type.optionalDoubleParameter == i { return encoder.append("Double?") }
             if let nested = type.tagField(i) {
                 let key = "enum:" + nested.name
+                if nested.nullable == true, encoder.positions[key + "?"] != nil { return encoder.append(key + "?") }
                 if encoder.positions[key] != nil {
                     guard encoder.append(key) else { return false }
                     if nested.nullable == true { encoder.tokens.append(.literal("Sg")); encoder.next += 1 }
@@ -336,6 +339,7 @@ public enum SwiftSymbol {
                     encoder.next += 1
                 }
                 encoder.positions[key] = encoder.next
+                if nested.nullable == true { encoder.positions[key + "?"] = encoder.next + 1 }
                 encoder.tokens.append(.literal(nested.nullable == true ? "OSg" : "O"))
                 encoder.next += nested.nullable == true ? 2 : 1
                 return true
@@ -367,6 +371,13 @@ public enum SwiftSymbol {
         }
         guard let identifier = words.encode(owner) else { return nil }
         return stem + identifier + "O"
+    }
+
+    static func enumPayload(module: String, owner: String, member: String, type: String) -> String? {
+        var words = Words()
+        guard enumContext(module: module, name: owner, words: &words) != nil,
+              words.encode(member) != nil, let label = words.encode(type) else { return nil }
+        return "AA" + label + "O"
     }
 
     static func enumList(module: String, name: String, property: String, element: String) -> String? {

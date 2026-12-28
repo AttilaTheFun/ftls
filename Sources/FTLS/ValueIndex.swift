@@ -376,7 +376,7 @@ struct ValueIndex: Sendable {
             for tree in trees {
                 for id in tree.enumerations where tree.equatableEnums.contains(id) {
                     let name = tree.text(id)
-                    guard tree.publicNominals.contains(name), !name.contains("."),
+                    guard tree.publicNominals.contains(name), !name.contains(".") || isNestedFieldType(name),
                           let fields = payloads[.record(name)],
                           let layout = UnionLayout(name: name, cases: tree.children(id).map(tree.text),
                                                    fields: fields, sendable: tree.inheritances.contains(where: {

@@ -3,7 +3,7 @@
 // particular neither padding nor an empty case owns a reference.
 private func kind(_ value: UnsafeRawPointer, _ shape: UInt) -> UInt {
     let tag = value.load(fromByteOffset: 16, as: UInt8.self)
-    return (shape >> (UInt(tag) * 4)) & 15
+    return (shape >> (UInt(tag & 15) * 4)) & 15
 }
 
 @_silgen_name("ftls1_payload_destroy")
@@ -86,4 +86,150 @@ public func equalPayload(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, _ type: A
         return _openExistential(conforming, do: collection)
     default: return true
     }
+}
+
+// A two-payload enum with one Int and one six-case recursive value.
+// The outer tag occupies the top two bits of the inner discriminator.
+// A separate optional presence lane precedes the nine private lanes.
+@_cdecl("ftls1_packed_read")
+public func readPacked(_ value: UnsafeRawPointer, _ output: UnsafeMutablePointer<UInt>) {
+    let tag = value.load(fromByteOffset: 16, as: UInt8.self)
+    output.initialize(repeating: 0, count: 10)
+    if tag == 248 { return }
+    output[0] = 1
+    switch tag >> 6 {
+    case 0:
+        output[2] = value.load(as: UInt.self)
+    case 1:
+        output[1] = 2
+        let inner = tag & 7
+        if inner == 5 { return }
+        output[3] = UInt(inner) + 1
+        switch inner {
+        case 0: output[4] = UInt(value.load(as: UInt8.self) & 1)
+        case 1: output[5] = value.load(as: UInt.self)
+        case 2:
+            output[6] = value.load(as: UInt.self)
+            output[7] = value.load(fromByteOffset: 8, as: UInt.self)
+        case 3, 4: output[5 + Int(inner)] = value.load(as: UInt.self)
+        default: break
+        }
+    default: output[1] = 1
+    }
+}
+
+func writePacked(_ value: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt>) {
+    var tag: UInt8 = 248
+    var low: UInt = 0, high: UInt = 0
+    if input[0] & 1 != 0 {
+        switch input[1] & 255 {
+        case 0: tag = 0; low = input[2]
+        case 1: tag = 128
+        default:
+            let inner = Int(input[3] & 255)
+            tag = 64 + UInt8(inner == 0 ? 5 : inner - 1)
+            switch inner {
+            case 1: low = input[4] & 1
+            case 2: low = input[5]
+            case 3: low = input[6]; high = input[7]
+            case 4, 5: low = input[4 + inner]
+            default: break
+            }
+        }
+    }
+    value.storeBytes(of: low, as: UInt.self)
+    value.storeBytes(of: high, toByteOffset: 8, as: UInt.self)
+    value.storeBytes(of: tag, toByteOffset: 16, as: UInt8.self)
+}
+
+@_cdecl("ftls1_packed_destroy")
+public func destroyPacked(_ value: UnsafeMutableRawPointer) {
+    switch value.load(fromByteOffset: 16, as: UInt8.self) {
+    case 66: value.assumingMemoryBound(to: String.self).deinitialize(count: 1)
+    case 67, 68: value.assumingMemoryBound(to: AnyObject.self).deinitialize(count: 1)
+    default: break
+    }
+}
+
+@_cdecl("ftls1_packed_copy")
+public func copyPacked(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+    let tag = source.load(fromByteOffset: 16, as: UInt8.self)
+    switch tag {
+    case 66: destination.initializeMemory(as: String.self, to: source.assumingMemoryBound(to: String.self).pointee)
+    case 67, 68: destination.initializeMemory(as: AnyObject.self, to: source.assumingMemoryBound(to: AnyObject.self).pointee)
+    default: destination.copyMemory(from: source, byteCount: 16)
+    }
+    destination.storeBytes(of: tag, toByteOffset: 16, as: UInt8.self)
+    return destination
+}
+
+@_cdecl("ftls1_packed_assign")
+public func assignPacked(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+    if destination == source { return destination }
+    destroyPacked(destination)
+    return copyPacked(destination, source)
+}
+
+@_cdecl("ftls1_packed_takeAssign")
+public func takePacked(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer) -> UnsafeMutableRawPointer {
+    if destination != source {
+        destroyPacked(destination)
+        destination.copyMemory(from: source, byteCount: 17)
+    }
+    return destination
+}
+
+@_silgen_name("ftls1_packed_equal")
+public func equalPacked(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, _ type: Any.Type) -> Bool {
+    let tag = a.load(fromByteOffset: 16, as: UInt8.self)
+    let other = b.load(fromByteOffset: 16, as: UInt8.self)
+    if tag >> 6 == 0 { return other >> 6 == 0 && a.load(as: Int.self) == b.load(as: Int.self) }
+    guard tag == other else { return false }
+    if tag >> 6 != 1 { return true }
+    // Mask off the two outer bits before indexing the inner case map.
+    return equalPayload(a, b, type, 0x65431)
+}
+
+@_cdecl("ftls1_packed_getExtra")
+public func packedExtra(_ value: UnsafeRawPointer) -> UInt32 {
+    let bits = UInt32(value.load(fromByteOffset: 16, as: UInt8.self)) >> 3
+    let rotated = ((bits >> 3) | (bits << 2)) & 31
+    return rotated <= 2 ? 0 : 32 - rotated
+}
+
+@_cdecl("ftls1_packed_storeExtra")
+public func storePackedExtra(_ value: UnsafeMutableRawPointer, _ extra: UInt32) {
+    guard extra != 0 else { return }
+    let bits = 32 - extra
+    value.initializeMemory(as: UInt8.self, repeating: 0, count: 16)
+    value.storeBytes(of: UInt8(truncatingIfNeeded: ((bits >> 2) | (bits << 3)) << 3), toByteOffset: 16, as: UInt8.self)
+}
+
+@_cdecl("ftls1_packed_inject")
+public func injectPacked(_ value: UnsafeMutableRawPointer, _ tag: UInt32) {
+    if tag >= 2 {
+        value.storeBytes(of: UInt(tag - 2), as: UInt.self)
+        value.storeBytes(of: UInt(0), toByteOffset: 8, as: UInt.self)
+        value.storeBytes(of: UInt8(128), toByteOffset: 16, as: UInt8.self)
+    } else {
+        let inner = value.load(fromByteOffset: 16, as: UInt8.self) & 7
+        value.storeBytes(of: inner | UInt8(tag << 6), toByteOffset: 16, as: UInt8.self)
+    }
+}
+
+@_silgen_name("ftls1_packed_get")
+public func getPacked(_ value: UnsafeRawPointer) -> (UInt, UInt, UInt8) {
+    withUnsafeTemporaryAllocation(byteCount: 24, alignment: 8) { buffer in
+        let result = copyPacked(buffer.baseAddress!, value)
+        return (result.load(as: UInt.self), result.load(fromByteOffset: 8, as: UInt.self),
+                result.load(fromByteOffset: 16, as: UInt8.self))
+    }
+}
+
+@_cdecl("ftls1_packed_set")
+public func setPacked(_ low: UInt, _ high: UInt, _ tag: UInt8, _ value: UnsafeMutableRawPointer) {
+    destroyPacked(value)
+    value.storeBytes(of: low, as: UInt.self)
+    value.storeBytes(of: high, toByteOffset: 8, as: UInt.self)
+    value.storeBytes(of: tag, toByteOffset: 16, as: UInt8.self)
 }

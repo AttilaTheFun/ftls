@@ -5,11 +5,11 @@ import FTLSCore
 // the byte at offset 16. Swift groups the empty case after all payloads.
 struct UnionLayout: Codable, Equatable, Sendable {
     enum Kind: Int, Codable, Sendable {
-        case empty, flag, integer, real, text, list, map, optionalText
+        case empty, flag, integer, real, text, list, map, optionalText, nested
 
         func spelling(_ name: String) -> String {
             switch self {
-            case .empty: return ""
+            case .empty, .nested: return ""
             case .flag: return "Swift.Bool"
             case .integer: return "Swift.Int"
             case .real: return "Swift.Double"
@@ -22,7 +22,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
 
         var mangling: String {
             switch self {
-            case .empty: return ""
+            case .empty, .nested: return ""
             case .flag: return "Sb"
             case .integer: return "Si"
             case .real: return "Sd"
@@ -38,6 +38,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
     let cases: [String]
     let kinds: [Kind]
     let sendable: Bool
+    var nestedType: String?
     var entries: [UnionEntry]?
 
     init?(name: String, cases: [String], fields: [Field?], sendable: Bool) {
@@ -48,6 +49,9 @@ struct UnionLayout: Codable, Equatable, Sendable {
         for field in fields {
             guard let field else { result.append(.empty); continue }
             switch field.type {
+            case .record(let other) where name.contains("."):
+                nestedType = other
+                result.append(.nested)
             case .bool: result.append(.flag)
             case .scalar(.nativeInt): result.append(.integer)
             case .scalar(.f64): result.append(.real)
@@ -64,7 +68,12 @@ struct UnionLayout: Codable, Equatable, Sendable {
     var optionalTexts: Bool { kinds.allSatisfy { $0 == .optionalText } }
 
     var valid: Bool {
-        isIdentifier(name) && name != "_" && (3...16).contains(cases.count) &&
+        if let nestedType {
+            let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+            return parts.count == 2 && parts.allSatisfy { isIdentifier(String($0)) } && isIdentifier(nestedType) &&
+                cases.count == 3 && Set(cases).count == 3 && cases.allSatisfy(isIdentifier) && kinds == [.integer, .empty, .nested]
+        }
+        return !kinds.contains(.nested) && isIdentifier(name) && name != "_" && (3...16).contains(cases.count) &&
         kinds.count == cases.count && cases.allSatisfy { isIdentifier($0) && $0 != "_" } &&
         Set(cases).count == cases.count && (optionalTexts || (!kinds.contains(.optionalText) && kinds.filter { $0 == .empty }.count == 1 &&
         kinds.contains(.text) && (kinds.contains(.real) || kinds.contains(.integer))))
@@ -80,6 +89,16 @@ struct UnionLayout: Codable, Equatable, Sendable {
     }
 
     var declarations: String {
+        if let nestedType {
+            let parts = name.split(separator: ".")
+            let short = String(parts[1])
+            var body = "extension \(parts[0]) {\n  @frozen public enum \(short): Swift.Equatable"
+            if sendable { body += ", Swift.Sendable" }
+            body += " {\n    case \(cases[0])(Swift.Int)\n    case \(cases[1])\n    case \(cases[2])(\(nestedType))\n"
+            body += "    public static func == (lhs: \(short), rhs: \(short)) -> Swift.Bool\n"
+            for entry in entries ?? [] { body += entry.declaration(owner: name) }
+            return body + "  }\n}\n"
+        }
         var s = "@frozen public enum `\(name)` : Swift.Equatable"
         if sendable { s += ", Swift.Sendable" }
         s += " {\n"

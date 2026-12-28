@@ -68,6 +68,9 @@ struct UnionEntry: Sendable, Codable, Equatable {
             guard info.parameters.isEmpty else { return nil }
             form = info.function.kind == .getter ? .getter : .method
             switch info.result {
+            case .record(let type) where owner.contains(".") && form == .getter:
+                element = type
+                result = .value
             case .string: result = .string
             case .bool: result = .flag
             case .optional(.string): result = .maybeString
@@ -97,6 +100,11 @@ struct UnionEntry: Sendable, Codable, Equatable {
             guard name == "subscript", result == .value else { return nil }
             return prefix + (form == .key ? "yACSScig" : "yACSicig")
         case .getter, .method:
+            if let element, form == .getter, result == .value, isIdentifier(element), owner.contains("."),
+               let base = SwiftSymbol.enumProperty(module: module, name: owner, property: name),
+               let value = SwiftSymbol.enumPayload(module: module, owner: owner, member: name, type: element) {
+                return base + value + "vg"
+            }
             guard result != .value && result != .optional,
                   let base = SwiftSymbol.enumProperty(module: module, name: owner, property: name) else { return nil }
             return base + result.suffix + (form == .getter ? "vg" : "yF")
@@ -104,7 +112,7 @@ struct UnionEntry: Sendable, Codable, Equatable {
     }
 
     func declaration(owner: String) -> String {
-        let type = result.spelling(owner)
+        let type = form == .getter ? element ?? result.spelling(owner) : result.spelling(owner)
         switch form {
         case .initializer: return "  public init?(_ text: Swift.String)\n"
         case .storedList: return "  public static let `\(name)`: [`\(element ?? "")`]\n"
