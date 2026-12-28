@@ -240,6 +240,33 @@ path can contain up to 64 operations, with up to 64 bindings. Individual
 expressions retain the parser depth limit. Nested choices, side effects,
 mutable locals and arbitrary host calls are outside this adapter.
 
+### Decoding in a Swift host
+
+Use the same `WasmModifierInterface` to compile the source and decode
+the result of a call made by your Wasm runtime. The runtime supplies the
+64-bit return value and a stable view of the exported memory. The
+decoder also accepts a copy of just the active prefix.
+
+```swift
+let commands = try bytes.withUnsafeBytes {
+    try schema.decode(header: header, memory: $0)
+}
+for command in commands {
+    if command.method.module == "Physics", command.method.name == "physical",
+       case let .float(mass)? = command["mass"] {
+        print(mass)
+    }
+}
+```
+
+Decoding validates the version, count, method indices, masks, required
+arguments and finite Floats before returning any commands. Each command
+owns six inline argument slots. The host applies domain checks, such as
+positive mass, before committing a new scene. [NativeReference.swift](NativeReference.swift)
+checks browser output against Swift using both full and shorter chains
+in the same guest instance. The stock Shaker comparison runs separately
+without linking FTLS.
+
 ## A SwiftUI screen
 
 `Compiler.liveView(configuration:)` compiles one ordinary Swift source

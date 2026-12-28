@@ -120,3 +120,42 @@ private func chain(_ value: String) -> SourceFile {
         #expect(throws: CompilerDiagnostic.self) { try compile(invalid) }
     }
 }
+
+@Test func decodeModifierMemory() throws {
+    typealias Failure = WasmModifierInterface.DecodeError
+    func decode(_ records: [UInt32], count: UInt32 = 1, version: UInt32 = 3) throws -> [WasmModifierInterface.Command] {
+        // Exercise unaligned input, including a shorter copied prefix.
+        let bytes = [UInt8(0)] + records.flatMap { word in
+            withUnsafeBytes(of: word.littleEndian) { Array($0) }
+        }
+        return try bytes.withUnsafeBytes {
+            try surface.decode(header: UInt64(version) << 32 | UInt64(count),
+                               memory: UnsafeRawBufferPointer(rebasing: $0.dropFirst()))
+        }
+    }
+    let mass: [UInt32] = [4, 1, Float(0.75).bitPattern, 0, 0, 0, 0, 0]
+    let pieces: [UInt32] = [5, 1, 0x8000_0000, 0, 0, 0, 0, 0]
+    let both = try decode(mass + pieces, count: 2)
+    #expect(both.map(\.method.name) == ["physical", "pieces"])
+    #expect(both[0]["mass"] == .float(0.75))
+    #expect(both[0]["friction"] == nil)
+    #expect(both[1]["count"] == .int(.min))
+    #expect(try decode(mass + pieces).count == 1)
+    #expect(try decode([], count: 0).isEmpty)
+    #expect(try decode(Array(repeating: mass, count: 64).flatMap { $0 }, count: 64).count == 64)
+    #expect(throws: Failure.wrongVersion(4)) { try decode(mass, version: 4) }
+    #expect(throws: Failure.invalidCount(.max)) { try decode([], count: .max) }
+    #expect(throws: Failure.truncated) { try decode(mass, count: 2) }
+    for slot in [UInt32(0), .max] {
+        #expect(throws: Failure.unknownMethod(operation: 1)) {
+            try decode(mass + [slot, 0, 0, 0, 0, 0, 0, 0], count: 2)
+        }
+    }
+    #expect(throws: Failure.invalidMask(operation: 0)) { try decode([4, 5, 0, 0, 0, 0, 0, 0]) }
+    #expect(throws: Failure.missingArgument(operation: 0, label: "mass")) {
+        try decode([4, 2, 0, 0, 0, 0, 0, 0])
+    }
+    #expect(throws: Failure.nonfinite(operation: 0, label: "mass")) {
+        try decode([4, 1, Float.nan.bitPattern, 0, 0, 0, 0, 0])
+    }
+}

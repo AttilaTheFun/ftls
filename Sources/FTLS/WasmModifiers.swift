@@ -36,6 +36,7 @@ public struct WasmModifierInterface: Sendable {
     public let methods: [Method]
     /// Ordered Swift argument labels for the host's Float snapshot.
     public let floatInputs: [String]
+    let valid: Bool
 
     public init(version: UInt32, module: String, receiver: String, entry: String, methods: [Method],
                 floatInputs: [String] = []) {
@@ -45,6 +46,14 @@ public struct WasmModifierInterface: Sendable {
         self.receiver = receiver
         self.entry = entry
         self.methods = methods
+        self.valid = floatInputs.count <= 16 && Set(floatInputs).count == floatInputs.count &&
+            floatInputs.allSatisfy { !$0.isEmpty && $0 != "_" } &&
+            version != 0 && !module.isEmpty && !receiver.isEmpty && !entry.isEmpty &&
+            (1...128).contains(methods.count) && methods.allSatisfy { method in
+                !method.module.isEmpty && !method.name.isEmpty && method.parameters.count <= 6 &&
+                method.parameters.allSatisfy { !$0.label.isEmpty && $0.label != "_" } &&
+                Set(method.parameters.map(\.label)).count == method.parameters.count
+            }
     }
 
     /// Specialize a single modifier chain into a bounded command
@@ -55,14 +64,7 @@ public struct WasmModifierInterface: Sendable {
         func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
             source.error(Int(tree[id].offset), message)
         }
-        guard floatInputs.count <= 16, Set(floatInputs).count == floatInputs.count,
-              floatInputs.allSatisfy({ !$0.isEmpty && $0 != "_" }),
-              version != 0, !module.isEmpty, !receiver.isEmpty, !entry.isEmpty,
-              (1...128).contains(methods.count), methods.allSatisfy({ method in
-                  !method.module.isEmpty && !method.name.isEmpty && method.parameters.count <= 6 &&
-                  method.parameters.allSatisfy { !$0.label.isEmpty && $0.label != "_" } &&
-                  Set(method.parameters.map(\.label)).count == method.parameters.count
-              }) else { throw source.error(0, "invalid modifier interface") }
+        guard valid else { throw source.error(0, "invalid modifier interface") }
         let imports = Set(tree.moduleImports.map(tree.text))
         let modules = Set(methods.map(\.module)).union([module])
         for node in tree.moduleImports where !modules.contains(tree.text(node)) {

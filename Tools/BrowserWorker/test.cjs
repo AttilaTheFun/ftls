@@ -190,7 +190,13 @@ async function check() {
                 const choices = edits.map(input => chosen.evaluate(input).operations);
                 // Reuse the same guest to exercise both ranges and the fuel limit.
                 const raw = (await WebAssembly.instantiate(chosen.wasm)).instance.exports;
-                const headers = [b, a, b].map(x => raw.ftls_apply2(x.weight, x.weathering));
+                const captures = [];
+                const headers = [b, a, b].map(x => {
+                    const header = raw.ftls_apply2(x.weight, x.weathering);
+                    const length = Number(header & 0xffffffffn) * 32;
+                    captures.push({header:String(header), bytes:Array.from(new Uint8Array(raw.ftls_ops1.buffer, 0, length))});
+                    return header;
+                });
                 if (headers[0] !== 0x200000003n || headers[1] !== 0x200000002n || headers[2] !== headers[0])
                     throw Error("incorrect table selection");
                 trapped = false;
@@ -210,7 +216,7 @@ async function check() {
                 invalidArm.evaluate(a);
                 try { invalidArm.evaluate(b); throw Error("accepted infinity in selected branch"); }
                 catch (error) { if (!error.message.includes("Nonfinite")) throw error; }
-                return [rejected, first.operations, next.operations, ftls_ops1.buffer.byteLength, snapshots, choices];
+                return [rejected, first.operations, next.operations, ftls_ops1.buffer.byteLength, snapshots, choices, captures, Array.from(new Uint8Array(chosen.wasm))];
             } finally { compiler.close(); }
         }, ["Finish.swift", "FinishInputs.swift", "FinishChoice.swift"].map(file => fs.readFileSync(file, "utf8")));
         assert.equal(chain[0], 3);
@@ -224,6 +230,8 @@ async function check() {
         ]);
         assert.equal(chain[3], 65536);
         fs.writeFileSync("operations.json", JSON.stringify(chain[1]));
+        fs.writeFileSync("samples.json", JSON.stringify(chain[6]));
+        fs.writeFileSync("choice.wasm", Buffer.from(chain[7]));
         const choices = chain[5];
         assert.deepEqual(choices.map(ops => ops.map(op => op.name)), [
             ["oak", "physical"], ["steel", "rusty", "physical"], ["steel", "rusty", "physical"],
