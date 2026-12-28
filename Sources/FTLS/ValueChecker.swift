@@ -45,6 +45,7 @@ final class ValueChecker {
     var discardedExpression: NodeID?
     // Immutable induction slots with nonnegative literal bounds.
     var loopMaximum: [Int: UInt64] = [:]
+    var switchLoopDepth: Int?
     var loopDepth: Int { loopSteps.count }
     var inDefault = false
     var delayed: Set<Int> = []
@@ -538,6 +539,9 @@ final class ValueChecker {
                 initialized = before
                 possiblyInitialized = possibleBefore
             case .breakStmt, .continueStmt:
+                if tree[id].kind == .breakStmt && loopDepth == switchLoopDepth {
+                    throw error(id, "conditional switch break is unsupported")
+                }
                 guard let loop = loopSteps.last else { throw error(id, "expected an enclosing loop") }
                 releaseOwners(from: loop.mark)
                 if tree[id].kind == .continueStmt {

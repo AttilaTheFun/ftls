@@ -131,6 +131,9 @@ extension ValueChecker {
     }
 
     func statementSwitch(_ id: NodeID) throws -> Bool {
+        let enclosing = switchLoopDepth
+        switchLoopDepth = loopDepth
+        defer { switchLoopDepth = enclosing }
         let before = initialized
         let possibleBefore = possiblyInitialized
         var common: Set<Int>?

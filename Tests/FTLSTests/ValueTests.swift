@@ -4,6 +4,7 @@ import Testing
 private let fast = Compiler(configuration: .init(typeChecking: .fast))
 
 @Test(arguments: [
+    "func f(_ n: Int) { while n > 0 { switch n { case 1: if n > 1 { break }; continue; default: break } } }",
     "struct A { private var x: Int }\nfunc f(_ a: A) -> Int { a.x }",
     "struct A { private var x: Int }\nfunc f() -> A { A(x: 1) }",
     "struct A { private static func hidden() -> Int { 2 } }\nfunc f() -> Int { A.hidden() }",

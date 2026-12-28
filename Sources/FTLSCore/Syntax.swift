@@ -276,7 +276,12 @@ extension FileTree {
         for arm in arms {
             let value: NodeID
             if self[arm.statement].kind == .breakStmt { value = append(.block, at: arm.offset) }
-            else if self[arm.statement].kind == .block { value = arm.statement }
+            else if self[arm.statement].kind == .block {
+                let items = children(arm.statement)
+                if let last = items.last, self[last].kind == .breakStmt {
+                    value = append(.block, at: arm.offset, children: Array(items.dropLast()))
+                } else { value = arm.statement }
+            }
             else if statements { value = append(.block, at: arm.offset, children: [arm.statement]) }
             else if returns, let result = children(arm.statement).first { value = result }
             else { value = arm.statement }
