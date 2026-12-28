@@ -106,6 +106,25 @@ extension ValueChecker {
                 throw error(id, flat ? "flatMap requires an optional result" : "expected a nonoptional map result")
             }
             return try finishOptional(value, mark: mark, at: id)
+        case .collection(let item, false) where method == "compactMap":
+            let i = zero(.scalar(.nativeInt))
+            cellCall(.countList, source)
+            let count = scalar(.nativeInt)
+            let output = allocate(.array(.string))
+            arrayCall(.string, .make, arraySeed(.string), i)
+            pop(output)
+            body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+            let input = try readCell(source, item: item, keyed: false, key: i, at: id)
+            scopes[scopes.count - 1][name] = Place(value: input, mutable: false)
+            let result = try require(expression, .optional(.string))
+            body.code += [.get(result.first), .branch]
+            arrayCall(.string, .append, output, Value(type: .string, first: result.first + 1, count: 2))
+            pop(output)
+            body.code.append(.end)
+            _ = endOperands(mark, preserving: .void)
+            body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
+                          .set(i.first), .repeatLoop]
+            return try acceptOwned(output, at: id)
         case .collection(let item, let keyed) where method == "map":
             let i = zero(.scalar(.nativeInt))
             cellCall(keyed ? .countMap : .countList, source)

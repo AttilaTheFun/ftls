@@ -271,6 +271,32 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if name == "map", args.count == 1, args[0].label == "_",
+               tree[args[0].value].kind == .member, let qualifier = tree.children(args[0].value).first,
+               let owner = staticBase(qualifier), case .record(let item) = owner,
+               index.nativeUnions[item] != nil, let fields = index.payloads[owner],
+               let tag = index.cases[owner]?.firstIndex(of: tree.text(args[0].value)),
+               let field = fields[tag], field.type == .string {
+                let source = try require(base, .array(.string))
+                let output = allocate(.collection(item, keyed: false))
+                collectionCall(.makeList, item: item)
+                pop(output)
+                let i = zero(.scalar(.nativeInt))
+                arrayCall(.string, .count, source)
+                let count = scalar(.nativeInt)
+                body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+                let mark = temporaries.count
+                let result = zero(owner)
+                body.code += [.literal(.i32, UInt64(tag)), .set(result.first)]
+                arrayCall(.string, .get, source, i)
+                pop(project(result, field))
+                _ = try acceptOwned(result, at: id)
+                try storeCell(output, key: nil, item: result, unique: false, at: id)
+                _ = endOperands(mark, preserving: .void)
+                body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
+                              .set(i.first), .repeatLoop]
+                return try acceptOwned(output, at: id)
+            }
             if name == "flatMap", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .functionReference, tree.text(args[0].value) == "rawValue",
                let initializer = tree.children(args[0].value).first, tree.text(initializer) == "init",
