@@ -1855,3 +1855,58 @@ the official Swift consumer. The full worker also received exactly
 124 original paths. On this revision it stopped at AgentQuestion.swift
 line 5, which needs a nested Option record. The Visor build and tests
 against the full module remain open.
+
+## Nested records, optional collections and connection codes
+
+On Linux ARM64, FTLS can export a public record nested in a record,
+arrays of that type, multiple nested raw enums, optional Bool and Array
+fields, and stored FoundationEssentials.Date values. The Date coding
+witnesses respect the caller's encoder and decoder strategies. The getter
+argument emitter now checks its fixed spill limit at the point of use.
+
+Indirect records with String and array fields can expose String getters,
+optional self results, an enum argument, and certain parsing and conversion
+initializers. The object writer now keeps conversion and field initializer
+entry points separate. A regression
+test exercises both from a single importing client.
+
+Local slices use owned strings and UTF-8 offsets. The public ABI for
+Substring is outside this subset. A nonpublic static byte array formed
+from a literal UTF-8 view can be rematerialized on each access. This
+does not implement general lazy stored-property initialization.
+
+A focused check against Visor 9472e05e used original Base64URL code and
+test-only callers for its internal functions. Both providers agreed on
+lengths 0 through 100, both alphabets, padding and malformed examples.
+Official clients of ConnectionCode parsed each provider's output with
+the other at -Onone and -O. The JSON object key order can differ.
+An additional in-module test of ApprovalRequest's internal JSON helpers
+checked that its empty questions list round-trips as nil.
+
+Static Int64 values and direct integer records of up to four words
+have Swift addressors backed by once-initialized storage. Direct
+single-String records support a computed text getter and a failable
+initializer taking a String. A focused client checked SSHKeyLink.
+
+At 26c0d34 Swift 6.4 passed 137 compiler, 9 inventory and 32 differential
+tests. The SwiftPM and Bazel drivers passed, including whole and split
+WireABI runs. Both Bazel worker modes agreed. Both parsers matched all
+124 sources. Node ran every Unicode scalar and invalid boundaries in
+Fast and Compatible. The 69-file local client passed whole and split
+checks, including relinking its stock object at -Onone and -O.
+
+On a clean Nimbus lease, the Bazel worker manifest and action graph
+matched exactly 69 original VisorProtocol paths. An official Swift
+client imported the interface and matched stock results. The separate
+whole-module action supplied all 124 original paths and stopped at
+Envelope.swift line 14 on Codable. There is no complete VisorProtocol
+module yet. The Visor build and application tests remain pending.
+
+Review follow-up at 6c3201a keeps a slice's original UTF-8 offset
+alongside its owned text. Four differential functions exercise indices
+across dropFirst, slicing and repeated slicing with multibyte graphemes.
+The compiler now rejects a nested record shadowing a module type or
+Foundation Date in a stored field, names deeper than one parent, and
+unsupported self conversions. All 138 compiler tests, the importing
+client suite, Node scalar checks, and the focused ConnectionCode and
+SSHKeyLink clients passed. The clean 69-file audit above was at 26c0d34.

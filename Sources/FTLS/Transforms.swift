@@ -43,7 +43,7 @@ extension ValueChecker {
     /// A nonescaping, single-expression closure is checked once in the
     /// caller's scopes. Bind the parameter to the borrowed payload or to
     /// the current element. No function object or capture box escapes.
-    func transform(_ id: NodeID, _ expected: ValueType?) throws -> Value {
+    func transform(_ id: NodeID, _ expected: ValueType?, predicate bound: (source: Value, slot: Int, receiver: Value)? = nil) throws -> Value {
         let parts = tree.children(id)
         let member = parts.first!, expression = parts.last!
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
@@ -54,7 +54,7 @@ extension ValueChecker {
         if method == "map", let result = try rawCaseProjection(base, parameter: name, body: expression, at: id) {
             return result
         }
-        let source = try expr(base)
+        let source = try bound?.source ?? expr(base)
         if method == "reduce", parts.count == 3 {
             guard case .array(let element) = source.type else { throw error(id, "expected an Array for reduce") }
             let seed = try expr(parts[parts.startIndex + 1], expected: expected?.payload)
@@ -80,7 +80,7 @@ extension ValueChecker {
                           .set(position.first), .repeatLoop]
             return result
         }
-        var nodes = [expression]
+        var nodes = bound == nil ? [expression] : []
         var implicit = false
         while let node = nodes.popLast() {
             if tree[node].kind == .reference, tree.text(node) == "$0" { implicit = true }
@@ -89,7 +89,7 @@ extension ValueChecker {
                 nodes.append(tree.children(node).first!)
             } else { nodes.append(contentsOf: tree.children(node)) }
         }
-        guard implicit == (name == "$0") else {
+        guard bound != nil || implicit == (name == "$0") else {
             throw error(id, "use one named closure parameter or a shorthand argument")
         }
         let mark = temporaries.count
@@ -297,7 +297,9 @@ extension ValueChecker {
                     output = scalar(.bool)
                 }
                 let item = beginLoop()
-                let predicate = try require(expression, .bool)
+                let predicate: Value
+                if let bound { predicate = try emitCall(bound.slot, bound.receiver, [item], at: id) }
+                else { predicate = try require(expression, .bool) }
                 // Dispose of per-element owned values on both exit paths.
                 _ = endOperands(mark, preserving: .void)
                 // Keep filter and first candidates alive until the decision.

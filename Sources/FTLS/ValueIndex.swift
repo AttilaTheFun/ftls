@@ -18,6 +18,10 @@ enum ValueType: Hashable, Sendable {
     indirect case optional(ValueType)
 
     static let void = Self.scalar(.void)
+    static let date = Self.record("FoundationEssentials.Date")
+    static let substring = Self.record("$Substring")
+    static let character = Self.record("$Character")
+    static let stringRange = Self.record("$StringRange")
     static let stringIndex = Self.record("String.Index")
     static let bool = Self.scalar(.bool)
 
@@ -109,6 +113,8 @@ struct ValueIndex: Sendable {
     private(set) var listAccessors: [String: Int] = [:]
     private(set) var nativeOperations: [CellOperation: Int] = [:]
     private(set) var payloadBits = 0
+    private(set) var dateInitializer: Int?
+    private(set) var dateInterval: Int?
     private(set) var payloadDouble = 0
     private(set) var payloads: [ValueType: [Field?]] = [:]
     private(set) var cases: [ValueType: [String]] = [:]
@@ -135,6 +141,20 @@ struct ValueIndex: Sendable {
             types["String.Index"] = .stringIndex
             let offset = Field(name: "$offset", type: .scalar(.nativeInt), first: 0, mutable: false)
             layouts[.stringIndex] = Layout(fields: [offset], lanes: [.nativeInt], memberwise: false, equatable: true)
+            // Materialize local slices and single graphemes as owned
+            // strings. Neither representation crosses the public ABI.
+            let storage = Field(name: "$text", type: .string, first: 0, mutable: false)
+            layouts[.character] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
+                                         memberwise: false, equatable: false)
+            // Materialized bytes start at zero, but Substring indices
+            // remain relative to the original String.
+            let origin = Field(name: "$origin", type: .scalar(.nativeInt), first: 2, mutable: false)
+            layouts[.substring] = Layout(fields: [storage, origin], managed: true, lanes: [.u64, .u64, .nativeInt],
+                                         memberwise: false, equatable: false)
+            layouts[.stringRange] = Layout(fields: [
+                Field(name: "lowerBound", type: .stringIndex, first: 0, mutable: false),
+                Field(name: "upperBound", type: .stringIndex, first: 1, mutable: false)
+            ], lanes: [.nativeInt, .nativeInt], memberwise: false, equatable: false)
             for function in StringOperation.allCases {
                 imports.append(ImportedFunction(string: function))
             }
@@ -268,6 +288,20 @@ struct ValueIndex: Sendable {
                 aliases[tree.text(alias)] = (tree, alias)
             }
         }
+        if wordRecords.values.contains(where: { $0.dateMask != nil }) {
+            guard types["Date"] == nil, aliases["Date"] == nil else {
+                throw SourceFile(name: "Date", source: "").error(0, "ambiguous Foundation Date type")
+            }
+            types["Date"] = .date
+            let seconds = Field(name: "$seconds", type: .scalar(.f64), first: 0, mutable: false)
+            layouts[.date] = Layout(fields: [seconds], lanes: [.f64], memberwise: false, equatable: true)
+            let signature = Signature(parameters: [.f64], result: .f64)
+            let prefix = "$s20FoundationEssentials4DateV21timeIntervalSince1970"
+            dateInitializer = imports.count
+            imports.append(ImportedFunction(payload: prefix + "ACSd_tcfC", signature))
+            dateInterval = imports.count
+            imports.append(ImportedFunction(payload: prefix + "Sdvg", signature))
+        }
         for tree in trees {
             for name in tree.privateNominals where types[name] != nil || aliases[name] != nil {
                 throw tree.file.error(0, "shadowing a module type with a file-local type is unsupported")
@@ -392,8 +426,8 @@ struct ValueIndex: Sendable {
 
     func isNestedFieldType(_ name: String) -> Bool {
         guard let dot = name.firstIndex(of: "."),
-              let child = wordRecords[String(name[..<dot])]?.nested, child.external != true else { return false }
-        return name[name.index(after: dot)...] == child.name
+              let owner = wordRecords[String(name[..<dot])] else { return false }
+        return owner.tags.contains { $0.external != true && name[name.index(after: dot)...] == $0.name }
     }
 
     func resolve(_ name: String, owner: ValueType? = nil, file: String? = nil, depth: Int = 0) -> ValueType? {
@@ -410,7 +444,8 @@ struct ValueIndex: Sendable {
         if let type = types[name] { return type }
         if runtime, name.first == "[", name.last == "]" {
             let keyed = name.hasPrefix("[String:")
-            let item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
+            var item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
+            if let owner, wordRecords[owner.name + "." + item] != nil { item = owner.name + "." + item }
             if !keyed, caseIterableEnums.contains(.record(item)), stringRawValues[.record(item)] != nil,
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)

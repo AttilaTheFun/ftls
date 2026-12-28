@@ -347,6 +347,29 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Compile the same mutations into the FTLS library and into the
     // stock Swift client. Each state transition appends a decimal digit.
     let order = """
+        public func traceOrderSlice(_ text: String) -> String {
+            var value = Substring(text)
+            guard let marker = value.range(of: "=") else { return "" }
+            value = value.dropFirst()
+            return String(value[marker.upperBound...])
+        }
+        public func traceOrderBase(_ text: String) -> String {
+            guard let marker = text.firstIndex(of: "=") else { return "" }
+            let value = Substring(text).dropFirst()
+            return String(value[..<marker])
+        }
+        public func traceOrderBack(_ text: String) -> String {
+            let value = Substring(text).dropFirst()
+            guard let marker = value.firstIndex(of: "=") else { return "" }
+            return String(text[marker...])
+        }
+        public func traceOrderReslice(_ text: String) -> String {
+            var value = Substring(text).dropFirst()
+            guard let marker = value.range(of: "=") else { return "" }
+            value = value[marker.upperBound...]
+            guard let last = value.firstIndex(of: "&") else { return "" }
+            return String(text[...last])
+        }
         enum Item: Equatable {
             case number(Int)
             case nested([String: Item])
@@ -610,6 +633,13 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func fallback(_ x: String) -> String { possible(x) ?? escaped() }
         """#
     let host = order.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
+        import Foundation
+        for input in ["😀pré=雪&fin", "👨‍👧é=答案&", "e\u{301}β=result&more", "😀missing"] {
+            precondition(traceOrderSlice(input) == stockOrderSlice(input))
+            precondition(traceOrderBase(input) == stockOrderBase(input))
+            precondition(traceOrderBack(input) == stockOrderBack(input))
+            precondition(traceOrderReslice(input) == stockOrderReslice(input))
+        }
         precondition(stockOrder() == 123442 && traceOrder() == stockOrder())
         @inline(never) func output(_ i: Int) -> String {
             echo(String(repeating: "λ", count: i) + String(i))
@@ -1021,6 +1051,120 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         public func groupCount(_ label: String) -> Int { Contact(label: label).groups.count }
+        import Foundation
+        public struct Notice: Codable, Hashable {
+            public enum State: String, Codable { case started, finished }
+            public enum Reason: String, Codable { case user, timeout = "time-out" }
+            public var label: String
+            public var state: State
+            public var summary: String
+            public var done: Bool?
+            public var reason: Reason?
+            public var stamp: Date
+            public init(label: String, state: State, summary: String, done: Bool? = nil,
+                        reason: Reason? = nil, stamp: Date) {
+                self.label = label
+                self.state = state
+                self.summary = summary
+                self.done = done
+                self.reason = reason
+                self.stamp = stamp
+            }
+        }
+        public func seconds(_ input: Double) -> Double {
+            Date(timeIntervalSince1970: input).timeIntervalSince1970
+        }
+        public struct Capacity: Codable, Hashable {
+            public var count: Int
+            public var length: Int64
+            public var width: Int64
+            public var height: Int64
+            public init(count: Int, length: Int64, width: Int64, height: Int64) {
+                self.count = count
+                self.length = length
+                self.width = width
+                self.height = height
+            }
+            public static let scale: Int64 = 1_073_741_824
+            public static let normal = Capacity(count: 3, length: 4 * scale, width: 5 * scale, height: 6 * scale)
+        }
+        public struct DisplayTitle: Equatable {
+            public var text: String
+            public init(text: String) { self.text = text }
+            public var upper: String { text.uppercased() }
+            public init?(reading value: String) {
+                guard !value.isEmpty else { return nil }
+                self.init(text: value)
+            }
+        }
+        public struct MailRoute: Equatable {
+            public static let prefix = "wire="
+            public var title: String
+            public var subtitle: String
+            public var items: [String]
+            public init(title: String, subtitle: String, items: [String] = []) {
+                self.title = title
+                self.subtitle = subtitle
+                self.items = items
+            }
+            public var label: String { Self.prefix + title }
+            public var preferred: MailRoute? { selecting(.priority) }
+            public func selecting(_ channel: Channel) -> MailRoute? {
+                guard let item = items.first(where: channel.accepts) else { return nil }
+                return MailRoute(title: item, subtitle: subtitle)
+            }
+            public init?(reading text: String) {
+                var value = Substring(text)
+                while let last = value.last, last.isWhitespace { value = value.dropLast() }
+                guard let range = value.range(of: Self.prefix) else { return nil }
+                value = value[range.upperBound...]
+                self.init(title: String(value), subtitle: "")
+            }
+        }
+        public struct RouteLabels: Equatable {
+            public var original: String
+            public var alternative: String?
+            public var other: String?
+            public init(original: String, alternative: String? = nil, other: String? = nil) {
+                self.other = other
+                self.original = original
+                self.alternative = alternative
+            }
+            public init(_ mailRoute: MailRoute) {
+                self.init(original: mailRoute.label, alternative: mailRoute.preferred?.title)
+            }
+            public func text(for channel: Channel) -> String? {
+                channel == .priority ? alternative : original
+            }
+        }
+        public struct Poll: Codable, Hashable {
+            public struct Answer: Codable, Hashable {
+                public var label: String
+                public var detail: String
+                public init(label: String, detail: String = "") {
+                    self.label = label
+                    self.detail = detail
+                }
+            }
+            public var title: String
+            public var subtitle: String
+            public var answers: [Answer]
+            public init(title: String, subtitle: String = "", answers: [Answer]) {
+                self.title = title
+                self.subtitle = subtitle
+                self.answers = answers
+            }
+        }
+        public struct Survey: Codable, Hashable {
+            public var title: String
+            public var subtitle: String
+            public var polls: [Poll]?
+            public init(title: String, subtitle: String, polls: [Poll]? = nil) {
+                self.title = title
+                self.subtitle = subtitle
+                self.polls = polls
+            }
+        }
         public struct Revision: Codable, Hashable {
             public static let version = 7
             public var version: Int
@@ -1110,6 +1254,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("Channel.swift", """
         public enum Channel: String, CaseIterable, Codable {
             case normal, priority, retired
+            public func accepts(_ value: String) -> Bool { value == rawValue }
 
             public static var allCases: [Channel] { [.priority, .normal] }
 
@@ -1300,6 +1445,59 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(contact.groups == ["friends", "work"] && groupCount(long) == 2)
         contact.label = "new"
         precondition(identity(contact) == "new")
+        let stamp = Date(timeIntervalSince1970: -8.75)
+        precondition(seconds(-8.75) == stamp.timeIntervalSince1970)
+        for done: Bool? in [nil, true, false] {
+            for reason: Notice.Reason? in [nil, .user, .timeout] {
+                let event = Notice(label: long, state: .started, summary: long, done: done, reason: reason, stamp: stamp)
+                precondition(event.done == done && event.reason == reason && event.stamp == stamp)
+                let writer = JSONEncoder()
+                writer.dateEncodingStrategy = .millisecondsSince1970
+                let data = try writer.encode(event)
+                let attributes = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+                precondition(attributes["stamp"] as? Double == -8750)
+                let reader = JSONDecoder()
+                reader.dateDecodingStrategy = .millisecondsSince1970
+                let copy = try reader.decode(Notice.self, from: data)
+                precondition(Set([event, copy]).count == 1)
+            }
+        }
+        let answer = Poll.Answer(label: long)
+        precondition(Capacity.scale == 1073741824)
+        let capacity = Capacity(count: 3, length: 4294967296, width: 5368709120, height: 6442450944)
+        precondition(Capacity.normal == capacity && Set([capacity, Capacity.normal]).count == 1)
+        let display = DisplayTitle(text: long)
+        precondition(DisplayTitle(reading: long) == display && display.upper == long.uppercased())
+        precondition(DisplayTitle(reading: "") == nil)
+        let mailRoute = MailRoute(title: long, subtitle: "two", items: ["normal", "priority"])
+        precondition(mailRoute.label == MailRoute.prefix + long)
+        precondition(mailRoute.preferred?.title == "priority" && mailRoute.selecting(.retired) == nil)
+        precondition(MailRoute(reading: "😀" + mailRoute.label + "  ")?.title == long)
+        precondition(MailRoute(reading: "bad") == nil)
+        let routeLabels = RouteLabels(mailRoute)
+        precondition(routeLabels.original == mailRoute.label && routeLabels.text(for: .priority) == "priority")
+        precondition(RouteLabels(original: long).text(for: .priority) == nil)
+        let poll = Poll(title: "How?", answers: [answer])
+        let encodedPoll = try JSONEncoder().encode(poll)
+        let copyPoll = try JSONDecoder().decode(Poll.self, from: encodedPoll)
+        precondition(poll == copyPoll && answer == copyPoll.answers.first)
+        precondition(String(reflecting: Poll.Answer.self) == "WireABI.Poll.Answer")
+        precondition(answer[keyPath: \Poll.Answer.label] == long)
+        var survey = Survey(title: long, subtitle: "")
+        let absentSurvey = survey
+        survey.polls = []
+        let emptySurvey = survey
+        survey.polls = [poll]
+        let fullSurvey = survey
+        survey.polls?[0].answers[0].label = "changed"
+        precondition(survey != fullSurvey && fullSurvey.polls == [poll])
+        survey.polls = nil
+        precondition(survey == absentSurvey && absentSurvey != emptySurvey)
+        for original in [absentSurvey, emptySurvey, fullSurvey] {
+            let bytes = try JSONEncoder().encode(original)
+            let copy = try JSONDecoder().decode(Survey.self, from: bytes)
+            precondition(Set([original, copy]).count == 1 && copy.polls == original.polls)
+        }
         let revision = Revision(name: long, channel: .priority, tags: [long], kind: .special)
         precondition(currentRevision(long) == 7 && revision.version == Revision.version)
         let previous = Revision(name: long, channel: .normal, kind: .local, version: 2)

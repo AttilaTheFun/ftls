@@ -12,12 +12,18 @@ enum StringOperation: String, CaseIterable {
     case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
+    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
         let string: [Scalar] = [.u64, .u64]
         switch self {
-        case .copy, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .sliceTail: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .range: return Signature(parameters: string + string, result: .bool, moreResults: [.nativeInt, .nativeInt], swiftTuple: true)
+        case .firstCharacter, .lastCharacter:
+            return Signature(parameters: string, result: .bool, moreResults: string, nullableResult: true)
+        case .whitespace, .newline: return Signature(parameters: string, result: .bool)
+        case .copy, .dropLast, .removeLast, .uppercase, .lowercase: return Signature(parameters: string, result: .u64, moreResults: [.u64], swiftString: true)
         case .roundDouble, .truncateDouble: return Signature(parameters: [.f64], result: .f64)
         case .integerDouble: return Signature(parameters: [.f64], result: .i64)
         case .doubleText:
@@ -170,18 +176,6 @@ extension ValueChecker {
 
     func stringConversion(_ node: NodeID, at id: NodeID) throws -> Value {
         let parts = tree.children(node)
-        // Keep the Substring transient. Only the explicit String
-        // conversion creates an owned result.
-        if tree[node].kind == .subscriptCall, parts.count == 2, let range = parts.last,
-           tree[range].kind == .partialRange, let bound = tree.children(range).first,
-           let operation = StringOperation(rawValue: tree.text(range)) {
-            let text = try require(parts.first!, .string)
-            let position = try require(bound, .stringIndex)
-            stringCall(operation, text, position)
-            let result = allocate(.string)
-            pop(result)
-            return try acceptOwned(result, at: id)
-        }
         // Materialize the first component as a String. Restrict the
         // fallback to a plain literal so evaluating it cannot run effects.
         if tree[node].kind == .binary, tree.text(node) == "??", let lhs = parts.first,
@@ -210,7 +204,8 @@ extension ValueChecker {
         guard tree[node].kind == .invoke, let method = parts.first, tree[method].kind == .member,
               tree.text(method) == "dropFirst", let base = tree.children(method).first,
               parts.count <= 2 else { return try formattedString(node) }
-        let text = try require(base, .string)
+        let text = try expr(base)
+        guard text.type == .string || text.type == .substring else { throw error(base, "expected string slice") }
         let distance: Value
         if parts.count == 2 { distance = try require(parts.last!, .scalar(.nativeInt)) }
         else {
@@ -242,6 +237,9 @@ extension ValueChecker {
 
     private func formattedString(_ input: NodeID) throws -> Value {
         let value = try expr(input)
+        if value.type == .substring || value.type == .character {
+            return Value(type: .string, first: value.first, count: 2)
+        }
         if value.type == .string { return value }
         guard case .scalar(let source) = value.type, source.integer || source == .bool || source == .f64 else {
             throw error(input, "expected String, integer, Double or Bool")
@@ -276,7 +274,10 @@ extension ValueChecker {
     func stringCall(_ operation: StringOperation, _ values: Value...) {
         // Runtime entries precede math and module imports in declaration order.
         let slot = StringOperation.allCases.firstIndex(of: operation)!
-        for v in values { push(v) }
+        for v in values {
+            if v.type == .substring { push(Value(type: .string, first: v.first, count: 2)) }
+            else { push(v) }
+        }
         body.code.append(.call(index.functions.count + slot))
     }
 }

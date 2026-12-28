@@ -213,6 +213,11 @@ extension ValueChecker {
             return scalar(.nativeInt)
         }
         let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
+        if name == "timeIntervalSince1970", value.type == .date, tree.importsFoundation, let slot = index.dateInterval {
+            push(value)
+            body.code.append(.call(index.functions.count + slot))
+            return scalar(.f64)
+        }
         if let field = visibleField(name, in: value.type) { return project(value, field) }
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
@@ -245,7 +250,17 @@ extension ValueChecker {
             return scalar(.bool)
         }
         if value.type == .string, name == "startIndex" { return zero(.stringIndex) }
-        if value.type == .string, name == "count" || name == "isEmpty" {
+        if value.type == .substring, name == "first" || name == "last" {
+            stringCall(name == "first" ? .firstCharacter : .lastCharacter, value)
+            let result = allocate(.optional(.character))
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
+        if value.type == .character, name == "isWhitespace" || name == "isNewline" {
+            stringCall(name == "isWhitespace" ? .whitespace : .newline, value)
+            return scalar(.bool)
+        }
+        if value.type == .string || value.type == .substring, name == "count" || name == "isEmpty" {
             let count = name == "count"
             stringCall(count ? .count : .isEmpty, value)
             return scalar(count ? .nativeInt : .bool)

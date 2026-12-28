@@ -109,8 +109,22 @@ extension ValueChecker {
         switch tree[id].kind {
         case .call:
             let name = tree.text(id)
+            if name == "Array", info.function.kind == .typeGetter,
+               tree.storedGetterOffsets.contains(info.function.offset),
+               index.overloads[name] != nil || resolve(name) != nil ||
+                index.imports.contains(where: { $0.name == name }) {
+                throw error(id, "shadowed Array in a static initializer")
+            }
             guard local(name) == nil else { throw error(id, "'\(name)' is not callable") }
             guard localName != name else { throw error(id, "recursive local functions are unsupported") }
+            if name == "Date", tree.importsFoundation, resolve(name) == .date, let slot = index.dateInitializer,
+               args.count == 1, args[0].label == "timeIntervalSince1970" {
+                push(try require(args[0].value, .scalar(.f64)))
+                body.code.append(.call(index.functions.count + slot))
+                let result = allocate(.date)
+                pop(result)
+                return result
+            }
             if let fn = localFunctions[name], !inDefault {
                 guard args.count == fn.parameters.count, args.allSatisfy({ $0.label == "_" }) else {
                     throw error(id, "expected unlabeled local function arguments")
@@ -124,6 +138,13 @@ extension ValueChecker {
             if index.overloads[name] == nil, !index.imports.isEmpty,
                let result = try importedCall(name, args, at: id) {
                 return result
+            }
+            if index.runtime, name == "Substring", index.overloads[name] == nil, resolve(name) == nil,
+               args.count == 1, args[0].label == "_" {
+                let value = try require(args[0].value, .string)
+                let slice = zero(.substring)
+                initializeResult(Value(type: .string, first: slice.first, count: 2), from: value)
+                return try acceptOwned(slice, at: id)
             }
             if index.runtime, name == "Array", index.overloads[name] == nil, resolve(name) == nil,
                args.count == 1, args[0].label == "_" {
@@ -272,6 +293,19 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if name == "first", args.count == 1, args[0].label == "where",
+               tree[args[0].value].kind == .member, let receiver = tree.children(args[0].value).first {
+                let source = try expr(base)
+                guard case .array(let element) = source.type else { throw error(base, "expected an array") }
+                let bound = try expr(receiver)
+                let matches = (index.overloads[tree.text(args[0].value)] ?? []).filter { slot in
+                    let fn = index.functions[slot]
+                    return fn.receiver == bound.type && !fn.mutates && visible(fn) && !fn.function.isThrowing &&
+                        fn.parameters.count == 1 && fn.parameters[0].type == element.type && fn.result == .bool
+                }
+                guard matches.count == 1, let slot = matches.first else { throw error(id, "expected one bound predicate") }
+                return try transform(id, context, predicate: (source, slot, bound))
+            }
             if name == "map", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .member, tree.text(args[0].value) == "init",
                let type = tree.children(args[0].value).first, staticBase(type) == .string {
@@ -509,7 +543,29 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
-            if value.type == .string, name == "firstIndex", args.count == 1, args[0].label == "of" {
+            if value.type == .substring, args.isEmpty, name == "dropFirst" || name == "dropLast" {
+                let result = allocate(.substring)
+                if name == "dropFirst" {
+                    stringCall(.sliceTail, value)
+                    pop(result)
+                    body.code += [.get(result.first + 2), .get(value.first + 2), .binary(.add, .nativeInt), .set(result.first + 2)]
+                } else {
+                    stringCall(.dropLast, value)
+                    pop(Value(type: .string, first: result.first, count: 2))
+                    body.code += [.get(value.first + 2), .set(result.first + 2)]
+                }
+                return try acceptOwned(result, at: id)
+            }
+            if value.type == .substring, name == "range", args.count == 1, args[0].label == "of" {
+                stringCall(.range, value, try require(args[0].value, .string))
+                let result = allocate(.optional(.stringRange))
+                pop(result)
+                for slot in [result.first + 1, result.first + 2] {
+                    body.code += [.get(slot), .get(value.first + 2), .binary(.add, .nativeInt), .set(slot)]
+                }
+                return result
+            }
+            if value.type == .string || value.type == .substring, name == "firstIndex", args.count == 1, args[0].label == "of" {
                 let key = args[0].value
                 guard tree[key].kind == .string, Self.scalarLiteral(tree.text(key)) != nil else {
                     throw error(key, "expected single-scalar Character literal")
@@ -518,6 +574,9 @@ extension ValueChecker {
                 let result = allocate(.optional(.stringIndex))
                 body.code += [.set(result.first + 1), .get(result.first + 1), .literal(.nativeInt, 0),
                               .binary(.ge, .nativeInt), .set(result.first)]
+                if value.type == .substring {
+                    body.code += [.get(result.first + 1), .get(value.first + 2), .binary(.add, .nativeInt), .set(result.first + 1)]
+                }
                 return result
             }
             if index.runtime, value.type == .scalar(.f64), name == "rounded" {
@@ -538,7 +597,7 @@ extension ValueChecker {
                 pop(result)
                 return result
             }
-            if value.type == .string, args.isEmpty, name == "uppercased" || name == "lowercased" {
+            if value.type == .string || value.type == .substring, args.isEmpty, name == "uppercased" || name == "lowercased" {
                 stringCall(name == "uppercased" ? .uppercase : .lowercase, value)
                 let result = allocate(.string)
                 pop(result)
@@ -565,6 +624,19 @@ extension ValueChecker {
             return try invoke(name, value.type, value, place(base), args, context: context, at: id)
         case .subscriptCall:
             let base = try scalarReceiver(parts.first!)
+            if base.type == .substring || base.type == .string, args.count == 1, tree[args[0].value].kind == .partialRange,
+               let bound = tree.children(args[0].value).first,
+               let op = StringOperation(rawValue: tree.text(args[0].value)), [.from, .before, .through].contains(op) {
+                let position = try require(bound, .stringIndex)
+                let result = zero(.substring)
+                let origin = result.first + 2
+                if base.type == .substring { body.code += [.get(base.first + 2), .set(origin)] }
+                body.code += [.get(position.first), .get(origin), .binary(.sub, .nativeInt)]
+                stringCall(op, base, scalar(.nativeInt))
+                pop(Value(type: .string, first: result.first, count: 2))
+                if op == .from { body.code += [.get(position.first), .set(origin)] }
+                return try acceptOwned(result, at: id)
+            }
             if case .collection(let item, let keyed) = base.type, args.count == 1, args[0].label == "_" {
                 let key = try require(args[0].value, keyed ? .string : intType)
                 return try readCell(base, item: item, keyed: keyed, key: key, at: id)

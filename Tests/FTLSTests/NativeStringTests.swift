@@ -707,3 +707,70 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
     #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
 }
+
+@Test func literalByteTables() throws {
+    let code = #"""
+        enum Table {
+            private static let bytes = Array("Aé😀".utf8)
+            static func lookup(_ i: Int) -> UInt8 { bytes[i] }
+        }
+        public func lookup(_ i: Int) -> UInt8 { Table.lookup(i) }
+        """#
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Bytes", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Bytes.swift", source: code))
+    let first = try session.compile(to: target)
+    let changed = code.replacingOccurrences(of: "Aé", with: "Bé")
+    session.update(SourceFile(name: "Bytes.swift", source: changed))
+    let updated = try session.compile(to: target)
+    #expect(first.bytes != updated.bytes)
+    let clean = try compiler.compile(changed, to: target)
+    #expect(updated.bytes == clean)
+    for invalid in [
+        code.replacingOccurrences(of: "Table.lookup(i)", with: "Table.bytes[i]"),
+        code.replacingOccurrences(of: "Array(\"Aé😀\".utf8)", with: "makeBytes()") +
+            "\nfunc makeBytes() -> [UInt8] { [1] }",
+        code + "\nfunc Array(_ value: Int) -> [UInt8] { [1] }",
+    ] {
+        #expect(throws: (any Error).self) { try compiler.compile(invalid, to: target) }
+    }
+}
+
+@Test func rejectAmbiguousRecordMetadata() {
+    let compiler = Compiler(module: NativeModule("Values", runtime: true))
+    let shadow = """
+        public struct Event: Codable {
+            public struct Item: Codable {
+                public var text: String
+                public init(text: String) { self.text = text }
+            }
+            public var label: String
+            public var item: Item
+            public init(label: String, item: Item) { self.label = label; self.item = item }
+        }
+        """
+    let deep = """
+        public struct A: Codable {
+            public struct B: Codable {
+                public struct C: Codable {
+                    public var name: String
+                    public init(name: String) { self.name = name }
+                }
+                public var name: String
+                public init(name: String) { self.name = name }
+            }
+            public var name: String
+            public init(name: String) { self.name = name }
+        }
+        """
+    for invalid in [
+        "import Foundation\n" + shadow.replacingOccurrences(of: "Item", with: "Date"),
+        "public enum State: String, Codable { case open, closed }\n" +
+            shadow.replacingOccurrences(of: "Item", with: "State"),
+        deep,
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}

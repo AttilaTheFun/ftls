@@ -1,5 +1,28 @@
 import FTLSCore
 
+extension FileTree {
+    // The built-in Array initializer on a literal UTF-8 view has no
+    // observable side effects. Preserve access restrictions by reusing
+    // the property offset. Other initializers still need lazy storage.
+    mutating func lowerLiteralByteArrays() {
+        guard !staticProperties.isEmpty else { return }
+        var lowered: Set<Int> = []
+        for property in staticProperties where !property.isPublic {
+            let call = property.value
+            guard property.type == nil || property.type == "[UInt8]",
+                  self[call].kind == .call, text(call) == "Array", children(call).count == 1,
+                  let view = children(call).first, self[view].kind == .member, text(view) == "utf8",
+                  let literal = children(view).first, self[literal].kind == .string else { continue }
+            let body = append(.block, at: property.offset, children: [call])
+            functions.append(Function(name: property.name, offset: property.offset, parameters: [],
+                                      result: "[UInt8]", body: body, owner: property.owner, kind: .typeGetter))
+            storedGetterOffsets.insert(property.offset)
+            lowered.insert(property.offset)
+        }
+        staticProperties.removeAll { lowered.contains($0.offset) }
+    }
+}
+
 enum ArrayElement: String, CaseIterable {
     case byte = "[UInt8]", int = "[Int]", bool = "[Bool]", string = "[String]", unicode = "[Unicode.Scalar]"
 
