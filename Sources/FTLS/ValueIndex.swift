@@ -147,7 +147,7 @@ struct ValueIndex: Sendable {
             }
             let rawEnums = Set(tree.stringRawValues.keys.filter { id in
                 runtime && target == .arm64(.linux) && module?.enumBodies == false
-                    && isIdentifier(tree.text(id)) && (2...256).contains(tree.children(id).count)
+                    && (isIdentifier(tree.text(id)) || isNestedFieldType(tree.text(id))) && (2...256).contains(tree.children(id).count)
             }.map(tree.text))
             for inheritance in tree.inheritances {
                 if tree.children(inheritance).contains(where: { tree.text($0) == "CodingKey" }) {
@@ -261,6 +261,12 @@ struct ValueIndex: Sendable {
               !["Self", "SIMD2", "SIMD3", "SIMD4"].contains(name) else {
             throw file.error(offset, "duplicate or reserved type '\(name)'")
         }
+    }
+
+    func isNestedFieldType(_ name: String) -> Bool {
+        guard let dot = name.firstIndex(of: "."),
+              let child = wordRecords[String(name[..<dot])]?.nested else { return false }
+        return name[name.index(after: dot)...] == child.name
     }
 
     func resolve(_ name: String, owner: ValueType? = nil, depth: Int = 0) -> ValueType? {

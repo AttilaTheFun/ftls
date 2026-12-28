@@ -588,7 +588,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             public init(start: Int?, end: Int?) { self.start = start; self.end = end }
         }
         """)
-    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints"]
+    try write("Flags.swift", """
+        public func decide(_ flag: Bool) -> Int { flag ? 83 : 17 }
+        """)
+    let names = ["Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -602,6 +605,11 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("main.swift", #"""
         import Foundation
         import WireABI
+        // Use a wider register argument to exercise both i1 values with
+        // nonzero high bits, including within the low byte.
+        @_silgen_name("$s7WireABI6decideySiSbF")
+        func dirty(_ raw: UInt) -> Int
+        precondition(dirty(UInt.max - 1) == 17 && dirty(UInt.max) == 83)
         @inline(never) func boundary<T: RawRepresentable & Hashable>(_ first: T, _ last: T, _ end: String)
             where T.RawValue == String {
             precondition(first.rawValue == "t0" && last.rawValue == end)

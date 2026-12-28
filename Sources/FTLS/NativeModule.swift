@@ -156,6 +156,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?) -> Int {
+        if records?.contains(where: { $0.nested != nil }) == true { return 7 }
         if enums?.contains(where: { $0.members != nil }) == true { return 6 }
         // Version 4 readers would discard managed layout information and
         // interpret an owning String field as an Int.
@@ -320,10 +321,11 @@ extension Index {
                     let name = tree.text(id)
                     guard !namespaces.contains(name) else { continue }
                     let cases = tree.children(id)
-                    let visible = tree.publicNominals.contains(name) && !name.contains(".")
+                    let nested = values?.isNestedFieldType(name) == true
+                    let visible = tree.publicNominals.contains(name) && (nested || !name.contains("."))
                     let raw = tree.stringRawValues[id]
                     guard platform == .linux, module.runtime,
-                          isIdentifier(name), SwiftSymbol.enumContext(module: module.name, name: name) != nil,
+                          (nested || isIdentifier(name)), SwiftSymbol.enumContext(module: module.name, name: name) != nil,
                           (2...256).contains(cases.count), cases.allSatisfy({ tree.children($0).isEmpty }),
                           !visible || raw != nil else {
                         if visible { throw tree.file.error(Int(tree[id].offset), "unsupported public enum '\(name)'") }
@@ -342,7 +344,7 @@ extension Index {
                     let labels = cases.map(tree.text)
                     byteEnums.append(EnumDescriptor(name: name, cases: labels, rawValues: raw, iterable: iterable,
                                                     source: tree.file.name, exported: visible, codable: codable))
-                    if visible, let raw {
+                    if visible, !nested, let raw {
                         rawEnums.append(.init(name: name, cases: labels, values: raw, iterable: iterable,
                                               codable: codable, sendable: bases.contains("Sendable")))
                     }

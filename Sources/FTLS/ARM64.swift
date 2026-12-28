@@ -264,7 +264,8 @@ struct ARM64: ~Copyable {
                 code.access(reg, type, 16 + offset, load: true, base: 29, argument: true)
             }
             // Linux AAPCS64 leaves bits above the argument width unspecified.
-            code.normalize(reg, type == .bool ? .u8 : type, checked: false)
+            if type == .bool { code.rr(0x12000000, reg, reg) } // and wN,wN,#1
+            else { code.normalize(reg, type, checked: false) }
             if let home = frame.homes[i] { code.move(home, reg, type) }
             else { code.access(reg, type, frame.local(i), load: false) }
         }
@@ -301,9 +302,9 @@ struct ARM64: ~Copyable {
             code.emit(0x910003e8 | UInt32(offset & 4095) << 10) // add x8,sp,#lo
             if offset >= 4096 { code.emit(0x91400108 | UInt32(offset >> 12) << 10) }
             if callee.swiftRecord {
-                // The callee writes one byte for Bool. Clear its entire private
+                // The callee writes one byte for Bool and nested enum tags. Clear its entire private
                 // spill slot first so later word loads see a zero extension.
-                for i in 0..<callee.resultCount where callee.resultType(i) == .bool {
+                for i in 0..<callee.resultCount where callee.resultType(i) == .bool || callee.resultType(i) == .i32 {
                     code.access(31, .u64, i * 8, load: false, base: 8)
                 }
             }
@@ -327,7 +328,8 @@ struct ARM64: ~Copyable {
                 let type = callee.resultType(i)
                 let dest = register(first + i, type)
                 code.move(dest, Reg(i), type)
-                code.normalize(dest, type == .bool ? .u8 : type, checked: false)
+                if type == .bool { code.rr(0x12000000, dest, dest) }
+                else { code.normalize(dest, type, checked: false) }
                 push(type)
             }
         } else if callee.swiftOptional {
@@ -355,7 +357,8 @@ struct ARM64: ~Copyable {
         } else if callee.result != .void {
             let dest = register(first, callee.result)
             code.move(dest, 0, callee.result)
-            code.normalize(dest, callee.result == .bool ? .u8 : callee.result, checked: false)
+            if callee.result == .bool { code.rr(0x12000000, dest, dest) }
+            else { code.normalize(dest, callee.result, checked: false) }
             push(callee.result)
         }
     }
@@ -594,7 +597,8 @@ struct ARM64: ~Copyable {
                     for i in (0..<signature.resultCount).reversed() {
                         let value = pop()
                         let type = signature.resultType(i)
-                        code.access(value, type, i * 8, load: false, base: 8, argument: signature.swiftRecord && type == .bool)
+                        let byte = signature.swiftRecord && (type == .bool || type == .i32)
+                        code.access(value, byte ? .u8 : type, i * 8, load: false, base: 8, argument: byte)
                     }
                 } else if signature.result != .void {
                     let result = pop()

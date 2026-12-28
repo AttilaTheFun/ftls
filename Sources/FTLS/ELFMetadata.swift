@@ -57,6 +57,8 @@ struct ELFMetadata {
     }
 
     private var parts = [Part]()
+    // Nested types are emitted after the record containing their field.
+    private var nestedFields: [String: (parent: Int, reference: Int)] = [:]
     private var exported = false
     private var firstGlobal = 0
     private var cells: [String: Int] = [:]
@@ -140,6 +142,7 @@ struct ELFMetadata {
                                       raw: Int, cases: Int, prefix: String, descriptor: Int, typeRef: Int,
                                       text: inout Bytes, strings: inout Bytes) throws {
         let count = type.cases.count
+        let substitution = type.name.contains(".") ? "AE" : "AC"
         var rawGetter: Int?
         var rawInit: Int?
         var rawTable: Int?
@@ -169,7 +172,7 @@ struct ELFMetadata {
             rawInit = initializer
             address(.descriptors, table, register: 2, text: &text)
             text.words(0xd2800003 | (count << 5)) // mov x3, #count
-            forward(property + "ACSgSS_tcfC", start: initializer, helper: raw + 1, text: &text, strings: &strings)
+            forward(property + substitution + "SgSS_tcfC", start: initializer, helper: raw + 1, text: &text, strings: &strings)
         }
         if type.iterable,
            let property = SwiftSymbol.enumProperty(module: module, name: type.name, property: "allCases") {
@@ -260,7 +263,8 @@ struct ELFMetadata {
                 throw SourceFile(name: module, source: "").error(0, "cannot encode Swift enum context")
             }
 
-            let name = parts[ro].data.string(owner)
+            let nested = nestedFields[owner]
+            let name = parts[ro].data.string(String(owner.split(separator: ".").last!))
             parts[ro].data.align(4)
             let descriptor = parts[ro].data.count
             let value = parts[rw].data.count + 16
@@ -279,9 +283,13 @@ struct ELFMetadata {
             address(.metadata, value, register: 0, text: &text)
             text.words(0xaa1f03e1, 0xd65f03c0)
 
-            // Unique enum. Parent and name are local relative pointers.
+            // Unique enum. A nested type points to its parent struct
+            // descriptor instead of the module at offset zero.
+            if let nested {
+                parts[refs].relocations.quads(nested.reference, (Section.descriptors.symbol << 32) | 261, descriptor)
+            }
             parts[ro].data.words(0x52)
-            parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4))
+            parts[ro].data.u32(UInt32(truncatingIfNeeded: (nested?.parent ?? 0) - descriptor - 4))
             parts[ro].data.u32(UInt32(truncatingIfNeeded: name - descriptor - 8))
             parts[ro].pointer(to: accessor)
             let fieldOffset = parts[fields].data.count
@@ -314,7 +322,7 @@ struct ELFMetadata {
                         throw SourceFile(name: module, source: "").error(0, "unsupported enum case symbol '\(item)'")
                     }
                     parts[ro].data.align(4)
-                    globals.words(strings.string(name + "yA2CmFWC"), (Section.descriptors.index << 16) | 0x311)
+                    globals.words(strings.string(name + (nested == nil ? "yA2CmFWC" : "yA2EmFWC")), (Section.descriptors.index << 16) | 0x311)
                     globals.quads(parts[ro].data.count, 4)
                     parts[ro].data.words(tag)
                 }
@@ -602,6 +610,9 @@ extension ELFMetadata {
             if !record.indirect { text.words(0x910003e8) } // mov x8, sp
             var count = 0
             for i in record.parameters {
+                if record.nested?.index == i {
+                    text.words(0x53001c00 | (register << 5) | register) // uxtb wTag, wTag
+                }
                 if record.isString(i) {
                     text.words(0xf90003e0 | ((5 + count) << 10) | (register + 1))
                     count += 1
@@ -780,12 +791,27 @@ extension ELFMetadata {
             let writable = record.isMutable(i)
             let optional = record.isOptional(i)
             let string = record.isString(i)
-            let boolean = record.isBool(i)
-            let member = base + (string ? "SS" : boolean ? "Sb" : optional ? "SiSg" : "Si")
+            let byte = record.isByte(i)
+            let member: String
+            let ref: Int
+            if let child = record.nested, child.index == i {
+                guard let symbol = SwiftSymbol.nestedField(module: module, record: record.name,
+                                                            field: field, child: child.name) else {
+                    throw SourceFile(name: module, source: "").error(0, "unsupported nested property symbol")
+                }
+                member = symbol
+                parts[refs].data.align(2)
+                ref = parts[refs].data.count
+                parts[refs].data.data.append(1)
+                nestedFields[record.name + "." + child.name] = (descriptor, ref + 1)
+                parts[refs].data.zeroes(5)
+            } else {
+                member = base + (string ? "SS" : byte ? "Sb" : optional ? "SiSg" : "Si")
+                ref = string ? stringRef : byte ? boolRef : optional ? optionalRef : intRef
+            }
             let slot = record.slot(i)
             let label = parts[ro].data.string(field)
             parts[fields].data.words(writable ? 2 : 0)
-            let ref = string ? stringRef : boolean ? boolRef : optional ? optionalRef : intRef
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: label)
             let get = text.count
@@ -796,9 +822,9 @@ extension ELFMetadata {
                     text.words(0xaa0003e0 | (slot << 16), 0xaa0003e1 | ((slot + 1) << 16))
                 }
                 tailCall("ftls1_string_copy", text: &text, strings: &strings)
-            } else if boolean && !record.indirect {
+            } else if byte && !record.indirect {
                 text.words(0x53001c00 | (slot << 5), 0xd65f03c0)
-            } else if boolean {
+            } else if byte {
                 text.words(0x39400280 | (slot << 13), 0xd65f03c0)
             } else if record.indirect {
                 text.words(0xf9400280 | (slot << 10), 0xd65f03c0)
@@ -813,7 +839,8 @@ extension ELFMetadata {
                 if string {
                     text.words(0x91000282 | (slot << 13)) // add x2,x20,#offset
                     tailCall("ftls1_record_setString", text: &text, strings: &strings)
-                } else if boolean {
+                } else if byte {
+                    if record.isBool(i) { text.words(0x12000000) } // and w0,w0,#1
                     text.words(0x39000280 | (slot << 13), 0xd65f03c0)
                 } else {
                     text.words(0xf9000280 | (slot << 10))
@@ -832,6 +859,7 @@ extension ELFMetadata {
         let keys = parts[ro].data.count
         var cursor = 4 * (1 + count * 5)
         parts[ro].data.words(count)
+        let tableOffset = (cursor + record.coding.reduce(0) { $0 + ($1.key?.utf8.count ?? 0) } + 3) & ~3
         for entry in record.coding {
             var flags = record.slot(entry.index) << 11 // offset in bytes above the flag byte
             if record.isOptional(entry.index) { flags |= 1 }
@@ -842,11 +870,28 @@ extension ELFMetadata {
             if record.isBool(entry.index) { flags |= 32 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
-            parts[ro].data.words(flags, start, cursor)
-            parts[ro].data.quads(entry.value ?? 0)
+            if let nested = record.nested, nested.index == entry.index {
+                parts[ro].data.words(flags | 64, start, cursor, tableOffset, nested.values.count)
+            } else {
+                parts[ro].data.words(flags, start, cursor)
+                parts[ro].data.quads(entry.value ?? 0)
+            }
         }
         for entry in record.coding {
             if let key = entry.key { parts[ro].data.data += key.utf8 }
+        }
+        if let nested = record.nested {
+            parts[ro].data.align(4)
+            var offset = (nested.values.count + 1) * 4
+            parts[ro].data.words(offset)
+            for raw in nested.values {
+                offset += raw.utf8.count
+                guard offset <= Int(UInt32.max) else {
+                    throw SourceFile(name: module, source: "").error(0, "nested enum raw values exceed 4 GiB")
+                }
+                parts[ro].data.words(offset)
+            }
+            for raw in nested.values { parts[ro].data.data += raw.utf8 }
         }
         recordProtocols(record, prefix: prefix, descriptor: descriptor, value: metadata,
                         keys: keys, text: &text, strings: &strings)
@@ -855,7 +900,7 @@ extension ELFMetadata {
     private func loadDirectResult(_ record: WordRecord, text: inout Bytes) {
         for i in record.fields.indices {
             let slot = record.slot(i)
-            if record.isBool(i) { text.words(0x394003e0 | (slot << 13) | slot) }
+            if record.isByte(i) { text.words(0x394003e0 | (slot << 13) | slot) }
             else { text.words(0xf94003e0 | (slot << 10) | slot) }
             if record.isOptional(i) { text.words(0x394003e0 | ((slot + 1) << 13) | (slot + 1)) }
             if record.isString(i) { text.words(0xf94003e0 | ((slot + 1) << 10) | (slot + 1)) }
@@ -969,10 +1014,13 @@ extension ELFMetadata {
         ], strings: &strings)
         guard record.hashable else { return }
         let hashStart = text.count
-        wordCall("ftls1_record_hash", first: 1, record: record, text: &text, strings: &strings)
+        let hashKeys = record.nested == nil ? nil : keys
+        let combineName = hashKeys == nil ? "ftls1_record_hash" : "ftls1_record_keyedHash"
+        let hashName = hashKeys == nil ? "ftls1_record_hashValue" : "ftls1_record_keyedHashValue"
+        wordCall(combineName, first: 1, record: record, keys: hashKeys, text: &text, strings: &strings)
         recordMethod(prefix + "4hash4intoys6HasherVz_tF", hashStart, text.count, strings: &strings)
         let hashValueStart = text.count
-        wordCall("ftls1_record_hashValue", first: 0, record: record, text: &text, strings: &strings)
+        wordCall(hashName, first: 0, record: record, keys: hashKeys, text: &text, strings: &strings)
         recordMethod(prefix + "9hashValueSivg", hashValueStart, text.count, strings: &strings)
         let base = accessorRef(text.count)
         address(.descriptors, equality, register: 0, text: &text)
@@ -980,11 +1028,15 @@ extension ELFMetadata {
         text.words(0xaa1f03e2)
         tailCall("swift_getWitnessTable", text: &text, strings: &strings)
         let hash = text.count
-        text.words(0xaa1403e0, 0xd2800001 | (shape << 5))
-        tailCall("ftls1_record_hashValue", text: &text, strings: &strings)
+        text.words(0xaa1403e0)
+        if let hashKeys { address(.descriptors, hashKeys, register: 1, text: &text) }
+        else { text.words(0xd2800001 | (shape << 5)) }
+        tailCall(hashName, text: &text, strings: &strings)
         let combine = text.count
-        text.words(0xaa1403e1, 0xd2800002 | (shape << 5))
-        tailCall("ftls1_record_hash", text: &text, strings: &strings)
+        text.words(0xaa1403e1)
+        if let hashKeys { address(.descriptors, hashKeys, register: 2, text: &text) }
+        else { text.words(0xd2800002 | (shape << 5)) }
+        tailCall(combineName, text: &text, strings: &strings)
         let seeded = text.count
         tailCall("$sSHsE13_rawHashValue4seedS2i_tF", text: &text, strings: &strings)
         conformance("SH", prefix: prefix, descriptor: descriptor, requirements: [

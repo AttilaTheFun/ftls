@@ -43,3 +43,47 @@ public enum Channel: String, CaseIterable {
         }
     }
 }
+
+public struct NotificationItem: Codable, Hashable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case ready, delivered = "sent-out", lost
+    }
+    public var sender: String
+    public var state: State
+    public init(sender: String, state: State) {
+        self.sender = sender
+        self.state = state
+    }
+}
+
+public struct NamedValue: Codable, Hashable {
+    public enum State: String, Codable {
+        case known, other, hidden
+    }
+    public var name: String
+    public var state: State
+    public var value: String
+    public init(name: String, state: State, value: String = "") {
+        self.name = name
+        self.state = state
+        self.value = value
+    }
+}
+
+public struct ShortPair: Codable, Hashable {
+    public let key: String
+    public var value: String
+    public init(key: String, value: String) {
+        self.key = key
+        self.value = value
+    }
+}
+
+public struct Stamp: Codable, Hashable {
+    public var number: Int
+    public var text: String
+    public init(number: Int, text: String) {
+        self.number = number
+        self.text = text
+    }
+}
