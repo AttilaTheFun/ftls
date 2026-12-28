@@ -48,7 +48,22 @@ extension ValueChecker {
             if let slots, slots.count == 1 { return index.functions[slots[0]].result }
             return nil
         case .call:
-            if let type = resolve(name) { return type }
+            if let type = resolve(name) {
+                guard case .record = type else { return type }
+                if index.stringRawValues[type] != nil, parts.count == 1,
+                   let argument = parts.first, tree[argument].kind == .argument,
+                   tree.text(argument) == "rawValue" { return .optional(type) }
+                // Initializers can differ in failability. Only hint the
+                // result when all possible constructors agree on it.
+                var result: ValueType? = index.layouts[type]?.memberwise == true ? type : nil
+                for slot in index.overloads["init"] ?? [] {
+                    let candidate = index.functions[slot]
+                    guard candidate.owner == type else { continue }
+                    if let result, result != candidate.result { return nil }
+                    result = candidate.result
+                }
+                return result
+            }
             if let slots = index.overloads[name], slots.count == 1 { return index.functions[slots[0]].result }
             if let item = index.imports.first(where: { $0.name == name && $0.visible(in: tree) }) {
                 return item.resultType
