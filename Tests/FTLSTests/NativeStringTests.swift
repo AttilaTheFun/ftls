@@ -221,7 +221,12 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(try compiler.compile(changed, to: target) == second.bytes)
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source + "\npublic typealias X = Int", to: target) }
-    #expect(throws: CompilerDiagnostic.self) {
-        try compiler.compile("public enum Phase: String, Codable { case only }", to: target)
+    for invalid in [
+        "public enum Phase: String, Codable { case only }",
+        "public enum Phase: Codable, String { case one, two }",
+        "enum Phase: String, Hashable { case one, two; var hashValue: Int { 0 } }",
+        "enum Phase: String { case one, two }; extension Phase { var hashValue: Int { 0 } }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
     }
 }

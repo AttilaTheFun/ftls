@@ -240,7 +240,14 @@ extension Index {
                         continue
                     }
                     let bases = tree.inheritances.first { tree.text($0) == name }.map { tree.children($0).map(tree.text) } ?? []
+                    if raw != nil, bases.first != "String" ||
+                        SwiftSymbol.enumProperty(module: module.name, name: name, property: "rawValue") == nil {
+                        throw tree.file.error(Int(tree[id].offset), "unsupported String enum declaration '\(name)'")
+                    }
                     let iterable = tree.caseIterableEnums.contains(id)
+                    if iterable, SwiftSymbol.enumProperty(module: module.name, name: name, property: "allCases") == nil {
+                        throw tree.file.error(Int(tree[id].offset), "unsupported allCases symbol for '\(name)'")
+                    }
                     let codable = bases.contains("Codable")
                     let labels = cases.map(tree.text)
                     byteEnums.append(EnumDescriptor(name: name, cases: labels, rawValues: raw, iterable: iterable,
@@ -301,6 +308,19 @@ extension Index {
                 declarations[slot].signature = signature
                 declarations[slot].linkName = symbol
                 exports.append(item)
+            }
+        }
+        if !byteEnums.isEmpty {
+            let rawOwners = Set(byteEnums.filter { $0.rawValues != nil }.map(\.name))
+            for tree in trees {
+                for fn in tree.functions where rawOwners.contains(fn.owner) {
+                    if ["hash", "hashValue", "_rawHashValue", "==", "encode"].contains(fn.name) ||
+                        (fn.kind == .initializer && fn.parameters.contains { parameter in
+                            tree.children(parameter).dropFirst().first.map(tree.text) == "from"
+                        }) {
+                        throw tree.file.error(fn.offset, "custom String enum protocol witnesses are unsupported")
+                    }
+                }
             }
         }
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports, rawEnums: rawEnums)

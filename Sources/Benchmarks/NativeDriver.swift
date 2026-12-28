@@ -601,11 +601,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             let names = ["local", "on-another-computer", "⚠️"]
             precondition(values.map(\.rawValue) == names)
             for (item, name) in zip(values, names) {
-                precondition(item.hashValue == name.hashValue)
-                precondition(item._rawHashValue(seed: 17) == name._rawHashValue(seed: 17))
+                guard let other = T(rawValue: name) else { fatalError("missing enum case") }
+                precondition(item.hashValue == other.hashValue && [item: 1][other] == 1)
+                precondition(item._rawHashValue(seed: 17) == other._rawHashValue(seed: 17))
                 var a = Hasher(), b = Hasher()
                 item.hash(into: &a)
-                name.hash(into: &b)
+                other.hash(into: &b)
                 precondition(a.finalize() == b.finalize())
                 let erased: Any = item
                 precondition(erased is any Encodable && erased is any Hashable)
