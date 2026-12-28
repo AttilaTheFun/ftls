@@ -1577,3 +1577,31 @@ the integer extension present all 29 bodies in that file and
 JSONValue.swift checked and lowered to IR. Public recursive enum
 export is separate. The full 124-source worker still stops at
 AdminAuditEntry.swift line 8 before the Visor build and tests.
+
+## Multi-payload enum storage on Linux ARM64
+
+FTLS emits type metadata, reflection records, case symbols, value
+witnesses and synthesized Equatable for a subset of public enums.
+The supported layout has 3 to 16 cases, one empty, a String and a
+Double or Int, with optional additional cases carrying those types,
+Bool, an array of self or a String-keyed dictionary of self. The ABI
+uses 16 payload bytes and a tag. Payload cases come first. Extra
+inhabitants run down from 255, including the nil a generic iterator
+writes for a concrete caller. The compiler uses native generic Swift
+collections of the exported enum, with no per-element cell. Internal
+enums outside this path still use the private cells.
+
+On Nimbus Linux ARM64, b8d124d and 2a1051c passed repository CI,
+both worker modes, all 124 parser comparisons, the 21-file Bazel audit
+and Node's Fast and Compatible scalar checks. The driver suite passed
+again with permanent native storage coverage at 6d95766. Stock clients
+at -Onone and -O exercised 1,000 iterations of generic storage, nested
+optionals, assignment, reflection and equality using stock, relinked
+and FTLS interface builds. A second client exercised 2,000 updates
+and lookups on native recursive collections, with the tracked String
+at reference count one before and after. Relocations used the generic
+helpers and none referenced the cell API.
+
+Public methods and free functions returning these types are separate
+work. The full Bazel worker still stopped at AdminAuditEntry.swift
+line 8 after receiving all 124 originals. Visor has yet to build.
