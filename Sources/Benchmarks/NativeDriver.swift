@@ -1010,6 +1010,19 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Timing.swift", """
+        public struct Transition: Codable, Hashable {
+            public enum State: String, Codable { case start, end }
+            public var state: State
+            public var label: String
+            public var title: String
+            public var prior: Log.State?
+            public init(state: State, label: String, title: String, prior: Log.State? = nil) {
+                self.state = state
+                self.label = label
+                self.title = title
+                self.prior = prior
+            }
+        }
         public struct Timing: Codable, Hashable {
             public var label: String
             public var note: String?
@@ -1468,6 +1481,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(a != clone && a[0] != a[1] && a[1] != a[2] && a[2] != a[3])
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
+        var transition = Transition(state: .start, label: long, title: long)
+        for prior in [nil, Log.State.off, .on] {
+            transition.prior = prior
+            let data = try JSONEncoder().encode(transition)
+            let restored = try JSONDecoder().decode(Transition.self, from: data)
+            precondition(restored.prior == prior && Set([transition, restored]).count == 1)
+            let children = Array(Mirror(reflecting: restored).children)
+            precondition((children[3].value as? Log.State?) == .some(prior))
+        }
         let large = Wide(title: long, \#(values.joined(separator: ", ")))
         precondition(large.id == long && large.ready && large.v68 && large.v65 == long && large.v70 == nil)
         precondition(large.v67 == long && large.v69 == -17 && large.v66 == 66)

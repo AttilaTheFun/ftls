@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.tags.contains { $0.external == true && ($0.nullable == true || $0.name.contains(".")) } }) == true { return 40 }
         if records?.contains(where: { $0.usesTable || $0.internalWords > 28 }) == true { return 39 }
         if records?.contains(where: { $0.directStringTag || $0.tags.contains { $0.plain == true } }) == true { return 38 }
         if records?.contains(where: { $0.singleString && $0.members != nil }) == true { return 37 }
@@ -272,6 +273,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                           symbols.insert(base + "Sbvg").inserted else { throw file.error(0, "invalid record getter") }
                 }
                 for tag in record.tags where tag.external == true {
+                    if let dot = tag.name.firstIndex(of: ".") {
+                        let owner = String(tag.name[..<dot])
+                        let child = String(tag.name[tag.name.index(after: dot)...])
+                        guard owner != record.name, wordRecords.first(where: { $0.name == owner })?.tags.contains(where: {
+                            $0.name == child && $0.external != true && $0.codable != false &&
+                            $0.values == tag.values && $0.cases == tag.cases && $0.sendable == tag.sendable
+                        }) == true else { throw file.error(0, "incompatible nested enum field") }
+                        continue
+                    }
                     guard rawEnums?.contains(where: {
                         $0.name == tag.name && $0.values == tag.values && $0.cases == tag.cases && $0.sendable == tag.sendable &&
                         (!record.hasCoders || $0.codable)

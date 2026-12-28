@@ -428,7 +428,9 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
             _openExistential(entry.element as! any Hashable.Type, do: combine)
         } else if entry.date || (entry.enumeration && entry.usesWitness) {
             func combine<T: Hashable>(_ type: T.Type) {
-                hasher.combine((source + entry.offset).assumingMemoryBound(to: T.self).pointee)
+                let field = source + entry.offset
+                if entry.optional { hasher.combine(field.assumingMemoryBound(to: T?.self).pointee) }
+                else { hasher.combine(field.assumingMemoryBound(to: T.self).pointee) }
             }
             _openExistential(entry.element as! any Hashable.Type, do: combine)
         } else if entry.enumeration {

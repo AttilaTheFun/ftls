@@ -191,6 +191,11 @@ struct ValueIndex: Sendable {
                 }
             }
         }
+        for owner in wordRecords.values {
+            for tag in owner.tags where tag.external != true && tag.plain != true && tag.codable != false {
+                externalTags[owner.name + "." + tag.name] = tag
+            }
+        }
         for (fileIndex, tree) in trees.enumerated() {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&

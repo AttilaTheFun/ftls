@@ -547,13 +547,15 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let additionalTags {
             guard nested != nil, !additionalTags.isEmpty, hasCoders,
                   Set(tags.map(\.index)).count == tags.count,
-                  tags.allSatisfy({ $0.external == nested?.external }),
                   tags.filter({ $0.nullable == true }).count <= 1 else { return false }
         }
         for nested in tags {
             if nested.plain == true && (nested.codable != false || nested.external == true || nested.values != nested.cases) { return false }
-            if nested.external == true && !directPair && (!indirect || nested.nullable == true) { return false }
-            guard (nested.codable != false || !hasCoders), managed != nil, fields.indices.contains(nested.index), isIdentifier(nested.name),
+            if nested.external == true && !directPair && !indirect { return false }
+            let components = nested.name.split(separator: ".", omittingEmptySubsequences: false)
+            guard (nested.codable != false || !hasCoders), managed != nil, fields.indices.contains(nested.index),
+                  components.count == 1 || (nested.external == true && components.count == 2),
+                  components.allSatisfy({ isIdentifier(String($0)) && $0 != "_" }),
                   !["_", "Bool", "String", "Int"].contains(nested.name),
                   !sendable || nested.sendable, !isBool(nested.index), !isString(nested.index), !isOptional(nested.index),
                   (2...256).contains(nested.cases.count), nested.cases.count == nested.values.count,
@@ -722,10 +724,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let local = tree.records.contains { $0.name == qualified }
                 arrays.append(List(index: i, element: local ? qualified : element, nullable: optionalList ? true : nil))
             case _ where (child?.index == i || extraTags.contains { $0.index == i }) && parts.count == 1: break
-            case _ where enums[spelling] != nil && parts.count == 1:
-                let tag = enums[spelling]!
-                let field = Nested(index: i, name: tag.name, cases: tag.cases, values: tag.values,
-                                   sendable: tag.sendable, external: true)
+            case _ where enums[unwrapped] != nil && parts.count == 1:
+                let tag = enums[unwrapped]!
+                let field = Nested(index: i, name: unwrapped, cases: tag.cases, values: tag.values,
+                                   sendable: tag.sendable, nullable: spelling.hasSuffix("?") ? true : nil, external: true)
                 if child == nil { child = field } else { extraTags.append(field) }
             case _ where parts.count == 1:
                 let type = spelling.hasSuffix("?") ? String(spelling.dropLast()) : spelling
@@ -865,7 +867,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let item = list.element == "String" ? "Swift.String" : list.element.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")
                 return "[" + item + (isOptionalList(i) ? "]?" : "]")
             }
-            if let nested = tagField(i) { return quoted(nested.name) + (isOptionalTag(i) ? "?" : "") }
+            if let nested = tagField(i) {
+                let path = nested.name.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")
+                return path + (isOptionalTag(i) ? "?" : "")
+            }
             if isDate(i) { return "FoundationEssentials.Date" }
             return "Swift." + spelling(i)
         }

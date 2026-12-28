@@ -1697,9 +1697,10 @@ extension ELFMetadata {
                       let type = SwiftSymbol.enumContext(module: module, name: child.name) else {
                     throw SourceFile(name: module, source: "").error(0, "unsupported enum field symbol")
                 }
-                member = symbol
+                let suffix = record.isOptionalTag(i) ? "Sg" : ""
+                member = symbol + suffix
                 parts[refs].data.align(2)
-                ref = parts[refs].data.string(String(type.dropFirst(2)))
+                ref = parts[refs].data.string(String(type.dropFirst(2)) + suffix)
             } else if let child = record.tagField(i) {
                 guard let symbol = SwiftSymbol.nestedField(module: module, record: record.name,
                                                             field: field, child: child.name) else {

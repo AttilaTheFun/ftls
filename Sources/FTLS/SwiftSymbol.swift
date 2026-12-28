@@ -182,11 +182,25 @@ public enum SwiftSymbol {
                 return true
             }
             if let nested = type.tagField(i) {
-                guard let child = encoder.words.encode(nested.name) else { return false }
                 encoder.tokens.append(.reference(nested.external == true ? 0 : 2))
-                encoder.tokens.append(.literal(child + (nested.nullable == true ? "OSg" : "O")))
-                if nested.nullable == true { encoder.next += 1 }
-                encoder.next += 2 // child identifier and nominal type
+                let parts = nested.name.split(separator: ".")
+                if parts.count == 2 {
+                    guard let parent = encoder.words.encode(String(parts[0])) else { return false }
+                    encoder.tokens.append(.literal(parent + "V"))
+                    encoder.next += 2
+                }
+                guard let leaf = parts.last else { return false }
+                let identifier = "." + String(leaf)
+                if encoder.positions[identifier] != nil {
+                    guard encoder.append(identifier) else { return false }
+                } else {
+                    guard let child = encoder.words.encode(String(leaf)) else { return false }
+                    encoder.tokens.append(.literal(child))
+                    encoder.positions[identifier] = encoder.next
+                    encoder.next += 1
+                }
+                encoder.tokens.append(.literal(nested.nullable == true ? "OSg" : "O"))
+                encoder.next += nested.nullable == true ? 2 : 1
                 return true
             }
             return encoder.append(type.spelling(i))
@@ -228,8 +242,15 @@ public enum SwiftSymbol {
     static func wrappedField(module: String, record: String, field: String, type: String, enumeration: Bool = false) -> String? {
         var words = Words()
         guard let module = words.encode(module), let parent = words.encode(record),
-              let member = words.encode(field), let type = words.encode(type) else { return nil }
-        return "$s" + module + parent + "V" + member + "AA" + type + (enumeration ? "O" : "V")
+              let member = words.encode(field) else { return nil }
+        var symbol = "$s" + module + parent + "V" + member + "AA"
+        let parts = type.split(separator: ".")
+        if enumeration && parts.count == 2 {
+            guard let owner = words.encode(String(parts[0])) else { return nil }
+            symbol += owner + "V"
+        } else if parts.count != 1 { return nil }
+        guard let leaf = words.encode(String(parts.last!)) else { return nil }
+        return symbol + leaf + (enumeration ? "O" : "V")
     }
 
     static func listField(module: String, record: String, field: String, element: String) -> String? {
