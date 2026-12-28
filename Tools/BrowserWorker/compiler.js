@@ -32,10 +32,10 @@ export class FTLSCompiler {
         }
     }
 
-    compile(source, {entry, fuel, liveView, floatBatch} = {}) {
+    compile(source, {entry, fuel, liveView, floatBatch, modifiers} = {}) {
         return new Promise((resolve, reject) => {
             if (!this.#worker) throw Error("Compiler closed");
-            const request = structuredClone({id: ++this.#next, source, entry, fuel, liveView, floatBatch});
+            const request = structuredClone({id: ++this.#next, source, entry, fuel, liveView, floatBatch, modifiers});
             const pending = {request, resolve, reject};
             this.#waiting.set(request.id, pending);
             if (this.#ready) this.#post(pending);
@@ -82,4 +82,52 @@ export async function compileFloatBatch(compiler, source, {name, arity, fuel = 1
             return output;
         },
     };
+}
+
+// The schema belongs to the host. Compile and decode against the same
+// snapshot even when a caller changes its configuration during an edit.
+export async function compileModifiers(compiler, source, schema, {fuel = 1} = {}) {
+    const {version, module, receiver, entry, methods} = structuredClone(schema);
+    if (!Number.isInteger(version) || version < 1 || version > 0xffffffff ||
+        !Array.isArray(methods) || !methods.length || methods.length > 128)
+        throw Error("Invalid modifier schema");
+    const modifiers = [String(version), module, receiver, entry];
+    for (const method of methods) {
+        const parameters = method.parameters ?? [];
+        if (!Array.isArray(parameters) || parameters.length > 6) throw Error("Invalid modifier parameters");
+        modifiers.push(method.module, method.name, String(parameters.length));
+        for (const {label, type, hasDefault = false} of parameters) {
+            if (typeof hasDefault !== "boolean") throw Error("Invalid parameter default");
+            modifiers.push(label, type, String(hasDefault));
+        }
+    }
+    const {wasm, diagnostic} = await compiler.compile(source, {modifiers, fuel});
+    if (diagnostic) throw Error(diagnostic);
+    const compiled = await WebAssembly.compile(wasm);
+    const {ftls_ops1, ftls_apply1} = new WebAssembly.Instance(compiled).exports;
+    const header = ftls_apply1();
+    const count = Number(header & 0xffffffffn);
+    if (Number(BigInt.asUintN(32, header >> 32n)) !== version || count > 64 ||
+        ftls_ops1.buffer.byteLength !== 65536) throw Error("Unexpected modifier interface");
+    const view = new DataView(ftls_ops1.buffer);
+    const operations = [];
+    for (let i = 0; i < count; ++i) {
+        const base = i * 32;
+        const method = methods[view.getUint32(base, true) - 1];
+        const mask = view.getUint32(base + 4, true);
+        if (!method || mask >>> (method.parameters?.length ?? 0)) throw Error("Invalid modifier record");
+        const args = Object.create(null);
+        for (const [j, p] of (method.parameters ?? []).entries()) {
+            if (!(mask & (1 << j))) {
+                if (!p.hasDefault) throw Error("Missing modifier argument");
+                continue;
+            }
+            const offset = base + 8 + 4 * j;
+            const value = p.type === "Int" ? view.getInt32(offset, true) : view.getFloat32(offset, true);
+            if (!Number.isFinite(value)) throw Error("Nonfinite modifier argument");
+            args[p.label] = value;
+        }
+        operations.push({name:method.name, module:method.module, arguments:args});
+    }
+    return {version, operations, wasm};
 }

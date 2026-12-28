@@ -521,3 +521,55 @@ private extension Buffer {
         local(0x20, r)
     }
 }
+
+extension WebAssembly {
+    // A closed literal chain needs neither a heap nor dynamic dispatch.
+    // Each invocation restores the table from a passive data segment.
+    static func modifiers(version: UInt32, words: [UInt32], fuel: UInt32) -> [UInt8] {
+        var module = Buffer()
+        module.bytes = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
+        var types = Buffer(), functions = Buffer(), memory = Buffer()
+        types.bytes = [1, 0x60, 0, 1, 0x7e] // () -> i64
+        functions.bytes = [1, 0]
+        memory.bytes = [1, 1, 1, 1] // one fixed page
+        module.section(1, types)
+        module.section(3, functions)
+        module.section(5, memory)
+        var globals = Buffer()
+        globals.bytes = [1, 0x7f, 1]
+        globals.literal(.i32, UInt64(fuel))
+        globals.byte(0x0b)
+        module.section(6, globals)
+        var exports = Buffer()
+        exports.unsigned(2)
+        for (name, kind) in [("ftls_ops1", UInt8(2)), ("ftls_apply1", UInt8(0))] {
+            exports.unsigned(name.utf8.count)
+            exports.bytes += name.utf8
+            exports.bytes += [kind, 0]
+        }
+        module.section(7, exports)
+        var count = Buffer()
+        count.unsigned(1)
+        module.section(12, count)
+        var body = Buffer(), code = Buffer()
+        body.byte(0)
+        body.consumeFuel()
+        body.bytes += [0x41, 0, 0x41, 0] // destination, source
+        body.literal(.i32, UInt64(words.count * 4))
+        body.bytes += [0xfc, 8, 0, 0] // memory.init 0
+        body.literal(.i64, UInt64(version) << 32 | UInt64(words.count / 8))
+        body.byte(0x0b)
+        code.unsigned(1)
+        code.chunk(body)
+        module.section(10, code)
+        var data = Buffer()
+        data.bytes = [1, 1] // one passive segment
+        data.unsigned(words.count * 4)
+        for word in words {
+            var little = word.littleEndian
+            withUnsafeBytes(of: &little) { data.bytes.append(contentsOf: $0) }
+        }
+        module.section(11, data)
+        return module.bytes
+    }
+}

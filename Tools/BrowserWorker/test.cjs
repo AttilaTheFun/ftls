@@ -126,6 +126,66 @@ async function check() {
         }, source);
         assert.deepEqual(bulk, bits);
         console.log("One Float batch matched 513 Swift results. Capacity, fuel, edits and recovery passed.");
+        const chain = await page.evaluate(async source => {
+            const {FTLSCompiler, compileModifiers} = await import("/compiler.js");
+            const compiler = new FTLSCompiler();
+            const amount = {label:"amount", type:"Float", hasDefault:true};
+            const schema = {
+                version:1, module:"ShakerScene", receiver:"Node", entry:"finish",
+                methods:[
+                    ...["oak", "steel"].map(name => ({module:"ShakerScene", name})),
+                    ...["varnished", "scratched", "dusty", "dirty", "rusty", "wet"].map(name =>
+                        ({module:"ShakerScene", name, parameters:[amount]})),
+                    {module:"Physics", name:"physical", parameters:[
+                        {label:"mass", type:"Float"},
+                        {label:"bounce", type:"Float", hasDefault:true},
+                        {label:"friction", type:"Float", hasDefault:true},
+                    ]},
+                    {module:"Destruction", name:"destructible", parameters:[
+                        {label:"energy", type:"Float", hasDefault:true},
+                        {label:"pieces", type:"Int", hasDefault:true},
+                    ]},
+                ],
+            };
+            try {
+                const pending = compileModifiers(compiler, source, schema);
+                schema.methods[1].name = "changed";
+                const first = await pending;
+                schema.methods[1].name = "steel";
+                const {instance} = await WebAssembly.instantiate(first.wasm);
+                const {ftls_apply1, ftls_ops1} = instance.exports;
+                if (ftls_apply1() !== 0x100000005n) throw Error("wrong interface version or count");
+                let trapped = false;
+                try { ftls_apply1(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                if (!trapped) throw Error("expected exhausted modifier guest");
+                let rejected = 0;
+                for (const edit of [source.replace("import Physics", ""),
+                                    source.replace("pieces: 7", "pieces: 1.5"),
+                                    source.replace("mass: 0.65", "mass: unknown")]) {
+                    try { await compileModifiers(compiler, edit, schema); }
+                    catch (e) { if (!e.message.includes("error:")) throw e; ++rejected; }
+                }
+                const edit = source.replace("steel().dirty().wet()", "oak().varnished().scratched().dusty()")
+                    .replace("mass: 0.65", "mass: 100, friction: 1.5").replace("energy: 0.8, pieces: 7", "pieces: 9");
+                const next = await compileModifiers(compiler, edit, schema);
+                const fresh = await compileModifiers(compiler, source, schema);
+                if (!first.wasm.every((b, i) => b === fresh.wasm[i]) || first.wasm.length !== fresh.wasm.length)
+                    throw Error("recovery changed the module");
+                return [rejected, first.operations, next.operations, ftls_ops1.buffer.byteLength];
+            } finally { compiler.close(); }
+        }, fs.readFileSync("Finish.swift", "utf8"));
+        assert.equal(chain[0], 3);
+        assert.deepEqual(chain[1].map(op => [op.name, op.arguments]), [
+            ["steel", {}], ["dirty", {}], ["wet", {}], ["physical", {mass:Math.fround(0.65)}],
+            ["destructible", {energy:Math.fround(0.8), pieces:7}],
+        ]);
+        assert.deepEqual(chain[2].map(op => [op.name, op.arguments]), [
+            ["oak", {}], ["varnished", {}], ["scratched", {}], ["dusty", {}],
+            ["physical", {mass:100, friction:1.5}], ["destructible", {pieces:9}],
+        ]);
+        assert.equal(chain[3], 65536);
+        fs.writeFileSync("operations.json", JSON.stringify(chain[1]));
+        console.log("Ordered modifier chains, argument masks, edits and diagnostics passed.");
         const view = await page.evaluate(async () => {
             const {FTLSCompiler} = await import("/compiler.js");
             const {compileView} = await import("/live-view.js");

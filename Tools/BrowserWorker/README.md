@@ -113,6 +113,70 @@ function taking 1 through 16 Floats and returning one Float.
   such as finite, positive radii before replacing a mesh. Keep
   persistent state and undo history in the host.
 
+## Specialize a chain of value-returning methods
+
+A trusted host supplies a versioned interface. The edited function
+remains ordinary Swift, including imports. The compiler accepts one
+free function taking and returning the same receiver type. Its body
+returns that argument or a chain of calls with labeled, numeric literal
+arguments. The host declares the visible methods, types and which
+arguments have defaults. Missing imports, ambiguous methods, wrong
+labels and out-of-range literals produce diagnostics.
+
+```js
+import {FTLSCompiler, compileModifiers} from "./compiler.js";
+
+const compiler = new FTLSCompiler();
+const schema = {
+    version: 1, module: "Scene", receiver: "Model", entry: "finish",
+    methods: [
+        {module: "Materials", name: "metallic"},
+        {module: "Physics", name: "physical", parameters: [
+            {label: "mass", type: "Float"},
+            {label: "friction", type: "Float", hasDefault: true},
+        ]},
+    ],
+};
+const candidate = await compileModifiers(compiler, `
+    import Scene
+    import Materials
+    import Physics
+    func finish(_ item: Model) -> Model {
+        item.metallic().physical(mass: 100)
+    }
+`, schema);
+console.log(candidate.operations);
+compiler.close();
+```
+
+The Swift API is `WasmModifierInterface.compile(_:fuel:parser:)`.
+Both hosts compile the full chain to a constant table. A single
+`ftls_apply1() -> i64` call spends one fuel unit and copies the table
+to offset zero of a fixed page exported as `ftls_ops1`. The high 32
+bits of the return value are the host interface version, the low 32
+bits are the operation count. Each operation is eight little-endian
+words. The first word is the one-based index into the method table.
+The second is a supplied-argument mask, bit zero for parameter zero.
+The next six hold Float32 or signed wasm32 Int values by parameter
+position. Unused words are zero. The host must bump its version
+whenever it changes the interface, including ordering.
+
+The JavaScript helper returns ordered `{module, name, arguments}`
+records with defaults omitted. Apply them to one copy of the current
+value, validate it and publish the newest successful edit as a single
+undo step. Never install a candidate from a different schema version.
+The guest has no host imports, pointers to the scene or per-method
+dispatch. This is a specialization for literal chains, with at most
+128 declared methods, six named parameters per method and 64 operations
+subject to parser depth limits. It does not compile the host libraries
+or general protocol witnesses, closures or computed arguments.
+
+See [Finish.swift](Finish.swift) and [the Worker test](test.cjs) for
+Shaker's real API. Set `FTLS_SHAKER_ROOT` to a Shaker checkout when
+running Check.swift to also replay the Chromium operations against
+the five Swift modules and compare the complete Node to stock Swift.
+The optional reference requires a matching API, tested with b63af581.
+
 ## A SwiftUI screen
 
 `Compiler.liveView(configuration:)` compiles one ordinary Swift source

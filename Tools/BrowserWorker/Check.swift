@@ -37,7 +37,7 @@ func checkWorker() throws {
     let work = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: work, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: work) }
-    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "verify-radius.cjs"] {
+    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "Finish.swift", "verify-radius.cjs"] {
         try files.copyItem(at: test.appendingPathComponent(file), to: work.appendingPathComponent(file))
     }
 
@@ -69,6 +69,25 @@ func checkWorker() throws {
     try run(["swiftc", "-j", "1", "Radius.swift", test.appendingPathComponent("Reference.swift").path,
              "-o", "reference"], in: work)
     try run(["node", "test.cjs"], in: work)
+    if let shaker = ProcessInfo.processInfo.environment["FTLS_SHAKER_ROOT"] {
+        // Optional oracle against the host's actual Swift modules. Nothing
+        // from these modules is linked into the compiler or staged site.
+        let sources = URL(fileURLWithPath: shaker, isDirectory: true).appendingPathComponent("Sources")
+        let native = ["swiftc", "-parse-as-library", "-swift-version", "6", "-j", "1", "-I", "."]
+        var objects: [String] = []
+        for module in ["ShakerGeometry", "ShakerMaterials", "ShakerScene", "Physics", "Destruction"] {
+            let inputs = try files.contentsOfDirectory(at: sources.appendingPathComponent(module),
+                                                       includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
+            let output = module + ".o"
+            try run(native + ["-whole-module-optimization", "-emit-module", "-module-name", module,
+                              "-c", "-o", output] + inputs, in: work)
+            objects.append(output)
+        }
+        try run(native + ["Finish.swift", test.appendingPathComponent("ModifierReference.swift").path,
+                          "-o", "modifier-reference"] + objects, in: work)
+        try run(["./modifier-reference"], in: work)
+    }
     if let destination {
         try files.createDirectory(at: destination, withIntermediateDirectories: false)
         for file in ["ftls.wasm", "worker.js", "compiler.js", "live-view.js"] {
