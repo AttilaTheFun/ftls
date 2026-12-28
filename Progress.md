@@ -1526,3 +1526,28 @@ JSONValue compiles as a module. The 20-file isolated Visor consumer,
 stock relink and Bazel manifest and graph audit passed. The full worker
 received all 124 tracked originals and still stopped at AdminAuditEntry
 before the app build and tests.
+
+## Local parser loops and recursive collection transforms
+
+Local functions can now end with a guarded integer range loop and a
+result. A failing guard can return from the local function and preserve
+the enclosing parser's position. A literal while true without a break
+can finish a non-void function. Recursive lists and String-keyed maps
+support map to String arrays. Dictionary iteration snapshots keys
+once. Double rounding and signed Int64 conversion cover the integer
+formatting path.
+
+On Nimbus Linux ARM64, 15b1233 passed SwiftPM (128 compiler tests,
+9 inventory tests, 32 differential tests), Bazel and both worker
+modes. The parser matched all 124 originals. Node checked all Unicode
+scalars in Fast and Compatible. An additional guarded loop client on
+4e2d99b matched stock over 20,020 inputs at -Onone and -O including
+a stock object relinked against FTLS. CI now exercises the parser
+position after failure and formatting recursive collections.
+
+26 of 28 bodies from JSONValue.swift lowered to IR in isolation.
+The two integer getters require an extension from another file.
+Public recursive enum emission is still outstanding. The 20-file
+stock client, relink, Bazel consumer and action audit passed. The full
+worker saw all 124 original files and stopped on AdminAuditEntry.swift
+at line 8 before the app build and tests.

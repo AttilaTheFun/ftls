@@ -9,7 +9,7 @@ enum CellOperation: String, CaseIterable {
     case getFlag, getInteger, getReal, getText, getList, getMap
     case makeList, copyList, dropList, countList, equalList
     case makeMap, copyMap, dropMap, countMap, equalMap
-    case at, find, append, insert
+    case at, find, append, insert, keys
 
     var signature: Signature {
         let ref = Scalar.nativeUInt
@@ -26,7 +26,7 @@ enum CellOperation: String, CaseIterable {
         case .getInteger, .countList, .countMap: return Signature(parameters: [ref], result: .nativeInt)
         case .getReal: return Signature(parameters: [ref], result: .f64)
         case .getText: return Signature(parameters: [ref], result: .u64, moreResults: [.u64], swiftString: true)
-        case .getList, .getMap, .copyList, .copyMap: return Signature(parameters: [ref], result: ref)
+        case .getList, .getMap, .copyList, .copyMap, .keys: return Signature(parameters: [ref], result: ref)
         case .makeList, .makeMap: return Signature(parameters: [], result: ref)
         case .equalList, .equalMap: return Signature(parameters: [ref, ref], result: .bool)
         case .at: return Signature(parameters: [ref, .nativeInt], result: ref)
