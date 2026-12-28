@@ -165,6 +165,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.stringFields != nil || $0.literalDefault != nil }) == true { return 43 }
         if records?.contains(where: { $0.embedded?.direct == true }) == true { return 42 }
         if records?.contains(where: { $0.coding.contains { $0.fallback != nil } }) == true { return 41 }
         for record in records ?? [] {
@@ -258,6 +259,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                           !record.sendable || child.sendable, !record.equatable || child.equatable,
                           !record.hashable || child.hashable else {
                         throw file.error(0, "missing or incompatible String wrapper")
+                    }
+                }
+                for group in record.stringFields ?? [] {
+                    guard let child = wordRecords.first(where: { $0.name == group.type }),
+                          child.asGroup(at: group.index) == group,
+                          !record.sendable || child.sendable, !record.equatable || child.equatable,
+                          !record.hashable || child.hashable else {
+                        throw file.error(0, "missing or incompatible stored String aggregate")
                     }
                 }
                 if let field = record.embedded {

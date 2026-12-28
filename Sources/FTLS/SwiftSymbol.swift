@@ -139,6 +139,15 @@ public enum SwiftSymbol {
         guard let first = type.parameters.first else { return symbol + (position == 2 ? "ACycfC" : "AEycfC") }
         var encoder = Types(words: words, next: words.seen.count + position / 2)
         func parameter(_ i: Int, to encoder: inout Types) -> Bool {
+            if let group = type.group(i) {
+                if encoder.positions[group.type] != nil { return encoder.append(group.type) }
+                guard let name = encoder.words.encode(group.type) else { return false }
+                encoder.tokens.append(.reference(0))
+                encoder.tokens.append(.literal(name + "V"))
+                encoder.positions[group.type] = encoder.next + 1
+                encoder.next += 2
+                return true
+            }
             if let child = type.embedded, child.index == i {
                 if encoder.positions[child.type] != nil {
                     guard encoder.append(child.type) else { return false }

@@ -94,7 +94,12 @@ extension ValueChecker {
         let spare = record.tags.first(where: { $0.nullable == true }).flatMap { child in
             child.nullable == true ? (child.index + 1) << 16 | child.cases.count : nil
         } ?? 0
-        body.code += [.literal(.nativeUInt, UInt64(record.shape)), .literal(.nativeUInt, UInt64(spare)),
+        if let shape = index.shapeAccessors[name] {
+            body.code.append(.call(index.functions.count + shape))
+        } else {
+            body.code.append(.literal(.nativeUInt, UInt64(record.shape)))
+        }
+        body.code += [.literal(.nativeUInt, UInt64(spare)),
                       .literal(.nativeUInt, 0), .call(index.functions.count + accessor)]
     }
 

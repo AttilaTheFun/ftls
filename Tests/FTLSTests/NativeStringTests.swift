@@ -342,6 +342,49 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func nestedStringLayoutValidation() throws {
+    let source = """
+        public struct Node: Codable {
+            public var key: String
+            public var label: String
+            public var path: String
+            public init(key: String, label: String, path: String) {
+                self.key = key
+                self.label = label
+                self.path = path
+            }
+        }
+        public struct Edge: Codable {
+            public var name: String
+            public var source: Node
+            public var target: Node
+            public var weight: Int
+            public init(name: String, source: Node, target: Node, weight: Int = 17) {
+                self.name = name
+                self.source = source
+                self.target = target
+                self.weight = weight
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Network", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Edge.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    let data = try JSONEncoder().encode(api)
+    let restored = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    #expect(try restored.swiftDeclarations().contains("Swift.Int = 17"))
+    let json = String(decoding: data, as: UTF8.self)
+    for width in [4, Int.max] {
+        let changed = json.replacingOccurrences(of: #""count":3"#, with: #""count":"# + String(width))
+        #expect(changed != json)
+        let bad = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try bad.swiftDeclarations() }
+    }
+}
+
 @Test func recordFieldLimit() throws {
     func source(_ count: Int) -> String {
         let fields = (1..<count).map { "v\($0)" }

@@ -110,6 +110,7 @@ struct ValueIndex: Sendable {
     private(set) var enumAccessors: [String: Int] = [:]
     private(set) var enumRead = 0
     private(set) var listReaders: [String: Int] = [:]
+    private(set) var shapeAccessors: [String: Int] = [:]
     private(set) var listAccessors: [String: Int] = [:]
     private(set) var nativeOperations: [CellOperation: Int] = [:]
     private(set) var payloadBits = 0
@@ -353,9 +354,14 @@ struct ValueIndex: Sendable {
             let elements = Set(wordRecords.values.flatMap { $0.lists.map(\.element) })
                 .union(wordRecords.values.compactMap { $0.rawString == true || $0.directPair || $0.embedded != nil ? $0.name : nil })
             for element in elements.sorted() where element != "String" {
-                guard let elementRecord = wordRecords[element], !elementRecord.usesTable,
+                guard let elementRecord = wordRecords[element],
                       let prefix = SwiftSymbol.recordContext(module: module.name, name: element) else {
                     throw SourceFile(name: module.name, source: "").error(0, "unsupported record array element")
+                }
+                if elementRecord.usesTable {
+                    shapeAccessors[element] = imports.count
+                    imports.append(ImportedFunction(payload: prefix + "Ma_ftlsShape",
+                                                    Signature(parameters: [], result: .nativeUInt)))
                 }
                 listAccessors[element] = imports.count
                 imports.append(ImportedFunction(payload: prefix + "Ma",

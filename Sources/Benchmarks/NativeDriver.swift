@@ -829,6 +829,61 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     func write(_ name: String, _ source: String) throws {
         try source.write(toFile: path(name), atomically: true, encoding: .utf8)
     }
+    // Cover each direct optional width with its payload starting in
+    // x6 or x7. Swift splits the remaining arguments across the stack.
+    var edges = ""
+    var calls = ""
+    for width in 1...3 {
+        let child = "Payload" + String(width)
+        let words = (0..<width).map { "p" + String($0) }
+        let declarations = words.map { "public var \($0): Int" }.joined(separator: "\n")
+        let parameters = words.map { "\($0): Int" }.joined(separator: ", ")
+        let assignments = words.map { "self.\($0) = \($0)" }.joined(separator: "\n")
+        let values = words.enumerated().map { "\($1): \(-41 - $0)" }.joined(separator: ", ")
+        edges += """
+            public struct \(child): Codable, Hashable {
+                \(declarations)
+                public init(\(parameters)) {
+                    \(assignments)
+                }
+            }
+
+            """
+        for first in [6, 7] {
+            let parent = "Spill" + String(width) + "At" + String(first)
+            let pad = first == 7 ? "public var pad: Int" : ""
+            let argument = first == 7 ? "pad: Int, " : ""
+            let assign = first == 7 ? "self.pad = pad" : ""
+            let extra = first == 7 ? "pad: 71, " : ""
+            edges += """
+                public struct \(parent): Codable, Hashable {
+                    public var left: String
+                    public var middle: String
+                    public var right: String
+                    \(pad)
+                    public var item: \(child)?
+                    public var last: Int
+                    public init(left: String, middle: String, right: String, \(argument)item: \(child)?, last: Int) {
+                        self.left = left
+                        self.middle = middle
+                        self.right = right
+                        \(assign)
+                        self.item = item
+                        self.last = last
+                    }
+                }
+
+                """
+            calls += """
+                for item in [nil, \(child)(\(values))] {
+                    let row = \(parent)(left: long, middle: "m", right: long, \(extra)item: item, last: -73)
+                    precondition(row.item == item && row.last == -73 && row.right == long)
+                }
+
+                """
+        }
+    }
+    try write("Spills.swift", edges)
     // Exercise a high mask bit, scattered ARC fields, outgoing spills,
     // extended substitutions, and a getter past the old fixed LR slot.
     let slots = 0..<72
@@ -971,6 +1026,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Log.swift", """
+        public struct BundlePart: Codable, Hashable {
+            public var label: String
+            public var source: String
+            public var text: String
+            public init(label: String, source: String, text: String) {
+                self.label = label
+                self.source = source
+                self.text = text
+            }
+        }
         public struct Volume: Codable, Hashable {
             public var count: Int
             public var start: Int64
@@ -1035,6 +1100,46 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Projection.swift", """
+        public struct PartFirst: Codable, Hashable {
+            public var source: BundlePart
+            public var name: String
+            public init(source: BundlePart, name: String) {
+                self.source = source
+                self.name = name
+            }
+        }
+        public struct BundlePair: Codable, Hashable {
+            public var name: String
+            public var first: BundlePart
+            public var second: BundlePart
+            public var limit: Int
+            public var note: String?
+            public init(name: String, first: BundlePart, second: BundlePart, limit: Int = 17, note: String? = nil) {
+                self.name = name
+                self.first = first
+                self.second = second
+                self.limit = limit
+                self.note = note
+            }
+        }
+        public struct Archive: Codable {
+            public var name: String
+            public var rows: [Wide]
+            public var labels: [String]
+            public var count: Int
+            public init(name: String, rows: [Wide], labels: [String], count: Int) {
+                self.name = name
+                self.rows = rows
+                self.labels = labels
+                self.count = count
+            }
+        }
+        public func loadWide(_ value: String) -> String {
+            let source: [Tree] = [.text(value), .empty]
+            let rows = source.compactMap(Wide.init(tree:))
+            let archive = Archive(name: "sample", rows: rows, labels: [], count: 1)
+            return archive.rows[0].v67
+        }
         extension Wide {
             public var tree: Tree { .text(v67) }
             public init?(tree: Tree) {
@@ -1503,7 +1608,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    let names = ["Spills", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -1528,6 +1633,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(a != clone && a[0] != a[1] && a[1] != a[2] && a[2] != a[3])
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
+        \#(calls)
         let volume = Volume(count: 3, start: 1 << 34, end: 1 << 42)
         let mount = Mount(name: long, label: long, volume: volume, path: long)
         var alternate = mount
@@ -1541,6 +1647,52 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         alternate.volume = volume
         alternate.volume?.count = 4
         precondition(alternate.volume?.count == 4 && mount.volume?.count == 3)
+        let leftPart = BundlePart(label: long, source: "one", text: long)
+        let rightPart = BundlePart(label: "two", source: long, text: "ok")
+        struct StockPart: Codable, Hashable {
+            var label, source, text: String
+        }
+        struct StockPartFirst: Codable, Hashable {
+            var source: StockPart
+            var name: String
+        }
+        @inline(never) func isPresent<T>(_ value: T?) -> Bool { value != nil }
+        @inline(never) func checkOptional<T: Equatable>(_ value: T?, _ example: T) -> [Bool] {
+            var array: [T?] = [nil, value, example]
+            let copy = array
+            array[2] = nil
+            var table: [Int: T] = [1: example]
+            table[2] = value
+            return [isPresent(value), isPresent(array[0]), isPresent(array[1]),
+                    isPresent(array[2]), copy[2] == example, table[1] == example,
+                    isPresent(table[2]), isPresent(table[3])]
+        }
+        @inline(never) func outerNil<T>(_: T.Type) -> T?? { nil }
+        let leading = PartFirst(source: leftPart, name: long)
+        let stockLeading = StockPartFirst(source: StockPart(label: long, source: "one", text: long), name: long)
+        precondition(MemoryLayout<PartFirst>.size == MemoryLayout<StockPartFirst>.size)
+        precondition(MemoryLayout<PartFirst?>.stride == MemoryLayout<StockPartFirst?>.stride)
+        precondition(MemoryLayout<PartFirst?>.alignment == MemoryLayout<StockPartFirst?>.alignment)
+        for present in [false, true] {
+            let value: PartFirst? = present ? leading : nil
+            let stockValue: StockPartFirst? = present ? stockLeading : nil
+            let expected = checkOptional(stockValue, stockLeading)
+            precondition(expected == [present, false, present, false, true, true, present, false])
+            precondition(checkOptional(value, leading) == expected)
+        }
+        // The outer nil has a nonzero extra inhabitant. A plain nil can
+        // zero the entire record and conceal a misplaced discriminator.
+        let tagWord = withUnsafeBytes(of: outerNil(PartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
+        let stockWord = withUnsafeBytes(of: outerNil(StockPartFirst.self)) { $0.load(fromByteOffset: 8, as: UInt.self) }
+        precondition(stockWord == 1 && tagWord == stockWord)
+        let pair = BundlePair(name: long, first: leftPart, second: rightPart, note: long)
+        var edited = pair
+        edited.first = rightPart
+        edited.second.label = long
+        precondition(edited.first == rightPart && pair.first == leftPart && pair.limit == 17)
+        let pairBytes = try JSONEncoder().encode(pair)
+        let pairCopy = try JSONDecoder().decode(BundlePair.self, from: pairBytes)
+        precondition(pairCopy == pair && Set([pairCopy, pair, edited]).count == 2)
         let sparse = Entry(key: long, level: .info, label: "")
         for record: [String: Any] in [["key": long], ["key": long, "level": NSNull(), "label": NSNull(), "notes": NSNull()]] {
             let bytes = try JSONSerialization.data(withJSONObject: record)
@@ -1565,6 +1717,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition((children[3].value as? Log.State?) == .some(prior))
         }
         let large = Wide(title: long, \#(values.joined(separator: ", ")))
+        precondition(loadWide(long) == long)
         precondition(large.id == long && large.ready && large.v68 && large.v65 == long && large.v70 == nil)
         precondition(large.v67 == long && large.v69 == -17 && large.v66 == 66)
         precondition(Wide(tree: large.tree) == large && Wide(tree: .number(2)) == nil)
