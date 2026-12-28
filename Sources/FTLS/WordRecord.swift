@@ -15,6 +15,15 @@ struct WordRecord: Codable, Equatable, Sendable {
     let equatable: Bool
     var nested: Nested?
     var numeric: Numeric?
+    var realMask: UInt8?
+    var projections: [Projection]?
+    struct Projection: Codable, Equatable, Sendable {
+        let name: String
+        let type: String
+        let initializer: Bool
+    }
+    func isDouble(_ i: Int) -> Bool { (realMask ?? 0) & (1 << i) != 0 }
+
     var identity: Identity?
 
     enum Identity: String, Codable, Sendable { case stored, computed }
@@ -70,7 +79,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         // Extended managed shapes always have at least one String, so
         // their high half distinguishes them from the original 16 bits.
         if extended {
-            return fields.count | ((Int(booleans) | tag) << 8) | (Int(strings) << 16) | (Int(nullableStrings) << 24)
+            return fields.count | ((Int(booleans) | tag) << 8) | (Int(strings) << 16) | (Int(nullableStrings) << 24) | (Int(realMask ?? 0) << 32)
         }
         return fields.count | ((Int(booleans) | tag) << 4) | ((Int(optional) | tag) << 8) | (Int(strings) << 12)
     }
@@ -78,6 +87,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     func isMutable(_ i: Int) -> Bool { mutable & (1 << i) != 0 }
     func spelling(_ i: Int) -> String {
         if let nested, nested.index == i { return nested.name }
+        if isDouble(i) { return "Double" }
         if isInt64(i) { return "Int64" }
         if isOptionalDouble(i) { return "Double?" }
         if isString(i) { return isNullableString(i) ? "String?" : "String" }
@@ -126,6 +136,16 @@ struct WordRecord: Codable, Equatable, Sendable {
                   coding.map(\.index) == Array(fields.indices),
                   coding.allSatisfy({ $0.key != nil && !$0.decodeDefault }) else { return false }
             bytes |= 1 << nested.index
+        }
+        if let realMask {
+            guard extended, managed != nil, realMask != 0, Int(realMask) < (1 << fields.count),
+                  realMask & (strings | bytes) == 0, coding.allSatisfy({ $0.key != nil && !$0.decodeDefault })
+            else { return false }
+        }
+        if let projections {
+            guard indirect, managed != nil, !projections.isEmpty, internalWords <= 16,
+                  projections.allSatisfy({ isIdentifier($0.name) && isIdentifier($0.type) &&
+                                          $0.name != "_" && $0.type != "_" }) else { return false }
         }
         if let managed {
             // Adjacent byte fields require packed offsets. Reject that layout
@@ -220,7 +240,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         var mutable: UInt8 = 0, optional: UInt8 = 0
         var strings: UInt8 = 0, booleans: UInt8 = 0, nullableStrings: UInt8 = 0
-        var wide: UInt8 = 0, doubles: UInt8 = 0
+        var wide: UInt8 = 0, doubles: UInt8 = 0, reals: UInt8 = 0
         var coding: [Coding] = []
         for i in order {
             let field = record.fields[i]
@@ -233,6 +253,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             switch spelling {
             case "Int", "Int?": break
             case "Int64" where parts.count == 1: wide |= 1 << i
+            case "Double" where parts.count == 1: reals |= 1 << i
             case "Double?" where parts.count == 1: doubles |= 1 << i
             case "String?" where parts.count == 1:
                 strings |= 1 << i
@@ -255,7 +276,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             let preserve = keys[i] == nil || (!variable && initial != nil)
             coding.append(Coding(index: i, key: keys[i], decodeDefault: preserve, value: preserve ? value : nil))
         }
-        let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer }
+        let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer && $0.result == "Self" }
         guard initializers.count == 1, let initializer = initializers.first else { return nil }
         var parameters: [Int] = []
         var defaults: UInt8 = 0, trueDefaults: UInt8 = 0
@@ -287,7 +308,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         let type = Self(name: name, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters, managed: managed,
                         coding: coding, sendable: bases.contains("Sendable"),
-                        hashable: bases.contains("Hashable"), equatable: record.equatable, nested: child, numeric: numeric, identity: identity)
+                        hashable: bases.contains("Hashable"), equatable: record.equatable, nested: child, numeric: numeric,
+                        realMask: reals == 0 ? nil : reals, identity: identity)
         return type.valid(module: module) ? type : nil
     }
 
@@ -327,6 +349,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             return parameter + (managed.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
         }.joined(separator: ", ")
         source += "  public init(\(labels))\n"
+        for projection in projections ?? [] {
+            let label = quoted(projection.name), type = quoted(projection.type)
+            if projection.initializer { source += "  public init?(\(label): \(type))\n" }
+            else { source += "  public var \(label): \(type) { get }\n" }
+        }
         source += "  public init(from decoder: any Swift.Decoder) throws\n"
         source += "  public func encode(to encoder: any Swift.Encoder) throws\n"
         if equatable {

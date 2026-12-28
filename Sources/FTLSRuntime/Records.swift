@@ -100,6 +100,12 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             completed += 1
             continue
         }
+        if entry.double && !entry.optional {
+            let value = try container.decode(Double.self, forKey: entry.key)
+            destination.storeBytes(of: value, toByteOffset: entry.offset, as: Double.self)
+            completed += 1
+            continue
+        }
         if entry.double {
             let value = try container.decodeIfPresent(Double.self, forKey: entry.key)
             destination.storeBytes(of: value ?? 0, toByteOffset: entry.offset, as: Double.self)
@@ -141,6 +147,8 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
             try container.encode(entry.rawValue(source), forKey: entry.key)
         } else if entry.boolean {
             try container.encode(source.load(fromByteOffset: entry.offset, as: Bool.self), forKey: entry.key)
+        } else if entry.double && !entry.optional {
+            try container.encode(source.load(fromByteOffset: entry.offset, as: Double.self), forKey: entry.key)
         } else if entry.double {
             try container.encodeIfPresent(optionalDouble(source, entry.offset), forKey: entry.key)
         } else if entry.int64 {
@@ -161,6 +169,7 @@ private struct RecordShape {
     // Larger managed layouts use three full bytes of masks. String?
     // shares String's width and has a null object word when absent.
     var extended: Bool { bits > 0xffff }
+    func real(_ i: Int) -> Bool { bits & (1 << (32 + i)) != 0 }
     func byte(_ i: Int) -> Bool { bits & ((extended ? 256 : 16) << i) != 0 }
     func optional(_ i: Int) -> Bool { !extended && bits & (256 << i) != 0 && !byte(i) }
     func string(_ i: Int) -> Bool { bits & ((extended ? 65536 : 4096) << i) != 0 }
@@ -183,6 +192,10 @@ public func equalWords(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape
         } else if layout.string(i) {
             if (lhs + offset).assumingMemoryBound(to: String.self).pointee !=
                 (rhs + offset).assumingMemoryBound(to: String.self).pointee { return false }
+        } else if layout.real(i) {
+            if lhs.load(fromByteOffset: offset, as: Double.self) != rhs.load(fromByteOffset: offset, as: Double.self) {
+                return false
+            }
         } else if layout.optional(i) {
             if optionalInt(lhs, offset) != optionalInt(rhs, offset) { return false }
         } else if layout.byte(i) {
@@ -249,6 +262,8 @@ public func hashKeyed(_ hasher: inout Hasher, _ source: UnsafeRawPointer, _ keys
             hasher.combine((source + entry.offset).assumingMemoryBound(to: String?.self).pointee)
         } else if entry.string {
             hasher.combine((source + entry.offset).assumingMemoryBound(to: String.self).pointee)
+        } else if entry.double && !entry.optional {
+            hasher.combine(source.load(fromByteOffset: entry.offset, as: Double.self))
         } else if entry.double {
             hasher.combine(optionalDouble(source, entry.offset))
         } else if entry.int64 {

@@ -67,6 +67,7 @@ struct Declaration: Sendable {
     let function: Function
     var signature: Signature
     var linkName: String?
+    var projection: WordRecord.Projection?
     var unionEntry: (owner: String, entry: UnionEntry)?
     var enumEntry: String?
     var symbol: String { linkName ?? function.name }

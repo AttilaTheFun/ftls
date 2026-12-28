@@ -163,6 +163,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.realMask != nil || $0.projections != nil }) == true { return 14 }
         if unions?.contains(where: { $0.entries != nil }) == true { return 13 }
         if unions != nil { return 12 }
         if integers != nil { return 11 }
@@ -211,6 +212,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             for record in wordRecords {
                 guard record.valid(module: name), owners.insert(record.name).inserted else {
                     throw file.error(0, "invalid or duplicate record in \(name)")
+                }
+                for entry in record.projections ?? [] {
+                    guard unions?.contains(where: { $0.name == entry.type }) == true,
+                          let symbol = SwiftSymbol.projection(module: name, owner: record.name, entry: entry),
+                          symbols.insert(symbol).inserted else { throw file.error(0, "invalid record projection") }
                 }
             }
         }
@@ -333,6 +339,7 @@ extension Index {
         var rawEnums: [ModuleInterface.RawEnum] = []
         var unions: [UnionLayout] = []
         var wordRecords: [WordRecord] = []
+        var projections: [String: [WordRecord.Projection]] = [:]
         var unionMembers: [String: [UnionEntry]] = [:]
         var enumMembers: [String: [ModuleInterface.RawEnum.Member]] = [:]
         var initializers: Set<String> = []
@@ -412,6 +419,25 @@ extension Index {
                 if let record = values?.wordRecords[fn.owner] {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
+                    if !fn.isPublic && (fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?")) {
+                        declarations[slot].linkName = prefix + "local_\(slot)"
+                        continue
+                    }
+                    if fn.isPublic, let info = values?.functions[slot], record.indirect, record.managed != nil,
+                       fn.kind == .getter || (fn.kind == .initializer && fn.result == "Self?" && labels.count == 1 &&
+                           labels[0] != "_" && info.parameters[0].defaultValue == nil),
+                       case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,
+                       values?.nativeUnions[type] != nil {
+                        let entry = WordRecord.Projection(name: fn.kind == .getter ? fn.name : labels[0],
+                                                          type: type, initializer: fn.kind == .initializer)
+                        guard let symbol = SwiftSymbol.projection(module: module.name, owner: fn.owner, entry: entry) else {
+                            throw tree.file.error(fn.offset, "unsupported enum projection symbol")
+                        }
+                        declarations[slot].linkName = symbol + "_ftls"
+                        declarations[slot].projection = entry
+                        projections[fn.owner, default: []].append(entry)
+                        continue
+                    }
                     if record.identity == .computed, fn.kind == .getter, fn.isPublic,
                        fn.name == "id", fn.result == "String", signature.parameters.count == record.words,
                        signature.result == .u64, signature.moreResults == [.u64],
@@ -528,6 +554,7 @@ extension Index {
             }
         }
         // Extensions may precede the file containing the type.
+        for i in wordRecords.indices { wordRecords[i].projections = projections[wordRecords[i].name] }
         for i in unions.indices { unions[i].entries = unionMembers[unions[i].name] }
         for i in rawEnums.indices {
             rawEnums[i].members = enumMembers.removeValue(forKey: rawEnums[i].name)
