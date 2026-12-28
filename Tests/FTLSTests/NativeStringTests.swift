@@ -254,9 +254,11 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
     for replacement in [
         "public var x: Int?",
-        "public var x: Int = 0",
+        "public var x: Int = unknown()",
         "public let x: Int = 1",
         "var x: Int",
+        "public var x: Int\n    private enum CodingKeys: String, CodingKey { case x }",
+        "public var x: Int\n    private enum CodingKeys: String, CodingKey { case z, y }",
         "public var x: Int\n    enum CodingKeys: String { case x, y }",
     ] {
         let invalid = source.replacingOccurrences(of: "public var x: Int", with: replacement)

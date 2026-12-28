@@ -82,6 +82,9 @@ import WireValues
         #expect(String(decoding: encoded, as: UTF8.self) == wire)
         let copy = try JSONDecoder().decode(T.self, from: encoded)
         #expect(copy == value)
+        @inline(never) func box(_ item: Any) -> [Any] { [item, item] }
+        let copies = box(value)
+        #expect((copies[1] as? T) == value)
         let items: [T??] = [nil, .some(nil), .some(.some(copy))]
         guard case .none = items[0], case .some(.none) = items[1], case .some(.some(let last)) = items[2] else {
             Issue.record("nested Optional layout")
@@ -109,5 +112,59 @@ import WireValues
         #expect(key.stringValue == "rows")
         #expect(context.codingPath.last?.intValue == 0)
     }
+}
+
+@Test func importedOptionalRecords() throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let decoder = JSONDecoder()
+    let empty = Snapshot(count: 3, limit: nil)
+    #expect(MemoryLayout<Snapshot>.size == 25)
+    #expect(MemoryLayout<Snapshot>.stride == 32)
+    #expect(empty.revision == 7 && empty.count == 3 && empty.limit == nil)
+    let encoded = try encoder.encode(empty)
+    #expect(String(decoding: encoded, as: UTF8.self) == #"{"count":3,"revision":7}"#)
+    for text in [#"{"count":3}"#, #"{"count":3,"limit":null,"revision":"ignored"}"#] {
+        let copy = try decoder.decode(Snapshot.self, from: Data(text.utf8))
+        #expect(copy == empty)
+        #expect([empty: 8][copy] == 8)
+    }
+    do {
+        _ = try decoder.decode([Snapshot].self, from: Data("[{}]".utf8))
+        Issue.record("defaulted var decoded without required key")
+    } catch DecodingError.keyNotFound(let key, let context) {
+        #expect(key.stringValue == "count")
+        #expect(context.codingPath.last?.intValue == 0)
+    }
+    let mapping = Mapping(count: 3, size: 0)
+    let wire = try encoder.encode(mapping)
+    #expect(String(decoding: wire, as: UTF8.self) == #"{"n":3,"s":0}"#)
+    let restored = try decoder.decode(Mapping.self, from: wire)
+    #expect(restored.hidden == -9 && restored == mapping)
+    do {
+        _ = try decoder.decode([Mapping].self, from: Data(#"[{"s":false}]"#.utf8))
+        Issue.record("invalid optional value decoded")
+    } catch DecodingError.typeMismatch(_, let context) {
+        #expect(context.codingPath.first?.intValue == 0)
+        #expect(context.codingPath.last?.stringValue == "s")
+    }
+    var ranges = [RangePair]()
+    for first: Int? in [nil, 0, Int.min] {
+        for last: Int? in [nil, 0, Int.max] {
+            let pair = RangePair(start: first, end: last)
+            #expect(pair.start == first && pair.end == last)
+            ranges.append(pair)
+        }
+    }
+    let copies = try decoder.decode([RangePair].self, from: encoder.encode(ranges))
+    #expect(copies == ranges)
+    #expect(Set(copies + ranges).count == 9)
+    ranges[8].start = nil
+    ranges[8].end = nil
+    #expect(ranges[8] == ranges[0])
+    #expect(ranges[8].hashValue == ranges[0].hashValue)
+    var other = mapping
+    other.hidden = 0
+    #expect(other != mapping)
 }
 #endif

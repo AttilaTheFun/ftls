@@ -858,3 +858,22 @@ func applicationSources() throws {
     #expect(snapshot(tree).contains { $0.hasPrefix("tryExpr ") && $0.hasSuffix(" ? 1") })
     #expect(try snapshot(tree) == snapshot(SwiftSyntaxParser().parse(file)))
 }
+
+@Test func privateCodingKeys() throws {
+    let file = SourceFile(name: "Keys.swift", source: """
+        public struct Payload: Codable {
+            public var count: Int
+            public var hidden: Int = -9
+            public var size: Int?
+            private enum CodingKeys: String, CodingKey {
+                case size = "s"
+                case count = "n"
+            }
+            public init(count: Int, size: Int?) {
+                self.count = count
+                self.size = size
+            }
+        }
+        """)
+    #expect(try snapshot(NativeParser().parse(file)) == snapshot(SwiftSyntaxParser().parse(file)))
+}

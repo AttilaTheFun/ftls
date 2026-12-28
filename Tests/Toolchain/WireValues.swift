@@ -41,3 +41,36 @@ public struct Bounds: Codable, Hashable, Sendable {
         self.bottom = bottom
     }
 }
+
+public struct Snapshot: Codable, Hashable, Sendable {
+    public let revision: Int = 7
+    public var count: Int = 4
+    public var limit: Int?
+    public init(count: Int, limit: Int?) {
+        self.count = count
+        self.limit = limit
+    }
+}
+
+public struct Mapping: Codable, Hashable {
+    public var count: Int
+    public var hidden: Int = -9
+    public var size: Int?
+    private enum CodingKeys: String, CodingKey {
+        case size = "s"
+        case count = "n"
+    }
+    public init(count: Int, size: Int?) {
+        self.count = count
+        self.size = size
+    }
+}
+
+public struct RangePair: Codable, Hashable {
+    public var start: Int?
+    public var end: Int?
+    public init(start: Int?, end: Int?) {
+        self.start = start
+        self.end = end
+    }
+}

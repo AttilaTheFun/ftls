@@ -150,6 +150,12 @@ struct ValueIndex: Sendable {
                     && isIdentifier(tree.text(id)) && (2...256).contains(tree.children(id).count)
             }.map(tree.text))
             for inheritance in tree.inheritances {
+                if tree.children(inheritance).contains(where: { tree.text($0) == "CodingKey" }) {
+                    let owner = String(tree.text(inheritance).dropLast(".CodingKeys".count))
+                    guard wordRecords[owner] != nil, tree.records.contains(where: { $0.name == owner }) else {
+                        throw tree.file.error(Int(tree[inheritance].offset), "CodingKeys requires a supported Codable record")
+                    }
+                }
                 for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(tree.text(base)) {
                     if rawEnums.contains(tree.text(inheritance)) || wordRecords[tree.text(inheritance)] != nil,
                        ["Hashable", "Codable"].contains(tree.text(base)) { continue }

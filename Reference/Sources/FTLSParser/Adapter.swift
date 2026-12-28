@@ -190,8 +190,14 @@ private struct Adapter: ~Copyable {
         case "public": access = nil
         default: access = fileDefault ? .file : nil
         }
-        if access != nil && (member.decl.is(StructDeclSyntax.self) || member.decl.is(EnumDeclSyntax.self)) {
-            throw error(member, "restricted nested types are unsupported")
+        if access != nil {
+            if let key = member.decl.as(EnumDeclSyntax.self), key.name.text == "CodingKeys",
+               key.inheritanceClause?.inheritedTypes.contains(where: { spelling($0.type) == "CodingKey" }) == true {
+                return access
+            }
+            if member.decl.is(StructDeclSyntax.self) || member.decl.is(EnumDeclSyntax.self) {
+                throw error(member, "restricted nested types are unsupported")
+            }
         }
         return access
     }
@@ -201,8 +207,11 @@ private struct Adapter: ~Copyable {
         let first = tree.functions.count
         var cases: [NodeID] = []
         let inherited = decl.inheritanceClause?.inheritedTypes.map { spelling($0.type) } ?? []
+        let codingKeys = !owner.isEmpty && decl.name.text == "CodingKeys" &&
+            !decl.modifiers.contains(where: { $0.name.text == "public" })
         guard Set(inherited).count == inherited.count,
-              inherited.allSatisfy({ ["String", "CaseIterable", "Sendable", "Equatable", "Hashable", "Codable"].contains($0) }) else {
+              inherited.allSatisfy({ ["String", "CaseIterable", "Sendable", "Equatable", "Hashable", "Codable"].contains($0) ||
+                  ($0 == "CodingKey" && codingKeys) }) else {
             throw error(decl, "unsupported enum inheritance")
         }
         tree.recordInheritance(name, at: decl.name.offset,

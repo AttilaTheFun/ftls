@@ -294,15 +294,20 @@ extension Index {
                     let labels = fn.parameters.map { tree.children($0).dropFirst().first.map(tree.text) ?? "_" }
                     let signature = declarations[slot].signature
                     guard fn.isPublic, fn.kind == .initializer, fn.result == "Self",
-                          labels == record.fields, fn.parameters.allSatisfy({ tree.children($0).count == 2 }),
-                          signature.parameters.allSatisfy({ $0 == .nativeInt }),
-                          signature.resultCount == record.fields.count,
+                          labels == record.parameters.map({ record.fields[$0] }),
+                          signature.resultCount == record.words,
                           let symbol = SwiftSymbol.recordInitializer(module: module.name, type: record),
                           initializers.insert(record.name).inserted else {
-                        throw tree.file.error(fn.offset, "expected one public Int initializer in field order")
+                        throw tree.file.error(fn.offset, "expected one supported public record initializer")
                     }
-                    declarations[slot].linkName = symbol
-                    declarations[slot].signature.swiftTuple = signature.resultCount > 1
+                    // Only the foreign entry needs the Swift optional layout.
+                    // Internal calls continue to pass presence before payload.
+                    if record.optional != 0 {
+                        declarations[slot].linkName = symbol + "_ftls"
+                    } else {
+                        declarations[slot].linkName = symbol
+                        declarations[slot].signature.swiftTuple = signature.resultCount > 1
+                    }
                     continue
                 }
                 guard fn.isPublic else {

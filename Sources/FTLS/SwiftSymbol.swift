@@ -22,13 +22,18 @@ public enum SwiftSymbol {
         var words = Words()
         guard let parent = words.encode(module), let name = words.encode(type.name) else { return nil }
         var symbol = "$s" + parent + name + "V"
-        for field in type.fields {
-            guard let suffix = words.encode(field) else { return nil }
+        for index in type.parameters {
+            guard let suffix = words.encode(type.fields[index]) else { return nil }
             symbol += suffix
         }
-        let rest = ["", "Si", "S2i", "S3i"]
-        guard rest.indices.contains(type.fields.count - 1) else { return nil }
-        return symbol + "ACSi_" + rest[type.fields.count - 1] + "tcfC"
+        guard let first = type.parameters.first else { return symbol + "ACycfC" }
+        var encoder = Types(words: words, next: words.seen.count + 1)
+        guard encoder.append(type.spelling(first)) else { return nil }
+        encoder.tokens.append(.literal("_"))
+        for i in type.parameters.dropFirst() {
+            guard encoder.append(type.spelling(i)) else { return nil }
+        }
+        return symbol + "AC" + encoder.render() + "tcfC"
     }
 
     static func enumContext(module: String, name: String) -> String? {
@@ -125,7 +130,7 @@ public enum SwiftSymbol {
                 tokens.append(.literal("Say"))
                 guard append(String(type.dropFirst().dropLast())) else { return false }
                 tokens.append(.literal("G"))
-            case "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?":
+            case "Int?", "UInt8?", "UInt16?", "UInt32?", "String?", "[UInt8]?", "[Bool]?", "[Int]?", "[String]?":
                 guard append(String(type.dropLast())) else { return false }
                 tokens.append(.literal("Sg"))
             case "Unicode.Scalar":
