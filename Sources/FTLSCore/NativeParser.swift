@@ -647,7 +647,7 @@ struct Parser: ~Copyable {
             repeat {
                 // A keyword may be a label even when it cannot be a
                 // standalone expression, as in String(decoding:as:).
-                if token.text == "as" {
+                if ["as", "in", "for"].contains(token.text) {
                     let label = token
                     try advance()
                     try require(":")
@@ -662,6 +662,10 @@ struct Parser: ~Copyable {
                 let label = tree[first.id]
                 if label.kind == .reference, try take(":") {
                     tree.needsValues = true
+                    if member && args.isEmpty && token.text == close {
+                        try advance()
+                        return [tree.append(.functionReference, at: Int(label.offset), text: tree.text(first.id))]
+                    }
                     value = try argumentExpression()
                     let id = tree.append(.argument, at: Int(label.offset), text: tree.text(first.id), children: [value.id])
                     args.append(id)
