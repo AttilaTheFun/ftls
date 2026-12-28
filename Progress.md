@@ -1386,3 +1386,39 @@ the 16 inputs in both action graph and manifest. The independent full
 action passed exactly the 124 tracked paths to FTLS. It still fails at
 AdminAuditEntry.swift line 8 on Codable before it can build or test
 the app.
+
+## Numeric records and SessionUsage
+
+At 694449c on Nimbus Linux ARM64, FTLS compiled 17 original files from
+Visor 9472e05 together. SessionUsage adds three Int64 counters and a
+trailing optional Double. Its 33-byte payload has stride 40, flags
+0x20007 and zero extra inhabitants in both implementations. An ARM64
+Swift caller passes the Double payload as integer bits and a separate
+nil tag. The initializer converts that to a floating-point argument
+with a presence flag for the FTLS body. The result writes only one
+byte at offset 32.
+
+The official client matched the stock build at -Onone and -O for both
+whole and split FTLS objects, including Int64.min and Int64.max, nil,
+null, missing and invalid cost values. Each implementation decoded
+JSON written by the other. The same consumer object compiled against
+the stock module linked and ran with both providers. Signed zeros
+compared and hashed equally, while NaN compared unequal to itself.
+
+A separate test generated all 45 combinations of one through four
+Int and Int64 fields with the last field optionally replaced by a
+Double?. At each optimization level the stock executable, a relink
+of its consumer object with FTLS, and a client importing FTLS's textual
+interface produced identical output. The test compared sizes, strides,
+JSON, equality, assignment, Any casts and hashed collections.
+
+Repository CI passed 124 compiler tests, 9 inventory tests, 30
+differential tests, default Bazel tests and both worker modes with
+matching outputs. All 124 parser snapshots matched. Node ran an
+additional 1,153 Wasm cases each in Fast and Compatible.
+
+The isolated Visor Bazel client matched stock. Its graph and manifest
+each contained the 17 original paths and the interface reached
+ImportedModels. The full worker received exactly the 124 tracked paths
+and still failed on AdminAuditEntry.swift line 8, before the app and
+downstream tests.

@@ -400,6 +400,21 @@ literal defaults, a private String-backed `CodingKeys` enum that changes
 key order and names and omits a property, error paths, hash collections
 and copying through `Any`.
 
+### Testing numeric records
+
+Version 8 adds numeric records of one to four fields. Use `Int` and
+`Int64` with an optional final `Double?`. A numeric initializer can
+default each integer to zero and the optional to nil. The parameters
+and coding keys must be in field order. These restrictions apply to
+the new numeric layout.
+
+To test the ABI use `SessionUsage.swift` in place of `ImageSize.swift`
+in the command above. The same client setup can use
+`SessionUsage(input: Int64.max, cost: 0.25)` and `SessionUsage()`.
+The first encodes a numeric cost. The second omits that key.
+The runtime hashes and compares optional floating-point values using
+Swift's semantics, including for signed zero and NaN.
+
 ### Testing records with owned Strings
 
 Use the same pinned checkout to compile five source files with FTLS. Run
