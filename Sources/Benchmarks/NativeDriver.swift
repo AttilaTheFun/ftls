@@ -1009,6 +1009,24 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Inbox.swift", """
+        public struct Revision: Codable, Hashable {
+            public static let version = 7
+            public var version: Int
+            public var name: String
+            public var channel: Channel
+            public var tags: [String]
+            public var kind: Kind
+            public init(name: String, channel: Channel, tags: [String] = [], kind: Kind, version: Int = Self.version) {
+                self.version = version
+                self.name = name
+                self.channel = channel
+                self.tags = tags
+                self.kind = kind
+            }
+        }
+        public func currentRevision(_ text: String) -> Int {
+            Revision(name: text, channel: .normal, kind: .remote).version
+        }
         public struct Destination: Hashable {
             public let channel: Channel
             public let endpoint: Endpoint?
@@ -1264,6 +1282,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(match.channel == .normal && match.endpoint == .local)
         let missing = Endpoint.resolve(from: long)
         precondition(missing.channel == .retired && missing.endpoint == nil)
+        let revision = Revision(name: long, channel: .priority, tags: [long], kind: .special)
+        precondition(currentRevision(long) == 7 && revision.version == Revision.version)
+        let previous = Revision(name: long, channel: .normal, kind: .local, version: 2)
+        precondition(previous.version == 2 && previous.tags.isEmpty)
+        let encodedRevision = try JSONEncoder().encode(revision)
+        let decodedRevision = try JSONDecoder().decode(Revision.self, from: encodedRevision)
+        precondition(revision == decodedRevision && Set([decodedRevision, revision, previous]).count == 2)
         var inbox = Inbox(channel: .normal, endpoint: .local)
         precondition(storedBatch(long) == long)
         let saved = inbox
