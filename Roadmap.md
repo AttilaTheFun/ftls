@@ -55,10 +55,10 @@ new language frontends.
    Continue into Isomer libraries, graphical applications and Wasm.
 5. Build on the [browser Worker](Tools/BrowserWorker/README.md) for the
    Playground app in the Shaker repository. Keep the official compiler
-   available and make FTLS opt-in. Compile the original Counter project,
-   including its SwiftUI body and actions, to Wasm in memory. Reuse the
-   public Isomer runtime for rendering, identity and state. Diagnose
-   unsupported views at compile time. Verify the same sources with Swift.
+   available and make FTLS opt-in. The original Counter now runs through
+   a versioned Wasm view adapter with one host-owned Int. Expand the
+   verified subset to multiple properties, conditional view identity
+   and state migration. Check the same source with official Swift.
    Compare compressed downloads, startup, memory and edit-to-render time.
    Expand the versioned scalar interface to batched geometry, materials
    and systems. Test edits between evaluations with the host retaining

@@ -2411,6 +2411,39 @@ matched all 123 pinned VisorProtocol sources. Node passed the Unicode
 scalar sweep in Fast and Compatible. The browser checks passed with
 both debug and size-optimized compilers.
 
+### Counter in a browser Worker
+
+Tested the original generated `assets/Counter.swift` from Shaker with
+its Isomer 0.82.1 SDK. The input includes the @main app, WindowGroup,
+NavigationStack, View, @State property and button action. The official
+Swift build and the FTLS build both displayed the same four labels and
+changed the count from 0 to 1 on a real Chromium tap. The Worker
+compiled the source in memory into an 853-byte metered Wasm module.
+The optimized compiler measured 9,858,808 bytes raw, 3,038,727 bytes
+with gzip level 9 and 2,066,471 bytes with Brotli quality 11.
+
+Rendering used a separate prelinked SwiftUI host built once with
+official Swift and the Shaker SDK. The host was 26,388,003 bytes raw.
+These counts exclude the shell and JavaScript. The guest calls the
+[versioned adapter](Tools/BrowserWorker/README.md#a-swiftui-screen)
+and exports checked Int mutations. SwiftUI owns state, interpolation,
+layout and controls. This subset supports one Int and a restricted
+builder. It does not implement general SwiftUI ABI compatibility.
+
+With the companion Shaker changes in a local copy of its cached site,
+the page requested neither the stock compiler nor the compile server
+or prebuilt templates. Ten taps reached 10. Replacing both label and
+action kept 10 and the next tap reached 13. A broken edit left the
+working action in place for 16. A repaired edit kept 16. Changing the
+property, screen or project independently reset the state. The stock
+page still requested its own Worker. No comparative timings were run.
+
+Local checks passed 153 compiler, 9 inventory and 32 reference tests,
+both drivers, both Bazel targets and both worker modes. Both parsers
+matched the 123 pinned VisorProtocol sources. Node passed the Unicode
+sweep in Fast and Compatible. Debug and optimized Chromium checks
+passed the scalar and screen tests including checked overflow.
+
 ### New VisorProtocol changes
 
 For each subsequent first-parent commit touching the source directory,

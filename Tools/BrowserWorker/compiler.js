@@ -42,6 +42,8 @@ export class FTLSCompiler {
         });
     }
 
+    get closed() { return !this.#worker; }
+
     close(error = new Error("Compiler closed")) {
         this.#worker?.terminate();
         this.#worker = null;
