@@ -11,6 +11,7 @@ private struct CodingEntry {
     var useDefault: Bool { flags & 4 != 0 }
     var list: Bool { flags & 48 == 48 }
     var string: Bool { flags & 48 == 16 }
+    var wrapper: Bool { string && table[index + 4] == 1 }
     // The relative reference points at the element's Swift metadata.
     // String has a reserved zero offset and needs no relocation.
     var element: Any.Type {
@@ -86,6 +87,20 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             func decode<T: Decodable>(_ element: T.Type) throws {
                 let array = try container.decode([T].self, forKey: entry.key)
                 (destination + entry.offset).initializeMemory(as: [T].self, to: array)
+            }
+            try _openExistential(entry.element as! any Decodable.Type, do: decode)
+            completed += 1
+            continue
+        }
+        if entry.wrapper {
+            func decode<T: Decodable>(_ type: T.Type) throws {
+                if entry.optional {
+                    let value = try container.decodeIfPresent(type, forKey: entry.key)
+                    (destination + entry.offset).initializeMemory(as: T?.self, to: value)
+                } else {
+                    let value = try container.decode(type, forKey: entry.key)
+                    (destination + entry.offset).initializeMemory(as: T.self, to: value)
+                }
             }
             try _openExistential(entry.element as! any Decodable.Type, do: decode)
             completed += 1
@@ -168,6 +183,16 @@ public func encodeWords(_ encoder: any Encoder, _ source: UnsafeRawPointer,
             func encode<T: Encodable>(_ element: T.Type) throws {
                 let array = (source + entry.offset).assumingMemoryBound(to: [T].self).pointee
                 try container.encode(array, forKey: entry.key)
+            }
+            try _openExistential(entry.element as! any Encodable.Type, do: encode)
+        } else if entry.wrapper {
+            func encode<T: Encodable>(_ type: T.Type) throws {
+                let field = source + entry.offset
+                if entry.optional {
+                    try container.encodeIfPresent(field.assumingMemoryBound(to: T?.self).pointee, forKey: entry.key)
+                } else {
+                    try container.encode(field.assumingMemoryBound(to: T.self).pointee, forKey: entry.key)
+                }
             }
             try _openExistential(entry.element as! any Encodable.Type, do: encode)
         } else if entry.string && entry.optional {
@@ -517,4 +542,15 @@ public func appendRecord<T>(_ list: consuming [T], _ shape: Int, _ spare: Int,
         list.append(bytes.baseAddress!.assumingMemoryBound(to: T.self).pointee)
     }
     return list
+}
+
+@_silgen_name("ftls1_record_decodeString")
+public func decodeStringRecord(_ decoder: consuming any Decoder, _ destination: UnsafeMutablePointer<String>) throws {
+    destination.initialize(to: try decoder.singleValueContainer().decode(String.self))
+}
+
+@_silgen_name("ftls1_record_encodeString")
+public func encodeStringRecord(_ encoder: any Encoder, _ source: UnsafePointer<String>) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(source.pointee)
 }
