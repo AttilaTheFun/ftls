@@ -125,21 +125,80 @@ private struct Buffer: ~Copyable {
     }
 }
 
+// One fixed, unshared memory for the host and the adapter. Scalar Swift
+// functions have no access to memory. Each row yields one f32.
+private struct FloatBatch {
+    static let pages: UInt8 = 2
+    let slot: Int
+    let arity: Int
+
+    func body(metered: Bool) -> Buffer {
+        var b = Buffer()
+        let stride = 4 * arity
+        let capacity = Int(Self.pages) * 65536 / (stride + 4)
+        // Local 0 is the count. Locals 1 and 2 hold the row and output base.
+        b.bytes = [1, 2, 0x7f]
+        if metered { b.consumeFuel() }
+        b.local(0x20, 0)
+        b.literal(.i32, UInt64(capacity))
+        b.byte(0x4b) // i32.gt_u rejects negative counts before address math
+        b.trapIf()
+        b.local(0x20, 0)
+        b.literal(.i32, UInt64(stride))
+        b.byte(0x6c) // count * stride
+        b.local(0x21, 2)
+        b.bytes += [0x02, 0x40, 0x03, 0x40] // block, loop
+        if metered { b.consumeFuel() }
+        b.local(0x20, 1)
+        b.local(0x20, 0)
+        b.bytes += [0x4f, 0x0d, 1] // break when row >= count
+        b.local(0x20, 2)
+        b.local(0x20, 1)
+        b.bytes += [0x41, 4, 0x6c, 0x6a] // output base + row * 4
+        for column in 0..<arity {
+            b.local(0x20, 1)
+            b.literal(.i32, UInt64(stride))
+            b.bytes += [0x6c, 0x2a, 2] // f32.load at row * stride + offset
+            b.unsigned(column * 4)
+        }
+        b.local(0x10, slot)
+        b.bytes += [0x38, 2, 0] // f32.store
+        b.local(0x20, 1)
+        b.bytes += [0x41, 1, 0x6a] // row += 1
+        b.local(0x21, 1)
+        b.bytes += [0x0c, 0, 0x0b, 0x0b] // continue, end loop, end block
+        b.local(0x20, 2)
+        b.byte(0x0b)
+        return b
+    }
+}
+
 struct WebAssembly: ~Copyable {
     private var module = Buffer()
     private var code = Buffer()
     private let definitionCount: Int
     private let importCount: Int
     private let metered: Bool
+    private let batch: FloatBatch?
 
     var header: [UInt8] { module.bytes }
 
-    init(_ index: Index, fuel: UInt32?, includeHeader: Bool, cachedHeader: [UInt8]?) {
+    init(_ index: Index, configuration: Configuration, includeHeader: Bool, cachedHeader: [UInt8]?) {
+        let fuel = configuration.wasmFuel
         metered = fuel != nil
         definitionCount = index.declarations.count
         importCount = index.values?.imports.count ?? 0
-        guard index.target == .wasm, includeHeader else { return }
-        code.unsigned(definitionCount)
+        guard index.target == .wasm, includeHeader else {
+            batch = nil
+            return
+        }
+        // validateBatch has verified the export, its arity and absence of imports.
+        batch = configuration.wasmFloatBatch.map { entry in
+            let slot = index.declarations.firstIndex { $0.symbol == entry.name }!
+            return FloatBatch(slot: slot, arity: entry.parameters.count)
+        }
+        let count = definitionCount + (batch == nil ? 0 : 1)
+        code.unsigned(count)
         if let cachedHeader {
             module.bytes = cachedHeader
             return
@@ -156,9 +215,8 @@ struct WebAssembly: ~Copyable {
             imports.byte(0)
             imports.unsigned(types.register(item.signature, in: &signatures))
         }
-        let count = index.declarations.count
         functions.unsigned(count)
-        exports.unsigned(count)
+        exports.unsigned(count + (batch == nil ? 0 : 1))
         for (slot, decl) in index.declarations.enumerated() {
             functions.unsigned(types.register(decl.signature, in: &signatures))
             let name = decl.symbol.utf8
@@ -167,12 +225,30 @@ struct WebAssembly: ~Copyable {
             exports.byte(0)
             exports.unsigned(slot + importCount)
         }
+        if batch != nil {
+            let signature = Signature(parameters: [.i32], result: .i32)
+            functions.unsigned(types.register(signature, in: &signatures))
+            let map = WasmEntryPoint.mapExport.utf8
+            exports.unsigned(map.count)
+            exports.bytes += map
+            exports.byte(0)
+            exports.unsigned(definitionCount)
+            let memory = WasmEntryPoint.memoryExport.utf8
+            exports.unsigned(memory.count)
+            exports.bytes += memory
+            exports.bytes += [2, 0] // memory 0
+        }
         var table = Buffer()
         table.unsigned(signatures.count)
         table.bytes.append(contentsOf: types.bytes)
         module.section(1, table)
         if importCount > 0 { module.section(2, imports) }
         module.section(3, functions)
+        if batch != nil {
+            var memory = Buffer()
+            memory.bytes = [1, 1, FloatBatch.pages, FloatBatch.pages]
+            module.section(5, memory)
+        }
         if let fuel {
             var globals = Buffer()
             globals.bytes = [1, 0x7f, 1, 0x41] // one mutable i32, i32.const
@@ -323,6 +399,8 @@ struct WebAssembly: ~Copyable {
     consuming func finishChunk() -> [UInt8] { code.bytes }
 
     consuming func finish() -> [UInt8] {
+        // The adapter belongs to the final module, never a cached file or worker chunk.
+        if let batch { code.chunk(batch.body(metered: metered)) }
         module.section(10, code)
         return module.bytes
     }

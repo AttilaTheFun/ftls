@@ -81,6 +81,51 @@ async function check() {
         const bits = await page.evaluate(require("./verify-radius.cjs"), original);
         const stock = require("node:child_process").execFileSync("./reference", {encoding: "utf8"});
         assert.equal(bits.join("\n") + "\n", stock);
+        const bulk = await page.evaluate(async source => {
+            const {FTLSCompiler, compileFloatBatch} = await import("/compiler.js");
+            const compiler = new FTLSCompiler();
+            function mustFail(action, type) {
+                try { action(); } catch (error) { if (error instanceof type) return; throw error; }
+                throw Error("Expected rejection");
+            }
+            try {
+                const rows = new Float32Array(513 * 4);
+                for (let i = 0; i <= 512; ++i) rows.set([i / 512, 1.25, 0.625, 0.375], i * 4);
+                const options = {name:"radiusV1", arity:4, fuel:1028};
+                const active = await compileFloatBatch(compiler, source, options);
+                if (WebAssembly.Module.imports(active.module).length) throw Error("unexpected batch import");
+                const {ftls_io1, ftls_map1} = new WebAssembly.Instance(active.module).exports;
+                if (ftls_io1.buffer.byteLength !== 131072 || ftls_map1(0) !== 0) throw Error("batch memory");
+                mustFail(() => ftls_io1.grow(1), RangeError);
+                mustFail(() => ftls_map1(-1), WebAssembly.RuntimeError);
+                mustFail(() => ftls_map1(active.capacity + 1), WebAssembly.RuntimeError);
+                mustFail(() => active.evaluate(rows.subarray(1)), RangeError);
+                mustFail(() => active.evaluate(new Float32Array(4 * (active.capacity + 1))), RangeError);
+
+                const first = active.evaluate(rows);
+                const starved = await compileFloatBatch(compiler, source, {...options, fuel:1027});
+                mustFail(() => starved.evaluate(rows), WebAssembly.RuntimeError);
+                let diagnostic;
+                try { await compileFloatBatch(compiler, source, {...options, arity:3}); }
+                catch (error) { diagnostic = error.message; }
+                if (!diagnostic?.includes("radiusV1")) throw Error("missing batch diagnostic");
+                const repeated = active.evaluate(rows);
+                if (!repeated.every((v, i) => v === first[i])) throw Error("changed active result");
+                const edited = await compileFloatBatch(compiler, source.replace("bulge * 4", "bulge * 8"), options);
+                if (edited.evaluate(rows)[256] === first[256]) throw Error("stale batch");
+                const single = await compileFloatBatch(compiler,
+                    "func twice(_ x: Float) -> Float { x + x }\nfunc apply(_ x: Float) -> Float { twice(x) }",
+                    {name:"apply", arity:1});
+                const full = new Float32Array(single.capacity).fill(3);
+                full[full.length - 1] = 5;
+                const result = single.evaluate(full);
+                if (result.length !== 16384 || result[0] !== 6 || result.at(-1) !== 10)
+                    throw Error("wrong batch capacity or call target");
+                return Array.from(new Uint32Array(first.buffer));
+            } finally { compiler.close(); }
+        }, source);
+        assert.deepEqual(bulk, bits);
+        console.log("One Float batch matched 513 Swift results. Capacity, fuel, edits and recovery passed.");
         const view = await page.evaluate(async () => {
             const {FTLSCompiler} = await import("/compiler.js");
             const {compileView} = await import("/live-view.js");

@@ -49,4 +49,20 @@ public struct WasmEntryPoint: CompilerPlugin {
         }
         return 1
     }
+
+    static let mapExport = "ftls_map1"
+    static let memoryExport = "ftls_io1"
+
+    func validateBatch(_ context: PluginContext) throws -> Int {
+        let file = context.trees.first?.file ?? SourceFile(name: "<module>", source: "")
+        guard (1...16).contains(parameters.count), parameters.allSatisfy({ $0 == .float }),
+              result == .float else {
+            throw file.error(0, "Wasm batch requires 1...16 Float parameters and a Float result")
+        }
+        for decl in context.index.declarations where
+            decl.symbol == Self.mapExport || decl.symbol == Self.memoryExport {
+            throw file.error(0, "reserved Wasm batch export '\(decl.symbol)'")
+        }
+        return try validate(context)
+    }
 }

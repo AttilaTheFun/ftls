@@ -13,20 +13,24 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
     defer { source.deallocate() }
     let bytes = UnsafeBufferPointer(start: source, count: Int(count))
     do {
+        var configuration = Configuration(wasmFuel: fuel)
         var plugins: [any CompilerPlugin] = []
         if contractSize > 0 {
             // Host contract follows the exact source bytes in the same allocation.
             let contract = UnsafeBufferPointer(start: source + Int(count), count: Int(contractSize))
-            let fields = String(decoding: contract, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
+            var fields = String(decoding: contract, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
+            let batch = fields.first?.isEmpty == true
+            if batch { fields.removeFirst() }
             guard fields.count >= 2, !fields[0].isEmpty else { throw ContractError.invalid }
             func type(_ field: Substring) throws -> WasmEntryPoint.Value {
                 guard let value = WasmEntryPoint.Value(rawValue: String(field)) else { throw ContractError.invalid }
                 return value
             }
             let result = fields[1] == "Void" ? nil : try type(fields[1])
-            plugins.append(WasmEntryPoint(String(fields[0]), parameters: try fields.dropFirst(2).map(type), result: result))
+            let entry = WasmEntryPoint(String(fields[0]), parameters: try fields.dropFirst(2).map(type), result: result)
+            if batch { configuration.wasmFloatBatch = entry }
+            else { plugins.append(entry) }
         }
-        let configuration = Configuration(wasmFuel: fuel)
         let compiler = contractSize == -1 ? Compiler.liveView(configuration: configuration)
             : Compiler(configuration: configuration, plugins: plugins)
         let wasm = try compiler.compile(String(decoding: bytes, as: UTF8.self), to: .wasm)

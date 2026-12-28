@@ -30,8 +30,14 @@ public struct Configuration: Sendable {
     /// final loop condition. Zero traps on entry. Nil emits no counter.
     public var wasmFuel: UInt32?
 
+    /// Add the version 1 batch adapter for one standalone Float function.
+    /// Each row contains one Float for each parameter, followed in memory
+    /// by the next row. Results occupy a separate array after all inputs.
+    public var wasmFloatBatch: WasmEntryPoint?
+
     public init(typeChecking: TypeChecking = .explicit, optimize: Bool = true, inferenceLimit: Int = 256,
-                wasmFuel: UInt32? = nil) {
+                wasmFuel: UInt32? = nil, wasmFloatBatch: WasmEntryPoint? = nil) {
+        self.wasmFloatBatch = wasmFloatBatch
         self.wasmFuel = wasmFuel
         self.inferenceLimit = inferenceLimit
         self.typeChecking = typeChecking
@@ -514,7 +520,7 @@ public struct CompilationSession: ~Copyable {
         var start = ContinuousClock.now
         var edits: [NativeLinker.Edit] = []
         let patching = objectImage != nil || patchLink
-        var encoder = ModuleEncoder(index, wasmFuel: compiler.configuration.wasmFuel, chunkSize: patching ? 0 : nil, wasmHeader: wasmHeader)
+        var encoder = ModuleEncoder(index, configuration: compiler.configuration, chunkSize: patching ? 0 : nil, wasmHeader: wasmHeader)
         if reusable, index.target == .wasm { wasmHeader = encoder.wasmHeader }
         metrics.encodingNS = elapsed(start)
         var cursor = 0
@@ -587,7 +593,7 @@ public struct CompilationSession: ~Copyable {
             // The layout changed. Gather every cached file again,
             // including the unchanged ones skipped above.
             start = .now
-            encoder = ModuleEncoder(index, wasmFuel: compiler.configuration.wasmFuel)
+            encoder = ModuleEncoder(index, configuration: compiler.configuration)
             for name in names { encoder.reuse(encoded[name]!.code) }
             metrics.encodingNS += elapsed(start)
         }
@@ -614,7 +620,7 @@ public struct CompilationSession: ~Copyable {
         if recording { entries.reserveCapacity(index.declarations.count) }
         metrics.indexingNS += elapsed(start)
         start = .now
-        var encoder = ModuleEncoder(index, wasmFuel: compiler.configuration.wasmFuel)
+        var encoder = ModuleEncoder(index, configuration: compiler.configuration)
         let offset = encoder.codeOffset
         var optimizer = ValueOptimizer()
         metrics.encodingNS = elapsed(start)

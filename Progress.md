@@ -2467,6 +2467,23 @@ Both parsers matched all 123 pinned sources. Both drivers, both Bazel
 targets, both worker modes and the Fast and Compatible Node Unicode
 sweeps passed. See [the overlay instructions](Documentation/Applications.md).
 
+### Float batches in the browser
+
+At 6d7a8cf, rebased as 5c22bb4, Chromium compiled unchanged Radius.swift
+in debug and optimized Workers. A single Wasm call returned all 513
+stock Swift Float bit patterns. Tests covered full and empty buffers,
+bad counts, signature mismatch, fuel exhaustion one unit short, edits
+and recovery. A 255-byte guest with a 4,096-unit budget also matched
+in Node. Three independently checked varying inputs against the scalar
+export, matching geometry and three CPU camera masks byte for byte.
+The [adapter](Tools/BrowserWorker/README.md#batch-an-ordinary-swift-function)
+uses a fresh two-page memory per evaluation. There is no timing claim.
+
+Before the rebase onto #90, SwiftPM passed 155 compiler, nine inventory
+and 32 reference tests. Both parsers matched 123 pinned sources. Both
+drivers, both Bazel targets, both worker modes and the independent Node
+Unicode sweeps passed. The rebase left compiler and Worker sources unchanged.
+
 ### New VisorProtocol changes
 
 For each subsequent first-parent commit touching the source directory,

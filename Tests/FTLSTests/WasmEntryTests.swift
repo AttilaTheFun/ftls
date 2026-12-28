@@ -60,3 +60,43 @@ private let sample = WasmEntryPoint("sampleV1", parameters: [.float, .float], re
         #expect(error.message.contains("cannot import 'sinf'"))
     }
 }
+
+@Test func batchAdapterIsEmittedOnceAcrossEditsAndChunks() async throws {
+    let entry = SourceFile(name: "B", source: "func sampleV1(_ x: Float, _ y: Float) -> Float { sum(x, y) }")
+    let compiler = Compiler(configuration: .init(wasmFuel: 100, wasmFloatBatch: sample))
+    var session = compiler.makeSession()
+    for op in ["+", "-", "*"] {
+        let helper = SourceFile(name: "A", source: "func sum(_ x: Float, _ y: Float) -> Float { x \(op) y }")
+        session.update(helper)
+        if op == "+" { session.update(entry) }
+        let files = [helper, entry]
+        let expected = try compiler.compile(sources: files)
+        let concurrent = try await compiler.compileConcurrently(sources: files)
+        let cached = try session.compile()
+        #expect(expected.metrics.pluginChecks == 1)
+        #expect(cached.metrics.functions == 2)
+        #expect(cached.metrics.functionsReused == (op == "+" ? 0 : 1))
+        #expect(expected.bytes == concurrent.bytes)
+        #expect(expected.bytes == cached.bytes)
+    }
+}
+
+@Test func batchRejectsInvalidContracts() throws {
+    let compiler = Compiler(configuration: .init(wasmFloatBatch: sample))
+    let source = "func sampleV1(_ x: Float, _ y: Float) -> Float { x + y }"
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+    for invalid in [
+        "func other() {}",
+        "import Foundation\nfunc sampleV1(_ x: Float, _ y: Float) -> Float { sin(x) + y }",
+        source + "\nfunc ftls_map1() {}",
+        source + "\nfunc ftls_io1() {}",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid) }
+    }
+    for types: [WasmEntryPoint.Value] in [[], [.double], Array(repeating: .float, count: 17)] {
+        let entry = WasmEntryPoint("sampleV1", parameters: types, result: .float)
+        #expect(throws: CompilerDiagnostic.self) {
+            try Compiler(configuration: .init(wasmFloatBatch: entry)).compile(source)
+        }
+    }
+}

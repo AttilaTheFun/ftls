@@ -12,9 +12,9 @@ struct ModuleEncoder: ~Copyable {
     private var wasm: WebAssembly
     private var native: [MachineFunction] = []
 
-    init(_ index: Index, wasmFuel: UInt32?, chunkSize: Int? = nil, wasmHeader: [UInt8]? = nil) {
+    init(_ index: Index, configuration: Configuration, chunkSize: Int? = nil, wasmHeader: [UInt8]? = nil) {
         self.index = index
-        wasm = WebAssembly(index, fuel: wasmFuel, includeHeader: chunkSize == nil, cachedHeader: wasmHeader)
+        wasm = WebAssembly(index, configuration: configuration, includeHeader: chunkSize == nil, cachedHeader: wasmHeader)
         if index.target != .wasm { native.reserveCapacity(chunkSize ?? index.declarations.count) }
     }
 
