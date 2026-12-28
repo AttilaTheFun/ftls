@@ -334,6 +334,16 @@ extension ValueChecker {
                 pop(target.value)
                 return .void
             }
+            if let target = place(base), case .collection(let item, false) = target.value.type,
+               name == "append", args.count == 1, args[0].label == "_" {
+                guard discardedExpression == id, target.mutable, !inDefault, localName == nil else {
+                    throw error(id, "append requires a mutable array")
+                }
+                try checkRead(target.value, at: id)
+                let element = try require(args[0].value, .record(item))
+                try storeCell(target.value, key: nil, item: element, unique: false, at: id)
+                return .void
+            }
             if let target = place(base), target.value.type.isArray, name != "joined" {
                 let element = try arrayMutation(target, at: base)
                 if name == "append", args.count == 1, args[0].label == "_" {
@@ -409,6 +419,10 @@ extension ValueChecker {
             return try invoke(name, value.type, value, place(base), args, context: context, at: id)
         case .subscriptCall:
             let base = try scalarReceiver(parts.first!)
+            if case .collection(let item, let keyed) = base.type, args.count == 1, args[0].label == "_" {
+                let key = try require(args[0].value, keyed ? .string : intType)
+                return try readCell(base, item: item, keyed: keyed, key: key, at: id)
+            }
             if case .array(let element) = base.type, args.count == 1, args[0].label == "_" {
                 let offset = try require(args[0].value, intType)
                 arrayCall(element, .get, base, offset)

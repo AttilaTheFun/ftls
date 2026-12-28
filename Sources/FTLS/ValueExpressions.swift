@@ -42,6 +42,9 @@ extension ValueChecker {
             return nil
         case .subscriptCall:
             guard let type = hint(parts.first!) else { return nil }
+            if case .collection(let item, let keyed) = type {
+                return keyed ? .optional(.record(item)) : .record(item)
+            }
             if case .array(let element) = type { return element.type }
             if case .vector(_, let s) = type { return .scalar(s) }
             let slots = index.overloads["subscript"]?.filter { index.functions[$0].owner == type }
@@ -146,8 +149,12 @@ extension ValueChecker {
         case .binary: return try binaryExpr(id, expected)
         case .call, .invoke, .subscriptCall: return try call(id, expected)
         case .tuple: return try tupleExpr(id, expected)
-        case .dictionary: throw error(id, "dictionary literal lowering is unsupported")
-        case .array: return try arrayExpr(id, expected)
+        case .dictionary, .array:
+            if case .collection(let item, let keyed) = expected?.payload {
+                return try collectionLiteral(id, item: item, keyed: keyed)
+            }
+            guard tree[id].kind == .array else { throw error(id, "expected a supported dictionary type") }
+            return try arrayExpr(id, expected)
         case .conditional: return try conditionalExpr(id, expected)
         case .selection: return try selectionExpr(id, expected)
         default: throw error(id, "expected a value expression")
@@ -213,6 +220,12 @@ extension ValueChecker {
             arrayCall(element, .get, value, position)
             let item = try arrayItem(element, at: id)
             return try finishOptional(item, mark: mark, at: id)
+        }
+        if case .collection(_, let keyed) = value.type, name == "count" || name == "isEmpty" {
+            cellCall(keyed ? .countMap : .countList, value)
+            if name == "count" { return scalar(.nativeInt) }
+            body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
+            return scalar(.bool)
         }
         if case .array(let element) = value.type, name == "count" || name == "isEmpty" {
             arrayCall(element, .count, value)
@@ -441,6 +454,11 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .collection(let item, let keyed):
+            guard index.layouts[.record(item)]?.equatable == true else {
+                throw error(id, "collection equality requires Equatable elements")
+            }
+            cellCall(keyed ? .equalMap : .equalList, a, b)
         case .array(let element): arrayCall(element, .equal, a, b)
         case .string: stringCall(.equal, a, b)
         case .tuple: throw error(id, "tuple equality is unsupported")
