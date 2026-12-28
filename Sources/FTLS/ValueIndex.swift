@@ -281,7 +281,9 @@ struct ValueIndex: Sendable {
                                                     Signature(parameters: [.nativeUInt], result: .nativeUInt)))
                 }
             }
-            for element in Set(wordRecords.values.compactMap { $0.list?.element }).sorted() where element != "String" {
+            let elements = Set(wordRecords.values.compactMap { $0.list?.element })
+                .union(wordRecords.values.compactMap { $0.rawString == true ? $0.name : nil })
+            for element in elements.sorted() where element != "String" {
                 guard wordRecords[element] != nil,
                       let prefix = SwiftSymbol.recordContext(module: module.name, name: element) else {
                     throw SourceFile(name: module.name, source: "").error(0, "unsupported record array element")
@@ -388,7 +390,7 @@ struct ValueIndex: Sendable {
                target == .arm64(.linux), customCaseOwners.contains(item) {
                 return .collection(item, keyed: false)
             }
-            if !keyed, wordRecords[item] != nil, wordRecords.values.contains(where: { $0.list?.element == item }) {
+            if !keyed, wordRecords[item] != nil, wordRecords[item]?.rawString == true || wordRecords.values.contains(where: { $0.list?.element == item }) {
                 return .collection(item, keyed: false)
             }
             if let (tree, id) = payloadDefinitions[item] {

@@ -463,8 +463,44 @@ extension FileTree {
                   matchesDecoder(decoder.body, input), matchesEncoder(encoder.body, output)
             else { continue }
             singleStringCoders.insert(owner)
+            lowerRawConstants(owner)
             functions.removeAll { $0.owner == owner && $0.isThrowing }
         }
+    }
+
+    // Only propagate literal construction through a transparent member
+    // initializer. A call with observable effects still requires once storage.
+    private mutating func lowerRawConstants(_ owner: String) {
+        let initializers = functions.filter { $0.owner == owner && $0.kind == .initializer && !$0.isThrowing }
+        guard initializers.count == 1, let fn = initializers.first, fn.result == "Self",
+              coderArgument(fn, "rawValue", "String") == "rawValue",
+              children(fn.body).count == 1, let assignment = children(fn.body).first,
+              self[assignment].kind == .assign, text(assignment) == "=",
+              let lhs = children(assignment).first, let base = memberBase(lhs, "rawValue"),
+              self[base].kind == .reference, text(base) == "self",
+              let rhs = children(assignment).last, self[rhs].kind == .reference, text(rhs) == "rawValue"
+        else { return }
+        var literals: Set<String> = []
+        var lowered: Set<Int> = []
+        for property in staticProperties where property.owner == owner && property.isPublic {
+            let value = property.value
+            let type: String
+            if self[value].kind == .call, text(value) == owner, children(value).count == 1,
+               let arg = children(value).first, self[arg].kind == .argument, text(arg) == "rawValue",
+               let literal = children(arg).first, self[literal].kind == .string,
+               property.type == nil || property.type == owner {
+                type = owner
+                literals.insert(property.name)
+            } else if self[value].kind == .array, property.type == "[" + owner + "]",
+                      children(value).allSatisfy({ self[$0].kind == .member && children($0).isEmpty && literals.contains(text($0)) }) {
+                type = "[" + owner + "]"
+            } else { continue }
+            let body = append(.block, at: property.offset, children: [value])
+            functions.append(Function(name: property.name, offset: property.offset, parameters: [], result: type,
+                                      body: body, owner: owner, kind: .typeGetter, isPublic: true))
+            lowered.insert(property.offset)
+        }
+        staticProperties.removeAll { lowered.contains($0.offset) }
     }
 
     private func coderArgument(_ fn: Function, _ label: String, _ type: String) -> String? {
