@@ -796,7 +796,6 @@ extension ELFMetadata {
             let helper = external("ftls1_record_equal", strings: &strings)
             textRelocations.quads(text.count, (helper << 32) | 283, 0)
             text.words(0x94000000, 0xf94023fe, 0x910143ff, 0xd65f03c0)
-            recordMethod(prefix + "23__derived_struct_equalsySbAC_ACtFZ", compare, text.count, strings: &strings)
             equal = text.count
             text.words(0xd2800002 | (shape << 5))
             tailCall("ftls1_record_equal", text: &text, strings: &strings)
@@ -807,7 +806,6 @@ extension ELFMetadata {
                 if i > 0 { text.words(0xaa0b0129) } // orr x9, x9, x11
             }
             text.words(0xf100013f, 0x1a9f17e0, 0xd65f03c0) // cmp x9, #0 ; cset w0, eq
-            recordMethod(prefix + "23__derived_struct_equalsySbAC_ACtFZ", compare, text.count, strings: &strings)
             equal = text.count
             text.words(0xaa0003e9, 0xaa0103ea) // save lhs/rhs addresses in x9/x10
             for i in 0..<count {
@@ -815,6 +813,10 @@ extension ELFMetadata {
             }
             text.u32(0x14000000 | (UInt32(truncatingIfNeeded: (compare - text.count) / 4) & 0x03ffffff))
         }
+        // A serialized Swift module refers to the derived equality symbol.
+        // Importing a textual declaration of == can use the operator symbol.
+        recordMethod(prefix + "23__derived_struct_equalsySbAC_ACtFZ", compare, equal, strings: &strings)
+        recordMethod(prefix + "2eeoiySbAC_ACtFZ", compare, equal, strings: &strings)
         let equality = conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
             Witness("SQ2eeoiySbx_xtFZTq", function: equal)
         ], strings: &strings)
