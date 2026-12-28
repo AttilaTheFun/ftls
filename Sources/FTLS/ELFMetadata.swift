@@ -1983,6 +1983,15 @@ extension ELFMetadata {
             if entry.key == nil { flags |= 2 }
             if entry.decodeDefault { flags |= 4 }
             if let fallback = entry.fallback { flags |= 4 | (fallback << 24) }
+            // Optional read policies share the default tag byte. The
+            // field kind disambiguates scalar and enum fallback values.
+            switch entry.read {
+            case .skip: flags |= 1 << 24
+            case .tolerate: flags |= 2 << 24
+            case .trueOnly: flags |= 3 << 24
+            case .scalar where record.spelling(entry.index) == "Int": flags |= 1 << 24
+            default: break
+            }
             if entry.value == nil { flags |= 8 }
             if record.isString(entry.index) { flags |= 16 }
             if record.isBool(entry.index) { flags |= 32 }

@@ -116,8 +116,19 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
         if entry.usesWitness {
             func decode<T: Decodable>(_ type: T.Type) throws {
                 if entry.optional {
-                    let value = try container.decodeIfPresent(type, forKey: entry.key)
+                    let value: T?
+                    switch entry.defaultTag {
+                    case 1: value = nil
+                    case 2: value = try? container.decodeIfPresent(type, forKey: entry.key)
+                    default: value = try container.decodeIfPresent(type, forKey: entry.key)
+                    }
                     (destination + entry.offset).initializeMemory(as: T?.self, to: value)
+                } else if entry.enumeration && entry.useDefault {
+                    if let value = try container.decodeIfPresent(type, forKey: entry.key) {
+                        (destination + entry.offset).initializeMemory(as: T.self, to: value)
+                    } else {
+                        destination.storeBytes(of: entry.defaultTag, toByteOffset: entry.offset, as: UInt8.self)
+                    }
                 } else {
                     let value = try container.decode(type, forKey: entry.key)
                     (destination + entry.offset).initializeMemory(as: T.self, to: value)
@@ -134,7 +145,8 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             continue
         }
         if entry.string {
-            let string = entry.useDefault ? try container.decodeIfPresent(String.self, forKey: entry.key) ?? ""
+            let fallback = entry.defaultTag == 0 ? "" : String(Unicode.Scalar(entry.defaultTag))
+            let string = entry.useDefault ? try container.decodeIfPresent(String.self, forKey: entry.key) ?? fallback
                                           : try container.decode(String.self, forKey: entry.key)
             (destination + entry.offset).initializeMemory(as: String.self, to: string)
             completed += 1
@@ -158,19 +170,22 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             continue
         }
         if entry.boolean && entry.optional {
-            let value = try container.decodeIfPresent(Bool.self, forKey: entry.key)
+            var value = entry.defaultTag == 1 ? nil : try container.decodeIfPresent(Bool.self, forKey: entry.key)
+            if entry.defaultTag == 3 && value == false { value = nil }
             (destination + entry.offset).initializeMemory(as: Bool?.self, to: value)
             completed += 1
             continue
         }
         if entry.boolean {
-            let flag = try container.decode(Bool.self, forKey: entry.key)
+            let flag = entry.useDefault ? try container.decodeIfPresent(Bool.self, forKey: entry.key) ?? (entry.defaultTag != 0)
+                                       : try container.decode(Bool.self, forKey: entry.key)
             destination.storeBytes(of: flag, toByteOffset: entry.offset, as: Bool.self)
             completed += 1
             continue
         }
         if entry.double && !entry.optional {
-            let value = try container.decode(Double.self, forKey: entry.key)
+            let value = entry.useDefault ? try container.decodeIfPresent(Double.self, forKey: entry.key) ?? 0
+                                        : try container.decode(Double.self, forKey: entry.key)
             destination.storeBytes(of: value, toByteOffset: entry.offset, as: Double.self)
             completed += 1
             continue
@@ -189,7 +204,8 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             continue
         }
         let value: Int?
-        if entry.useDefault { value = entry.initial }
+        if entry.useDefault && entry.defaultTag == 1 { value = try container.decodeIfPresent(Int.self, forKey: entry.key) ?? 0 }
+        else if entry.useDefault { value = entry.initial }
         else if entry.optional { value = try container.decodeIfPresent(Int.self, forKey: entry.key) }
         else { value = try container.decode(Int.self, forKey: entry.key) }
         completed += 1

@@ -1191,6 +1191,36 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.links = links
             }
         }
+        public struct Preferences: Codable, Hashable {
+            public var name: String
+            public var path: String
+            public var enabled: Bool
+            public var count: Int
+            public var date: Double
+            public var visible: Bool?
+            public var local: Bool?
+            public var kind: Kind?
+            public var page: Page?
+            public var attachment: Attachment?
+            public init(name: String, path: String, enabled: Bool, count: Int, date: Double) {
+                self.name = name
+                self.path = path
+                self.enabled = enabled
+                self.count = count
+                self.date = date
+            }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                name = try c.decode(String.self, forKey: .name)
+                path = try c.decodeIfPresent(String.self, forKey: .path) ?? "~"
+                enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+                count = try c.decodeIfPresent(Int.self, forKey: .count) ?? 0
+                date = try c.decodeIfPresent(Double.self, forKey: .date) ?? 0
+                visible = try c.decodeIfPresent(Bool.self, forKey: .visible) == true ? true : nil
+                kind = (try? c.decodeIfPresent(Kind.self, forKey: .kind)) ?? nil
+                attachment = try? c.decodeIfPresent(Attachment.self, forKey: .attachment)
+            }
+        }
         public struct Bulletin: Codable, Hashable {
             public var name: String
             public var page: Page?
@@ -1822,6 +1852,25 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let encodedPages = try JSONEncoder().encode(pages)
         let decodedPages = try JSONDecoder().decode([Page?].self, from: encodedPages)
         precondition(decodedPages == pages && Set(decodedPages).count == 4)
+        let legacyData = try JSONSerialization.data(withJSONObject: [
+            "name": long, "local": true, "visible": false, "kind": "future", "attachment": 42,
+        ])
+        let preferences = try JSONDecoder().decode(Preferences.self, from: legacyData)
+        precondition(preferences.path == "~" && preferences.count == 0 && preferences.enabled && preferences.date == 0)
+        precondition(preferences.kind == nil && preferences.visible == nil && preferences.local == nil && preferences.attachment == nil)
+        var current = Preferences(name: long, path: "/", enabled: false, count: 7, date: 1.25)
+        current.kind = .remote
+        current.visible = true
+        current.attachment = Attachment(key: long, label: "saved")
+        current.page = page
+        current.local = true
+        let preferenceData = try JSONEncoder().encode(current)
+        let wirePreferences = try JSONSerialization.jsonObject(with: preferenceData) as! [String: Any]
+        precondition(wirePreferences["page"] != nil && wirePreferences["local"] as? Bool == true)
+        let restoredPreferences = try JSONDecoder().decode(Preferences.self, from: preferenceData)
+        current.page = nil
+        current.local = nil
+        precondition(restoredPreferences == current)
         var bulletin = Bulletin(name: long)
         precondition(bulletin.source == nil && bulletin.attachment == nil && bulletin.labels == nil)
         precondition(bulletin.muted == nil && bulletin.sequence == nil)

@@ -182,6 +182,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.coding.contains { $0.read != nil } }) == true { return 51 }
         if enums?.contains(where: { $0.members?.contains(where: { $0.typeMethod == true }) == true }) == true { return 50 }
         if records?.contains(where: { $0.enumParent == true }) == true { return 49 }
         if records?.contains(where: { $0.internalWords > 128 }) == true { return 48 }

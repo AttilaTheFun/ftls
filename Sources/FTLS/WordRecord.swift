@@ -441,6 +441,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         let key: String?
         let decodeDefault: Bool
         var fallback: Int?
+        enum Read: String, Codable, Sendable { case skip, tolerate, trueOnly, scalar }
+        var read: Read?
         let value: Int?
     }
 
@@ -611,12 +613,27 @@ struct WordRecord: Codable, Equatable, Sendable {
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
         for entry in coding {
-            guard let fallback = entry.fallback else { continue }
+            if entry.fallback == nil && entry.read == nil { continue }
             let i = entry.index
-            guard hasCoders, managed != nil, !entry.decodeDefault, entry.key == fields[i],
-                  parameters.contains(i), isMutable(i) else { return false }
+            guard hasCoders, managed != nil, !entry.decodeDefault, entry.key == fields[i], isMutable(i) else { return false }
+            if let read = entry.read {
+                switch read {
+                case .skip, .tolerate:
+                    guard entry.fallback == nil, isEmbedded(i) || (isOptionalTag(i) && tagField(i)?.external == true) ||
+                        (read == .skip && isOptionalBool(i)) else { return false }
+                case .trueOnly:
+                    guard entry.fallback == nil && isOptionalBool(i) else { return false }
+                case .scalar:
+                    guard let value = entry.fallback,
+                          (isString(i) && !isNullableString(i) && wrapper?.index != i && (32...126).contains(value)) ||
+                          (isBool(i) && !isOptionalBool(i) && (0...1).contains(value)) ||
+                          (["Int", "Double"].contains(spelling(i)) && value == 0) else { return false }
+                }
+                continue
+            }
+            guard let fallback = entry.fallback else { return false }
             if let tag = tagField(i) {
-                guard tag.external != true, !isOptionalTag(i), tag.cases.indices.contains(fallback) else { return false }
+                guard !isOptionalTag(i), tag.cases.indices.contains(fallback) else { return false }
             } else {
                 guard fallback == 0, (isList(i) && !isOptionalList(i) && arrayField(i)?.dictionary != true) ||
                       (isString(i) && !isNullableString(i) && wrapper?.index != i) else { return false }
@@ -649,7 +666,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                       (33...224).contains(child.size) || (child.tagList && !parameters.contains(i) && members == nil) else { return false }
             }
             guard hasCoders, fields.indices.contains(i), child.type != name, isIdentifier(child.type),
-                  !isString(i), !isList(i), !isByte(i), !isOptional(i), realMask == nil, optionalRealMask == nil,
+                  !isString(i), !isList(i), !isByte(i), !isOptional(i), !isDouble(i),
+                  (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) }),
                   members == nil || optional == 0,
                   members == nil || !tags.contains(where: { $0.nullable == true }), projections == nil else { return false }
         }
@@ -936,15 +954,23 @@ struct WordRecord: Codable, Equatable, Sendable {
             if keys[i] == nil, initial == nil, !(nullable && variable) { return nil }
             let preserve = keys[i] == nil || (!variable && initial != nil)
             var fallback: Int?
+            var read: Coding.Read?
             if let source = tree.keyedDefaultsByOwner[name]?[fields[i]] {
-                if source.isEmpty { fallback = 0 }
-                else {
+                switch source {
+                case .empty: fallback = 0
+                case .zero: read = .scalar; fallback = 0
+                case .ascii(let code): read = .scalar; fallback = code
+                case .flag(let value): read = .scalar; fallback = value ? 1 : 0
+                case .skip: read = .skip
+                case .tolerate: read = .tolerate
+                case .trueOnly: read = .trueOnly
+                case .enumCase(let source):
                     guard let tag = ([child].compactMap { $0 } + extraTags).first(where: { $0.index == i }),
                           let ordinal = tag.cases.firstIndex(of: source) else { return nil }
                     fallback = ordinal
                 }
             }
-            coding.append(Coding(index: i, key: keys[i], decodeDefault: preserve, fallback: fallback, value: preserve ? value : nil))
+            coding.append(Coding(index: i, key: keys[i], decodeDefault: preserve, fallback: fallback, read: read, value: preserve ? value : nil))
         }
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer && $0.result == "Self" }
         // Single-argument conversions delegate to the field initializer.
@@ -1280,9 +1306,9 @@ extension FileTree {
         }
     }
 
-    private func keyedDefaults(_ record: Record, _ body: NodeID, _ input: String) -> [String: String]? {
+    private func keyedDefaults(_ record: Record, _ body: NodeID, _ input: String) -> [String: KeyedDefault]? {
         let statements = children(body)
-        guard statements.count == record.fields.count + 1, let binding = statements.first,
+        guard statements.count <= record.fields.count + 1, let binding = statements.first,
               self[binding].kind == .constant, children(binding).count == 2,
               let annotation = children(binding).first, text(annotation).isEmpty,
               let rhs = children(binding).last, let (getter, argument) = triedCall(rhs),
@@ -1290,23 +1316,51 @@ extension FileTree {
               self[argument].kind == .argument, text(argument) == "keyedBy",
               let type = children(argument).first, let keys = memberBase(type, "self"),
               self[keys].kind == .reference, text(keys) == "CodingKeys" else { return nil }
-        var defaults: [String: String] = [:]
-        for (field, statement) in zip(record.fields, statements.dropFirst()) {
+        var defaults: [String: KeyedDefault] = [:]
+        var reads = statements.dropFirst()
+        for field in record.fields {
             let name = text(field)
             guard name != input, name != text(binding), self[field].kind == .variable,
-                  let declared = children(field).first, self[statement].kind == .assign, text(statement) == "=",
-                  let lhs = children(statement).first, self[lhs].kind == .reference, text(lhs) == name,
-                  let expr = children(statement).last, self[expr].kind == .tryExpr, text(expr).isEmpty,
-                  var call = children(expr).first else { return nil }
+                  let declared = children(field).first else { return nil }
             let spelling = text(declared)
             let optional = spelling.hasSuffix("?")
+            guard let statement = reads.first, self[statement].kind == .assign, text(statement) == "=",
+                  let lhs = children(statement).first, self[lhs].kind == .reference, text(lhs) == name,
+                  var expr = children(statement).last else {
+                guard optional, children(field).count == 1 else { return nil }
+                defaults[name] = .skip
+                continue
+            }
+            reads = reads.dropFirst()
+            if optional, self[expr].kind == .binary, text(expr) == "??", let first = children(expr).first,
+               let last = children(expr).last, text(last) == "nil", self[last].kind == .reference,
+               self[first].kind == .tryExpr, text(first) == "?" { expr = first }
+            guard self[expr].kind == .tryExpr, var call = children(expr).first else { return nil }
+            if text(expr) == "?", optional { defaults[name] = .tolerate }
+            else if !text(expr).isEmpty { return nil }
+            if spelling == "Bool?", self[call].kind == .conditional, defaults[name] == nil {
+                let parts = Array(children(call))
+                guard parts.count == 3, self[parts[0]].kind == .binary, text(parts[0]) == "==",
+                      text(parts[1]) == "true", text(parts[2]) == "nil",
+                      let rhs = children(parts[0]).last, text(rhs) == "true",
+                      let base = children(parts[0]).first else { return nil }
+                call = base
+                defaults[name] = .trueOnly
+            }
             let expected = optional ? String(spelling.dropLast()) : spelling
             if self[call].kind == .binary && text(call) == "??" {
                 guard !optional, let fallback = children(call).last, let first = children(call).first else { return nil }
                 switch self[fallback].kind {
-                case .string where spelling == "String" && text(fallback) == "\"\"": defaults[name] = ""
-                case .array where spelling.hasPrefix("[") && children(fallback).isEmpty: defaults[name] = ""
-                case .member where children(fallback).isEmpty: defaults[name] = text(fallback)
+                case .string where spelling == "String" && text(fallback) == "\"\"": defaults[name] = .empty
+                case .string where spelling == "String":
+                    let bytes = Array(text(fallback).utf8)
+                    guard bytes.count == 3, bytes.first == 34, bytes.last == 34, (32...126).contains(bytes[1]) else { return nil }
+                    defaults[name] = .ascii(Int(bytes[1]))
+                case .boolean where spelling == "Bool": defaults[name] = .flag(text(fallback) == "true")
+                case .integer where text(fallback) == "0" && ["Int", "Double"].contains(spelling):
+                    defaults[name] = .zero
+                case .array where spelling.hasPrefix("[") && children(fallback).isEmpty: defaults[name] = .empty
+                case .member where children(fallback).isEmpty: defaults[name] = .enumCase(text(fallback))
                 default: return nil
                 }
                 call = first
@@ -1323,7 +1377,7 @@ extension FileTree {
                       self[element].kind == .reference, expected == "[" + text(element) + "]" else { return nil }
             } else if self[value].kind != .reference || text(value) != expected { return nil }
         }
-        return defaults
+        return reads.isEmpty ? defaults : nil
     }
 
     private func coderArgument(_ fn: Function, _ label: String, _ type: String) -> String? {
