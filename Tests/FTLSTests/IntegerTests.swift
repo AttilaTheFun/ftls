@@ -68,3 +68,20 @@ func rejectBadIntegerOperations(_ text: String) {
         }
     }
 }
+
+@Test func wasmTruncatingFloatConversions() throws {
+    for mode in [Configuration.TypeChecking.explicit, .fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode))
+        _ = try compiler.compile("func wrap(_ x: Float, _ period: Float) -> Float { Float(Int32(x / period)) }")
+        for from in ["Float", "Double"] {
+            for to in ["Int", "UInt", "Int32", "UInt32", "Int64", "UInt64"] {
+                _ = try compiler.compile("func cast(_ x: \(from)) -> \(to) { \(to)(x) }")
+            }
+            for to in ["Int8", "UInt8", "Int16", "UInt16"] {
+                #expect(throws: CompilerDiagnostic.self) {
+                    try compiler.compile("func cast(_ x: \(from)) -> \(to) { \(to)(x) }")
+                }
+            }
+        }
+    }
+}

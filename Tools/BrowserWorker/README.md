@@ -18,7 +18,9 @@ swift Tools/BrowserWorker/Check.swift /path/to/wasm32-unknown-wasip1
 
 Append `--stage /path/to/new-directory` to optimize the reactor for size,
 strip it and copy the four runtime files into a new directory after
-testing. Serve them together from the same origin. Only the build and
+testing. The compiler reactor has a 128 MiB linear memory maximum. This
+does not cap Worker heap allocations or the generated module. Discard
+the Worker on a fatal error and preserve the last good guest. Serve the files together from the same origin. Only the build and
 test need the host toolchain, Playwright and Node.
 
 ## Compile an edit
@@ -73,6 +75,33 @@ exhausted. Instantiate the compiled module again to reset the budget.
 Fuel bounds control flow. It does not bound compilation, stack depth,
 memory consumption, host imports or wall time. Use separate host limits
 for those resources.
+
+## Reuse a standalone instance
+
+For a player that retains state outside Wasm, request a fresh budget for
+each exported call. This supports scalar functions and flattened record
+arguments and results. An optional scalar entry contract still validates
+the named export.
+
+```js
+const result = await compiler.compile(source, {fuel: 512, fuelPerCall: true});
+if (result.diagnostic) throw new Error(result.diagnostic);
+const module = await WebAssembly.compile(result.wasm);
+if (WebAssembly.Module.imports(module).length) throw new Error("Unexpected import");
+const instance = new WebAssembly.Instance(module);
+```
+
+The Swift configuration is `Configuration(wasmFuel: 512, wasmFuelPerCall: true)`.
+Each host call resets the private counter before entering the original
+function. Calls within the guest share that counter, including recursion.
+The next host call gets a new budget even after a trap. No reset function,
+memory or counter is exposed. This mode rejects imports, Float batches,
+live views and modifier schemas. The default remains cumulative.
+
+A frame with 100 calls can spend 100 budgets. Cap calls and output size,
+validate the ABI and returned values, and publish only a complete frame.
+Keep shared projects in a terminable Worker with host limits on input size,
+compilation and execution. Fuel alone does not provide isolation.
 
 ## Batch an ordinary Swift function
 

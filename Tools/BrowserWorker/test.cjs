@@ -3,7 +3,38 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const http = require("node:http");
 
+function checkCompilerMemory() {
+    // Inspect the actual linked reactor. Section 5 must declare one wasm32
+    // memory with an explicit maximum of 2,048 64 KiB pages.
+    const bytes = fs.readFileSync("ftls.wasm");
+    assert(WebAssembly.validate(bytes));
+    let offset = 8;
+    function unsigned() {
+        let n = 0;
+        for (let shift = 0; shift < 35; shift += 7) {
+            const byte = bytes.readUInt8(offset++);
+            n += (byte & 127) * 2 ** shift;
+            if (!(byte & 128)) return n;
+        }
+        throw Error("invalid section length");
+    }
+    while (offset < bytes.length) {
+        const section = bytes.readUInt8(offset++);
+        const size = unsigned();
+        if (section === 5) {
+            assert.equal(unsigned(), 1);
+            assert.equal(unsigned(), 1);
+            assert(unsigned() <= 2048);
+            assert.equal(unsigned(), 2048);
+            return;
+        }
+        offset += size;
+    }
+    throw Error("compiler memory missing");
+}
+
 async function check() {
+    checkCompilerMemory();
     const server = http.createServer((req, res) => {
         const types = {"/compiler.js":"text/javascript", "/live-view.js":"text/javascript", "/worker.js":"text/javascript", "/ftls.wasm":"application/wasm"};
         if (req.url === "/") {
@@ -35,6 +66,80 @@ async function check() {
                 ]);
                 const {instance} = await WebAssembly.instantiate(plain.wasm);
                 if (instance.exports.square(9) !== 81 || !bad.diagnostic) throw Error("request routing failed");
+                const casts = ["func wrap(_ x: Float, _ p: Float) -> Float { Float(Int32(x / p)) }"];
+                for (const type of ["Float", "Double"]) {
+                    for (const dest of ["Int32", "UInt32", "Int64", "UInt64"]) {
+                        casts.push("func as" + type + dest + "(_ x: " + type + ") -> " + dest + " { " + dest + "(x) }");
+                    }
+                }
+                const conversions = await compiler.compile(casts.join("\n"), {fuel:1, fuelPerCall:true});
+                if (conversions.diagnostic) throw Error(conversions.diagnostic);
+                const numbers = (await WebAssembly.instantiate(conversions.wasm)).instance.exports;
+                if (numbers.wrap(-13, 6) !== -2) throw Error("wrong rounding");
+                for (const type of ["Float", "Double"]) {
+                    for (const dest of ["Int32", "UInt32", "Int64", "UInt64"]) {
+                        const convert = numbers["as" + type + dest];
+                        const signed = dest.startsWith("Int"), wide = dest.endsWith("64");
+                        const bound = 2 ** ((wide ? 64 : 32) - (signed ? 1 : 0));
+                        for (const bad of [NaN, Infinity, -Infinity, bound, signed ? -2 * bound : -1])
+                            traps(() => convert(bad));
+                        if (Number(convert(-0.75)) !== 0 || Number(convert(12.9)) !== 12 ||
+                            (signed && Number(convert(-bound)) !== -bound))
+                            throw Error("bad conversion " + type + dest);
+                    }
+                }
+                const frame = {
+                    entry: {name:"step", parameters:["Int32"], result:"Int32"},
+                    fuel: 3, fuelPerCall: true,
+                };
+                const kernel = [
+                    "func add(_ x: Int32) -> Int32 { x + 1 }",
+                    "func step(_ n: Int32) -> Int32 {",
+                    "    if n > 0 { return step(n - 1) }",
+                    "    return add(n)",
+                    "}",
+                ].join("\n");
+                const reusable = await compiler.compile(kernel, frame);
+                if (reusable.diagnostic) throw Error(reusable.diagnostic);
+                const mod = await WebAssembly.compile(reusable.wasm);
+                if (WebAssembly.Module.imports(mod).length || WebAssembly.Module.exports(mod).length !== 2)
+                    throw Error("unexpected frame ABI");
+                const {step} = new WebAssembly.Instance(mod).exports;
+                for (let i = 0; i < 1024; ++i) if (step(1) !== 1) throw Error("frame refill");
+                function traps(run) {
+                    try { run(); } catch (error) { if (error instanceof WebAssembly.RuntimeError) return; throw error; }
+                    throw Error("expected fuel exhaustion");
+                }
+                traps(() => step(2)); // two recursive calls and add require four units
+                if (step(-3) !== -2) throw Error("recovery after trap");
+                const pair = await compiler.compile([
+                    "struct Pair { var a: Float; var b: Float }",
+                    "func move(_ p: Pair) -> Pair { Pair(a: p.b, b: p.a) }",
+                    "func spin(_ n: Int32) -> Int32 {",
+                    "    var i: Int32 = 0",
+                    "    while i < n { i += 1 }",
+                    "    return i",
+                    "}",
+                ].join("\n"), {fuelPerCall:true, fuel:3});
+                if (pair.diagnostic) throw Error(pair.diagnostic);
+                const {move, spin} = (await WebAssembly.instantiate(pair.wasm)).instance.exports;
+                traps(() => spin(2));
+                if (spin(1) !== 1 || move(1, 2).join() !== "2,1" || move(3, 4).join() !== "4,3")
+                    throw Error("loop and multi-value refill");
+                const untyped = await compiler.compile(kernel, {fuelPerCall:true, fuel:1});
+                const functions = (await WebAssembly.instantiate(untyped.wasm)).instance.exports;
+                traps(() => functions.step(0));
+                if (functions.add(1) !== 2 || functions.add(3) !== 4) throw Error("multiple exports");
+                const empty = await compiler.compile(kernel, {...frame, fuel:0});
+                const noFuel = (await WebAssembly.instantiate(empty.wasm)).instance.exports.step;
+                traps(() => noFuel(0));
+                const originalMode = await compiler.compile(kernel, {...frame, fuelPerCall:false});
+                const once = (await WebAssembly.instantiate(originalMode.wasm)).instance.exports.step;
+                if (once(1) !== 1) throw Error("cumulative fuel");
+                traps(() => once(0));
+                for (const options of [{fuelPerCall:true, liveView:true}, {...frame, floatBatch:true}, {...frame, fuelPerCall:1}]) {
+                    if (!(await compiler.compile(kernel, options)).diagnostic) throw Error("invalid invocation contract");
+                }
                 let active, original;
                 const edits = [
                     source,

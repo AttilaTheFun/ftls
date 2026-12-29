@@ -64,6 +64,7 @@ func checkWorker() throws {
         "-Xclang-linker", "-mexec-model=reactor", "-Xlinker", "-lwasi-emulated-signal",
         "-Xlinker", "--export=ftls_alloc", "-Xlinker", "--export=ftls_compile",
         "-Xlinker", "-z", "-Xlinker", "stack-size=8388608",
+        "-Xlinker", "--max-memory=134217728",
         test.appendingPathComponent("Bridge.swift").path, "FTLSCore.o", "FTLS.o", "-o", "ftls.wasm",
     ]
     let extra = stage ? ["-Xlinker", "--strip-all"] : []

@@ -62,9 +62,13 @@ async function boot() {
 }
 
 self.onmessage = ({data}) => {
-    const {id, source, entry, modifiers, floatBatch = false, liveView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
+    const {id, source, entry, modifiers, floatBatch = false, fuelPerCall = false, liveView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
     if (typeof source !== "string" || !Number.isInteger(fuel) || fuel < 0 || fuel > 0xffffffff) {
         self.postMessage({id, diagnostic: "Expected Swift source text and a UInt32 fuel limit"});
+        return;
+    }
+    if (typeof fuelPerCall !== "boolean" || (fuelPerCall && (floatBatch || liveView || modifiers != null))) {
+        self.postMessage({id, diagnostic: "Per-call fuel requires a standalone module"});
         return;
     }
     if (typeof liveView !== "boolean" || typeof floatBatch !== "boolean" ||
@@ -90,6 +94,7 @@ self.onmessage = ({data}) => {
         if (floatBatch) fields.unshift("");
         contract = fields.join("\0");
     }
+    if (fuelPerCall) contract = "\0\0\0" + contract;
     try {
         const encoder = new TextEncoder();
         const input = encoder.encode(source);

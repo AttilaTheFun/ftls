@@ -57,9 +57,17 @@ new language frontends.
    [Shaker](https://github.com/AttilaTheFun/shaker). The official
    compiler remains the default. In a locally staged build, select
    `?compiler=ftls` to run the original [Counter](Progress.md#counter-in-a-browser-worker)
-   through a versioned Wasm view adapter with one host-owned Int. Expand the
-   verified subset to multiple properties, conditional view identity
-   and state migration. Check the same source with official Swift.
+   through a versioned Wasm view adapter with one host-owned Int.
+   Prioritize Shaker's browser and Linux player and remix workflow.
+   Start with Slalom's retained state and draw commands. Keep Counter
+   working, then target Game2048 and LivingTypography. Add typed state
+   slots with identity and migration checks, conditional views, color
+   and layout, shapes, and bounded collection iteration. Check the same
+   source with official Swift. Preserve the existing live view interface
+   for trusted previews. Shared projects need zero guest imports. Pass
+   bounded data through exports, validate schema versions, cap memory,
+   tables and operation counts, and preserve the last working version.
+   Represent host services as explicit requests and responses.
    Track compressed download sizes and compare startup, peak memory
    and edit-to-render time.
    Use the [Float batch adapter](Tools/BrowserWorker/README.md#batch-an-ordinary-swift-function)
