@@ -34,6 +34,9 @@ new language frontends.
    IDs and coordinates on both targets. Connecting these to unchanged
    app sources still needs native storage and importable declarations,
    actor isolation, observation and app entry point resolution.
+   Both parsers retain top-level `@MainActor` locations. Resolve the
+   actor identity and propagate isolation to members before checking
+   cross-actor calls and emitting executor hops.
    Use the [profile comparison](Documentation/Applications.md#profile-comparison-on-application-sources)
    to prioritize state storage and property wrappers for Storybook, async
    functions for VisorClient and typed JSON projections into String arrays
