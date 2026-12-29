@@ -1077,6 +1077,13 @@ private extension ViewBody {
             guard (0...1).contains(opacity) else { throw error(node, "invalid Color opacity") }
             color = base
         }
+        // Do not interpret a parameter or a state property as the SwiftUI type.
+        if tree[color].kind == .call || tree[color].kind == .member {
+            guard geometry != "Color", item?.parameter != "Color", inputs["Color"] == nil,
+                  screen?.slots.contains(where: { $0.name == "Color" }) != true else {
+                throw error(color, "Color is shadowed by a view input")
+            }
+        }
         var channels: [UInt64]
         if allowStored, !insideChild, bound(color) == nil, tree[color].kind == .reference, let stored = storedColors[tree.text(color)] {
             channels = stored

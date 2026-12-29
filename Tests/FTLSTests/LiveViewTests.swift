@@ -912,6 +912,9 @@ private let stackProbe = #"""
             try compiler.compile(stackProbe.replacingOccurrences(of: from, with: to))
         }
     }
+    let shadow = stackProbe.replacingOccurrences(of: "geometry", with: "Color")
+        .replacingOccurrences(of: "VStack {", with: "VStack {\nColor.white")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(shadow) }
     let limited = stackProbe.replacingOccurrences(of: "}\n    }\n\n    private func board",
                                                   with: "}.padding()\n    }\n\n    private func board")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(limited) }

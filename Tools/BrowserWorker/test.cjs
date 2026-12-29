@@ -1012,6 +1012,8 @@ struct Probe: View {
                     const result = await compiler.compile(source.replace("cream\n", invalid+"\n"),{sharedView:3});
                     check(result.diagnostic && !result.wasm);
                 }
+                const shadow = source.replaceAll("geometry","Color").replace("VStack {","VStack {\nColor.white");
+                check((await compiler.compile(shadow,{sharedView:3})).diagnostic);
                 check(v.records()[15].args[0] === 5n);
             }
             async function testComputedLayout() {
