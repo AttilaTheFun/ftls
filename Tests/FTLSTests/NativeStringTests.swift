@@ -2,6 +2,33 @@ import Foundation
 import FTLS
 import Testing
 
+@Test func foundationSearchVisibility() throws {
+    let compiler = Compiler(configuration: Configuration(typeChecking: .compatible),
+                            module: NativeModule("Search", runtime: true))
+    let target = Target.arm64(.linux)
+    for expression in ["text.range(of: key)", "text.dropFirst().range(of: key)", "text.components(separatedBy: key)"] {
+        let body = expression.contains("components") ? "return " + expression + ".isEmpty" :
+            "guard let match = " + expression + " else { return false }\nreturn true"
+        let source = "public func finds(_ text: String, _ key: String) -> Bool { " + body + " }"
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: target) }
+        _ = try compiler.compile("import Foundation\n" + source, to: target)
+
+        var session = compiler.makeSession()
+        session.update(SourceFile(name: "Search.swift", source: source))
+        let sibling = SourceFile(name: "Other.swift", source: "import Foundation")
+        session.update(sibling)
+        let original = try session.compile(to: target)
+        session.update(SourceFile(name: "Other.swift", source: ""))
+        do {
+            _ = try session.compile(to: target)
+            Issue.record("removing the last Foundation import kept \(expression)")
+        } catch is CompilerDiagnostic {}
+        session.update(sibling)
+        let restored = try session.compile(to: target)
+        #expect(original.bytes == restored.bytes)
+    }
+}
+
 @Test func nativeStrings() throws {
     let text = #"""
         public func starts(_ name: String) -> Bool {

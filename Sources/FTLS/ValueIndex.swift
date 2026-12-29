@@ -139,9 +139,13 @@ struct ValueIndex: Sendable {
     private let checking: Configuration.TypeChecking
     private var compatible: Bool { checking == .compatible }
     let runtime: Bool
+    // Foundation's String extensions are visible through a sibling
+    // source's import. Unqualified Foundation names remain file-scoped.
+    let hasFoundationExtensions: Bool
 
     init(_ trees: [FileTree], target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
         runtime = module?.runtime == true
+        hasFoundationExtensions = trees.contains(where: \.importsFoundation)
         self.checking = checking
         self.target = target
         if runtime {
