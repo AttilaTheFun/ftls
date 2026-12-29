@@ -108,11 +108,38 @@ The parser permits 64 terms in a flat chain and bounds recursive syntax
 nesting at 40. Checkers also limit combined block and expression depth,
 charging more for calls with aggregate argument checking. Unicode identifiers
 follow XID with underscore, so emoji names are unsupported. Other unsupported
-features include general imports, classes, nested tuples, arrays, strings, arbitrary
+features include general imports, classes, nested tuples, unbounded arrays, strings, arbitrary
 generics and protocols, closures, macros, async, arbitrary sequences, stored static
 properties, property observers and general pattern matching. The compiler
 does not implement Swift's complete initialization, exclusivity or access
 control analysis.
+
+### Bounded arrays in standalone functions
+
+Standalone ARM64 and Wasm code accepts `[Int]` and arrays of plain
+records with one to eight scalar fields. An empty literal needs a type.
+Supported operations include `count`, `isEmpty`, `append`, indexed
+reads, element replacement and direct writes to mutable element fields.
+Bindings, parameters and return values have independent value semantics.
+
+Each array has room for 32 elements. A longer literal is a compile
+error. Appending to a full array traps. Stock Swift can continue growing.
+A negative index or an index at or above the current count traps before
+a result is returned. Access uses bounded branches over scalar locals.
+
+The representation uses one Int count and 32 copies of the element
+layout, including unused slots. An Int array takes 33 lanes, 132 bytes
+of Wasm values or 264 bytes of ARM64 slots. The largest record array
+uses 257 lanes, at most 2,056 bytes per materialized value counting
+eight bytes per lane. Copies and temporaries each use their own slots.
+These are representation bounds. Actual stack usage also depends on
+the backend and call depth. The array needs no heap or Wasm linear
+memory. The checker limits a function to 40,000 scalar locals and
+500,000 instructions, with up to 512 argument and 512 result lanes.
+
+Keep public interfaces scalar. This layout uses FTLS's private calling
+convention. Native modules keep their existing Swift runtime arrays.
+Snapshot state keeps its separate bank and validation rules.
 
 ## Pipeline
 

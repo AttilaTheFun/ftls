@@ -29,6 +29,9 @@ new language frontends.
 3. Grow Swift ABI interoperability in both directions. Test symbols,
    conventions and layout with the official compiler. Extend ownership
    and collections beyond ARM64 byte, integer, Boolean and String arrays.
+   [Standalone arrays](Documentation/Architecture.md#bounded-arrays-in-standalone-functions)
+   now cover bounded Int and record mutations on both targets. Next test
+   predicates capturing IDs and coordinates in ordinary Swift helpers.
    Use the [profile comparison](Documentation/Applications.md#profile-comparison-on-application-sources)
    to prioritize state storage and property wrappers for Storybook, async
    functions for VisorClient and typed JSON projections into String arrays

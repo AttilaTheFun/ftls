@@ -214,7 +214,16 @@ final class ValueChecker {
                       let annotation = tree.children(letID).first, ["", "String"].contains(tree.text(annotation))
                 else { throw error(id, "expected single value String decoding as the first statement") }
                 try bind(letID, allocate(.string), mutable: false)
-            } else { try bind(id, allocate(parameter.type), mutable: false) }
+            } else {
+                let input = allocate(parameter.type)
+                if case .inlineArray = input.type {
+                    body.code += [.get(input.first), .literal(index.integer, 0), .binary(.lt, index.integer),
+                                  .branch, .unreachable, .end,
+                                  .get(input.first), .literal(index.integer, UInt64(ValueIndex.arrayCapacity)),
+                                  .binary(.gt, index.integer), .branch, .unreachable, .end]
+                }
+                try bind(id, input, mutable: false)
+            }
         }
         if info.owner == .fixedInteger {
             _ = allocate(.scalar(.nativeUInt)) // Self metadata
@@ -878,6 +887,7 @@ final class ValueChecker {
             _ = endOperands(0, preserving: .void)
             return
         }
+        if index.standalone, try inlineAssignment(lhs, op, rhs) { return }
         if tree[lhs].kind == .subscriptCall {
             let parts = tree.children(lhs)
             if parts.count == 2, let target = place(parts.first!), case .collection(let item, true) = target.value.type {

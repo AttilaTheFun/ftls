@@ -3829,3 +3829,37 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 28 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Checked array mutations in standalone Swift
+
+FTLS compiles array copies, append, whole-element replacement and
+indexed scalar field updates on ARM64 and Wasm. The limit is 32 Int
+values or plain records of up to eight scalar fields. This changes
+neither the native Swift ABI nor the shared screen protocol.
+
+The first diagnostics on the unchanged files were identical before
+and after this change. CLI runs used Fast mode on both targets.
+
+| Input | First diagnostic |
+| --- | --- |
+| Visor `07bfb63cb9b7`, AgentServerConnection.swift | 13:1, expected `func` at `@MainActor` |
+| Shaker `ee9aee5`, Game2048.swift | 6:1, expected `func` at `@main` |
+| Same Game2048.swift through the shared screen compiler | 242:30, expected `->` at the body of `resetGame()` |
+
+The standalone tests exercise the mutations used at Visor lines 329
+and 942 and Game2048 lines 279 and 289–291. Compiling the full files
+still needs the enclosing app and class declarations, actor and
+observation attributes, and predicates capturing IDs and coordinates.
+
+Stock Swift 6.4.2 ran the same six functions on Linux ARM64 and WASI.
+FTLS ran them on both targets with optimization off and on. All 73
+valid cases matched, including empty arrays, copies changed after
+sharing and a record array copied through a function. Eight invalid
+indices trapped before stdout on all six builds. Both 33rd append
+cases succeeded on stock Swift and trapped before stdout on FTLS.
+
+SwiftPM passed 214 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 28 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.
