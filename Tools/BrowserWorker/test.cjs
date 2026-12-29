@@ -869,6 +869,22 @@ struct Probe: View {
                 }
                 setRows(positions,[1,1]);
                 refuse(positions);
+                // The first use of inset occurs in the row. The identical
+                // calculation after the loop must also run with zero rows.
+                const outer = await snapshot(positioned
+                    .replace("private let gap", "@State private var inset = 0\nprivate let gap")
+                    .replace("width: size, height: size", "width: size + CGFloat(inset), height: size")
+                    .replace("width: size + gap", "width: size + CGFloat(inset)"),512);
+                for (const [w,inset,keys] of [[288.5,3,[]],[270,7,[9]],[358,2,[]]]) {
+                    setRows(outer,keys);
+                    for (const p of [8192,8448]) outer.put(p+8,inset);
+                    outer.b.setFloat64(8704,w,true);
+                    const frames = outer.records().filter(r=>r.op===23);
+                    check(frames.length === keys.length+3);
+                    for (const f of frames.slice(0,keys.length+1)) {
+                        check(f.args[1] === bits((w-40)/4+inset));
+                    }
+                }
                 const entry = positioned.replace("let x = origin", "var x = origin")
                     .replace("let y = origin", "var y = origin")
                     .replace("return Rectangle()", `

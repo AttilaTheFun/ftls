@@ -3699,3 +3699,7 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 18 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+A further staged Chromium check first uses a state input in a row
+and repeats the calculation after the loop. The outer frame width
+matched for empty, populated and empty redraws with changing inputs.
