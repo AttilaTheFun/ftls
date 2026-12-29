@@ -3673,3 +3673,33 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 17 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Tile entry geometry
+
+Screen methods with an explicit return now support local CGFloat
+variables and assignments. A switch over an optional enum field can
+adjust dimensions, with one arm per case and one for nil. Updates use
+fresh Wasm locals, so an earlier copy retains its value. Switches share
+the row's instruction and local budgets. The host interface is unchanged.
+
+TileEntry includes Game2048 lines 176–186 unchanged. Stock Swift 6.4.2
+compiled it against Isomer for wasm32 with warnings for width and height
+because the probe stops before the stretch adjustments. FTLS previously
+stopped at 36:13 on the first variable. Node checked all four directions
+and nil across 3,930 frames, including reorders, empty rows and negative
+positions. The second fixture checks copying a position before changing
+it, two updates in one arm and rejection of an invalid tag.
+
+The full template still stops at 242:30 while parsing `resetGame()`.
+Conditional drag geometry and movement by set membership are separate
+work. No action method or event dispatch was enabled.
+
+SwiftPM passed 208 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 18 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.
+
+A further staged Chromium check first uses a state input in a row
+and repeats the calculation after the loop. The outer frame width
+matched for empty, populated and empty redraws with changing inputs.

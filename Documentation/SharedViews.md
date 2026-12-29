@@ -91,9 +91,9 @@ minimum minor is required for composition.
 ### Computed layout
 
 A screen may declare literal constants such as `private let gap: CGFloat = 8`.
-Use up to 64 stored dimensions and colors in total. A full-viewport GeometryReader
-or view helper can bind up to 32 immutable dimensions before its single
-result. Use distinct names. An inferred binding must have a dimension
+Use up to 64 stored dimensions and colors in total. A full-viewport
+GeometryReader or helper can have up to 32 layout statements before
+its result. Use distinct names. An inferred binding must have a dimension
 input or an explicit `CGFloat` conversion. Annotate a literal-only
 binding to keep its type unambiguous.
 
@@ -129,7 +129,27 @@ with `+`, `-`, `*`, `/`, unary minus, two-argument `min` and `max`, and
 `CGFloat(count)`. A ForEach body can pass Int fields to a scalar
 method, as in `origin(tile.col, cell)`, or convert them directly with
 `CGFloat(tile.row)`. Bool and optional fields are invalid dimensions.
-Mutable bindings remain unsupported.
+In screen methods with an explicit `return`, local dimensions may use
+`var`, `=`, `+=` and `-=`. Each assignment computes a new value and
+preserves any earlier copies. Parameters, stored values and row fields
+are read-only. The reader and computed view properties still require
+immutable bindings.
+
+A method can switch on an optional enum field of its current row.
+Use one unqualified enum case per arm, cover every case and include
+`nil`. Arms can update local dimensions or use `break`. For example,
+if `entry` has cases `.left` and `.right`, the method can adjust a
+position before returning the view.
+
+```swift
+var x = origin(tile.col, cell)
+switch tile.entry {
+case .left: x += cell + gap
+case .right: x -= cell + gap
+case nil: break
+}
+return Rectangle().fill(Color.white).offset(x: x, y: 0)
+```
 
 The guest reads validated state and viewport inputs once per redraw.
 Each loop that uses row fields in layout reads the required fields
@@ -303,8 +323,9 @@ fields initialized to nil. Use an explicitly typed empty array as the
 initial state. In a stack, use `ForEach(items) { item in ... }`.
 Use Int fields in Text and in [computed layout](#computed-layout).
 Select a branch using a Bool field.
-Nested loops, modifiers on the loop itself, filtering, per-row actions
-and enum expressions remain unsupported.
+Optional enum fields support exhaustive layout switches as described
+above. Nested loops, modifiers on the loop itself, filtering, per-row
+actions and other enum expressions remain unsupported.
 
 Budget one copy of each loop body at compile time. Count all static
 records and both conditional arms, even when only one arm renders.
