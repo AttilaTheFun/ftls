@@ -727,6 +727,53 @@ struct Probe: View {
                     check(ops[12].op === 57 && ops[12].args.join() === "8");
                 }
             }
+            async function testLiteralRanges() {
+                const source = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct Cells: View {
+                        @State private var count = 0
+                        var body: some View {
+                            ZStack {
+                                ForEach(0..<16, id: \.self) { index in
+                                    Rectangle().fill(Color.white)
+                                        .offset(x: origin(index % 4), y: origin(index / 4))
+                                }
+                                Text("\(count)")
+                            }
+                        }
+                        private func origin(_ index: Int) -> CGFloat {
+                            8 + CGFloat(index) * 70
+                        }
+                    }`;
+                const ids = new Map();
+                const buffer = new DataView(new ArrayBuffer(8));
+                function number(bits) {
+                    buffer.setBigUint64(0,bits);
+                    return buffer.getFloat64(0);
+                }
+                for (const [lo,hi] of [[0,16],[-3,12],[2,16],[0,16]]) {
+                    const guest = await snapshot(source.replace("0..<16",lo+"..<"+hi),512);
+                    const records = guest.records();
+                    const offsets = records.filter(r=>r.op===38);
+                    check(offsets.length===hi-lo && guest.half(4)===3);
+                    const shapes = records.filter(r=>r.op===28);
+                    check(shapes.length===offsets.length);
+                    for (const [i,r] of offsets.entries()) {
+                        const key = lo+i;
+                        check(r.id===shapes[i].id);
+                        check(number(r.args[0])===8+(key%4)*70);
+                        check(number(r.args[1])===8+Math.trunc(key/4)*70);
+                        if (ids.has(key)) check(ids.get(key)===r.id);
+                        ids.set(key,r.id);
+                    }
+                    const text = records.find(r=>r.op===6);
+                    if (ids.has("after")) check(ids.get("after")===text.id);
+                    ids.set("after",text.id);
+                    check(new Set(ids.values()).size===ids.size);
+                }
+            }
             async function testTextStyles() {
                 const source = String.raw`import SwiftUI
                     import Isomer
@@ -1966,6 +2013,7 @@ struct Probe: View {
                 await testShapes();
                 await testRows();
                 await testTextStyles();
+                await testLiteralRanges();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);

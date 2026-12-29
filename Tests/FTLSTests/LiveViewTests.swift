@@ -1298,3 +1298,54 @@ private let originProbe = #"""
     _ = try compiler.compile(nested(8))
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(nested(9)) }
 }
+
+@Test func snapshotLiteralRange() throws {
+    let source = #"""
+        import SwiftUI
+        import Isomer
+        import Observation
+
+        struct Cells: View {
+            @State private var count = 0
+            var body: some View {
+                ZStack {
+                    ForEach(0..<16, id: \.self) { index in
+                        Rectangle().fill(Color.white)
+                            .offset(x: origin(index % 4), y: origin(index / 4))
+                    }
+                    Text("\(count)")
+                }
+            }
+            private func origin(_ index: Int) -> CGFloat {
+                8 + CGFloat(index) * 70
+            }
+        }
+        """#
+    let compiler = Compiler.snapshotView()
+    for range in ["0..<16", "-3..<29", "-2147483648 ..< -2147483647", "2147483646..<2147483647"] {
+        _ = try compiler.compile(source.replacingOccurrences(of: "0..<16", with: range))
+    }
+    for (from, to) in [
+        ("0..<16", "0..<0"), ("0..<16", "4..<1"), ("0..<16", "0..<33"),
+        ("0..<16", "-2147483648..<2147483647"), ("0..<16", "0..<2147483648"),
+        ("0..<16", "0...15"), ("0..<16", "0..<count"),
+        (#"id: \.self"#, #"id: \.value"#), (#"id: \.self"#, #"by: \.self"#),
+        (#", id: \.self"#, ""), ("index % 4", "index % 0"), ("index / 4", "index / 0"),
+        ("index % 4", "index % count"), ("index / 4", "count / 4"),
+        ("index in", "count in"), (#"Text("\(count)")"#, #"Text("\(index)")"#),
+        ("Rectangle()", #"VStack { ForEach(0..<2, id: \.self) { n in Text("X") } }"#)
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(source.replacingOccurrences(of: from, with: to))
+        }
+    }
+    for op in ["%", "/"] {
+        let invalid = source.replacingOccurrences(of: "0..<16", with: "-2147483648 ..< -2147483647")
+            .replacingOccurrences(of: "index \(op) 4", with: "index \(op) -1")
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid) }
+    }
+    let many = String(repeating: "Text(\"A\")\n", count: 65)
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile(source.replacingOccurrences(of: "Rectangle()", with: many + "Rectangle()"))
+    }
+}

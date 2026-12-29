@@ -128,8 +128,27 @@ struct SnapshotPlan: Sendable {
         minor = max(minor, 4)
     }
 
+    private var inRange = false
+
+    mutating func beginRange() throws {
+        guard !inRange, rowStart == nil else { throw file.error(0, "unexpected nested ForEach") }
+        let site = try nextSite(32)
+        scopes.append(Scope(id: site))
+        inRange = true
+    }
+
+    mutating func beginElement(_ key: Int32) {
+        // Leave room for all 1024 siblings below each signed range key.
+        scopes[scopes.count - 1].child = UInt64(UInt32(bitPattern: key)) << 16
+    }
+
+    mutating func endRange() {
+        scopes.removeLast()
+        inRange = false
+    }
+
     mutating func beginRows() throws {
-        guard rowStart == nil, vector != nil else { throw file.error(0, "unexpected nested ForEach") }
+        guard !inRange, rowStart == nil, vector != nil else { throw file.error(0, "unexpected nested ForEach") }
         rowStart = records.count
         let site = try nextSite(31)
         scopes.append(Scope(id: site))
@@ -403,7 +422,7 @@ struct SnapshotPlan: Sendable {
         case 3, 5, 6, 12, 18, 25, 28:
             last = try nextSite(op)
             if op == 12 {
-                guard rowStart == nil else { throw file.error(0, "buttons in ForEach are unsupported") }
+                guard !inRange, rowStart == nil else { throw file.error(0, "buttons in ForEach are unsupported") }
                 let id = UInt32(truncatingIfNeeded: last ^ (last >> 32))
                 guard id != 0, !actions.contains(id), args.first == UInt64(actions.count) else {
                     throw file.error(0, "ambiguous snapshot action")

@@ -751,6 +751,17 @@ struct ViewBody {
             } else if type == .bool, tree[node].kind == .boolean {
                 return .bool(.constant(name == "true" ? 1 : 0))
             } else if type == .scalar(.int) {
+                if tree[node].kind == .binary, name == "%" || name == "/",
+                   let lhs = tree.children(node).first, let rhs = tree.children(node).last,
+                   case .int(.constant(let bits)) = bound(lhs) {
+                    let value = Int32(truncatingIfNeeded: bits)
+                    let divisor = Int32(truncatingIfNeeded: try SnapshotPlan.intCell(rhs, tree: tree))
+                    guard divisor != 0, !(value == .min && divisor == -1) else {
+                        throw error(node, "invalid constant Int division")
+                    }
+                    let result = name == "%" ? value % divisor : value / divisor
+                    return .int(.constant(UInt64(UInt32(bitPattern: result))))
+                }
                 return .int(.constant(try SnapshotPlan.intCell(node, tree: tree)))
             }
         case .scalar(.f64): return .dimension(try length(node), optional: false)
@@ -920,12 +931,40 @@ struct ViewBody {
                 let args = tree.children(callee)
                 let parameter = tree.text(id)
                 guard allowRows, item == nil, parameter != geometry, !parameter.isEmpty, !["self", "nil"].contains(parameter),
-                      args.count == 1, let arg = args.first, tree[arg].kind == .reference,
-                      inputs[parameter] == nil, storedDimensions[parameter] == nil, inputs[tree.text(arg)] == nil, let live = screen,
-                      let record = live.slots.first(where: { $0.name == tree.text(arg) })?.record,
+                      inputs[parameter] == nil, storedDimensions[parameter] == nil, let live = screen,
                       !live.slots.contains(where: { $0.name == parameter }),
                       !live.colors.contains(where: { $0.name == parameter }) else {
                     throw error(id, "expected ForEach over a record array in a stack with a distinct parameter")
+                }
+                if args.count == 2, let range = args.first, tree[range].kind == .binary,
+                   tree.text(range) == "..<", let second = args.last {
+                    let (label, path) = argument(second)
+                    guard label == "id", tree[path].kind == .keyPath, let key = tree.children(path).first,
+                          tree[key].kind == .reference, tree.text(key) == "$0",
+                          let start = tree.children(range).first, let end = tree.children(range).last else {
+                        throw error(id, "expected id: \\.self on a literal range")
+                    }
+                    let lower = Int32(truncatingIfNeeded: try SnapshotPlan.intCell(start, tree: tree))
+                    let upper = Int32(truncatingIfNeeded: try SnapshotPlan.intCell(end, tree: tree))
+                    guard lower < upper, Int64(upper) - Int64(lower) <= 32, !children.isEmpty else {
+                        throw error(range, "expected 1...32 elements and a nonempty ForEach body")
+                    }
+                    try snapshot?.beginRange()
+                    defer {
+                        inputs[parameter] = nil
+                        snapshot?.endRange()
+                    }
+                    for index in lower..<upper {
+                        inputs[parameter] = .int(.constant(UInt64(UInt32(bitPattern: index))))
+                        snapshot?.beginElement(index)
+                        for child in children { try emit(child, depth: depth + 1) }
+                    }
+                    return .view
+                }
+                guard args.count == 1, let arg = args.first, tree[arg].kind == .reference,
+                      inputs[tree.text(arg)] == nil,
+                      let record = live.slots.first(where: { $0.name == tree.text(arg) })?.record else {
+                    throw error(id, "expected a record array or literal range in ForEach")
                 }
                 item = (parameter, record)
                 try snapshot?.beginRows()
