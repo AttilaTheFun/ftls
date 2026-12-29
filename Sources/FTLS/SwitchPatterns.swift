@@ -46,6 +46,9 @@ extension ValueChecker {
               let field = index.payloads[subject.type]?[tag] else {
             throw error(pattern, "expected a case with an associated value")
         }
+        if let label = tree.associatedLabels[pattern], label != index.payloadLabels[subject.type]?[tag] {
+            throw error(pattern, "unexpected associated value label '\(label)'")
+        }
         return (tag, tree.text(variable) == "_" ? nil : (variable, project(subject, field)))
     }
 

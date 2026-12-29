@@ -340,7 +340,55 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
     print("bidirectional Swift interface and Swift symbol round trip passed")
 }
 
+#if os(Linux)
+private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("PayloadABI")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    let source = """
+        public enum Input: Equatable { case empty, text(String), number(Int) }
+        public enum ResultValue: Equatable {
+            case count(items: Int)
+            case error(String)
+            public init?(from input: Input) {
+                switch input {
+                case .empty: return nil
+                case .number(let n): self = .count(items: n)
+                case .text(let s): self = .error(s)
+                }
+            }
+        }
+        """
+    let client = """
+        import Payloads
+        for n in 0..<100 {
+            let s = String(repeating: String(n), count: 32)
+            precondition(ResultValue(from: .empty) == nil)
+            precondition(ResultValue(from: .text(s)) == .error(s))
+            let result = ResultValue(from: .number(n))!
+            precondition(result == .count(items: n))
+            let payload = Mirror(reflecting: result).children.first!
+            let field = Mirror(reflecting: payload.value).children.first!
+            precondition(field.label == "items" && field.value as? Int == n)
+        }
+        print("ok")
+        """
+    try source.write(toFile: path("Payloads.swift"), atomically: true, encoding: .utf8)
+    try client.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+    try run([driver, "--compatible", "--ftls-runtime", "-module-name", "Payloads", "-parse-as-library",
+             "-emit-module-interface-path", path("Payloads.swiftinterface"), "-c", path("Payloads.swift"), "-o", path("Payloads.o")])
+    let runtime = root.appendingPathComponent("Sources/FTLSRuntime")
+    let files = try FileManager.default.contentsOfDirectory(at: runtime, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
+    try run(["swiftc", "-j4", "-I", dir.path, path("main.swift"), path("Payloads.o"), "-o", path("client")] + files)
+    guard try run([path("client")]) == "ok" else { throw Failure("payload conversion or reflection failed") }
+}
+#endif
+
 func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
+    #if os(Linux)
+    try verifyPayloadConversion(root, temp, driver)
+    #endif
     let dir = temp.appendingPathComponent("StringABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }

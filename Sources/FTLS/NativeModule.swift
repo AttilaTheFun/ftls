@@ -186,6 +186,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if unions?.contains(where: {
+            $0.labels != nil || $0.twoPayloads || $0.entries?.contains(where: { $0.form == .payloadInitializer }) == true
+        }) == true { return 73 }
         if records?.contains(where: { $0.internalMemberwise != nil }) == true { return 72 }
         if records?.contains(where: { $0.unsigned64Mask != nil }) == true { return 71 }
         if records?.contains(where: { record in
@@ -334,6 +337,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     if let payload = item.nestedType {
                         guard entry.form == .getter, entry.result == .value, entry.element == payload else {
                             throw file.error(0, "unsupported packed enum member")
+                        }
+                    } else if entry.form == .payloadInitializer {
+                        guard let input = unions.first(where: { $0.name == entry.element }),
+                              input.nestedType == nil, !input.optionalTexts else {
+                            throw file.error(0, "invalid payload initializer input")
                         }
                     } else if entry.form == .storedList {
                         guard let element = entry.element, wordRecords?.contains(where: { $0.name == element }) == true else {

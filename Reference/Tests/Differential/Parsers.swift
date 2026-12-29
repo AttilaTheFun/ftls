@@ -11,6 +11,7 @@ private func snapshot(_ tree: FileTree) -> [String] {
         let n = tree[id]
         let children = tree.children(id)
         nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
+        if let label = tree.associatedLabels[id] { nodes.append("associated label " + label) }
         for child in children { visit(child) }
     }
     nodes += tree.privateNominals.sorted().map { "restricted type " + $0 }
@@ -598,17 +599,17 @@ func rejection(_ source: String) {
 @Test func associatedValues() throws {
     let source = SourceFile(name: "Payload.swift", source: """
         enum Reading: Equatable {
-            case missing, value(Int32), enabled(Bool)
+            case missing, value(number: Int32), enabled(Bool)
         }
         func reading(_ n: Int32) -> Reading {
             if n == 0 { return .missing }
             if n < 0 { return .enabled(n == -1) }
-            return Reading.value(n)
+            return Reading.value(number: n)
         }
         public func payload(_ n: Int32) -> Int32 {
             let sample: Reading = reading(n)
             if case .missing = sample { return 70 }
-            if case let .value(x) = sample, x > 10 { return x }
+            if case let .value(number: x) = sample, x > 10 { return x }
             return switch sample {
             case .missing: -1
             case .value(let x): x + 3

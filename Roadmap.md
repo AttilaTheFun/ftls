@@ -76,8 +76,10 @@ new language frontends.
    Track each new VisorProtocol revision before compiler changes. Use
    [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
    to bring more of VisorServices across the ABI boundary. Prioritize
-   labeled payloads, Error conformances, service protocols and actor
-   isolation. Measure the cost of the shared module step. The
+   failable String initializers on Hashable records and Substring operations used by
+   container image addresses, then Error conformances, service protocols
+   and actor isolation. Extend single labeled enum payloads to multiple
+   associated values as needed. Measure the cost of the shared module step. The
    [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
    now includes five VisorClient implementations, three MessageCache
    values and the first VisorUI value. Next handle calls using imported

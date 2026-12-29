@@ -178,7 +178,9 @@ func invalidOptionalChains(_ body: String) {
     "enum E { case a(S) }\nstruct S { let value: E }",
     "enum E { case a(Unknown) }",
     "enum E { case a(Int32, Int32) }",
-    "enum E { case a(value: Int32) }",
+    "enum E { case a(value: Int32) }\nfunc f() -> E { .a(1) }",
+    "enum E { case a(value: Int32) }\nfunc f() -> E { .a(wrong: 1) }",
+    "enum E { case a(value: Int32) }\nfunc f(_ x: E) -> Int32 { switch x { case .a(other: let n): n } }",
     "enum E: CaseIterable { case a(Int32) }",
     "enum E: String { case a(Int32) }",
     "enum E { case a(Int32) }\nfunc f() -> E { .a }",
@@ -383,4 +385,22 @@ func rejectInvalidTuples(_ source: String) {
         let other = SourceFile(name: "Other.swift", source: body)
         #expect(throws: CompilerDiagnostic.self) { try fast.compile(sources: [a,other], to: .wasm) }
     }
+}
+
+@Test func associatedLabelsByTag() throws {
+    _ = try fast.compile("""
+        enum E { case one(first: Int32), two(second: Int32), three(_: Int32) }
+        func pick(_ n: Int32) -> E {
+            if n == 1 { return .one(first: n) }
+            if n == 2 { return .two(second: n) }
+            return .three(n)
+        }
+        public func read(_ n: Int32) -> Int32 {
+            switch pick(n) {
+            case .one(first: let a): a
+            case let .two(b): b
+            case .three(let c): c
+            }
+        }
+        """)
 }

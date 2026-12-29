@@ -300,8 +300,10 @@ extension ValueChecker {
                 let owner = base.map { staticBase($0) } ?? context?.payload
                 if let owner, let fields = index.payloads[owner],
                    let tag = index.cases[owner]?.firstIndex(of: tree.text(member)) {
-                    guard let field = fields[tag], args.count == 1, args[0].label == "_" else {
-                        throw error(id, "expected one unlabeled associated value")
+                    let label = index.payloadLabels[owner]?[tag] ?? "_"
+                    guard let field = fields[tag], args.count == 1, args[0].label == label else {
+                        throw error(id, label == "_" ? "expected one unlabeled associated value"
+                            : "expected one associated value labeled '\(label)'")
                     }
                     let result = zero(owner)
                     body.code += [.literal(.i32, UInt64(tag)), .set(result.first)]
