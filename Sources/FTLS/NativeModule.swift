@@ -775,7 +775,10 @@ extension Index {
                         }
                         continue
                     }
-                    if !fn.isPublic && (fn.kind == .getter || fn.kind == .typeGetter || fn.kind == .typeMethod || (fn.kind == .method && tree.restrictions[fn.offset] != nil) || (fn.kind == .initializer && fn.result == "Self?")) {
+                    // Nonpublic members use the module's calling convention. The
+                    // value checker enforces private and fileprivate access.
+                    if !fn.isPublic && (fn.kind == .getter || fn.kind == .typeGetter || fn.kind == .typeMethod ||
+                                       fn.kind == .method || (fn.kind == .initializer && fn.result == "Self?")) {
                         declarations[slot].linkName = prefix + "local_\(slot)"
                         continue
                     }

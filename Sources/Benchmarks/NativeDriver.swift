@@ -1180,6 +1180,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             """)
     }
     try write("Kind.swift", """
+        public func selectLabel(_ text: String) -> String {
+            let item = Labels.Item(title: "!", value: "?", note: "none")
+            return item.select(text)
+        }
         public enum Kind: String, Codable, CaseIterable, Sendable {
             case local, remote = "on-another-computer", special = "⚠️"
             public static func accepts(_ label: String) -> Bool { Labels.parse(label) != nil }
@@ -1205,6 +1209,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                     self.title = title
                     self.value = value
                     self.note = note
+                }
+                static func cleaned(_ value: Substring) -> String { String(value.dropFirst()) }
+                func select(_ text: String) -> String {
+                    let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+                    let match = parts.first(where: { $0.hasPrefix(title) }) ?? parts.first(where: { $0.hasPrefix(value) })
+                    return match.map(Self.cleaned) ?? note
                 }
             }
             public static func decorate(_ text: String) -> String { "#" + text }
@@ -2915,6 +2925,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         // Full? needs a second byte. Every one-byte pattern is a case.
         guard case .t255? = Full(key: b), case nil = Full(key: bad),
               case nil = Full(key: long) else { fatalError("full failable initializer") }
+        precondition(selectLabel("unmarked") == "none")
+        precondition(selectLabel("?second/!" + long) == long)
+        precondition(selectLabel("?second/other") == "second")
         let decorated = Labels.decorate("🇳🇿::🥝 :: " + long + "\n\n 🌱\n\n" + long + "  ")
         let labelItem = Labels.Item(title: "🇳🇿::🥝", value: long, note: "🌱\n\n" + long)
         precondition(Labels.parse("\n  \n\u{2003}" + decorated) == labelItem)
