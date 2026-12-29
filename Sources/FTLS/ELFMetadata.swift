@@ -576,6 +576,14 @@ extension ELFMetadata {
         return offset
     }
 
+    // These entries already use their last word for witness selection or
+    // case count. Tag the relative offset instead. Both the reference and
+    // its target are word aligned, so older direct references have bit 0 clear.
+    private mutating func indirectFieldType(_ type: String, strings: inout Bytes) {
+        let slot = cell(type + "N", strings: &strings)
+        parts[Section.descriptors.rawValue].pointer(to: Section.metadata.symbol, offset: slot + 1)
+    }
+
     // A resilient witness table is instantiated and cached by the runtime.
     // Only its private cache is writable. The descriptor and its registration
     // in swift5_protocol_conformances must outlive the process's first cast.
@@ -2397,16 +2405,14 @@ extension ELFMetadata {
             } else if let wrapper = record.wrapper, wrapper.index == entry.index,
                let type = SwiftSymbol.recordContext(module: module, name: wrapper.type) {
                 parts[ro].data.words(flags, start, cursor)
-                let symbol = external(type + "N", strings: &strings)
-                parts[ro].pointer(to: symbol)
+                indirectFieldType(type, strings: &strings)
                 parts[ro].data.words(1) // generic coding through the wrapper's witness
             } else if let list = record.arrayField(entry.index) {
                 parts[ro].data.words(flags | (list.dictionary == true ? 0x70 : 48), start, cursor)
                 if list.element == "String" { parts[ro].data.words(0) }
                 else if let name = list.enumeration == true ? SwiftSymbol.enumContext(module: module, name: list.element)
                                                             : SwiftSymbol.recordContext(module: module, name: list.element) {
-                    let symbol = external(name + "N", strings: &strings)
-                    parts[ro].pointer(to: symbol)
+                    indirectFieldType(name, strings: &strings)
                 } else { throw SourceFile(name: module, source: "").error(0, "invalid list element") }
                 parts[ro].data.words(0)
             } else if let nested = record.tagField(entry.index) {
@@ -2417,8 +2423,7 @@ extension ELFMetadata {
                     // A zero case count selects witness-based coding, so a
                     // custom decoder also runs inside a synthesized record.
                     parts[ro].data.words(flags | 64, start, cursor)
-                    let symbol = external(type + "N", strings: &strings)
-                    parts[ro].pointer(to: symbol)
+                    indirectFieldType(type, strings: &strings)
                     parts[ro].data.words(0)
                 } else {
                     localTags.append((parts[ro].data.count + 12, nested.values))

@@ -2950,12 +2950,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         print("ok")
         """#)
     let runtime = ["Arrays", "Strings", "FoundationStrings", "Records", "IntegerValues", "EnumPayloads", "EnumCollections"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
-    // A single static link can resolve a direct metadata reference even
-    // when the two records live in separate object files. Put BundlePair
-    // in its own shared library and export BundlePart from the executable.
-    let pair = path("BundlePair.o")
-    try linkNative(["swiftc", "-emit-library", pair, "-o", path("libPair.so")])
-    let shared = objects.filter { $0 != pair } + [
+    // A single static link could resolve direct metadata references.
+    // Export the field types from the executable. The shared library uses
+    // BundlePart twice, and Inbox uses both Batch? and [Batch] alongside
+    // arrays of Meter, an Endpoint wrapper and a Codable Channel enum.
+    let consumers = [path("BundlePair.o"), path("Inbox.o")]
+    try linkNative(["swiftc", "-emit-library"] + consumers + ["-o", path("libPair.so")])
+    let shared = objects.filter { !consumers.contains($0) } + [
         "-L", dir.path, "-lPair", "-Xlinker", "-rpath", "-Xlinker", dir.path, "-Xlinker", "--export-dynamic",
     ]
     for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects), ("-O", shared)] {
