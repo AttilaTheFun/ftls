@@ -423,7 +423,10 @@ and its FTS3 schema before use. Populate its fixed state bank, call
 `ftls_plan3()` and validate the returned byte span starting at 16384.
 Each button references an action ID in the schema. The corresponding
 `ftls_action3_N()` writes candidate values and returns their bit mask.
-Only publish them together with a successful redraw. Keep using
+Only publish them together with a successful redraw. Check the minor
+version before decoding. Filled shapes, backgrounds, title display mode
+and default scroll anchor need 3.1, even in a conditional arm that is
+currently hidden. Every frame uses the schema’s minor version. Keep using
 `sharedView:true` for FTV2. The two guest formats have different exports.
 
 ## Verification scope

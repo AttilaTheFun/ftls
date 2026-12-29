@@ -3274,3 +3274,29 @@ SwiftPM passed 182 compiler and 45 reference tests. Both uncached
 Bazel tests, the browser suite, ARM64 ABI checks and 4,097 Node inputs
 each in Fast and Compatible passed. Official Swift also compiled
 the three branch patterns against the Isomer Wasm SDK.
+
+### FTV3.1 View extensions and filled shapes
+
+The snapshot compiler accepts parameterless `@ViewBuilder` methods in
+`extension View` that apply a supported title display mode or default
+scroll anchor. An Apple availability guard needs a wildcard and a
+`self` fallback. On Wasm the wildcard selects the modifier. Filled
+rectangles, rounded rectangles, circles, capsules and ellipses share
+the same constant RGBA validation as backgrounds. The
+[contract](Documentation/SharedViews.md) requires minor 1 only when
+the compiled plan uses one of the five new operations.
+
+Chromium checked hidden and visible arms, exact channel bits, radius,
+shape and fill IDs and modifier order. The Worker and native compiler
+produced identical Wasm for two examples and three 3.0 screens.
+Counter, Probe and Layout were byte-identical to their 3.0 builds.
+Official Swift compiled the two new examples to
+Wasm objects against the Isomer SDK. SwiftPM passed 184 compiler and
+45 reference tests. Both uncached Bazel tests, Linux ARM64 ABI checks
+and 4,097 Node inputs each in Fast and Compatible passed.
+
+The unchanged Game2048 template now passes both View extensions and
+stops at the Direction enum on line 46. Counter still runs. The other
+eight templates remain unsupported. The checks cover compiler output
+and guest execution. The Shaker host still needs to validate and render
+the new operations.

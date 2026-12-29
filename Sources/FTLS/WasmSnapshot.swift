@@ -147,7 +147,12 @@ private extension WasmBuffer {
         literal(.i32, 16_384)
         local(0x20, 1)
         literal(.i32, 16)
-        bytes += [0x74,0x36,2,4] // version zero and count
+        byte(0x74) // count in the high half
+        if plan.minor != 0 {
+            literal(.i32, UInt64(plan.minor))
+            byte(0x72) // i32.or
+        }
+        bytes += [0x36,2,4]
         literal(.i32, 16_384)
         local(0x20, 0)
         literal(.i32, 16_384)

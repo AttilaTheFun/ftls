@@ -41,6 +41,8 @@ extension Parser {
             try separator(atTopLevel: true)
         }
         guard swiftUI else { throw error("expected import SwiftUI") }
+        var modifiers: [String: (method: FileTree.LiveView.Modifier, option: Int)] = [:]
+        if snapshot { try viewExtensions(&modifiers) }
         var navigation = false
         var colorScheme: String?
         var screen: String?
@@ -64,6 +66,7 @@ extension Parser {
             try expect("}", "}", "}")
             try separator(atTopLevel: true)
         }
+        if snapshot { try viewExtensions(&modifiers) }
         try require("struct")
         let view = try name()
         guard app != view.text, screen == nil || screen == view.text else {
@@ -89,10 +92,25 @@ extension Parser {
             try advance()
             try separator(atTopLevel: true)
         } while shared && token.text == "@"
+        var colors: [(name: String, value: NodeID)] = []
+        while snapshot, try take("private") {
+            try require("let")
+            let color = try name()
+            guard color.text != "body", !properties.contains(where: { $0.name == color.text }),
+                  !colors.contains(where: { $0.name == color.text }) else {
+                throw tree.file.error(color.offset, "duplicate view property")
+            }
+            guard colors.count < 64 else { throw error("too many stored colors") }
+            if try take(":") { try require("Color") }
+            try require("=")
+            colors.append((color.text, try expression().id))
+            try separator()
+        }
         try expect("var", "body", ":", "some", "View")
         let body = try block()
         try require("}")
         try separator(atTopLevel: true)
+        if snapshot { try viewExtensions(&modifiers) }
         guard token.kind == .end else { throw error("expected one live screen") }
         if shared {
             tree.functions.append(Function(name: snapshot ? "ftls_plan3" : "ftls_plan2", offset: view.offset, parameters: [],
@@ -104,7 +122,8 @@ extension Parser {
                                            result: "Void", body: body, isPublic: true))
         }
         var live = FileTree.LiveView(body: body, name: view.text, navigation: navigation,
-                                     shared: shared, snapshot: snapshot, colorScheme: colorScheme, slots: properties)
+                                     shared: shared, snapshot: snapshot, colorScheme: colorScheme,
+                                     modifiers: modifiers, colors: colors, slots: properties)
         var stack = [body]
         while let node = stack.popLast() {
             let parts = tree.children(node)
@@ -132,6 +151,63 @@ extension Parser {
             }
         }
         tree.liveView = live
+    }
+
+    /// Accept only wrappers whose entire body is a known modifier. The
+    /// Wasm target is outside the Apple platform list, so the wildcard
+    /// in a well-formed availability check always selects the first arm.
+    private mutating func viewExtensions(
+        _ methods: inout [String: (method: FileTree.LiveView.Modifier, option: Int)]
+    ) throws {
+        while try take("extension") {
+            try expect("View", "{")
+            while token.text != "}" {
+                try expect("@", "ViewBuilder", "func")
+                let wrapper = try name()
+                guard methods[wrapper.text] == nil, FileTree.LiveView.Modifier(rawValue: wrapper.text) == nil,
+                      !["padding", "frame", "body", "self"].contains(wrapper.text) else {
+                    throw tree.file.error(wrapper.offset, "duplicate or conflicting View modifier")
+                }
+                try expect("(", ")", "->", "some", "View", "{")
+                let guarded = try take("if")
+                if guarded { try appleAvailability() }
+                if try take("self") { try require(".") }
+                guard let method = FileTree.LiveView.Modifier(rawValue: token.text) else {
+                    throw error("expected a supported View modifier")
+                }
+                try advance()
+                try expect("(", ".")
+                guard let option = method.options.firstIndex(of: token.text) else {
+                    throw error("unsupported option for '\(method.rawValue)'")
+                }
+                try advance()
+                try require(")")
+                if guarded { try expect("}", "else", "{", "self", "}") }
+                try require("}")
+                try separator()
+                methods[wrapper.text] = (method, option)
+            }
+            try advance()
+            try separator(atTopLevel: true)
+        }
+    }
+
+    private mutating func appleAvailability() throws {
+        try expect("#", "available", "(")
+        var seen: Set<String> = []
+        repeat {
+            guard ["iOS", "macOS", "tvOS", "watchOS", "visionOS"].contains(token.text),
+                  seen.insert(token.text).inserted else { throw error("expected a distinct Apple platform") }
+            try advance()
+            let components = token.text.split(separator: ".", omittingEmptySubsequences: false)
+            guard token.kind == .integer || token.kind == .floating,
+                  components.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }) else {
+                throw error("expected a platform version")
+            }
+            try advance()
+            try require(",")
+        } while token.text != "*"
+        try expect("*", ")", "{")
     }
 
     /// Synthesize (T) -> T around a mutation. The ordinary checker

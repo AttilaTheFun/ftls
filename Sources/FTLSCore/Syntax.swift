@@ -203,7 +203,20 @@ public struct FileTree: Sendable {
         public let shared: Bool
         public let snapshot: Bool
         public let colorScheme: String?
+        public enum Modifier: String, Sendable {
+            case toolbarTitleDisplayMode, defaultScrollAnchor
+
+            public var options: [String] {
+                switch self {
+                case .toolbarTitleDisplayMode: ["automatic", "inline", "large"]
+                case .defaultScrollAnchor: ["center", "top", "bottom", "leading", "trailing",
+                                            "topLeading", "topTrailing", "bottomLeading", "bottomTrailing"]
+                }
+            }
+        }
+        public let modifiers: [String: (method: Modifier, option: Int)]
         public internal(set) var updates: [Range<Int>] = []
+        public let colors: [(name: String, value: NodeID)]
         public let slots: [Slot]
         public var state: String { slots[0].name }
         public var initial: NodeID { slots[0].initial }
