@@ -151,10 +151,29 @@ case nil: break
 return Rectangle().fill(Color.white).offset(x: x, y: 0)
 ```
 
-The guest reads validated state and viewport inputs once per redraw.
-Each loop that uses row fields in layout reads the required fields
-once per row and evaluates that loop's calculations in Wasm locals.
-An empty collection skips these calculations. All loops and outer
+A method with an explicit return can nest layout conditions up to eight
+levels deep. Use Bool state, Bool row fields, membership of an Int row
+field in a stored set, and `!`, `&&` or `||`. A single `if let` can
+unwrap optional enum state. Switch on the bound name inside that arm
+and cover the enum cases without a nil arm. For example, the host can
+supply a signed translation and the IDs of affected tiles.
+
+```swift
+if movingIDs.contains(tile.id) || tile.merging {
+    x += dragOffset.width
+    y += dragOffset.height
+}
+```
+
+Only the selected arm updates local dimensions. A skipped arm keeps
+the incoming values. Names declared inside an arm stay there. Each
+block accepts up to 32 statements within the shared layout budget.
+
+The guest loads outer dimensions once per redraw. Each loop reads
+validated fields and caches any requested membership results for
+the current row, even if a conditional skips their use. Each search
+examines at most 32 members. Conditions and geometry run in Wasm
+locals. An empty collection skips these calculations. All loops and outer
 dimensions share the same limits of 256 syntax nodes per calculation,
 1024 total locals including seven reserved for rendering, and 4096
 typed instructions for layout.
@@ -397,8 +416,9 @@ offset argument. Each row must be refused independently.
 | Negative infinity | `00 00 00 00 00 00 f0 ff` |
 
 The compiler accepts `CGSize.zero` or a typed `CGSize` property with
-`.zero`. Supply both offset arguments as signed literals or reads of
-a size property's width or height. A plan or action checks the two
+`.zero`. Supply both offset arguments as signed literals, size components
+or [computed dimensions](#computed-layout). A size component used as
+a frame dimension must be nonnegative. A plan or action checks the two
 banks' size components for bitwise equality and valid values, including
 the zero padding in both height arrays, before any store. From minor 3
 the guest also computes every proposed scalar replacement before it
@@ -565,6 +585,7 @@ and preserve both installed banks on any failure.
   The compiler accepts an empty initial set, assignment of up to
   32 literal Int values (canonicalized by signed value), insert and
   contains of a single literal Int, and reset with an empty list.
+  Layout conditions can also test membership of an Int row field.
   An insert of an existing value succeeds at any count and returns
   the set bit with unchanged members. A 33rd distinct value traps
   before any store. The guest first checks both counts, member spans,

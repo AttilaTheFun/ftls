@@ -117,6 +117,7 @@ struct ViewBody {
         case int(SnapshotPlan.Source)
         case bool(SnapshotPlan.Source)
         case dimension(Length?, optional: Bool)
+        case enumTag(slot: Int, names: [String])
     }
     private enum Length {
         case literal(UInt64), dynamic(SnapshotPlan.Component.Source)
@@ -131,7 +132,7 @@ struct ViewBody {
     private var layout: ValueChecker?
     private var layoutInputs: [(address: Int, slot: Int)] = []
     private var layoutRows: [SnapshotPlan.RowLayout] = []
-    private var layoutFields: [(field: Int, slot: Int)] = []
+    private var layoutFields: [(field: Int, set: Int?, slot: Int)] = []
     private var storedDimensions: [String: Input] = [:]
     private var geometry: String?
     private var item: (parameter: String, record: FileTree.LiveView.Record)?
@@ -428,7 +429,9 @@ struct ViewBody {
                     checker.boundProjections[id] = loadRowField(field, checker)
                     continue
                 }
-                guard let address = viewportAddress(id) else { throw error(id, "expected viewport dimension") }
+                guard let address = viewportAddress(id) ?? sizeAddress(id) else {
+                    throw error(id, "expected a viewport or size dimension")
+                }
                 checker.boundProjections[id] = loadLayout(address, .f64, checker)
                 contextual = true
                 continue
@@ -495,12 +498,12 @@ struct ViewBody {
         return .dynamic(.computed(value.first))
     }
 
-    private mutating func loadRowField(_ field: Int, _ checker: ValueChecker) -> Value {
-        if let input = layoutFields.first(where: { $0.field == field }) {
+    private mutating func loadRowField(_ field: Int, _ checker: ValueChecker, inSet set: Int? = nil) -> Value {
+        if let input = layoutFields.first(where: { $0.field == field && $0.set == set }) {
             return Value(type: .scalar(.int), first: input.slot, count: 1)
         }
         let value = checker.allocate(.scalar(.int))
-        layoutFields.append((field, value.first))
+        layoutFields.append((field, set, value.first))
         return value
     }
 
@@ -552,12 +555,20 @@ struct ViewBody {
 
     private mutating func layoutSwitch(_ node: NodeID, mutable: Set<String>) throws {
         let parts = tree.children(node)
-        guard let subject = parts.first, let (field, type) = recordField(subject),
-              case .optionalEnum(_, let names) = type, tree.text(node) == "exhaustive" else {
-            throw error(node, "expected an exhaustive switch over an optional enum field")
+        guard let subject = parts.first, tree.text(node) == "exhaustive" else {
+            throw error(node, "expected an exhaustive layout switch")
         }
         let checker = layoutChecker()
-        let slot = loadRowField(field, checker).first
+        let slot: Int, names: [String], optional: Bool
+        if let (field, type) = recordField(subject), case .optionalEnum(_, let cases) = type {
+            slot = loadRowField(field, checker).first
+            names = cases
+            optional = true
+        } else if case .enumTag(let value, let cases) = bound(subject) {
+            slot = value
+            names = cases
+            optional = false
+        } else { throw error(subject, "expected an optional enum field or an unwrapped enum") }
         var seen = Set<Int>()
         for arm in parts.dropFirst() {
             let pieces = tree.children(arm)
@@ -566,7 +577,7 @@ struct ViewBody {
                 throw error(arm, "expected one enum case or nil per arm")
             }
             let tag: Int
-            if tree[pattern].kind == .reference, tree.text(pattern) == "nil" { tag = 0 }
+            if optional, tree[pattern].kind == .reference, tree.text(pattern) == "nil" { tag = 0 }
             else if tree[pattern].kind == .member, let index = names.firstIndex(of: tree.text(pattern)) {
                 tag = index + 1
             } else { throw error(pattern, "unknown layout switch case") }
@@ -575,14 +586,102 @@ struct ViewBody {
                 try updateLength(update, mutable: mutable, when: (slot, UInt64(tag)))
             }
         }
-        guard seen.count == names.count + 1 else { throw error(node, "non-exhaustive layout switch") }
+        guard seen.count == names.count + (optional ? 1 : 0) else { throw error(node, "non-exhaustive layout switch") }
         try checkLayoutBudget(checker, at: node)
     }
 
-    private mutating func layoutBindings(_ nodes: ArraySlice<NodeID>, updates: Bool = false) throws {
+    private mutating func layoutPredicate(_ id: NodeID, _ checker: ValueChecker) throws {
+        let parts = tree.children(id), name = tree.text(id)
+        if tree[id].kind == .binary, name == "||" || name == "&&",
+           let lhs = parts.first, let rhs = parts.last {
+            try layoutPredicate(lhs, checker)
+            checker.body.code.append(.booleanBranch)
+            if name == "||" { checker.body.code += [.literal(.bool, 1), .alternate] }
+            try layoutPredicate(rhs, checker)
+            if name == "&&" { checker.body.code += [.alternate, .literal(.bool, 0)] }
+            checker.body.code.append(.end)
+        } else if tree[id].kind == .prefix, name == "!", let operand = parts.first {
+            try layoutPredicate(operand, checker)
+            checker.body.code.append(.not)
+        } else if tree[id].kind == .invoke, parts.count == 2, let method = parts.first,
+                  tree[method].kind == .member, tree.text(method) == "contains",
+                  let base = tree.children(method).first, tree[base].kind == .reference,
+                  bound(base) == nil, let live = screen,
+                  let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
+                  case .intSet = live.slots[slot].kind, let key = parts.last,
+                  let (field, type) = recordField(key), case .int = type {
+            let flag = loadRowField(field, checker, inSet: slot)
+            checker.body.code.append(.get(flag.first))
+        } else if let (field, type) = recordField(id), case .bool = type {
+            let flag = loadRowField(field, checker)
+            checker.body.code.append(.get(flag.first))
+        } else if tree[id].kind == .reference, bound(id) == nil,
+                  let slot = screen?.slots.firstIndex(where: { $0.name == name && $0.isBool }) {
+            let flag = loadLayout(8192 + 8 * slot, .int, checker)
+            checker.body.code.append(.get(flag.first))
+        } else { throw error(id, "unsupported layout condition") }
+    }
+
+    private func validLayoutName(_ name: String) -> Bool {
+        !["self", "nil", "CGFloat", "min", "max", "abs"].contains(name) &&
+            inputs[name] == nil && name != geometry && name != item?.parameter &&
+            storedColors[name] == nil && storedDimensions[name] == nil && screen?.helpers[name] == nil &&
+            screen?.slots.contains(where: { $0.name == name }) != true
+    }
+
+    private mutating func layoutBranch(_ node: NodeID, mutable: Set<String>, depth: Int) throws {
+        let parts = tree.children(node)
+        guard depth < 8, let test = parts.first else { throw error(node, "layout conditions exceed nesting limit") }
+        let checker = layoutChecker()
+        let outer = inputs
+        // Seed the join locals before the branch. An omitted else leaves
+        // them unchanged. Branch-local declarations never escape.
+        var joins: [(String, Int)] = []
+        for name in mutable.sorted() {
+            guard case .dimension(let value?, false) = inputs[name] else { throw error(node, "invalid layout local") }
+            pushLength(value, checker)
+            joins.append((name, checker.scalar(.f64).first))
+        }
+        if tree[test].kind == .conditions {
+            let conditions = tree.children(test)
+            guard conditions.count == 1, let binding = conditions.first,
+                  tree[binding].kind == .optionalBinding, validLayoutName(tree.text(binding)),
+                  let rhs = tree.children(binding).first, tree[rhs].kind == .reference, bound(rhs) == nil,
+                  let live = screen, let slot = live.slots.firstIndex(where: { $0.name == tree.text(rhs) }),
+                  case .optionalEnum(_, let names) = live.slots[slot].kind else {
+                throw error(test, "expected a distinct binding for optional enum state")
+            }
+            let tag = loadLayout(8192 + slot * 8, .int, checker)
+            inputs[tree.text(binding)] = .enumTag(slot: tag.first, names: names)
+            checker.body.code.append(.get(tag.first))
+        } else {
+            try layoutPredicate(test, checker)
+        }
+        checker.body.code.append(.branch)
+        for (index, block) in parts.dropFirst().enumerated() {
+            if index != 0 { checker.body.code.append(.alternate) }
+            try layoutBindings(tree.children(block)[...], updates: true, inherited: mutable, depth: depth + 1)
+            for (name, slot) in joins {
+                guard case .dimension(let value?, false) = inputs[name] else { throw error(block, "invalid layout update") }
+                pushLength(value, checker)
+                checker.body.code.append(.set(slot))
+            }
+            inputs = outer
+        }
+        checker.body.code.append(.end)
+        for (name, slot) in joins { inputs[name] = .dimension(.dynamic(.computed(slot)), optional: false) }
+        try checkLayoutBudget(checker, at: node)
+    }
+
+    private mutating func layoutBindings(_ nodes: ArraySlice<NodeID>, updates: Bool = false,
+                                         inherited: Set<String> = [], depth: Int = 0) throws {
         guard nodes.count <= 32 else { throw error(nodes.first!, "too many layout bindings") }
-        var mutable = Set<String>()
+        var mutable = inherited
         for node in nodes {
+            if updates, tree[node].kind == .branch {
+                try layoutBranch(node, mutable: mutable, depth: depth)
+                continue
+            }
             let name = tree.text(node), parts = tree.children(node)
             if updates, tree[node].kind == .assign {
                 try updateLength(node, mutable: mutable)
@@ -595,10 +694,7 @@ struct ViewBody {
             let variable = updates && tree[node].kind == .variable
             guard tree[node].kind == .constant || variable, parts.count == 2, let type = parts.first,
                   let value = parts.last, ["", "CGFloat"].contains(tree.text(type)),
-                  !["self", "nil", "CGFloat", "min", "max", "abs"].contains(name),
-                  inputs[name] == nil, name != geometry, name != item?.parameter, storedColors[name] == nil,
-                  storedDimensions[name] == nil, screen?.helpers[name] == nil,
-                  screen?.slots.contains(where: { $0.name == name }) != true else {
+                  validLayoutName(name) else {
                 throw error(node, "expected a distinct CGFloat binding")
             }
             let length = try length(value, inferred: tree.text(type).isEmpty)
@@ -1241,6 +1337,18 @@ private extension ViewBody {
         return channels
     }
 
+    private func sizeAddress(_ id: NodeID) -> Int? {
+        guard tree[id].kind == .member, let base = tree.children(id).first,
+              tree[base].kind == .reference, bound(base) == nil, tree.text(base) != item?.parameter,
+              let live = screen, let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
+              case .size = live.slots[slot].kind else { return nil }
+        switch tree.text(id) {
+        case "width": return 8192 + 8 * slot
+        case "height": return 11_264 + 8 * slot
+        default: return nil
+        }
+    }
+
     private func viewportAddress(_ id: NodeID) -> Int? {
         guard let geometry, tree[id].kind == .member, let size = tree.children(id).first,
               tree[size].kind == .member, tree.text(size) == "size",
@@ -1284,20 +1392,18 @@ private extension ViewBody {
             for (index, arg) in args.enumerated() {
                 let (label, value) = argument(arg)
                 guard label == (index == 0 ? "x" : "y") else { throw error(arg, "expected offset(x:y:)") }
-                if tree[value].kind == .member, let base = tree.children(value).first,
-                   tree[base].kind == .reference, bound(base) == nil, let live = screen,
-                   let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
-                   case .size = live.slots[slot].kind, ["width", "height"].contains(tree.text(value)) {
-                    let bank = tree.text(value) == "width" ? 8192 : 11_264
-                    components.append(.init(argument: index, source: .memory(bank + 8 * slot)))
+                // Signed size cells are valid offsets. A frame must instead
+                // use a checked local so negative dimensions trap.
+                if let address = sizeAddress(value) {
+                    components.append(.init(argument: index, source: .memory(address)))
                     values.append(0)
-                } else {
-                    switch try length(value) {
-                    case .literal(let bits): values.append(bits)
-                    case .dynamic(let source):
-                        components.append(.init(argument: index, source: source))
-                        values.append(0)
-                    }
+                    continue
+                }
+                switch try length(value) {
+                case .literal(let bits): values.append(bits)
+                case .dynamic(let source):
+                    components.append(.init(argument: index, source: source))
+                    values.append(0)
                 }
             }
             try snapshot?.append(38, values, components: components)

@@ -12,12 +12,12 @@ struct SnapshotPlan: Sendable {
     struct RowLayout: Sendable {
         let record: Int
         let code: Range<Int>
-        let fields: [(field: Int, slot: Int)]
+        let fields: [(field: Int, set: Int?, slot: Int)]
     }
 
     struct Layout: Sendable {
         struct Row: Sendable {
-            let fields: [(field: Int, slot: Int)]
+            let fields: [(field: Int, set: Int?, slot: Int)]
             let instructions: [UInt8]
         }
         let declarations: [UInt8]
