@@ -175,17 +175,22 @@ metrics include the sum of worker durations and may exceed wall time.
 
 ## Wasm contract
 
-The only supported import declaration is `import Foundation`. This enables
+The scalar frontend supports `import Foundation`. This enables
 a small set of Float math operations within the file. Each referenced
 sin, cos, asin, acos or atan2 requires its Float implementation from the
 host. Wasm uses the env namespace with sinf, cosf, asinf, acosf and atan2f.
 Native objects refer to these symbols through relocations. Link with libm.
 This feature does not load Foundation or its module metadata.
 
-Other output is import-free. No start function, memory or WASI is required.
-It is a callable core Wasm module. It does not yet supply Playground's
-Isomer reactor entry points. Functions exchange sequences of raw scalar
-values. Pass canonical sign- or zero-extended i32 inputs for narrow integers
+Other scalar output is import-free. A scalar module needs no start
+function, memory or WASI. For Shaker's opt-in SwiftUI path, the
+[view adapter](../Tools/BrowserWorker/README.md#a-swiftui-screen)
+uses a separate host prelinked against the SDK. The host supplies the
+Isomer reactor entry points and owns the screen state. The Worker
+compiles each edit into a guest that calls the host.
+
+Scalar functions exchange raw values. Pass canonical sign- or
+zero-extended i32 inputs for narrow integers
 and 0 or 1 for Bool. Int64 and UInt64 use i64 (BigInt in JavaScript).
 JavaScript reads i32 and i64 results as signed bit patterns. Reinterpret
 unsigned results as needed. Float and Double map to f32 and f64.
@@ -246,7 +251,7 @@ metadata, resilience, reference counting or witness tables.
 - Expand the scalar interface toward Swift calling conventions and data
   layout, testing against official Swift before mixed-toolchain targets.
 - Extend coverage to more of ThreeCore. Add modules, ownership, ARC, generics and protocols for
-  ThreeCore and Isomer. Measure compiler size and startup for Playground.
-- Integrate the Wasm SDK and host exports for real Playground reactors.
+  ThreeCore and Isomer. Measure startup and peak memory in Shaker.
+- Extend Shaker's prelinked SwiftUI host to cover more SDK calls.
   Add Bazel toolchain selection and self-hosting stages as the compiler and
   its parser dependencies enter the supported subset.
