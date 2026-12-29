@@ -88,7 +88,7 @@ new language frontends.
    first layout. Minor 5 adds staged replacement or reset of a whole
    record array. Minor 6 adds optional Bool and enum state,
    a bounded set of signed Int values and writable sizes. Complete the
-   contract with dynamic rows and keyed partitions. The general checker
+   contract with dynamic row writes. The general checker
    now handles literal and optional defaults in synthesized memberwise
    initializers. The screen adapter binds typed inputs in view helpers
    and repeated child views. Stored CGFloat constants and immutable
@@ -102,9 +102,11 @@ new language frontends.
    supports conditional foregrounds, font sizes, weights and rounded
    design. Literal ranges lay out fixed grids. Adjacent complementary
    filters preserve keyed identities and draw order across groups.
-   Compare compiling Isomer's own views with extending
-   the snapshot protocol before adding the proposed 3.7 input,
-   lifecycle and animation operations.
+   Extend the snapshot protocol with Shaker handling layout. Minor 6
+   supports rounded board clips and card shadows. Follow with tile
+   scale and opacity, safe area coverage and multiline alignment.
+   Agree on input, lifecycle and animation operations with the host
+   before implementing minor 7.
    Require deterministic move replay and a working host before calling
    Game2048 playable.
    LivingTypography needs custom document and motion state.
