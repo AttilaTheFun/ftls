@@ -1,4 +1,4 @@
-# FTV3 shared screen contract, revisions 3.0 through 3.3
+# FTV3 shared screen contract, revisions 3.0 through 3.4
 
 The FTLS compiler and Shaker verifier share these wire assignments.
 An assignment reserves a number. Enable an operation only after both ends
@@ -7,9 +7,10 @@ Keep `sharedView:true` on FTV2. The separate Worker request is
 `sharedView:3`. There is no automatic downgrade.
 
 Use the same minor version in FTS3 and every resulting FTV3 frame.
-Use minor 3 for size state or an offset, even when the screen also
-uses a record vector. Otherwise use minor 2 for a record vector,
-minor 1 for a 3.1 operation and minor 0 for all other plans.
+Use the highest minor version required by the screen. A root
+GeometryReader requires minor 4, size state or offsets require minor 3,
+and record vectors require minor 2. Use minor 1 for a 3.1 operation
+and minor 0 for all other plans.
 A 3.1 operation in either conditional arm requires at least minor 1 for the
 entire module, even on frames where that arm is empty. An unused
 extension does not change the version. Reject newer minor versions,
@@ -19,11 +20,12 @@ mismatched headers and operations newer than the declared version.
 
 Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
 Swift. The compiler checks a single screen with 1...32 state properties
-(Int, Bool, CGSize or a bounded record vector) and emits no input descriptors
-yet. A condition reads one Bool property or field, optionally negated.
+(Int, Bool, CGSize or a bounded record vector). Only a root
+GeometryReader requests inputs. A condition reads one Bool property
+or field, optionally negated.
 The guest computes current interpolated Int values and selects
-conditional string literals. Layout dimensions
-and color channels must be constants. The first emitter checks the
+conditional string literals. Frame dimensions can read the viewport.
+Color channels must be constants. The first emitter checks the
 total size of both arms against the output limits. It assigns IDs by
 lexical sibling position within each parent and gives each conditional
 arm a separate range. Structural edits can change these IDs. State
@@ -34,8 +36,8 @@ its own prior value and literals. Writing a slot twice is rejected.
 A screen may have up to 128 assignments across all its buttons. Plan
 and action calls refill their fuel budget on entry. Nil selects a
 default budget of 1,000,000. A call needs one unit plus one per
-assignment and the row costs below. Cross-slot expressions, dynamic
-geometry inputs, collection mutation and animation events remain future extensions.
+assignment and the row costs below. Cross-slot expressions, collection
+mutation and animation events remain future extensions.
 
 ## Guest and host
 
@@ -68,10 +70,10 @@ Wasm memory as a Swift struct. Snapshot and schema lengths include headers.
 | 8448..<8704 | Candidate state, 32 cells |
 | 8704..<9216 | Inputs, 64 cells |
 | 9216..<11264 | Current rows if present, otherwise zero |
-| 11264..<11520 | Current heights in 3.3, otherwise zero |
+| 11264..<11520 | Current heights from 3.3, otherwise zero |
 | 11520..<12800 | Reserved, zero |
 | 12800..<14848 | Candidate rows if present, otherwise zero |
-| 14848..<15104 | Candidate heights in 3.3, otherwise zero |
+| 14848..<15104 | Candidate heights from 3.3, otherwise zero |
 | 15104..<16384 | Reserved, zero |
 | 16384..<65536 | Snapshot, maximum 49,152 bytes |
 
@@ -92,7 +94,7 @@ The first 16 bytes are the following fields in order.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTS3 |
-| 4 | u16 | Minor version, 0 through 3 |
+| 4 | u16 | Minor version, 0 through 4 |
 | 6 | u16 | Total schema bytes, 17...8192 |
 | 8 | u8 | State count S, 0...32 |
 | 9 | u8 | Input count I, 0...64 |
@@ -137,7 +139,7 @@ duplicate inputs. The guest computes expressions from this fixed snapshot.
 
 ### Minor 2 record vectors
 
-Minor 2 has exactly one type 7 slot. Minor 3 permits zero or one.
+Minor 2 has exactly one type 7 slot. Minors 3 and 4 permit zero or one.
 The vector name, cell and ordinal follow the existing state rules. Its schema initializer is zero. A live cell
 holds the row count as a u64, 0...32. No other descriptors change.
 
@@ -166,7 +168,7 @@ four zero bytes above them. For example, -1 is ff ff ff ff 00 00 00 00.
 Encode Bool as u64 0 or 1. Compare keys by equality of the exact low
 32 bits after checking all upper bits are zero. Zero every unused byte,
 including unused fields and rows. Minor 2 reserves the following
-1536 bytes in each bank as zero. Minor 3 uses the first 256 bytes
+1536 bytes in each bank as zero. From 3.3 use the first 256 bytes
 of each tail for heights as described below. Require distinct keys
 across the entire live vector,
 even for hidden rows. Check the count before computing any offsets.
@@ -203,6 +205,22 @@ all banks and frame limits, including zero padding. Meter one unit
 per validated row and one per rendered iteration in addition to the
 entry cost. Each row compares its key to at most 31 earlier keys.
 
+### Guest function types by minor version
+
+| Minor | Allowed function types |
+| --- | --- |
+| 0, 1, 2 | `() → i32`, `(i32) → i32` |
+| 3, 4 | The same two types plus `() → ()` |
+
+The emitter declares the signatures in table order. Plan and action
+exports always use the first type. Typed scalar mutations are private
+and use the second type. Starting in 3.3 exactly one private validation
+function uses the third type. It has no arguments and **no result**.
+It is never exported. The emitter places it last and calls it before
+plan or action stores. Minor 4 also checks the viewport in that same
+function. Refuse unexpected signatures, extra exports and any attempt
+to export the private validator.
+
 ### Minor 3 size state and offsets
 
 Use state type 10 for CGSize. Its initial cell must be eight zero
@@ -219,7 +237,7 @@ in both arrays. Keep 11520..<12800 and 15104..<16384 zero. If no
 record vector is declared, keep both 2048-byte row regions zero too.
 For earlier minor versions the entire original tails remain zero.
 
-Sizes are read-only in 3.3. Reject size bits in action masks and
+Sizes are read-only in 3.3 and 3.4. Reject size bits in action masks and
 any change to a size component. Validate both banks before use.
 Run actions and the proposed redraw on private copies. A rejected
 action, including a trap or a failed redraw, leaves **both installed
@@ -249,7 +267,7 @@ The compiler accepts `CGSize.zero` or a typed `CGSize` property with
 `.zero`. Supply both offset arguments as signed literals or reads of
 a size property's width or height. A plan or action checks the two
 banks' size components for bitwise equality and valid values, including
-the zero padding in both height arrays, before any store. For minor 3
+the zero padding in both height arrays, before any store. From minor 3
 the guest also computes every proposed scalar replacement before it
 writes any of them. Always validate independently on the host.
 
@@ -268,6 +286,41 @@ and 6.125 at 11272 and 14856. The shape, fill and offset all carry
 the same ID. The final record has code 38, arity 2, text length 0,
 then the ID and the two resolved values −12.75 and 6.125.
 
+### Minor 4 viewport inputs
+
+A full-viewport GeometryReader requires minor 4 and exactly two input
+descriptors. Use type 3 for both. Put ID 1 first (width at 8704),
+then ID 2 (height at 8712). The remaining 62 input cells are zero.
+The host supplies binary64 values in logical points. Measure the content
+area excluding Shaker controls and safe insets. Do not multiply by
+the device scale. Accept zero on either axis even at first layout.
+Before the first measurement the host supplies (0, 0). The guest
+draws with zero dimensions, using no guessed or cached size.
+Reject negative values, NaNs, infinities and values above 65536.
+Validate both inputs before plan and action calls.
+
+The compiler accepts a single root GeometryReader with a named
+parameter and one child. Read its size components in fixed frames
+or offsets. The guest resolves the two components into the existing
+operations. The host needs no expression evaluator. The child is
+placed at the top leading corner of the content area. The guest
+emits a final frame (code 23) matching the proposal with alignment 5.
+The two input descriptors are required even for constant content.
+
+On resize, supply the new pair together, rehydrate the installed
+state, run the plan and validate the frame before publication. Keep
+slot values, stable IDs and undo history. Do not apply an older frame
+or an action redraw computed with stale viewport dimensions.
+
+The host owns the layout limit. Measure the outer preview container
+independently of guest content. Only an external change to that
+container can trigger a resize. Ignore unchanged dimensions and
+coalesce pending changes into the latest pair. Schedule at most one
+resize redraw per display frame. Never synchronously feed a guest's
+measured content or output frame back in as its next proposal.
+Disable resize-driven redraws and retain the last good tree if the
+host cannot separate external sizing from guest layout.
+
 ## Snapshot at 16384
 
 A successful plan returns 16...49152 bytes. Copy that many bytes and
@@ -276,7 +329,7 @@ validate before rendering. Zero, negative or larger lengths are errors.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTV3 |
-| 4 | u16 | Minor version, 0 through 3 |
+| 4 | u16 | Minor version, 0 through 4 |
 | 6 | u16 | Record count, 1...1024, including structural markers |
 | 8 | u32 | Exact byte length, equal to the export result |
 | 12 | u32 | Reserved, zero |

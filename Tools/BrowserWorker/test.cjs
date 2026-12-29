@@ -559,6 +559,13 @@ struct Probe: View {
                     check(p === 16384+n);
                     return records;
                 }
+                // These import-free guests have the type section first.
+                // Only 3.3 and later declare a private () -> () validator.
+                const types = [0x60,0,1,0x7f, 0x60,1,0x7f,1,0x7f];
+                if (half(4) >= 3) types.push(0x60,0,0);
+                check(wasm[8] === 1 && wasm[9] === types.length+1 && wasm[10] === (half(4)>=3 ? 3 : 2));
+                check(types.every((byte,i)=>wasm[11+i] === byte));
+                check(Object.keys(g).length === 2 + b.getUint8(10));
                 return {records, g, b, word, half, cell, put, string};
             }
             async function compile(text, fuel) {
@@ -907,8 +914,71 @@ struct Probe: View {
                     }
                 }
             }
+            async function testViewport() {
+                const probe = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct ViewportProbe: View {
+                        @State private var taps = 0
+                        var body: some View {
+                            GeometryReader { geometry in
+                                VStack {
+                                    Rectangle().fill(Color.white)
+                                        .frame(width: geometry.size.width, height: geometry.size.height)
+                                    Text("Taps \(taps)").offset(x: geometry.size.width, y: geometry.size.height)
+                                    Button("Next") { taps += 1 }
+                                }
+                                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+                            }
+                        }
+                    }`;
+                const v = await snapshot(probe);
+                const {half,word,cell,put,records,g,b} = v;
+                check(half(4) === 4 && half(6) === 77 && half(8) === 0x0201);
+                check(word(45) === 1 && word(49) === 3 && word(53) === 2 && word(57) === 3);
+                check(word(61) !== 0 && word(65) === 1);
+                const bits = n=>new BigUint64Array(new Float64Array([n]).buffer)[0];
+                let previous;
+                function resize(width,height,taps) {
+                    b.setFloat64(8704,width,true);
+                    b.setFloat64(8712,height,true);
+                    const state = new Uint8Array(b.buffer,0,16384).slice();
+                    const frame = records();
+                    check(half(16388) === 4 && state.every((x,i)=>b.getUint8(i)===x));
+                    check(frame.map(r=>r.op).join() === "0,3,28,29,23,6,7,8,9,38,12,4,23,23");
+                    const ids = frame.map(r=>r.id).join();
+                    if (previous) check(previous === ids);
+                    previous = ids;
+                    check(frame[7].args[0] === BigInt(taps) && cell(8192) === BigInt(taps));
+                    const w = bits(width), h = bits(height);
+                    check(frame[9].id === frame[5].id && frame[9].args.join() === [w,h].join());
+                    for (const [i,target,alignment] of [[4,2,0],[12,1,3],[13,1,5]]) {
+                        check(frame[i].id === frame[target].id);
+                        check(frame[i].args.join() === [1,w,1,h,alignment].join());
+                    }
+                }
+                resize(0,0,0);
+                check(g.ftls_action3_0() === 1 && cell(8448) === 1n);
+                put(8192,1);
+                for (const [w,h] of [[320.5,599.125],[0,300],[400,0],[65536,65536],[0,0]]) resize(w,h,1);
+                for (const address of [8704,8712]) {
+                    for (const invalid of [-0.5,65536.25,NaN,Infinity,-Infinity]) {
+                        b.setFloat64(address,invalid,true);
+                        const bytes = new Uint8Array(b.buffer);
+                        const before = bytes.slice();
+                        for (const fn of [g.ftls_plan3,g.ftls_action3_0]) {
+                            let trapped = false;
+                            try { fn(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                            check(trapped && bytes.every((x,i)=>x===before[i]));
+                        }
+                    }
+                    b.setFloat64(address,0,true);
+                }
+            }
             try {
                 await testBranches();
+                await testViewport();
                 await testSizes();
                 await testShapes();
                 await testRows();

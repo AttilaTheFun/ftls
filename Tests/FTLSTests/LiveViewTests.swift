@@ -421,3 +421,50 @@ private let dragProbe = #"""
         }
     }
 }
+
+private let viewportProbe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct ViewportProbe: View {
+        @State private var taps = 0
+        var body: some View {
+            GeometryReader { geometry in
+                VStack {
+                    Rectangle().fill(Color.white)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                    Text("Taps \(taps)").offset(x: geometry.size.width, y: geometry.size.height)
+                    Button("Next") { taps += 1 }
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
+            }
+        }
+    }
+    """#
+
+@Test func snapshotViewport() throws {
+    let compiler = Compiler.snapshotView()
+    let expected = try compiler.compile(viewportProbe)
+    let renamed = viewportProbe.replacingOccurrences(of: "geometry", with: "bounds")
+    #expect(try compiler.compile(renamed) == expected)
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(viewportProbe) }
+    for (from, to) in [
+        ("geometry in", "in"), ("geometry in", "taps in"),
+        ("geometry in", "geometry in Text(\"extra\");"),
+        ("geometry in", "geometry in let width = geometry.size.width;"),
+        ("GeometryReader {", "GeometryReader() {"),
+        ("VStack {", "GeometryReader { other in"),
+        ("geometry.size.width", "other.size.width"),
+        ("geometry.size.width", "geometry.width"),
+        ("geometry.size.width", "geometry.size.x"),
+        ("geometry.size.width", "geometry.size.width + 1"),
+        ("geometry.size.height", "geometry.safeAreaInsets.top"),
+        ("width: geometry", "maxWidth: geometry"),
+        ("taps += 1", "taps = geometry.size.width")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(viewportProbe.replacingOccurrences(of: from, with: to))
+        }
+    }
+}

@@ -950,7 +950,9 @@ struct Parser: ~Copyable {
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
                 e.height = max(e.height, body.height)
             } else if !beforeBlock, builderClosures, token.text == "{" {
-                if tree[e.id].kind == .call, tree.text(e.id) == "ForEach" {
+                let namedBuilder = (tree[e.id].kind == .call && tree.text(e.id) == "ForEach")
+                    || (tree[e.id].kind == .reference && tree.text(e.id) == "GeometryReader")
+                if namedBuilder {
                     try advance()
                     let parameter = try name()
                     try require("in")

@@ -75,7 +75,7 @@ extension WebAssembly {
         }
         if validator != nil {
             var check = WasmBuffer()
-            check.validateSizes(plan.sizes)
+            check.validateInputs(plan)
             code.chunk(check)
         }
         module.section(10, code)
@@ -135,11 +135,26 @@ private extension WasmBuffer {
     // One private function shared by all 3.3 exports. Compare the
     // binary64 magnitude bits as unsigned so every NaN encoding and
     // both infinities fail the same bound before any state is written.
-    mutating func validateSizes(_ slots: Set<Int>) {
+    mutating func validateInputs(_ plan: SnapshotPlan) {
         byte(0) // no locals
+        if plan.viewport {
+            // Ordered comparisons reject NaN. Both signs of zero are valid.
+            for address in [8704, 8712] {
+                literal(.i32, UInt64(address))
+                bytes += [0x2b,3,0] // f64.load
+                literal(.f64, 0)
+                bytes += [0x66,0x45] // !(x >= 0)
+                trapIf()
+                literal(.i32, UInt64(address))
+                bytes += [0x2b,3,0]
+                literal(.f64, Double(65_536).bitPattern)
+                byte(0x64) // x > 65536
+                trapIf()
+            }
+        }
         for index in 0..<32 {
             let height = 11_264 + 8 * index
-            if slots.contains(index) {
+            if plan.sizes.contains(index) {
                 for (current, candidate) in [(8192 + 8 * index, 8448 + 8 * index), (height, height + 3584)] {
                     loadCell(current)
                     literal(.i64, UInt64.max >> 1)

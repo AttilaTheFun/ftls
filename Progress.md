@@ -3361,3 +3361,27 @@ Game2048 now accepts the dragOffset declaration. Its next unsupported
 declaration is dragHorizontal, an optional Bool on line 71. Sizes
 remain read-only. Viewport inputs and collection writes are next.
 No performance runs were made.
+
+### Viewport geometry in FTV3.4
+
+The host supplies width and height in logical points to a single root
+GeometryReader. The guest resolves frame and offset arguments from
+those inputs. Its final frame aligns content to the top leading corner.
+The [contract](Documentation/SharedViews.md) covers the private Wasm
+validator introduced in 3.3, zero-size initialization and the host's
+limit on resize redraws.
+
+The 2,068-byte viewport guest rendered a 446-byte frame at zero size.
+After a tap it retained the updated value and every node ID through
+portrait, landscape and zero again. Chromium tested the same behavior,
+one zero dimension, fractional points, the maximum, rejection of
+nonfinite and out-of-range proposals, and function types by minor.
+Official Swift compiled the probe against the Isomer SDK. The Worker
+and native FTLS produced identical bytes on eight screens with all
+seven earlier guests unchanged.
+
+SwiftPM passed 187 compiler and 45 reference tests. Both uncached
+Bazel tests, Linux ARM64 ABI and segment checks, and 4,097 Node cases
+each in Fast and Compatible passed. Game2048 still stops at the
+optional Bool on line 71. Nested readers, local layout calculations
+and collection writes remain open. No performance runs were made.

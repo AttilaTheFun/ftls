@@ -34,6 +34,7 @@ struct SnapshotPlan: Sendable {
     let sizes: Set<Int>
     let vector: (slot: Int, key: Int)?
     var text: [UInt8] = []
+    private(set) var viewport = false
     private(set) var minor: UInt8 = 0
     private(set) var schema: [UInt8] = []
     private(set) var records: [Record] = []
@@ -91,6 +92,11 @@ struct SnapshotPlan: Sendable {
         }
     }
 
+    mutating func useViewport() {
+        viewport = true
+        minor = 4
+    }
+
     mutating func beginRows() throws {
         guard rowStart == nil, vector != nil else { throw file.error(0, "unexpected nested ForEach") }
         rowStart = records.count
@@ -138,7 +144,7 @@ struct SnapshotPlan: Sendable {
             for loop in loops { for record in records[loop] { bytes += record.bytes.count } }
             maximumRows = min(32, 1 + (1024 - records.count) / perRow, 1 + (49_152 - size) / bytes)
         }
-        schema = [70,84,83,51, minor,0,0,0, UInt8(live.slots.count),0,UInt8(actions.count),
+        schema = [70,84,83,51, minor,0,0,0, UInt8(live.slots.count),viewport ? 2 : 0,UInt8(actions.count),
                   UInt8(live.name.utf8.count), 0,0,0,0]
         schema += live.name.utf8
         for slot in live.slots {
@@ -162,6 +168,9 @@ struct SnapshotPlan: Sendable {
             withUnsafeBytes(of: value.littleEndian) { schema.append(contentsOf: $0) }
             schema += slot.name.utf8
             if let record = slot.record { try describe(record) }
+        }
+        if viewport {
+            schema += [1,0,0,0,3,0,0,0, 2,0,0,0,3,0,0,0]
         }
         for (index, id) in actions.enumerated() {
             let mask = updates[index].reduce(UInt32(0)) { $0 | (1 << targets[$1]) }

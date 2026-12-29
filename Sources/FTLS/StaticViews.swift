@@ -110,6 +110,7 @@ struct ViewBody {
     private var code: Body
     private(set) var snapshot: SnapshotPlan?
     private(set) var plan: SharedViewPlan?
+    private var geometry: String?
     private var item: (parameter: String, record: FileTree.LiveView.Record)?
     private var storedColors: [String: [UInt64]] = [:]
     private var constants: [String: NodeID] = [:]
@@ -364,10 +365,28 @@ struct ViewBody {
         case .builder:
             let callee = parts.first!, name = tree.text(callee)
             let children = tree.children(parts.last!)
+            if name == "GeometryReader", snapshot != nil {
+                let parameter = tree.text(id)
+                guard depth == 0, tree[callee].kind == .reference,
+                      !parameter.isEmpty, !["self", "nil"].contains(parameter),
+                      let live = tree.liveView, !live.slots.contains(where: { $0.name == parameter }),
+                      !live.colors.contains(where: { $0.name == parameter }),
+                      children.count == 1, let child = children.first, tree[child].kind != .branch else {
+                    throw error(id, "expected a root GeometryReader with a distinct parameter and one child")
+                }
+                geometry = parameter
+                snapshot?.useViewport()
+                try emit(child, depth: depth + 1)
+                // A root reader occupies its proposal with a top-leading child.
+                try snapshot?.append(23, [1,0,1,0,5], components: [
+                    .init(argument: 1, address: 8704), .init(argument: 3, address: 8712)
+                ])
+                return .view
+            }
             if name == "ForEach", snapshot != nil {
                 let args = tree.children(callee)
                 let parameter = tree.text(id)
-                guard allowRows, item == nil, !parameter.isEmpty, !["self", "nil"].contains(parameter),
+                guard allowRows, item == nil, parameter != geometry, !parameter.isEmpty, !["self", "nil"].contains(parameter),
                       args.count == 1, let arg = args.first, tree[arg].kind == .reference,
                       let live = tree.liveView,
                       let record = live.slots.first(where: { $0.name == tree.text(arg) })?.record,
@@ -725,6 +744,18 @@ private extension ViewBody {
         return channels
     }
 
+    private func viewportAddress(_ id: NodeID) -> Int? {
+        guard let geometry, tree[id].kind == .member, let size = tree.children(id).first,
+              tree[size].kind == .member, tree.text(size) == "size",
+              let base = tree.children(size).first, tree[base].kind == .reference,
+              tree.text(base) == geometry else { return nil }
+        switch tree.text(id) {
+        case "width": return 8704
+        case "height": return 8712
+        default: return nil
+        }
+    }
+
     private mutating func snapshotModifier(_ name: String, args: [NodeID], kind: Kind, at id: NodeID) throws -> Bool {
         func dimension(_ node: NodeID, signed: Bool = false) throws -> UInt64 {
             let bits = try number(node), value = Double(bitPattern: bits)
@@ -756,7 +787,10 @@ private extension ViewBody {
             for (index, arg) in args.enumerated() {
                 let (label, value) = argument(arg)
                 guard label == (index == 0 ? "x" : "y") else { throw error(arg, "expected offset(x:y:)") }
-                if tree[value].kind == .member, let base = tree.children(value).first,
+                if let address = viewportAddress(value) {
+                    components.append(.init(argument: index, address: address))
+                    values.append(0)
+                } else if tree[value].kind == .member, let base = tree.children(value).first,
                    tree[base].kind == .reference, let live = tree.liveView,
                    let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
                    case .size = live.slots[slot].kind, ["width", "height"].contains(tree.text(value)) {
@@ -779,6 +813,7 @@ private extension ViewBody {
             try snapshot?.append(24, [mask, amount])
         case "frame":
             var modes: [UInt64] = [0,0,0,0,0]
+            var components: [SnapshotPlan.Component] = []
             var last = -1
             var expand: Bool?
             for arg in args {
@@ -797,10 +832,14 @@ private extension ViewBody {
                 expand = infinite
                 if infinite { _ = try tag(value, ["infinity"]) }
                 modes[axis] = infinite ? 2 : 1
-                modes[axis + 1] = infinite ? 0 : try dimension(value)
+                if let address = viewportAddress(value) {
+                    components.append(.init(argument: axis + 1, address: address))
+                } else if !infinite {
+                    modes[axis + 1] = try dimension(value)
+                }
             }
             guard last >= 0 else { throw error(id, "expected a frame dimension") }
-            try snapshot?.append(23, modes)
+            try snapshot?.append(23, modes, components: components)
         default: return false
         }
         return true
