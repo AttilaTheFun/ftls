@@ -759,6 +759,33 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         }
         """
     _ = try compiler.compile(source, to: .arm64(.linux))
+    let labels = """
+        public struct Labels: Codable, Equatable {
+            public var key: String
+            public var first: String
+            public var second: String
+            public init(key: String, first: String = "", second: String = "") {
+                self.key = key
+                self.first = first
+                self.second = second
+            }
+        }
+        """
+    let mixed = labels + "\n" + source.replacingOccurrences(of: "public var upper:",
+        with: "public var labels: Labels?\n    public var upper:")
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Mixed.swift", source: mixed))
+    let artifact = try session.compile(to: .arm64(.linux))
+    #expect(String(decoding: artifact.bytes, as: UTF8.self).contains("ftls1_record_equalPackedWithKeys"))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 76)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
+    #expect(try decoded.swiftDeclarations().contains("var `labels`: `Labels`?"))
+    for field in ["public var labels: Labels", "public var labels: Labels?\n    public var more: Labels?"] {
+        let invalid = mixed.replacingOccurrences(of: "public var labels: Labels?", with: field)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
     for (from, to) in [
         ("flag(Bool), number(Double)", "number(Double), flag(Bool)"),
         ("count(Int)", "count(Double)"),

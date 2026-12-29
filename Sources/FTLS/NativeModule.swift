@@ -186,6 +186,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.hasPayload && $0.embedded != nil }) == true { return 76 }
         if records?.contains(where: { record in
             record.children.contains { child in
                 child.required == true && !child.type.contains(".") && record.fields.indices.contains(child.index) &&
@@ -370,7 +371,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             guard platform == .linux, !wordRecords.isEmpty else { throw file.error(0, "invalid record interface") }
             for record in wordRecords {
                 guard record.valid(module: name), owners.insert(record.name).inserted else {
-                    throw file.error(0, "invalid or duplicate record in \(name)")
+                    throw file.error(0, "invalid or duplicate record '\(record.name)' in \(name)")
                 }
                 if let parent = record.parentName, record.enumParent == true {
                     guard exports.contains(where: { $0.enumOwner == parent }) else { throw file.error(0, "missing namespace") }

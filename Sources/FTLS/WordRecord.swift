@@ -1120,7 +1120,14 @@ struct WordRecord: Codable, Equatable, Sendable {
                   (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) || ($0.required == true && optionalRealMask == nil && children.count == 1 && ($0.floatingLanes?.count ?? 0) + (realMask ?? 0).nonzeroBitCount <= 8) }),
                   simpleMembers || optional == 0,
                   simpleMembers || !tags.contains(where: { $0.nullable == true }),
-                  projections == nil || (usesTable && internalWords <= 248 && (strings & ~nullableStrings != 0 || embeddedField(0)?.required == true || lists.contains { $0.nullable != true })) else { return false }
+                  projections == nil || (usesTable && internalWords <= 248) else { return false }
+            if let projections {
+                // Packed records use a nullable leading string. Its zero
+                // reference cannot also represent a failed initialization.
+                let spare = strings & ~nullableStrings != 0 || embeddedField(0)?.required == true ||
+                    lists.contains { $0.nullable != true }
+                guard spare || (hasPayload && projections.allSatisfy({ !$0.initializer || $0.infallible == true })) else { return false }
+            }
         }
         if !hasCoders && (!equatable || rawString != nil) { return false }
         if let wrapper {
@@ -1192,8 +1199,14 @@ struct WordRecord: Codable, Equatable, Sendable {
         if hasPayload {
             // The witness table uses the first optional String's spare
             // object word. All packed values share one inner metadata type.
+            // The optional child uses a compact shape with its own spare
+            // reference. The initializer only receives the explicit fields.
+            if let embedded {
+                guard additionalEmbedded == nil, !embedded.direct, embedded.table == nil,
+                      embedded.required != true, !parameters.contains(embedded.index) else { return false }
+            }
             guard isNullableString(0), Set(tags.compactMap(\.payload)).count == 1,
-                  fields.indices.allSatisfy({ isNullableString($0) || isOptionalBool($0) || tagField($0)?.payload != nil })
+                  fields.indices.allSatisfy({ isNullableString($0) || isOptionalBool($0) || tagField($0)?.payload != nil || isEmbedded($0) })
             else { return false }
         }
         for nested in tags {
@@ -1204,7 +1217,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             if let payload = nested.payload {
                 guard isIdentifier(payload), nested.plain == true, nested.nullable == true, nested.cases.count == 3,
-                      usesTable, !hasCoders, !hashable, embedded == nil, list == nil else { return false }
+                      usesTable, !hasCoders, !hashable, list == nil else { return false }
             }
             if let flags = nested.flags {
                 guard nested.external != true, nested.plain != true, !flags.isEmpty, Set(flags).count == flags.count,
