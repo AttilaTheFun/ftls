@@ -3137,3 +3137,48 @@ Node matched 2,049 signed inputs for the quotient expression. Unmodified
 Slalom still matched the fresh-instance baseline for 1,200 frames.
 SwiftPM passed 175 compiler and 45 reference tests. Both uncached Bazel
 tests, 4,097 Node cases per profile and native ABI checks passed.
+
+### Six VisorServices files in the Linux overlay
+
+VisorDictationReadiness and VisorDictationRefused now join the four
+existing FTLS primaries at Visor `9087f9d6`. Comparing all six generated
+Bazel files showed only these two additions to the VisorServices list.
+Stock Swift still compiles 14 primaries and reads all 20 sources for
+the importable module.
+
+The first probe of VisorDictationReadiness rejected its enum. Swift
+uses one physical tag at byte 16 for both empty cases. A zero-based
+index in the low word distinguishes them. The ABI conversion keeps
+metadata ordinals separate from the physical tags, including in arrays,
+dictionaries, direct calls and value witnesses. Interfaces with shared
+empty tags use format 78.
+
+At both -Onone and -O, Swift clients importing the stock module and
+the FTLS interface matched the stock result for all four cases. The
+value witness probe compared 1,532 extra inhabitant round trips across
+four capacities, including the boundary at 253. Whole and split objects
+also covered three interleaved empty cases with recursive collections.
+
+The mixed object provided all 50 of its global text symbols to the
+linked client. The two clients matched stock for 1,000 error cases and
+100 readiness output lines. SwiftPM passed 176 compiler tests and 45
+reference tests. Both uncached Bazel tests and 4,097 Node cases in
+each profile passed.
+
+The Linux ARM64 headless audit at the same pin found 141 FTLS and
+198 stock implementations covering all 339 original paths exactly once.
+The four mixed modules still need stock Swift to read all 202 sources
+for module emission. Stock Swift also imports the FTLS VisorProtocol
+interface. Five FTLS objects and 198 stock objects appeared once each
+in the link. All 413 explicit manifest symbols and all 3,042 global
+text symbols counted across the FTLS objects were present. Neither
+executable had a writable executable load segment.
+
+The new mixed run and the saved stock run passed the same 95 tests.
+I launched both executables again. Seventeen of 18 initial JSON screens
+matched. The first model-refused listing differed only by the transient
+“Waiting for approval” label behind the sheet. Twenty more launches
+per build reproduced both variants on both builds. The label was
+absent once on stock and four times on mixed. After the delayed model
+sheet opened, the two complete listings matched, including the reason
+the model was refused.

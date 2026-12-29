@@ -85,10 +85,10 @@ new language frontends.
    [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
    to bring more of VisorServices across the ABI boundary. The linked
    Linux ARM64 headless build covers the 126-file protocol module.
-   Exercise the new Error and CustomStringConvertible witnesses in
-   the mixed services build. Next cover payload enums with multiple
-   empty cases, service protocols and actor isolation. Extend single
-   labeled payloads to multiple associated values as needed.
+   Six VisorServices implementations now exercise Linux Error and
+   CustomStringConvertible witnesses and shared tags for multiple empty
+   cases. Next cover service protocols and actor isolation. Extend
+   single labeled payloads to multiple associated values as needed.
    Measure the cost of the shared module step. The
    [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
    now includes five VisorClient implementations, three MessageCache

@@ -1310,8 +1310,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         public enum Tree: Equatable, Sendable {
             case empty
             case name(String)
+            case pending
             case text(String)
             case number(Double)
+            case retired
             case flag(Bool)
             case children([Tree])
             case fields([String: Tree])
@@ -1352,6 +1354,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             var children: [Tree] = [.text(text), .number(-3.5)]
             let snapshot = children
             children.append(.name(text))
+            children.append(.pending)
+            children.append(.retired)
+            guard case .pending = children[3], case .retired = children[4] else { return -7 }
             if children == snapshot || children[0] == children[2] { return -1 }
             var fields: [String: Tree] = ["first": .children(children)]
             let original = fields
@@ -2901,9 +2906,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         var values = items.items!
         values[0] = .empty
         precondition(items[0] == .text(long) && values[0] == .empty)
-        let nodes: [Tree] = [.empty, .flag(true), .name(long), .text(long), .number(1.25),
+        precondition(Tree.children([.retired, .pending])[0] == .retired)
+        precondition(Tree.fields(["k": .pending])["k"] == .pending)
+        precondition(String(describing: Tree.retired) == "retired")
+        let nodes: [Tree] = [.empty, .pending, .retired, .flag(true), .name(long), .text(long), .number(1.25),
                              .children([.text(long)]), .fields(["x": .children([.name(long)])])]
-        let labels = [nil, "flag", "name", "text", "number", "children", "fields"]
+        let labels = [nil, nil, nil, "flag", "name", "text", "number", "children", "fields"]
         var index = 0
         for node in nodes {
             precondition(index < labels.count)
