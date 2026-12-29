@@ -991,9 +991,8 @@ extension ValueChecker {
     private func matchesMembers(_ fields: [Field], _ args: [Argument]) -> Bool {
         var remaining = args[...]
         for field in fields {
-            if field.memberDefault != nil && (!field.mutable || remaining.first?.label != field.name) { continue }
-            guard remaining.first?.label == field.name else { return false }
-            remaining = remaining.dropFirst()
+            if field.takesArgument(remaining.first?.label) { remaining = remaining.dropFirst() }
+            else if field.memberDefault == nil { return false }
         }
         return remaining.isEmpty
     }

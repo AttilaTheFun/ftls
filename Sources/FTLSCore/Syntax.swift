@@ -231,6 +231,13 @@ public struct FileTree: Sendable {
                 }
             }
         }
+        public struct Helper: Sendable {
+            public enum Kind: Sendable { case method, getter, view }
+            public let kind: Kind
+            public let parameters: [NodeID]
+            public let body: NodeID
+        }
+        public internal(set) var helpers: [String: Helper] = [:]
         public let modifiers: [String: (method: Modifier, option: Int)]
         public internal(set) var updates: [Range<Int>] = []
         public let colors: [(name: String, value: NodeID)]

@@ -162,25 +162,44 @@ extension Parser {
             if case .optionalEnum = $0.kind { return true }
             return false
         }) { throw error("expected optional state for the declared enum") }
+        var helpers: [String: FileTree.LiveView.Helper] = [:]
+        var reserved: Set<String> = ["body","self","View","Text","Button","VStack","ZStack","HStack",
+            "GeometryReader","ForEach","Color","String","CGFloat","Bool","Int","CGSize","Set","Image",
+            "Rectangle","RoundedRectangle","Capsule","Circle","Spacer","Divider","Label","Toggle",view.text]
+        reserved.formUnion([tags?.name, record?.name, app].compactMap { $0 })
+        reserved.formUnion(properties.map(\.name))
         var colors: [(name: String, value: NodeID)] = []
         while snapshot, try take("private") {
+            if token.text != "let" {
+                try viewHelper(&helpers, reserved: reserved, child: false)
+                continue
+            }
             try require("let")
             let color = try name()
-            guard color.text != "body", !properties.contains(where: { $0.name == color.text }),
+            guard helpers[color.text] == nil, color.text != "body", !properties.contains(where: { $0.name == color.text }),
                   !colors.contains(where: { $0.name == color.text }) else {
                 throw tree.file.error(color.offset, "duplicate view property")
             }
             guard colors.count < 64 else { throw error("too many stored colors") }
             if try take(":") { try require("Color") }
             try require("=")
+            reserved.insert(color.text)
             colors.append((color.text, try expression().id))
             try separator()
         }
         try expect("var", "body", ":", "some", "View")
         let body = try block()
+        if snapshot { try separator() }
+        while snapshot, token.text != "}" {
+            _ = try take("private")
+            try viewHelper(&helpers, reserved: reserved, child: false)
+        }
         try require("}")
         try separator(atTopLevel: true)
-        if snapshot { try viewExtensions(&modifiers) }
+        if snapshot {
+            while token.text == "struct" { try viewHelper(&helpers, reserved: reserved, child: true) }
+            try viewExtensions(&modifiers)
+        }
         guard token.kind == .end else { throw error("expected one live screen") }
         if shared {
             tree.functions.append(Function(name: snapshot ? "ftls_plan3" : "ftls_plan2", offset: view.offset, parameters: [],
@@ -194,6 +213,7 @@ extension Parser {
         var live = FileTree.LiveView(body: body, name: view.text, navigation: navigation,
                                      shared: shared, snapshot: snapshot, colorScheme: colorScheme,
                                      modifiers: modifiers, colors: colors, slots: properties)
+        live.helpers = helpers
         var stack = [body]
         while let node = stack.popLast() {
             let parts = tree.children(node)
@@ -229,6 +249,53 @@ extension Parser {
             }
         }
         tree.liveView = live
+    }
+
+    // Reuse ordinary function parameters and stored field nodes. A helper
+    // body is a builder expression, not a guest entry point or state owner.
+    private mutating func viewHelper(_ helpers: inout [String: FileTree.LiveView.Helper],
+                                     reserved: Set<String>, child: Bool) throws {
+        let kind: FileTree.LiveView.Helper.Kind
+        if child { try require("struct"); kind = .view }
+        else if try take("var") { kind = .getter }
+        else { try require("func"); kind = .method }
+        let key = try name()
+        guard helpers.count < 64, helpers[key.text] == nil, !reserved.contains(key.text) else {
+            throw tree.file.error(key.offset, "duplicate, conflicting or excessive view helper")
+        }
+        var inputs: [NodeID] = []
+        switch kind {
+        case .method:
+            inputs = try parameterList(key, kind: .method)
+            try expect("->", "some", "View")
+        case .getter: try expect(":", "some", "View")
+        case .view:
+            try expect(":", "View", "{")
+            while true {
+                let mutable = try take("var")
+                if !mutable { try require("let") }
+                let field = try name()
+                try require(":")
+                if mutable && field.text == "body" { try expect("some", "View"); break }
+                guard field.text != "body", inputs.count < 32 else { throw error("invalid child view input") }
+                var parts = [try typeNode()]
+                if try take("=") { parts.append(try expression().id) }
+                inputs.append(tree.append(mutable ? .variable : .constant, at: field.offset,
+                                          text: field.text, children: parts))
+                try separator()
+            }
+            guard !inputs.isEmpty else { throw error("expected stored inputs on a child view") }
+            tree.records.append(Record(name: key.text, offset: key.offset, fields: inputs,
+                                       equatable: false, hasInitializer: false))
+        }
+        let names = inputs.map { tree.text($0) }
+        guard names.count <= 32, Set(names).count == names.count, !names.contains("self") else {
+            throw error("invalid view helper inputs")
+        }
+        let body = try block()
+        if child { try require("}") }
+        helpers[key.text] = .init(kind: kind, parameters: inputs, body: body)
+        try separator(atTopLevel: child)
     }
 
     private mutating func recordEnum() throws -> (name: String, cases: [String]) {

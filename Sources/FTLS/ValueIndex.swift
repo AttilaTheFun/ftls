@@ -63,6 +63,10 @@ struct Field: Sendable {
     var restriction: FileTree.Restriction?
     enum Default: Sendable { case absent, scalar(Scalar, UInt64) }
     var memberDefault: Default?
+
+    func takesArgument(_ label: String?) -> Bool {
+        name == label && (mutable || memberDefault == nil)
+    }
 }
 
 struct Layout: Sendable {
@@ -152,6 +156,12 @@ struct ValueIndex: Sendable {
         hasFoundationExtensions = trees.contains(where: \.importsFoundation)
         self.checking = checking
         self.target = target
+        if let live = trees.first?.liveView, live.snapshot, !live.helpers.isEmpty {
+            // Child input records use the normal memberwise field layout.
+            // String arguments are bound to literal text at composition time.
+            types["String"] = .string
+            types["CGFloat"] = .scalar(.f64)
+        }
         if runtime {
             types["String"] = .string
             // Internal UTF-8 offset, never interchangeable with an Int or
@@ -664,7 +674,7 @@ struct ValueIndex: Sendable {
 
     // Check literals in the declaring file even if every caller overrides
     // the field. An omitted argument never evaluates a caller expression.
-    private func memberDefault(_ id: NodeID, type: ValueType, tree: FileTree) throws -> Field.Default {
+    func memberDefault(_ id: NodeID, type: ValueType, tree: FileTree) throws -> Field.Default {
         if case .optional = type, tree[id].kind == .reference, tree.text(id) == "nil" { return .absent }
         if type.payload == .bool, tree[id].kind == .boolean {
             return .scalar(.bool, tree.text(id) == "true" ? 1 : 0)

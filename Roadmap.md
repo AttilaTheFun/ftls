@@ -75,8 +75,10 @@ new language frontends.
    a bounded set of signed Int values and writable sizes. Complete the
    contract with dynamic rows and keyed partitions. The general checker
    now handles literal and optional defaults in synthesized memberwise
-   initializers. Next connect typed helper inputs and calls to view
-   composition, preserving identity across repeated uses. Compare compiling
+   initializers. The screen adapter binds typed inputs in view helpers
+   and repeated child views. Next handle stored geometry constants,
+   computed dimensions and expressions using the general checker.
+   Compare compiling
    Isomer's own views with extending the snapshot protocol before adding
    the proposed 3.7 input, lifecycle and animation operations.
    Require deterministic move replay and a working host before calling
