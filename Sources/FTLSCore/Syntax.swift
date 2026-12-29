@@ -208,7 +208,7 @@ public struct FileTree: Sendable {
         public struct Slot: Sendable {
             public let name: String
             public let initial: NodeID
-            public enum Kind: Sendable { case int, bool, optionalBool, size, records(Record) }
+            public enum Kind: Sendable { case int, bool, optionalBool, optionalEnum(String, [String]), intSet, size, records(Record) }
             public let kind: Kind
             public var isBool: Bool { if case .bool = kind { return true }; return false }
             public var isInt: Bool { if case .int = kind { return true }; return false }
@@ -239,7 +239,7 @@ public struct FileTree: Sendable {
         public var initial: NodeID { slots[0].initial }
         public internal(set) var targets: [Int] = []
         public internal(set) var replacements: [Int: NodeID] = [:]
-        public internal(set) var optionalWrites: [Int: NodeID] = [:]
+        public internal(set) var snapshotWrites: [Int: NodeID] = [:]
         public var actions: [NodeID: Int] = [:]
     }
     public internal(set) var liveView: LiveView?

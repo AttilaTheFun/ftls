@@ -71,9 +71,9 @@ new language frontends.
    and resolves signed offsets in the guest. Minor 4 gives a root
    GeometryReader the preview's content size, including zero on the
    first layout. Minor 5 adds staged replacement or reset of a whole
-   record array. Minor 6 starts with optional Bool. Complete the agreed
-   state and rendering contract with optional enum and set slots,
-   writable sizes, dynamic rows and keyed partitions. Implement ordinary
+   record array. Minor 6 adds optional Bool and enum state,
+   a bounded set of signed Int values and writable sizes. Complete the
+   contract with dynamic rows and keyed partitions. Implement ordinary
    Swift helpers in the shared checker and backends. Compare compiling
    Isomer's own views with extending the snapshot protocol before adding
    the proposed 3.7 input, lifecycle and animation operations.

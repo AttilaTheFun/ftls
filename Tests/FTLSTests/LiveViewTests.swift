@@ -414,7 +414,7 @@ private let dragProbe = #"""
         ("x: dragOffset.width, y:", "y: dragOffset.height, x:"), (", y: -2.5", ""),
         ("-2.5", "-65537"), ("-2.5", "65536.5"), ("-2.5", "1e999"),
         ("-2.5", ".nan"), ("-2.5", ".infinity"), ("-2.5", "-.infinity"),
-        ("visible = !visible", "dragOffset = .zero"), ("taps += 1", "dragOffset.width = 2")
+        ("visible = !visible", "dragOffset = .infinity"), ("taps += 1", "dragOffset.width = 2")
     ] {
         #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
             try compiler.compile(dragProbe.replacingOccurrences(of: from, with: to))
@@ -610,6 +610,73 @@ private let axisProbe = #"""
     ] {
         #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
             try compiler.compile(axisProbe.replacingOccurrences(of: from, with: to))
+        }
+    }
+}
+
+private let gestureProbe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    enum Heading { case up, down, left, right }
+
+    struct GestureProbe: View {
+        @State private var step: Heading? = nil
+        @State private var keys: Set<Int> = []
+        @State private var offset = CGSize.zero
+        @State private var taps = 0
+        var body: some View {
+            VStack {
+                if step == .left { Text("Left") }
+                if step != nil { Text("Moving") }
+                if keys.contains(-7) { Text("Selected") }
+                if !keys.contains(0) { Text("No origin") }
+                Text("Taps \(taps)").offset(x: offset.width, y: offset.height)
+                Button("Start") {
+                    step = .left
+                    keys = [5, -9, 0]
+                    offset = CGSize(width: -2.75, height: 4.5)
+                    taps += 1
+                }
+                Button("Insert") { keys.insert(-7) }
+                Button("Clear") { keys = []; step = nil; offset = .zero }
+                Button("More") { offset = .zero; keys.insert(42); taps += 1 }
+            }
+        }
+    }
+    """#
+
+@Test func snapshotBoundedState() throws {
+    let compiler = Compiler.snapshotView()
+    let original = try compiler.compile(gestureProbe)
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(gestureProbe) }
+    let initial = try compiler.compile(gestureProbe.replacingOccurrences(of: "Heading? = nil", with: "Heading? = .right"))
+    #expect(original != initial)
+    let literal = try compiler.compile(gestureProbe.replacingOccurrences(of: "[5, -9, 0]", with: "[0, -9, -9, 5]"))
+    #expect(original == literal)
+    _ = try compiler.compile(gestureProbe.replacingOccurrences(of: "[5, -9, 0]", with: "[-2147483648, 2147483647]"))
+    _ = try compiler.compile(gestureProbe.replacingOccurrences(of: "offset = .zero", with: "offset = CGSize.zero"))
+    let full = "[" + (0..<32).map(String.init).joined(separator: ", ") + "]"
+    _ = try compiler.compile(gestureProbe.replacingOccurrences(of: "[5, -9, 0]", with: full))
+    for (from, to) in [
+        ("Heading? = nil", "Heading? = 0"), ("Heading? = nil", "Heading? = .other"),
+        ("step = .left", "step = .other"), ("step == .left", "step == .other"),
+        ("step != nil", "step != 0"), ("step = nil", "step += 1"),
+        ("Heading?", "Other?"), ("Heading?", "Heading"), ("up, down", "up, up"),
+        ("Set<Int>", "Set<Bool>"), ("Set<Int> = []", "Set<Int> = [1]"),
+        ("var taps = 0", "var taps: Set<Int> = []"),
+        ("keys.insert(-7)", "keys.insert(-7); keys.insert(8)"),
+        ("keys.insert(-7)", "keys.insert(false)"), ("keys.insert(-7)", "keys.remove(-7)"),
+        ("keys.contains(-7)", "keys.contains(2147483648)"), ("keys.contains(-7)", "keys.contains(true)"),
+        ("keys = []", "keys = [false]"), ("keys = []", "keys = [taps]"),
+        ("[5, -9, 0]", String(full.dropLast()) + ", 32]"),
+        ("width: -2.75", "width: .nan"), ("height: 4.5", "height: .infinity"),
+        ("width: -2.75", "width: -65536.1"), ("width: -2.75", "height: 2"),
+        ("offset = .zero", "offset = Other.zero"), ("offset = .zero", "offset = 0")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(gestureProbe.replacingOccurrences(of: from, with: to))
         }
     }
 }

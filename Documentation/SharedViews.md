@@ -22,9 +22,11 @@ mismatched headers and operations newer than the declared version.
 
 Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
 Swift. The compiler checks a single screen with 1...32 state properties
-(Int, Bool, Bool?, CGSize or a bounded record vector). Only a root
+(Int, Bool, Bool?, a named optional enum, CGSize, one Set<Int> or one
+bounded record vector). Only a root
 GeometryReader requests inputs. A condition reads one Bool property
-or field, optionally negated, or tests a Bool? as described under minor 6.
+or field, optionally negated, or tests an optional or set as described
+under minor 6.
 The guest computes current interpolated Int values and selects
 conditional string literals. Frame dimensions can read the viewport.
 Color channels must be constants. The first emitter checks the
@@ -146,8 +148,8 @@ duplicate inputs. The guest computes expressions from this fixed snapshot.
 
 ### Minor 2 record vectors
 
-Minor 2 has exactly one type 7 slot. Minors 3 and 4 permit zero or one.
-Minor 5 requires one.
+Minor 2 has exactly one type 7 slot. Minors 3, 4 and 6 permit zero or one.
+Minor 5 requires one. A 3.6 guest can use both a vector and a set.
 The vector name, cell and ordinal follow the existing state rules. Its schema initializer is zero. A live cell
 holds the row count as a u64, 0...32. No other descriptors change.
 
@@ -276,7 +278,7 @@ a size property's width or height. A plan or action checks the two
 banks' size components for bitwise equality and valid values, including
 the zero padding in both height arrays, before any store. From minor 3
 the guest also computes every proposed scalar replacement before it
-writes any of them. Always validate independently on the host.
+writes any of them. For the first writable size version see minor 6. Always validate independently on the host.
 
 For example, let `dragOffset` be slot 1 after an Int property.
 
@@ -387,7 +389,8 @@ support for each actual type, record, signature and action. Refuse
 unsupported features before installation. A minor alone does not
 enable any feature. Retain the 3.5 memory, exports, function types,
 limits, tap events and optional viewport pair. The current compiler
-enables only the optional Bool addition from this section.
+enables the optional Bool, optional enum, bounded set and writable
+size additions. Dynamic rows and the new view operations are pending.
 
 **State descriptors.** The following tags extend the 3.5 state types.
 The initial cell and both state banks use the same encoding. Validate
@@ -410,6 +413,10 @@ and preserve both installed banks on any failure.
   identifier, case order, uniqueness and tag rules as a type 9 field.
   Zero means nil. Refuse layout changes on migration and inconsistent
   descriptions of the same enum. One ordinary mask bit selects the tag.
+  The compiler accepts the same payload-free enum for a row field
+  and state. Initialize or assign nil or an implicit member. Conditions
+  can compare a slot to nil or a case with == and !=. Use nil for an
+  absent value. The ambiguous shorthand .none is refused.
 * Type 8 is one bounded Set<Int> per screen. No descriptor suffix.
   The initial cell is zero. The live cell is the count 0...32.
   Current members occupy 11520..<11776 and candidates 15104..<15360.
@@ -417,8 +424,22 @@ and preserve both installed banks on any failure.
   increasing in signed order. Zero unused cells. Its mask bit covers
   the candidate count and that 256-byte span together. Both spans are
   zero without a set. Keep 11776..<12800 and 15360..<16384 zero.
+  The compiler accepts an empty initial set, assignment of up to
+  32 literal Int values (canonicalized by signed value), insert and
+  contains of a single literal Int, and reset with an empty list.
+  An insert of an existing value succeeds at any count and returns
+  the set bit with unchanged members. A 33rd distinct value traps
+  before any store. The guest first checks both counts, member spans,
+  strict ordering and padding, including before a reset. Each search
+  and shift visits at most 32 members. Charge one fuel unit for the
+  assignment or insert, as for a scalar write. Independently check the
+  resulting whole set before publication even when the count is unchanged.
 * A writable type 10 uses the existing paired size layout. One bit
-  selects both candidate components. A type 7 writer may build rows
+  selects both candidate components. The compiler accepts assignment
+  of .zero, CGSize.zero or CGSize(width:height:) with two signed finite
+  literals in −65536...65536. Require 3.6 for a declared size write
+  even if the value is always zero. Read-only sizes still require 3.3.
+  A type 7 writer may build rows
   dynamically under the same 3.5 bounds. Include every possible write
   in the declared mask. Only publish fully validated candidates. When
   unsupported, reject the declared capability even on an inactive path.

@@ -441,8 +441,12 @@ state on resize. Check the private validator signature in the
 A Bool? slot requires 3.6. Check the whole u64 cell in both banks
 and the initial descriptor. Zero means nil, one means false and two
 means true. Preserve these values by name and type when slots move.
-Reject a switch to a plain Bool. The other 3.6 assignments are reserved
-for later implementations. Reject any unsupported use before install.
+Reject a switch to a plain Bool. Also require 3.6 for optional enum slots,
+bounded Int sets and writes to size slots. Validate enum identity and
+case order on reload. Check both set banks in signed order and the zero
+tail, including after an insert that leaves the count unchanged. A size
+write covers width and height together. Dynamic rows and the new view
+operations are reserved for later implementations. Reject any unsupported use before install.
 Every frame uses the schema’s minor version.
 Keep using `sharedView:true` for FTV2. The two guest formats have
 different exports.

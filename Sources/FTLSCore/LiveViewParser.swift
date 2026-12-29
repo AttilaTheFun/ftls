@@ -80,8 +80,7 @@ extension Parser {
             try require(":")
         }
         guard app != view.text, screen == nil || screen == view.text,
-              record?.name != view.text, tags?.name != view.text,
-              tags == nil || record != nil else {
+              record?.name != view.text, tags?.name != view.text, tags == nil || tags?.name != app else {
             throw tree.file.error(view.offset, "expected the root View declared by the app")
         }
         try expect("View", "{")
@@ -106,6 +105,24 @@ extension Parser {
                 continue
             }
             let annotation = annotated ? try name().text : nil
+            if snapshot, annotation == "Set" {
+                guard !properties.contains(where: { if case .intSet = $0.kind { return true }; return false }) else {
+                    throw error("expected at most one Set<Int> state")
+                }
+                try expect("<", "Int", ">", "=")
+                let initial = tree.append(.array, at: token.offset)
+                try expect("[", "]")
+                properties.append(.init(name: property.text, initial: initial, kind: .intSet))
+                try separator(atTopLevel: true)
+                continue
+            }
+            if let tags, annotation == tags.name, !token.leadingSpace, try take("?") {
+                try require("=")
+                let initial = try expression().id
+                properties.append(.init(name: property.text, initial: initial, kind: .optionalEnum(tags.name, tags.cases)))
+                try separator(atTopLevel: true)
+                continue
+            }
             let optionalBool = snapshot && annotation == "Bool" && token.text == "?" && !token.leadingSpace
             if optionalBool { try advance() }
             try require("=")
@@ -141,6 +158,10 @@ extension Parser {
         guard record == nil || properties.contains(where: { $0.record != nil }) else {
             throw error("expected an empty array state property for the declared record")
         }
+        if tags != nil, record == nil, !properties.contains(where: {
+            if case .optionalEnum = $0.kind { return true }
+            return false
+        }) { throw error("expected optional state for the declared enum") }
         var colors: [(name: String, value: NodeID)] = []
         while snapshot, try take("private") {
             try require("let")
@@ -194,8 +215,10 @@ extension Parser {
                     if properties[target].record != nil {
                         live.replacements[live.targets.count] = tree.children(mutation).last!
                     }
-                    if case .optionalBool = properties[target].kind {
-                        live.optionalWrites[live.targets.count] = tree.children(mutation).last!
+                    switch properties[target].kind {
+                    case .optionalBool, .optionalEnum, .intSet, .size:
+                        live.snapshotWrites[live.targets.count] = mutation
+                    default: break
                     }
                     live.targets.append(target)
                 }
@@ -210,7 +233,7 @@ extension Parser {
 
     private mutating func recordEnum() throws -> (name: String, cases: [String]) {
         let type = try name().text
-        guard !["Int", "Bool", "View", "Identifiable", "CGSize"].contains(type) else {
+        guard !["Int", "Bool", "View", "Identifiable", "CGSize", "Set"].contains(type) else {
             throw error("conflicting enum type")
         }
         try expect("{", "case")
@@ -228,7 +251,7 @@ extension Parser {
     }
 
     private mutating func recordType(_ type: String, tags: (name: String, cases: [String])?) throws -> FileTree.LiveView.Record {
-        guard !["Int", "Bool", "View", "Identifiable", "CGSize"].contains(type), tags?.name != type else {
+        guard !["Int", "Bool", "View", "Identifiable", "CGSize", "Set"].contains(type), tags?.name != type else {
             throw error("conflicting record type")
         }
         try expect("Identifiable", "{")
@@ -362,6 +385,11 @@ extension Parser {
         } else {
             try rejectCollectionMutation(mutation, properties: properties)
         }
+        if tree[mutation].kind == .invoke, tree.children(mutation).count == 2,
+           let method = tree.children(mutation).first, tree[method].kind == .member, tree.text(method) == "insert",
+           let base = tree.children(method).first, tree[base].kind == .reference,
+           let target = properties.firstIndex(where: { $0.name == tree.text(base) }),
+           case .intSet = properties[target].kind { return target }
         guard tree[mutation].kind == .assign,
               let lhs = tree.children(mutation).first, tree[lhs].kind == .reference,
               let target = properties.firstIndex(where: { $0.name == tree.text(lhs) }) else {
@@ -374,7 +402,12 @@ extension Parser {
             }
             return target
         }
-        if case .size = properties[target].kind { throw tree.file.error(offset, "CGSize state is read-only") }
+        switch properties[target].kind {
+        case .optionalEnum, .intSet, .size:
+            guard tree.text(mutation) == "=" else { throw tree.file.error(offset, "expected a state assignment") }
+            return target
+        default: break
+        }
         if properties[target].record != nil {
             if let value = tree.children(mutation).last {
                 try rejectCollectionMutation(value, properties: properties)

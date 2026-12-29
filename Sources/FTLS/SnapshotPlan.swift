@@ -3,7 +3,9 @@ import FTLSCore
 /// FTV3 structural sites are assigned while checking both arms. No
 /// runtime counter, source offset or displayed value participates in an ID.
 struct SnapshotPlan: Sendable {
-    enum Source: Sendable { case state(Int), field(Int), equalsTag(slot: Int, tag: UInt64) }
+    enum Source: Sendable {
+        case state(Int), field(Int), contains(slot: Int, key: UInt64), equalsTag(slot: Int, tag: UInt64)
+    }
     struct Component: Sendable {
         let argument: Int
         let address: Int
@@ -40,8 +42,9 @@ struct SnapshotPlan: Sendable {
     private(set) var records: [Record] = []
     private(set) var actions: [UInt32] = []
     private(set) var replacements: [Int: [UInt64]] = [:]
-    private(set) var optionalSlots: [Int] = []
-    private(set) var optionalWrites: [Int: UInt64] = [:]
+    private(set) var optionalSlots: [(slot: Int, limit: UInt64)] = []
+    private(set) var setSlot: Int?
+    private(set) var writes: [Int: Write] = [:]
     let targets: [Int]
     let updates: [Range<Int>]
     let file: SourceFile
@@ -67,6 +70,14 @@ struct SnapshotPlan: Sendable {
         }
     }
 
+    private mutating func describeCases(_ name: String, _ cases: [String]) {
+        schema += name.utf8
+        for item in cases {
+            schema.append(UInt8(item.utf8.count))
+            schema += item.utf8
+        }
+    }
+
     private mutating func describe(_ record: FileTree.LiveView.Record) throws {
         guard validName(record.name) else { throw file.error(0, "invalid record type name") }
         schema += [UInt8(record.name.utf8.count), UInt8(record.fields.count), UInt8(record.key), 32]
@@ -86,11 +97,7 @@ struct SnapshotPlan: Sendable {
                 fieldLimits.append(UInt64(cases.count))
                 schema += [9, length, UInt8(name.utf8.count), UInt8(cases.count)]
                 schema += field.name.utf8
-                schema += name.utf8
-                for item in cases {
-                    schema.append(UInt8(item.utf8.count))
-                    schema += item.utf8
-                }
+                describeCases(name, cases)
             }
         }
     }
@@ -132,6 +139,58 @@ struct SnapshotPlan: Sendable {
         return id
     }
 
+    enum Write: Sendable {
+        case tag(UInt64)
+        case size(width: UInt64, height: UInt64)
+        case members([UInt64])
+        case insert(UInt64)
+    }
+
+    static func enumTag(_ value: NodeID, cases: [String], tree: FileTree) throws -> UInt64 {
+        if tree[value].kind == .reference, tree.text(value) == "nil" { return 0 }
+        guard tree[value].kind == .member, tree.children(value).isEmpty,
+              tree.text(value) != "none", let tag = cases.firstIndex(of: tree.text(value)) else {
+            throw tree.file.error(Int(tree[value].offset), "expected nil or an enum case")
+        }
+        return UInt64(tag + 1)
+    }
+
+    static func intCell(_ value: NodeID, tree: FileTree) throws -> UInt64 {
+        let negative = tree[value].kind == .prefix && tree.text(value) == "-"
+        let literal = negative ? tree.children(value).first! : value
+        guard tree[literal].kind == .integer else {
+            throw tree.file.error(Int(tree[value].offset), "expected Int literal")
+        }
+        let bits = try tree.literal(literal, .int, negative: negative, target: .wasm).1
+        return UInt64(UInt32(truncatingIfNeeded: bits))
+    }
+
+    private func sizeValue(_ value: NodeID, tree: FileTree) throws -> Write {
+        let args = tree.children(value)
+        if tree[value].kind == .member, tree.text(value) == "zero",
+           args.isEmpty || (tree[args.first!].kind == .reference && tree.text(args.first!) == "CGSize") {
+            return .size(width: 0, height: 0)
+        }
+        guard tree[value].kind == .call, tree.text(value) == "CGSize", args.count == 2 else {
+            throw file.error(Int(tree[value].offset), "expected .zero or CGSize(width:height:)")
+        }
+        func component(_ arg: NodeID, _ label: String) throws -> UInt64 {
+            let offset = Int(tree[arg].offset)
+            guard tree[arg].kind == .argument, tree.text(arg) == label, let id = tree.children(arg).first else {
+                throw file.error(offset, "expected '\(label)' in CGSize")
+            }
+            let negative = tree[id].kind == .prefix && tree.text(id) == "-"
+            let literal = negative ? tree.children(id).first! : id
+            guard tree[literal].kind == .integer || tree[literal].kind == .floating else {
+                throw file.error(offset, "expected a literal size")
+            }
+            let bits = try tree.literal(literal, .f64, negative: negative, target: .wasm).1
+            guard abs(Double(bitPattern: bits)) <= 65_536 else { throw file.error(offset, "invalid size") }
+            return bits
+        }
+        return try .size(width: component(args.first!, "width"), height: component(args.last!, "height"))
+    }
+
     private func replacement(_ array: NodeID, record: FileTree.LiveView.Record,
                              tree: FileTree) throws -> [UInt64] {
         let elements = tree.children(array)
@@ -161,11 +220,7 @@ struct SnapshotPlan: Sendable {
                 }
                 switch field.type {
                 case .int:
-                    let negative = tree[value].kind == .prefix && tree.text(value) == "-"
-                    let literal = negative ? tree.children(value).first! : value
-                    guard tree[literal].kind == .integer else { throw file.error(position, "expected Int literal") }
-                    let bits = try tree.literal(literal, .int, negative: negative, target: .wasm).1
-                    row[index] = UInt64(UInt32(truncatingIfNeeded: bits))
+                    row[index] = try Self.intCell(value, tree: tree)
                     if index == record.key, !keys.insert(row[index]).inserted {
                         throw file.error(position, "duplicate record id")
                     }
@@ -173,12 +228,7 @@ struct SnapshotPlan: Sendable {
                     guard tree[value].kind == .boolean else { throw file.error(position, "expected Bool literal") }
                     row[index] = tree.text(value) == "true" ? 1 : 0
                 case .optionalEnum(_, let cases):
-                    if tree[value].kind == .reference, tree.text(value) == "nil" { continue }
-                    guard tree[value].kind == .member, tree.children(value).isEmpty,
-                          let tag = cases.firstIndex(of: tree.text(value)) else {
-                        throw file.error(position, "expected nil or an enum case")
-                    }
-                    row[index] = UInt64(tag + 1)
+                    row[index] = try Self.enumTag(value, cases: cases, tree: tree)
                 }
             }
             guard args.isEmpty else { throw file.error(offset, "unexpected record argument") }
@@ -218,12 +268,33 @@ struct SnapshotPlan: Sendable {
             default: throw file.error(Int(tree[id].offset), "invalid Bool? literal")
             }
         }
-        optionalSlots = live.slots.indices.filter { index in
-            if case .optionalBool = live.slots[index].kind { return true }
-            return false
+        for (index, slot) in live.slots.enumerated() {
+            switch slot.kind {
+            case .optionalBool: optionalSlots.append((index, 2))
+            case .optionalEnum(_, let cases): optionalSlots.append((index, UInt64(cases.count)))
+            case .intSet: setSlot = index
+            default: break
+            }
         }
-        if !optionalSlots.isEmpty { minor = 6 }
-        optionalWrites = try live.optionalWrites.mapValues(optionalTag)
+        if !optionalSlots.isEmpty || setSlot != nil || !live.snapshotWrites.isEmpty { minor = 6 }
+        for index in targets.indices {
+            guard let mutation = live.snapshotWrites[index], let value = tree.children(mutation).last else { continue }
+            let offset = Int(tree[value].offset)
+            switch live.slots[targets[index]].kind {
+            case .optionalBool: writes[index] = .tag(try optionalTag(value))
+            case .optionalEnum(_, let cases): writes[index] = .tag(try Self.enumTag(value, cases: cases, tree: tree))
+            case .size: writes[index] = try sizeValue(value, tree: tree)
+            case .intSet where tree[mutation].kind == .invoke:
+                writes[index] = .insert(try Self.intCell(value, tree: tree))
+            case .intSet:
+                guard tree[value].kind == .array, tree.children(value).count <= 32 else {
+                    throw file.error(offset, "expected up to 32 Int literals")
+                }
+                let members = try tree.children(value).map { try Self.intCell($0, tree: tree) }
+                writes[index] = .members(Set(members).sorted { Int32(truncatingIfNeeded: $0) < Int32(truncatingIfNeeded: $1) })
+            default: throw file.error(offset, "unexpected snapshot write")
+            }
+        }
         schema = [70,84,83,51, minor,0,0,0, UInt8(live.slots.count),viewport ? 2 : 0,UInt8(actions.count),
                   UInt8(live.name.utf8.count), 0,0,0,0]
         schema += live.name.utf8
@@ -240,6 +311,12 @@ struct SnapshotPlan: Sendable {
             case .optionalBool:
                 type = 5
                 value = try optionalTag(slot.initial)
+            case .optionalEnum(_, let cases):
+                type = 9
+                value = try Self.enumTag(slot.initial, cases: cases, tree: tree)
+            case .intSet:
+                type = 8
+                value = 0
             case .records:
                 type = 7
                 value = 0
@@ -251,6 +328,11 @@ struct SnapshotPlan: Sendable {
             withUnsafeBytes(of: value.littleEndian) { schema.append(contentsOf: $0) }
             schema += slot.name.utf8
             if let record = slot.record { try describe(record) }
+            if case .optionalEnum(let name, let cases) = slot.kind {
+                guard validName(name), cases.allSatisfy(validName) else { throw file.error(0, "invalid enum name") }
+                schema += [UInt8(name.utf8.count), UInt8(cases.count), 0, 0]
+                describeCases(name, cases)
+            }
         }
         if viewport {
             schema += [1,0,0,0,3,0,0,0, 2,0,0,0,3,0,0,0]
