@@ -367,6 +367,31 @@ Charge one unit of fuel per visited row per scan, even for a skipped
 row. Count a pair as one loop for the output budget because each
 validated row appears exactly once.
 
+A read-only search can run outside ForEach. An Int method called from
+Text interpolation may return the first matching row's Int field with
+a literal fallback. A condition may test membership with a predicate.
+
+```swift
+private func value(at row: Int, _ col: Int) -> Int {
+    tiles.first { !$0.merging && $0.row == row && $0.col == col }?.value ?? 0
+}
+
+// In a stack
+Text("Value \(value(at: selected, 2))")
+if tiles.contains(where: { $0.value >= 2048 }) { Text("Won") }
+```
+
+Predicates can use Int and Bool row fields, Int arguments or state,
+literals, comparisons, negation and short-circuit Boolean operators.
+Use one expression and a named parameter or shorthand. Each search
+reads the validated current bank in storage order. Charge one fuel
+unit per row visited and stop at the first match. A skipped arm costs
+no search fuel. Save the result in a guest local so the two branch
+markers agree without scanning twice. The host receives a normal
+integer or condition. No extra opcode, state slot or minor is needed.
+A missing match gives the fallback or false. Search inside another
+row loop and mutation inside predicates are unsupported.
+
 The compiler also accepts a nonempty half-open range of 1–32 literal
 signed Int keys, independent of the record array. It expands the body
 at compile time. Every copy counts against the fixed byte, record and

@@ -4,21 +4,30 @@ import FTLSCore
 /// runtime counter, source offset or displayed value participates in an ID.
 struct SnapshotPlan: Sendable {
     enum Source: Sendable {
+        case computed(Int)
         case state(Int), field(Int), constant(UInt64), contains(slot: Int, key: UInt64), equalsTag(slot: Int, tag: UInt64)
     }
     // The renderer uses up to seven i32 locals for cursors and bounds.
     // Layout temporaries follow them and never occupy host memory.
     static let rendererLocals = 7
+    struct Search: Sendable {
+        let match: Int
+        let result: Int
+        let field: Int?
+        let fallback: UInt64
+    }
     struct RowLayout: Sendable {
         let record: Int
         let code: Range<Int>
         let fields: [(field: Int, set: Int?, slot: Int)]
+        var search: Search?
     }
 
     struct Layout: Sendable {
         struct Row: Sendable {
             let fields: [(field: Int, set: Int?, slot: Int)]
             let instructions: [UInt8]
+            let search: Search?
         }
         let declarations: [UInt8]
         let instructions: [UInt8]
@@ -134,6 +143,7 @@ struct SnapshotPlan: Sendable {
     }
 
     private var inRange = false
+    var insideRows: Bool { inRange || rowStart != nil }
 
     mutating func beginRange() throws {
         guard !inRange, rowStart == nil else { throw file.error(0, "unexpected nested ForEach") }

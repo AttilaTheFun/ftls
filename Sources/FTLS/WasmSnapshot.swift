@@ -149,6 +149,9 @@ private extension WasmBuffer {
 
     mutating func readSource(_ source: SnapshotPlan.Source, inverted: Bool = false) {
         switch source {
+        case .computed(let slot):
+            local(0x20, slot)
+            if inverted { byte(0x45) }
         case .state(let slot): readState(slot, inverted: inverted)
         case .constant(let value):
             literal(.i32, value)
@@ -498,17 +501,35 @@ private extension WasmBuffer {
                     local(0x20, 4)
                     bytes += [0x73,0x04,0x40] // if predicate xor pass
                 }
-                if let row = plan.layout?.rows[index] {
-                    for input in row.fields {
-                        if let set = input.set {
-                            findMember(slot: set, key: .field(input.field), cursor: 5)
-                            local(0x20, 6)
-                        } else {
-                            readSource(.field(input.field))
-                        }
-                        local(0x21, input.slot)
+            }
+            if let row = plan.layout?.rows[index] {
+                // A search runs only at its use site in the selected arm.
+                // It owns cursor 2 outside ForEach and saves the result
+                // in a fresh local for both branch markers.
+                if let search = row.search {
+                    literal(.i32, search.fallback)
+                    local(0x21, search.result)
+                    beginScan(2, until: 3)
+                    consumeFuel()
+                }
+                for input in row.fields {
+                    if let set = input.set {
+                        findMember(slot: set, key: .field(input.field), cursor: 5)
+                        local(0x20, 6)
+                    } else {
+                        readSource(.field(input.field))
                     }
-                    bytes += row.instructions
+                    local(0x21, input.slot)
+                }
+                bytes += row.instructions
+                if let search = row.search {
+                    local(0x20, search.match)
+                    bytes += [0x04,0x40] // if match
+                    if let field = search.field { readSource(.field(field)) }
+                    else { literal(.i32, 1) }
+                    local(0x21, search.result)
+                    bytes += [0x0c,2,0x0b] // leave if, loop and block
+                    endScan(2)
                 }
             }
             // Both branch markers are unconditional. Only the selected

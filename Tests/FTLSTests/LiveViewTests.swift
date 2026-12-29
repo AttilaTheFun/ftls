@@ -313,6 +313,67 @@ private let board = #"""
     }
     """#
 
+private let lookupSource = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct Tile: Identifiable {
+        let id: Int
+        var row: Int
+        var col: Int
+        var value: Int
+        var merging = false
+    }
+
+    struct Lookup: View {
+        @State private var tiles: [Tile] = []
+        @State private var selected = 0
+        var body: some View {
+            VStack {
+                Text("Value \(value(at: selected, 2))")
+                if tiles.contains(where: { $0.value >= 2048 }) {
+                    Text("Won")
+                }
+                ForEach(tiles) { tile in Text("Tile \(tile.value)") }
+                Text("Origin \(value(at: 0, 0))")
+            }
+        }
+
+        private func value(at row: Int, _ col: Int) -> Int {
+            tiles.first { !$0.merging && $0.row == row && $0.col == col }?.value ?? 0
+        }
+    }
+    """#
+
+@Test func snapshotRowSearches() throws {
+    let compiler = Compiler.snapshotView(configuration: .init(wasmFuel: 512))
+    let test = "$0.value >= 2048"
+    let query = "tiles.first { !$0.merging && $0.row == row && $0.col == col }?.value ?? 0"
+    _ = try compiler.compile(lookupSource)
+    for (from, to) in [
+        (test, "t in t.merging || t.value <= -2"),
+        (query, "tiles.first(where: { t in t.id == row })?.value ?? -2147483648")
+    ] {
+        _ = try compiler.compile(lookupSource.replacingOccurrences(of: from, with: to))
+    }
+    for (from, to) in [
+        (test, "$0.merging > 0"), (test, "$0.missing == 1"), (test, "true"),
+        (test, "t in $0.value > 0"), (test, "$0.id"), (test, "$0.value == unknown"),
+        (test, "t in t.value > t"), (test, "t in t.value > 0 && missing()"),
+        (query, "tiles.first { $0.merging }?.merging ?? 0"),
+        (query, "tiles.first { $0.merging }!.value"),
+        (query, "tiles.first { $0.merging }?.value ?? row"),
+        (query, "tiles.first { $0.merging }?.value ?? 2147483648"),
+        (query, "tiles.filter { $0.merging }.first?.value ?? 0"),
+        (query, "1"), ("value(at: selected, 2)", "value(selected, 2)"),
+        (#"Text("Tile \(tile.value)")"#, #"Text("\(value(at: tile.row, 2))")"#)
+    ] {
+        let source = lookupSource.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self, "\(to)") { try compiler.compile(source) }
+    }
+}
+
 @Test func snapshotTileEffects() throws {
     let compiler = Compiler.snapshotView()
     func tile(_ modifiers: String) -> String {
