@@ -2746,3 +2746,11 @@ the top-level value, as in ServerControls.Settings. Both
 SwiftPM passed 167 tests and Reference passed 43. Both Bazel targets
 passed, with a cached toolchain test. Node executed the Wasm checks in
 both Fast and Compatible.
+
+### Recursive stored defaults
+
+For two top-level structs with inferred stored defaults that construct
+one another, the compiler now prints the cycle, such as `A -> B -> A`.
+Fast and Compatible refused both source orders in library tests and
+through the CLI. The companion nonrecursive cross-file example still
+compiled and exported its interface.

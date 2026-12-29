@@ -1178,3 +1178,22 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(throws: CompilerDiagnostic.self) { try compile("= Unknown()") }
     #expect(throws: CompilerDiagnostic.self) { try compile(": Labels = Unknown()") }
 }
+
+@Test func recursiveInferredRecordDefaults() throws {
+    let a = SourceFile(name: "A.swift", source: "struct A { var b = B() }")
+    let b = SourceFile(name: "B.swift", source: "struct B { var a = A() }")
+    for mode in [Configuration.TypeChecking.fast, .compatible] {
+        for files in [[a, b], [b, a]] {
+            var session = Compiler(configuration: .init(typeChecking: mode),
+                                   module: NativeModule("Cycle", runtime: true)).makeSession()
+            for file in files { session.update(file) }
+            do {
+                _ = try session.compile(to: .arm64(.linux))
+                Issue.record("expected recursive storage to be rejected")
+            } catch let diagnostic as CompilerDiagnostic {
+                #expect(diagnostic.message.contains("contains itself"))
+                #expect(diagnostic.message.contains("A -> B -> A") || diagnostic.message.contains("B -> A -> B"))
+            }
+        }
+    }
+}
