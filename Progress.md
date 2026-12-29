@@ -3077,11 +3077,14 @@ and an interface that Swift imports. A stock client threw and caught
 1,000 errors, checked generic and erased descriptions and casts, and
 bridged to NSError. The same client object linked against either
 provider gave identical output. Recompiling against the FTLS interface
-also matched. The default system linker warned about an RWX segment
-when linking the runtime with either provider. Linking the FTLS case
-with separate code pages removed the warning and preserved the output.
+also matched. After rebasing, both interfaces and both providers
+were crossed at -Onone and -O. All eight clients produced identical
+1,000-line results within each optimization level. All linked with
+BFD and separate code pages and passed the load segment check.
 
 The native and SwiftSyntax parsers produced identical object bytes.
 The linked ABI suite exercised stored and computed descriptions in
 whole and split builds. The throw sites were compiled by stock Swift.
+SwiftPM passed 172 tests plus 45 reference tests. Both Bazel test
+targets passed uncached and Node ran 4,097 cases in each profile.
 This check does not change the headless application's file counts.
