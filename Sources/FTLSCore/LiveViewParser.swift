@@ -67,12 +67,24 @@ extension Parser {
             try separator(atTopLevel: true)
         }
         if snapshot { try viewExtensions(&modifiers) }
+        var tags: (name: String, cases: [String])?
+        if snapshot, try take("enum") { tags = try recordEnum() }
+        var record: FileTree.LiveView.Record?
         try require("struct")
-        let view = try name()
-        guard app != view.text, screen == nil || screen == view.text else {
+        var view = try name()
+        try require(":")
+        if snapshot, token.text == "Identifiable" {
+            record = try recordType(view.text, tags: tags)
+            try require("struct")
+            view = try name()
+            try require(":")
+        }
+        guard app != view.text, screen == nil || screen == view.text,
+              record?.name != view.text, tags?.name != view.text,
+              tags == nil || record != nil else {
             throw tree.file.error(view.offset, "expected the root View declared by the app")
         }
-        try expect(":", "View", "{")
+        try expect("View", "{")
         var properties: [FileTree.LiveView.Slot] = []
         repeat {
             try expect("@", "State", "private", "var")
@@ -81,7 +93,19 @@ extension Parser {
                 throw tree.file.error(property.offset, "duplicate view property")
             }
             guard properties.count < 32 else { throw error("too many live state slots") }
-            let annotation = try take(":") ? try name().text : nil
+            let annotated = try take(":")
+            if snapshot, annotated, try take("[") {
+                guard let record, !properties.contains(where: { $0.record != nil }) else {
+                    throw error("expected one array of Identifiable records")
+                }
+                try expect(record.name, "]", "=")
+                let initial = tree.append(.array, at: token.offset)
+                try expect("[", "]")
+                properties.append(.init(name: property.text, initial: initial, isBool: false, record: record))
+                try separator(atTopLevel: true)
+                continue
+            }
+            let annotation = annotated ? try name().text : nil
             try require("=")
             let flag = shared && (token.text == "true" || token.text == "false")
             guard (flag || token.kind == .integer), annotation == nil || annotation == (flag ? "Bool" : "Int") else {
@@ -92,6 +116,9 @@ extension Parser {
             try advance()
             try separator(atTopLevel: true)
         } while shared && token.text == "@"
+        guard record == nil || properties.contains(where: { $0.record != nil }) else {
+            throw error("expected an empty array state property for the declared record")
+        }
         var colors: [(name: String, value: NodeID)] = []
         while snapshot, try take("private") {
             try require("let")
@@ -151,6 +178,63 @@ extension Parser {
             }
         }
         tree.liveView = live
+    }
+
+    private mutating func recordEnum() throws -> (name: String, cases: [String]) {
+        let type = try name().text
+        guard !["Int", "Bool", "View", "Identifiable"].contains(type) else {
+            throw error("conflicting enum type")
+        }
+        try expect("{", "case")
+        var cases: [String] = []
+        repeat {
+            let item = try name()
+            guard cases.count < 32, !cases.contains(item.text) else {
+                throw tree.file.error(item.offset, "expected up to 32 distinct enum cases")
+            }
+            cases.append(item.text)
+        } while try take(",")
+        try require("}")
+        try separator(atTopLevel: true)
+        return (type, cases)
+    }
+
+    private mutating func recordType(_ type: String, tags: (name: String, cases: [String])?) throws -> FileTree.LiveView.Record {
+        guard !["Int", "Bool", "View", "Identifiable"].contains(type), tags?.name != type else {
+            throw error("conflicting record type")
+        }
+        try expect("Identifiable", "{")
+        var fields: [(name: String, type: FileTree.LiveView.Record.Field)] = []
+        while token.text != "}" {
+            let constant = try take("let")
+            if !constant { try require("var") }
+            let field = try name()
+            guard fields.count < 8, !fields.contains(where: { $0.name == field.text }) else {
+                throw tree.file.error(field.offset, "expected up to eight distinct fields")
+            }
+            let kind: FileTree.LiveView.Record.Field
+            if try take(":") {
+                let annotation = try name().text
+                if annotation == "Int" { kind = .int }
+                else if annotation == "Bool" { kind = .bool }
+                else if let tags, annotation == tags.name {
+                    try expect("?", "=", "nil")
+                    kind = .optionalEnum(tags.name, tags.cases)
+                } else { throw error("expected Int, Bool or an optional tag enum") }
+            } else {
+                try expect("=", "false")
+                kind = .bool
+            }
+            if field.text == "id" {
+                guard constant, case .int = kind else { throw error("expected let id: Int") }
+            }
+            fields.append((field.text, kind))
+            try separator()
+        }
+        guard let key = fields.firstIndex(where: { $0.name == "id" }) else { throw error("missing let id: Int") }
+        try advance()
+        try separator(atTopLevel: true)
+        return .init(name: type, fields: fields, key: key)
     }
 
     /// Accept only wrappers whose entire body is a known modifier. The
@@ -220,6 +304,7 @@ extension Parser {
               let target = properties.firstIndex(where: { $0.name == tree.text(lhs) }) else {
             throw tree.file.error(offset, "expected one assignment to an @State property")
         }
+        guard properties[target].record == nil else { throw tree.file.error(offset, "record arrays are read-only") }
         let state = properties[target].name
         let typeName = properties[target].isBool ? "Bool" : "Int"
         // Keep generated names out of the user's scope.

@@ -720,9 +720,115 @@ struct Probe: View {
                     check(ops[12].op === 57 && ops[12].args.join() === "8");
                 }
             }
+            async function testRows() {
+                const board = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    enum Direction { case up, down, left, right }
+
+                    struct Tile: Identifiable {
+                        let id: Int
+                        var row: Int
+                        var col: Int
+                        var value: Int
+                        var merging = false
+                        var entering: Direction? = nil
+                    }
+
+                    struct Board: View {
+                        @State private var tiles: [Tile] = []
+                        var body: some View {
+                            VStack {
+                                ForEach(tiles) { tile in
+                                    HStack {
+                                        Text("Tile \(tile.id)")
+                                        if tile.merging { Text("Merging") }
+                                        Text("Value \(tile.value)")
+                                    }
+                                }
+                            }
+                        }
+                    }`;
+                const view = await snapshot(board,512);
+                const {half, cell, string, records, put} = view;
+                check(half(4) === 2 && half(6) === 126 && half(8) === 1 && half(10) === 1280);
+                check(half(21) === 0x0507 && cell(25) === 0n && string(33,5) === "tiles");
+                check(half(38) === 0x0604 && half(40) === 0x2000 && string(42,4) === "Tile");
+                check(half(46) === 0x0201 && string(50,2) === "id");
+                check(half(half(6)-11) === 0x6c04 && string(half(6)-5,5) === "right");
+                function setRows(v,keys) {
+                    for (const p of [8192,8448]) v.put(p,keys.length);
+                    for (const start of [9216,12800]) {
+                        new Uint8Array(v.b.buffer,start,3584).fill(0);
+                        keys.forEach((key,i) => {
+                            v.put(start+64*i,key>>>0);
+                            v.put(start+64*i+24,2+i);
+                            v.put(start+64*i+32,+(key === 0));
+                            v.put(start+64*i+40,i%5);
+                        });
+                    }
+                }
+                function refuse(v) {
+                    const bytes = new Uint8Array(v.b.buffer);
+                    const previous = bytes.slice();
+                    let failed = false;
+                    try { v.g.ftls_plan3(); } catch (e) { failed = e instanceof WebAssembly.RuntimeError; }
+                    check(failed && bytes.every((x,i) => previous[i] === x));
+                }
+                const ids = new Map(), seen = new Set();
+                function draw(keys) {
+                    setRows(view,keys);
+                    const frame = records();
+                    check(half(16388) === 2 && frame.length === 3+13*keys.length+Number(keys.includes(0)));
+                    let i = 2;
+                    for (const [index,key] of keys.entries()) {
+                        const row = frame.slice(i,i+(key === 0 ? 14 : 13));
+                        check(row.map(r=>r.op).join() === (key === 0 ?
+                            "3,6,7,8,9,18,5,19,20,6,7,8,9,4" : "3,6,7,8,9,18,19,20,6,7,8,9,4"));
+                        check(row[3].args[0] === BigInt(key>>>0) && row.at(-3).args[0] === BigInt(index+2));
+                        check(row[5].args[0] === BigInt(+(key === 0)));
+                        const subtree = row.map(r => r.id);
+                        if (ids.has(key)) check(ids.get(key).join() === subtree.join());
+                        else {
+                            for (const id of new Set(subtree)) {
+                                check(id !== 0n && !seen.has(id));
+                                seen.add(id);
+                            }
+                            ids.set(key,subtree);
+                        }
+                        i += row.length;
+                    }
+                }
+                const full = Array.from({length:32},(_,i)=>i-16);
+                draw([]);
+                draw([-1,0,-2147483648]);
+                draw([-2147483648,-1,0]);
+                draw([0,17,-1]);
+                draw(full);
+                draw([]);
+                for (const [offset,value] of [[8192,33],[8192,1n<<32n],[9216,1n<<32n],[9248,2],[9256,5]]) {
+                    setRows(view,[1]);
+                    put(offset,value);
+                    refuse(view);
+                }
+                setRows(view,[-1,0,-1]);
+                refuse(view);
+                // Both limits allow 31 rows. 32 would require either
+                // 1,027 records or more than 49,152 bytes.
+                const simple = board.slice(0,board.indexOf("HStack")) + "BODY\n} } } }";
+                for (const body of [Array(32).fill('Text("x")').join("\n"), 'Text("'+"x".repeat(1536)+'")']) {
+                    const v = await snapshot(simple.replace("BODY",body),512);
+                    setRows(v,full.slice(0,31));
+                    v.records();
+                    setRows(v,full);
+                    refuse(v);
+                }
+            }
             try {
                 await testBranches();
                 await testShapes();
+                await testRows();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);

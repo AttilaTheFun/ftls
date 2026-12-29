@@ -195,10 +195,19 @@ public struct FileTree: Sendable {
         public let body: NodeID
         public let name: String
         public let navigation: Bool
+        public struct Record: Sendable {
+            public enum Field: Sendable {
+                case int, bool, optionalEnum(String, [String])
+            }
+            public let name: String
+            public let fields: [(name: String, type: Field)]
+            public let key: Int
+        }
         public struct Slot: Sendable {
             public let name: String
             public let initial: NodeID
             public let isBool: Bool
+            public internal(set) var record: Record?
         }
         public let shared: Bool
         public let snapshot: Bool

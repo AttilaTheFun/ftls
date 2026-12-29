@@ -950,8 +950,16 @@ struct Parser: ~Copyable {
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
                 e.height = max(e.height, body.height)
             } else if !beforeBlock, builderClosures, token.text == "{" {
-                let content = try block()
-                e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
+                if tree[e.id].kind == .call, tree.text(e.id) == "ForEach" {
+                    try advance()
+                    let parameter = try name()
+                    try require("in")
+                    let content = try block(opened: true)
+                    e.id = tree.append(.builder, at: whereAt, text: parameter.text, children: [e.id, content])
+                } else {
+                    let content = try block()
+                    e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
+                }
             } else if !token.leadingSpace, token.text == "?", lexer.startsMemberOrSubscript {
                 tree.needsValues = true
                 try advance()

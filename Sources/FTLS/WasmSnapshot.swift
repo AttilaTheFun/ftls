@@ -84,6 +84,66 @@ private extension WasmBuffer {
         if inverted { byte(0x45) }
     }
 
+    mutating func readSource(_ source: SnapshotPlan.Source, inverted: Bool = false) {
+        switch source {
+        case .state(let slot): readState(slot, inverted: inverted)
+        case .field(let field):
+            local(0x20, 2)
+            bytes += [0x28,2,UInt8(field * 8)]
+            if inverted { byte(0x45) }
+        }
+    }
+
+    // Local 2 is the current row, 3 the exclusive end, 4 the earlier
+    // row being compared. Each fixed-stride loop visits at most 32 rows.
+    mutating func beginScan(_ cursor: Int, until end: Int) {
+        literal(.i32, 9216)
+        local(0x21, cursor)
+        bytes += [0x02,0x40, 0x03,0x40] // block, loop
+        local(0x20, cursor)
+        local(0x20, end)
+        bytes += [0x4f,0x0d,1] // br_if cursor >= end
+    }
+
+    mutating func endScan(_ cursor: Int) {
+        local(0x20, cursor)
+        literal(.i32, 64)
+        byte(0x6a)
+        local(0x21, cursor)
+        bytes += [0x0c,0,0x0b,0x0b]
+    }
+
+    mutating func validateRows(_ plan: SnapshotPlan, slot: Int, key: Int) {
+        // Compare the entire count cell before any stores or address math.
+        literal(.i32, UInt64(8192 + slot * 8))
+        bytes += [0x29,3,0] // i64.load
+        literal(.i64, UInt64(plan.maximumRows))
+        byte(0x56) // i64.gt_u
+        trapIf()
+        readState(slot)
+        literal(.i32, 6)
+        byte(0x74)
+        literal(.i32, 9216)
+        byte(0x6a)
+        local(0x21, 3)
+        beginScan(2, until: 3)
+        consumeFuel()
+        for (field, limit) in plan.fieldLimits.enumerated() {
+            local(0x20, 2)
+            bytes += [0x29,3,UInt8(field * 8)]
+            literal(.i64, limit)
+            byte(0x56)
+            trapIf()
+        }
+        beginScan(4, until: 2)
+        readSource(.field(key))
+        local(0x20, 4)
+        bytes += [0x28,2,UInt8(key * 8),0x46] // i32.eq
+        trapIf()
+        endScan(4)
+        endScan(2)
+    }
+
     mutating func startSnapshot(_ fuel: UInt32) {
         literal(.i32, UInt64(fuel))
         bytes += [0x24,0]
@@ -92,7 +152,7 @@ private extension WasmBuffer {
 
     // Local zero is the destination cursor. All record sizes were bounded
     // when checking the builder, including both arms of every conditional.
-    mutating func writeRecord(_ record: SnapshotPlan.Record) {
+    mutating func writeRecord(_ record: SnapshotPlan.Record, key: Int?) {
         var offset = 0
         while offset < record.bytes.count {
             let remaining = record.bytes.count - offset
@@ -106,9 +166,14 @@ private extension WasmBuffer {
             unsigned(offset)
             offset += width
         }
-        if let slot = record.slot {
+        if let key {
             local(0x20, 0)
-            readState(slot, inverted: record.inverted)
+            readSource(.field(key))
+            bytes += [0x36,0,4] // replace only the low half of the node ID
+        }
+        if let source = record.source {
+            local(0x20, 0)
+            readSource(source, inverted: record.inverted)
             bytes += [0x36,0,12] // patch the first cell after the record header
         }
         for (index, delta) in [record.bytes.count, 1].enumerated() {
@@ -120,25 +185,38 @@ private extension WasmBuffer {
     }
 
     mutating func render(_ plan: SnapshotPlan, fuel: UInt32) {
-        bytes = [1,2,0x7f] // cursor and record count
+        bytes = [1,plan.vector == nil ? 2 : 5,0x7f]
         startSnapshot(fuel)
+        if let vector = plan.vector { validateRows(plan, slot: vector.slot, key: vector.key) }
         literal(.i32, 16_400)
         local(0x21, 0)
-        var conditions: [(Int, Bool)] = []
-        for record in plan.records {
+        var conditions: [(SnapshotPlan.Source, Bool)] = []
+        var loops = plan.loops[...]
+        var key: Int?
+        for (index, record) in plan.records.enumerated() {
+            if loops.first?.lowerBound == index {
+                key = plan.vector?.key
+                beginScan(2, until: 3)
+                consumeFuel()
+            }
             // Both branch markers are unconditional. Only the selected
             // region may advance the cursor or contribute to the count.
             if record.opcode == 19 || record.opcode == 20 { byte(0x0b) }
-            writeRecord(record)
-            if record.opcode == 18, let slot = record.slot {
+            writeRecord(record, key: key)
+            if record.opcode == 18, let slot = record.source {
                 conditions.append((slot, record.inverted))
-                readState(slot, inverted: record.inverted)
+                readSource(slot, inverted: record.inverted)
                 bytes += [4,0x40]
             } else if record.opcode == 19, let (slot, inverted) = conditions.last {
-                readState(slot, inverted: !inverted)
+                readSource(slot, inverted: !inverted)
                 bytes += [4,0x40]
             } else if record.opcode == 20 {
                 conditions.removeLast()
+            }
+            if loops.first?.upperBound == index + 1 {
+                endScan(2)
+                loops = loops.dropFirst()
+                key = nil
             }
         }
         literal(.i32, 16_384)

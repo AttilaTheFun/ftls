@@ -3,10 +3,11 @@ import FTLSCore
 /// FTV3 structural sites are assigned while checking both arms. No
 /// runtime counter, source offset or displayed value participates in an ID.
 struct SnapshotPlan: Sendable {
+    enum Source: Sendable { case state(Int), field(Int) }
     struct Record: Sendable {
         let opcode: UInt8
         let bytes: [UInt8]
-        let slot: Int?
+        let source: Source?
         let inverted: Bool
     }
 
@@ -19,6 +20,13 @@ struct SnapshotPlan: Sendable {
     private var last: UInt64 = 1
     private var used: Set<UInt64> = [1]
     private var size = 16
+    private var rowStart: Int?
+    private var staticPrefixes: Set<UInt32> = [0]
+    private var dynamicPrefixes: Set<UInt32> = []
+    private(set) var loops: [Range<Int>] = []
+    private(set) var maximumRows = 32
+    private(set) var fieldLimits: [UInt64] = []
+    let vector: (slot: Int, key: Int)?
     var text: [UInt8] = []
     private(set) var minor: UInt8 = 0
     private(set) var schema: [UInt8] = []
@@ -29,6 +37,10 @@ struct SnapshotPlan: Sendable {
     let file: SourceFile
 
     init(_ view: FileTree.LiveView, file: SourceFile) {
+        vector = view.slots.enumerated().compactMap { index, slot in
+            slot.record.map { (index, $0.key) }
+        }.first
+        if vector != nil { minor = 2 }
         targets = view.targets
         updates = view.updates
         self.file = file
@@ -40,15 +52,92 @@ struct SnapshotPlan: Sendable {
         }
     }
 
+    private mutating func describe(_ record: FileTree.LiveView.Record) throws {
+        guard validName(record.name) else { throw file.error(0, "invalid record type name") }
+        schema += [UInt8(record.name.utf8.count), UInt8(record.fields.count), UInt8(record.key), 32]
+        schema += record.name.utf8
+        for field in record.fields {
+            guard validName(field.name) else { throw file.error(0, "invalid record field name") }
+            let length = UInt8(field.name.utf8.count)
+            switch field.type {
+            case .int, .bool:
+                let type: UInt8
+                if case .int = field.type { type = 1 } else { type = 2 }
+                fieldLimits.append(type == 1 ? UInt64(UInt32.max) : 1)
+                schema += [type, length, 0, 0]
+                schema += field.name.utf8
+            case .optionalEnum(let name, let cases):
+                guard validName(name), cases.allSatisfy(validName) else { throw file.error(0, "invalid enum name") }
+                fieldLimits.append(UInt64(cases.count))
+                schema += [9, length, UInt8(name.utf8.count), UInt8(cases.count)]
+                schema += field.name.utf8
+                schema += name.utf8
+                for item in cases {
+                    schema.append(UInt8(item.utf8.count))
+                    schema += item.utf8
+                }
+            }
+        }
+    }
+
+    mutating func beginRows() throws {
+        guard rowStart == nil, vector != nil else { throw file.error(0, "unexpected nested ForEach") }
+        rowStart = records.count
+        let site = try nextSite(31)
+        scopes.append(Scope(id: site))
+    }
+
+    mutating func endRows() throws {
+        guard let start = rowStart, records.count > start else { throw file.error(0, "empty ForEach body") }
+        loops.append(start..<records.count)
+        scopes.removeLast()
+        rowStart = nil
+    }
+
+    private mutating func nextSite(_ op: UInt8) throws -> UInt64 {
+        let parent = scopes.count - 1
+        scopes[parent].child += 1
+        let id = scopes[parent].id &* 1_099_511_628_211 ^ (scopes[parent].child << 8) ^ UInt64(op)
+        guard id != 0, used.insert(id).inserted else { throw file.error(0, "snapshot node ID collision") }
+        if rowStart != nil {
+            // Reserve the entire low half for the signed Int key. Check
+            // namespace collisions across all sites and both branch arms.
+            let prefix = UInt32(truncatingIfNeeded: id ^ (id >> 32))
+            guard prefix != 0, dynamicPrefixes.insert(prefix).inserted else {
+                throw file.error(0, "snapshot row ID collision")
+            }
+        } else {
+            staticPrefixes.insert(UInt32(id >> 32))
+        }
+        return id
+    }
+
     mutating func finish(_ live: FileTree.LiveView, tree: FileTree) throws {
         guard scopes.count == 1, actions.count == updates.count, text.isEmpty, validName(live.name) else {
             throw file.error(0, "invalid snapshot screen or bindings")
+        }
+        guard dynamicPrefixes.isDisjoint(with: staticPrefixes) else {
+            throw file.error(0, "ambiguous snapshot row ID")
+        }
+        // Size already includes one copy of every loop, including both
+        // conditional arms. Precompute the largest safe runtime count.
+        if !loops.isEmpty {
+            let perRow = loops.reduce(0) { $0 + $1.count }
+            var bytes = 0
+            for loop in loops { for record in records[loop] { bytes += record.bytes.count } }
+            maximumRows = min(32, 1 + (1024 - records.count) / perRow, 1 + (49_152 - size) / bytes)
         }
         schema = [70,84,83,51, minor,0,0,0, UInt8(live.slots.count),0,UInt8(actions.count),
                   UInt8(live.name.utf8.count), 0,0,0,0]
         schema += live.name.utf8
         for slot in live.slots {
             guard validName(slot.name) else { throw file.error(0, "invalid snapshot property name") }
+            if let record = slot.record {
+                schema += [7, UInt8(slot.name.utf8.count), 0, 0] + Array(repeating: 0, count: 8)
+                schema += slot.name.utf8
+                try describe(record)
+                continue
+            }
             schema += [slot.isBool ? 2 : 1, UInt8(slot.name.utf8.count), 0, 0]
             let value: UInt64 = slot.isBool ? (tree.text(slot.initial) == "true" ? 1 : 0)
                 : try tree.literal(slot.initial, .int, negative: false, target: .wasm).1
@@ -76,7 +165,7 @@ struct SnapshotPlan: Sendable {
         case .text: try append(5, args)
         case .beginKey: try append(6)
         case .keyLiteral: try append(7)
-        case .keyInt: try append(8, [0], slot: Int(args[0]))
+        case .keyInt: try append(8, [0], source: .state(Int(args[0])))
         case .endKey: try append(9)
         case .font: try append(10, args)
         case .color: try append(11, args)
@@ -90,16 +179,14 @@ struct SnapshotPlan: Sendable {
         }
     }
 
-    mutating func append(_ op: UInt8, _ args: [UInt64] = [], slot: Int? = nil, inverted: Bool = false) throws {
-        if op >= 26 { minor = 1 }
+    mutating func append(_ op: UInt8, _ args: [UInt64] = [], source: Source? = nil, inverted: Bool = false) throws {
+        if op >= 26 { minor = max(minor, 1) }
         var values = args
         switch op {
         case 3, 5, 6, 12, 18, 25, 28:
-            let parent = scopes.count - 1
-            scopes[parent].child += 1
-            last = scopes[parent].id &* 1_099_511_628_211 ^ (scopes[parent].child << 8) ^ UInt64(op)
-            guard last != 0, used.insert(last).inserted else { throw file.error(0, "snapshot node ID collision") }
+            last = try nextSite(op)
             if op == 12 {
+                guard rowStart == nil else { throw file.error(0, "buttons in ForEach are unsupported") }
                 let id = UInt32(truncatingIfNeeded: last ^ (last >> 32))
                 guard id != 0, !actions.contains(id), args.first == UInt64(actions.count) else {
                     throw file.error(0, "ambiguous snapshot action")
@@ -127,10 +214,11 @@ struct SnapshotPlan: Sendable {
             throw file.error(0, "snapshot exceeds its operation or byte limit")
         }
         var bytes: [UInt8] = [op, UInt8(values.count), UInt8(truncatingIfNeeded: text.count), UInt8(text.count >> 8)]
-        withUnsafeBytes(of: last.littleEndian) { bytes.append(contentsOf: $0) }
+        let wireID = rowStart == nil ? last : (last ^ (last >> 32)) << 32
+        withUnsafeBytes(of: wireID.littleEndian) { bytes.append(contentsOf: $0) }
         for value in values { withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) } }
         bytes += text
         text = []
-        records.append(Record(opcode: op, bytes: bytes, slot: slot, inverted: inverted))
+        records.append(Record(opcode: op, bytes: bytes, source: source, inverted: inverted))
     }
 }

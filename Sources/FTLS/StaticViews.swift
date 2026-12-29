@@ -110,6 +110,7 @@ struct ViewBody {
     private var code: Body
     private(set) var snapshot: SnapshotPlan?
     private(set) var plan: SharedViewPlan?
+    private var item: (parameter: String, record: FileTree.LiveView.Record)?
     private var storedColors: [String: [UInt64]] = [:]
     private var constants: [String: NodeID] = [:]
     private var states: [String: UInt64] = [:]
@@ -285,7 +286,7 @@ struct ViewBody {
         let parts = tree.children(expression)
         if snapshot != nil {
             let (slot, inverted) = try snapshotCondition(parts.first!)
-            try snapshot?.append(21, [0], slot: slot, inverted: inverted)
+            try snapshot?.append(21, [0], source: slot, inverted: inverted)
             for part in parts.dropFirst() {
                 try literal(part)
                 try call(.keyLiteral)
@@ -345,13 +346,13 @@ struct ViewBody {
     }
 
     @discardableResult
-    private mutating func emit(_ id: NodeID, depth: Int, row: Bool = false) throws -> Kind {
+    private mutating func emit(_ id: NodeID, depth: Int, row: Bool = false, allowRows: Bool = false) throws -> Kind {
         guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
         let parts = tree.children(id)
         switch tree[id].kind {
         case .branch where snapshot != nil:
             let (slot, inverted) = try snapshotCondition(parts.first!)
-            try snapshot?.append(18, [0], slot: slot, inverted: inverted)
+            try snapshot?.append(18, [0], source: slot, inverted: inverted)
             let branches = parts.dropFirst()
             for child in tree.children(branches.first!) { try emit(child, depth: depth + 1) }
             try snapshot?.append(19)
@@ -363,6 +364,24 @@ struct ViewBody {
         case .builder:
             let callee = parts.first!, name = tree.text(callee)
             let children = tree.children(parts.last!)
+            if name == "ForEach", snapshot != nil {
+                let args = tree.children(callee)
+                let parameter = tree.text(id)
+                guard allowRows, item == nil, !parameter.isEmpty, !["self", "nil"].contains(parameter),
+                      args.count == 1, let arg = args.first, tree[arg].kind == .reference,
+                      let live = tree.liveView,
+                      let record = live.slots.first(where: { $0.name == tree.text(arg) })?.record,
+                      !live.slots.contains(where: { $0.name == parameter }),
+                      !live.colors.contains(where: { $0.name == parameter }) else {
+                    throw error(id, "expected ForEach over a record array in a stack with a distinct parameter")
+                }
+                item = (parameter, record)
+                try snapshot?.beginRows()
+                for child in children { try emit(child, depth: depth + 1) }
+                try snapshot?.endRows()
+                item = nil
+                return .view
+            }
             if let slot = tree.liveView?.actions[id] {
                 let args = tree.children(callee)
                 guard args.count == 1, let title = args.first else { throw error(id, "expected a Button title") }
@@ -386,7 +405,7 @@ struct ViewBody {
             guard !children.isEmpty else { throw error(id, "empty view builder") }
             for child in children {
                 if name == "Grid" && tree[child].kind != .builder { throw error(child, "expected a GridRow") }
-                try emit(child, depth: depth + 1, row: name == "Grid")
+                try emit(child, depth: depth + 1, row: name == "Grid", allowRows: name != "Grid")
             }
             try call(.end)
             return .stack
@@ -420,8 +439,11 @@ struct ViewBody {
                     } else {
                         let value = tree.children(segment).first!
                         let args = tree.children(value)
-                        if tree[value].kind == .reference, let live = tree.liveView,
-                           let slot = live.slots.firstIndex(where: { $0.name == tree.text(value) && !$0.isBool }) {
+                        if let (field, type) = recordField(value) {
+                            guard case .int = type else { throw error(value, "expected an Int record field") }
+                            try snapshot?.append(8, [0], source: .field(field))
+                        } else if tree[value].kind == .reference, let live = tree.liveView,
+                           let slot = live.slots.firstIndex(where: { $0.name == tree.text(value) && !$0.isBool && $0.record == nil }) {
                             if live.shared { try call(.keyInt, UInt64(slot)) }
                             else { try call(.keyInt) }
                         } else if tree[value].kind == .conditional {
@@ -640,14 +662,25 @@ struct ViewBody {
 }
 
 private extension ViewBody {
-    func snapshotCondition(_ expression: NodeID) throws -> (Int, Bool) {
+    private func recordField(_ node: NodeID) -> (Int, FileTree.LiveView.Record.Field)? {
+        guard let item, tree[node].kind == .member, let base = tree.children(node).first,
+              tree[base].kind == .reference, tree.text(base) == item.parameter,
+              let field = item.record.fields.firstIndex(where: { $0.name == tree.text(node) }) else { return nil }
+        return (field, item.record.fields[field].type)
+    }
+
+    func snapshotCondition(_ expression: NodeID) throws -> (SnapshotPlan.Source, Bool) {
         let inverted = tree[expression].kind == .prefix && tree.text(expression) == "!"
         let test = inverted ? tree.children(expression).first! : expression
+        if let (field, type) = recordField(test) {
+            guard case .bool = type else { throw error(test, "expected a Bool record field") }
+            return (.field(field), inverted)
+        }
         guard tree[test].kind == .reference,
               let slot = tree.liveView?.slots.firstIndex(where: { $0.name == tree.text(test) && $0.isBool }) else {
             throw error(expression, "expected a Bool state property or its negation")
         }
-        return (slot, inverted)
+        return (.state(slot), inverted)
     }
 
     private func snapshotColor(_ node: NodeID, allowStored: Bool = true) throws -> [UInt64] {

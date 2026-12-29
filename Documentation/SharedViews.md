@@ -1,4 +1,4 @@
-# FTV3 shared screen contract, revisions 3.0 and 3.1
+# FTV3 shared screen contract, revisions 3.0 through 3.2
 
 The FTLS compiler and Shaker verifier share these wire assignments.
 An assignment reserves a number. Enable an operation only after both ends
@@ -7,8 +7,9 @@ Keep `sharedView:true` on FTV2. The separate Worker request is
 `sharedView:3`. There is no automatic downgrade.
 
 Use the same minor version in FTS3 and every resulting FTV3 frame.
-Emit minor 0 unless the plan uses an operation introduced in 3.1.
-A 3.1 operation in either conditional arm requires minor 1 for the
+Use minor 2 for a record vector. Otherwise emit minor 0 unless the
+plan uses an operation introduced in 3.1.
+A 3.1 operation in either conditional arm requires at least minor 1 for the
 entire module, even on frames where that arm is empty. An unused
 extension does not change the version. Reject newer minor versions,
 mismatched headers and operations newer than the declared version.
@@ -16,10 +17,11 @@ mismatched headers and operations newer than the declared version.
 ## Compiler coverage
 
 Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
-Swift. The compiler checks a single screen with 1...32 Int and Bool
-properties and emits no input descriptors yet. A condition reads one
-Bool property or its negation. The guest computes current interpolated
-Int values and selects conditional string literals. Layout dimensions
+Swift. The compiler checks a single screen with 1...32 state properties
+(Int, Bool or a bounded record vector) and emits no input descriptors
+yet. A condition reads one Bool property or field, optionally negated.
+The guest computes current interpolated Int values and selects
+conditional string literals. Layout dimensions
 and color channels must be constants. The first emitter checks the
 total size of both arms against the output limits. It assigns IDs by
 lexical sibling position within each parent and gives each conditional
@@ -31,8 +33,8 @@ its own prior value and literals. Writing a slot twice is rejected.
 A screen may have up to 128 assignments across all its buttons. Plan
 and action calls refill their fuel budget on entry. Nil selects a
 default budget of 1,000,000. A call needs one unit plus one per
-assignment. Cross-slot expressions, dynamic geometry inputs, collection
-iteration and animation events remain future extensions.
+assignment and the row costs below. Cross-slot expressions, dynamic
+geometry inputs, collection mutation and animation events remain future extensions.
 
 ## Guest and host
 
@@ -64,7 +66,8 @@ Wasm memory as a Swift struct. Snapshot and schema lengths include headers.
 | 8192..<8448 | Current state, 32 cells |
 | 8448..<8704 | Candidate state, 32 cells |
 | 8704..<9216 | Inputs, 64 cells |
-| 9216..<16384 | Reserved, zero |
+| 9216..<12800 | Current rows in 3.2, otherwise zero |
+| 12800..<16384 | Candidate rows in 3.2, otherwise zero |
 | 16384..<65536 | Snapshot, maximum 49,152 bytes |
 
 Copy and validate the schema before calling any export. Keep an owned
@@ -84,7 +87,7 @@ The first 16 bytes are the following fields in order.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTS3 |
-| 4 | u16 | Minor version, 0 or 1 |
+| 4 | u16 | Minor version, 0, 1 or 2 |
 | 6 | u16 | Total schema bytes, 17...8192 |
 | 8 | u8 | State count S, 0...32 |
 | 9 | u8 | Input count I, 0...64 |
@@ -101,7 +104,7 @@ duplicates. The order defines the zero-based cells and action indices.
 * State descriptor — type u8, name length u8, reserved u16 zero,
   initial cell u64, then the property name. Types 1 and 2 mean Int and
   Bool. Reserve 3 for binary64, 4 for optional Int, 5 for optional Bool,
-  6 for point, 7 for a bounded record vector and 8 for a bounded set.
+  6 for point and 8 for a bounded set. Type 7 is a bounded record vector.
   State in 3.0 and 3.1 only allows types 1 and 2. Type 3 is available for inputs.
 * Input descriptor — stable input ID u32, type u8, three zero bytes.
   The ID determines meaning across recompiles. The cell index can change.
@@ -126,6 +129,72 @@ whole cell equal to 0 or 1. Other patterns are invalid. Host geometry and
 gesture values must be finite and within host limits. Reject missing and
 duplicate inputs. The guest computes expressions from this fixed snapshot.
 
+### Minor 2 record vectors
+
+Minor 2 has exactly one type 7 slot. Its name, cell and ordinal follow
+the existing state rules. Its schema initializer is zero. A live cell
+holds the row count as a u64, 0...32. No other descriptors change.
+
+Immediately after that property's name and before the next descriptor
+read these packed bytes, in order.
+
+* Four u8 values give the record name length, field count (1...8),
+  key field index (zero based), and capacity (exactly 32).
+* The record type name follows, then the field descriptors in order.
+* Each field begins with four u8 values giving the field type, field
+  name length, enum name length and enum case count. Read the field
+  name. Types 1 and 2 mean Int and Bool with both enum bytes zero.
+  Type 9 means optional tag-only enum. Read its type name, then
+  1...32 case names, each prefixed by a u8 byte length. The enum cell
+  is u64 zero for nil or 1...case count in declaration order.
+* Use the same identifier validation and exact byte comparisons as in
+  minor 0. Reject repeated field or case names and inconsistent layouts
+  for repeated enum types. The key must be an Int named id.
+  Keep the total schema under the existing 8192-byte limit.
+
+Use 9216..<12800 for the current rows and 12800..<16384 for the
+candidate rows. Row i starts at bank base + 64 * i. Each field occupies
+one 8-byte cell in declaration order with the standard scalar encoding.
+Encode a signed wasm32 Int as its low 32 two's complement bits and
+four zero bytes above them. For example, -1 is ff ff ff ff 00 00 00 00.
+Encode Bool as u64 0 or 1. Compare keys by equality of the exact low
+32 bits after checking all upper bits are zero. Zero every unused byte,
+including unused fields and rows and the reserved 1536 bytes at the
+end of each bank. Require distinct keys across the entire live vector,
+even for hidden rows. Check the count before computing any offsets.
+
+Collections are read-only in minor 2. The host supplies both banks
+on every call. The plan emits ordinary records for the active rows.
+No layout, filtering or iteration bytecode runs on the host.
+Each node in a row subtree keeps its ID through reordering and
+value edits as long as the row key stays the same. Validate IDs as
+opaque nonzero u64 values and reject duplicates as before.
+
+Reject type 7 writes, including the slot bit in an action mask.
+On reload preserve the named vector only for a byte-identical record
+descriptor. Reject a changed layout for the same property. Publish a
+new version only after all state and its first redraw validate.
+
+The compiler accepts one Identifiable record and optionally one enum
+with a single list of payload-free cases. Declare an immutable Int id,
+Int or Bool fields, Bool fields initialized to false and optional enum
+fields initialized to nil. Use an explicitly typed empty array as the
+initial state. In a stack, use `ForEach(items) { item in ... }`.
+Interpolate an Int field in Text or select a branch using a Bool field.
+Nested loops, modifiers on the loop itself, filtering, per-row actions
+and enum expressions remain unsupported.
+
+Budget one copy of each loop body at compile time. Count all static
+records and both conditional arms, even when only one arm renders.
+For each byte or record budget B, with fixed cost F and combined cost
+R per row, the safe count is floor((B − F) / R) when R is positive.
+Use the smallest of those bounds and 32. Check the full count cell,
+all live field values and distinct keys before the first snapshot write.
+Trap on failure. Never truncate. The host must independently check
+all banks and frame limits, including zero padding. Meter one unit
+per validated row and one per rendered iteration in addition to the
+entry cost. Each row compares its key to at most 31 earlier keys.
+
 ## Snapshot at 16384
 
 A successful plan returns 16...49152 bytes. Copy that many bytes and
@@ -134,7 +203,7 @@ validate before rendering. Zero, negative or larger lengths are errors.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTV3 |
-| 4 | u16 | Minor version, 0 or 1 |
+| 4 | u16 | Minor version, 0, 1 or 2 |
 | 6 | u16 | Record count, 1...1024, including structural markers |
 | 8 | u32 | Exact byte length, equal to the export result |
 | 12 | u32 | Reserved, zero |

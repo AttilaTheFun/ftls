@@ -280,3 +280,90 @@ private let swatches = """
         }
     }
 }
+
+private let board = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    enum Direction { case up, down, left, right }
+
+    struct Tile: Identifiable {
+        let id: Int
+        var row: Int
+        var col: Int
+        var value: Int
+        var merging = false
+        var entering: Direction? = nil
+    }
+
+    struct Board: View {
+        @State private var tiles: [Tile] = []
+        var body: some View {
+            VStack {
+                ForEach(tiles) { tile in
+                    HStack {
+                        Text("Tile \(tile.id)")
+                        if tile.merging { Text("Merging") }
+                        Text("Value \(tile.value)")
+                    }
+                }
+            }
+        }
+    }
+    """#
+
+@Test func snapshotRecordArray() throws {
+    let compiler = Compiler.snapshotView()
+    _ = try compiler.compile(board)
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(board) }
+    let bare = """
+        import SwiftUI
+        struct Number: Identifiable {
+            var n: Int
+            let id: Int
+        }
+        struct Numbers: View {
+            @State private var flag = false
+            @State private var list: [Number] = []
+            var body: some View {
+                VStack {
+                    ForEach(list) { item in Text("first") }
+                    ForEach(list) { other in Text("second") }
+                    Button("Toggle") { flag = !flag }
+                }
+            }
+        }
+        """
+    _ = try compiler.compile(bare)
+    let many = Array(repeating: "Text(\"a\")", count: 1024).joined(separator: "\n")
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile(bare.replacingOccurrences(of: "Text(\"first\")", with: many))
+    }
+    let large = String(repeating: "a", count: 25_000)
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile(bare.replacingOccurrences(of: "first", with: large)
+            .replacingOccurrences(of: "second", with: large))
+    }
+    for (from, to) in [
+        ("up, down", "up, up"), ("left", "left(Int)"), ("up, down", "up, " + (0..<32).map { "p\($0)" }.joined(separator: ", ")),
+        ("let id: Int", "var id: Int"), ("let id: Int", "let id: Bool"), ("let id: Int", "let index: Int"),
+        ("var col", "var row"), ("var value: Int", "var value: String"), ("Direction?", "Other?"),
+        ("var value: Int", "var value: Int; var a: Int; var b: Int; var c: Int"),
+        ("= []", "= [1]"), ("[Tile]", "[Int]"), ("= []", "= []; @State private var more: [Tile] = []"),
+        ("tile.value", "tile.merging"), ("tile.value", "tile.entering"), ("tile.value", "tile.unknown"),
+        ("tile.value", "tiles"), ("tile.merging", "tile.value"), ("tile.merging", "tile.entering"),
+        ("ForEach(tiles)", "ForEach(more)"), ("tile in", "tiles in"), ("tile in", ""),
+        ("HStack {", "ForEach(tiles) { item in"), ("HStack {", "HStack { Button(\"Tap\") { tiles = [] };"),
+        ("ForEach(tiles)", "ForEach(tiles, id: 1)")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(board.replacingOccurrences(of: from, with: to))
+        }
+    }
+    for change in ["Button(\"Toggle\") { list = [] }", "ForEach(list) { i in Button(\"Toggle\") { flag = !flag } }"] {
+        #expect(throws: CompilerDiagnostic.self) {
+            try compiler.compile(bare.replacingOccurrences(of: "Button(\"Toggle\") { flag = !flag }", with: change))
+        }
+    }
+}

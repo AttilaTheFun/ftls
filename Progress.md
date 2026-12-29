@@ -3300,3 +3300,35 @@ stops at the Direction enum on line 46. Counter still runs. The other
 eight templates remain unsupported. The checks cover compiler output
 and guest execution. The Shaker host still needs to validate and render
 the new operations.
+
+### Bounded record iteration in FTV3.2
+
+A shared screen can render one host-supplied array of Identifiable
+records. The guest resolves Int field interpolation and Bool branches
+inside a ForEach. A node's identity combines its structural site with
+all 32 bits of the item's key. The [contract](Documentation/SharedViews.md)
+defines the record descriptor and the two fixed banks. The compiler
+counts one copy of every loop and bounds the number of copies that
+fit. Before writing, the guest checks that count, field values and
+key uniqueness. A failed check traps without truncating the result.
+
+Chromium tested empty and full lists, inserting, removing and reordering
+items, repeated keys, malformed cells and stable IDs throughout the row.
+Separate fixtures passed at 31 rows and trapped at 32 on the 1,024-record
+and 49,152-byte limits. Every byte, including the previous snapshot,
+survived each rejection. The two three-row arrangements each produced
+a 793-byte snapshot. A separate guest used the second property and
+second field for the array and its key, two loop sites and a button.
+The button wrote only the two scalar slots, returning mask 5.
+
+Official Swift compiled both screens against the Isomer Wasm SDK.
+Native FTLS and the Worker agreed byte for byte on the tile guest
+and five previous examples. SwiftPM passed 185 compiler and 45 reference
+tests. Both uncached Bazel tests, Linux ARM64 ABI and segment checks,
+and 4,097 Node cases each in Fast and Compatible passed.
+
+Game2048 now parses Direction, Tile and the empty array. Its first
+failure is the dragOffset initializer `CGSize.zero` on line 69.
+Counter remains the only complete template of the ten. The new array
+is read-only. Filtering, tile mutation, gestures and animations remain
+open. No performance runs were made.

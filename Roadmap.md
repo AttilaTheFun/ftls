@@ -65,8 +65,10 @@ new language frontends.
    views, fixed layout, color and staged multi-property actions.
    Minor 1 adds filled shapes, solid backgrounds and two navigation
    and scrolling modifiers through simple View extension methods.
-   Next add bounded record collections with stable item identities,
-   then geometry inputs. Game2048 also needs optionals and sets.
+   Minor 2 renders one host-supplied record array. Its ForEach
+   subtrees keep their identity across edits to row order and values.
+   Game2048 still needs collection writes and filtering, geometry
+   inputs, more optional types and sets.
    LivingTypography needs custom document and motion state.
    Check the same source with official Swift. Preserve the trusted
    preview interface. Keep shared guests free of imports. Validate the
