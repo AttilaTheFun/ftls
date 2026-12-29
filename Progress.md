@@ -3562,3 +3562,31 @@ passed, as did the stock Swift integer comparison on ARM64 and Wasm
 at both optimization levels. Both Worker builds passed Chromium.
 All 14 native and Worker probes produced identical guest bytes,
 including the 2,454-byte layout guest. No timings.
+
+## Full-viewport reader over a solid color
+
+A root ZStack may have one unmodified solid color followed directly by
+one GeometryReader. The compiler gives both layers the same proposal,
+including zero, and emits a centered frame for the backdrop and a
+top-leading frame for the reader content. It rejects unproven proposals
+including extra siblings and intervening padding. An RGB or stored
+color, Color.white, Color.black or Color.clear as a view uses the
+existing rectangle and fill operations. There is no safe-area operation.
+
+With stock Swift 6.4.2, StackProbe compiles against Isomer for wasm32.
+The previous compiler rejected its stored color as a view at line 14.
+The 2,798-byte FTLS guest matches the board and tile arithmetic from
+the stock Swift oracle over 262 proposals. Node checks both outer
+frames, offsets, stable IDs and taps. A reader parameter named Color
+shadowed the type in a separate probe. Stock Swift and FTLS both
+reject Color.white there at line 19.
+
+Game2048 still stops at the drag closure on line 136. In particular,
+the stored background in that source also calls ignoresSafeArea,
+which is still unsupported.
+
+Both Chromium modes, all 199 compiler and 45 reference tests and both
+uncached Bazel tests passed. ARM64 ABI and segment checks and the
+integer comparisons against stock Swift on ARM64 and Wasm passed.
+All 15 screen guests matched byte for byte across the native compiler
+and Worker. No timings.
