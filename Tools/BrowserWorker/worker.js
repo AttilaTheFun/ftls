@@ -67,7 +67,7 @@ self.onmessage = ({data}) => {
         self.postMessage({id, diagnostic: "Expected Swift source text and a UInt32 fuel limit"});
         return;
     }
-    if (typeof sharedView !== "boolean" || (sharedView && (liveView || floatBatch || entry != null || modifiers != null))) {
+    if ((typeof sharedView !== "boolean" && sharedView !== 3) || (sharedView && (liveView || floatBatch || entry != null || modifiers != null))) {
         self.postMessage({id, diagnostic: "Expected a standalone shared view"});
         return;
     }
@@ -109,7 +109,7 @@ self.onmessage = ({data}) => {
         bytes(ptr, length).set(input);
         bytes(ptr, length).set(signature, input.length);
         output = undefined;
-        const status = runtime.ftls_compile(ptr, input.length, sharedView ? -2 : liveView ? -1 : signature.length, fuel);
+        const status = runtime.ftls_compile(ptr, input.length, sharedView === 3 ? -3 : sharedView ? -2 : liveView ? -1 : signature.length, fuel);
         if (!output) throw Error("compiler returned no result");
         if (status) self.postMessage({id, diagnostic:new TextDecoder().decode(output)});
         else self.postMessage({id, wasm:output}, [output.buffer]);

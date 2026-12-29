@@ -949,7 +949,7 @@ struct Parser: ~Copyable {
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
                 e.height = max(e.height, body.height)
-            } else if builderClosures, token.text == "{" {
+            } else if !beforeBlock, builderClosures, token.text == "{" {
                 let content = try block()
                 e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
             } else if !token.leadingSpace, token.text == "?", lexer.startsMemberOrSubscript {

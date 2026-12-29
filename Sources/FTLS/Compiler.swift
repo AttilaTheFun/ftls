@@ -520,6 +520,12 @@ public struct CompilationSession: ~Copyable {
                            patchLink: Bool = false) throws -> Artifact {
         var metrics = initial
         metrics.functions = index.declarations.count
+        if let values = index.values, let snapshot = values.snapshot {
+            let start = ContinuousClock.now
+            let bytes = try WebAssembly.snapshot(snapshot, values: values, configuration: compiler.configuration)
+            metrics.encodingNS += elapsed(start)
+            return Artifact(bytes: bytes, metrics: metrics)
+        }
         if let values = index.values {
             return try assembleValues(trees, index, values, metrics)
         }

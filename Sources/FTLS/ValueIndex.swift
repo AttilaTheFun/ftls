@@ -132,6 +132,7 @@ struct ValueIndex: Sendable {
     private(set) var caseIterableEnums: Set<ValueType> = []
     private(set) var stringRawValues: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
+    private(set) var snapshot: SnapshotPlan?
     private(set) var sharedPlan: [UInt8]?
     private(set) var imports: [ImportedFunction] = []
     private(set) var functions: [Callable] = []
@@ -524,6 +525,7 @@ struct ValueIndex: Sendable {
             var view = ViewBody(tree: tree, index: self)
             _ = try view.lower(live.body)
             sharedPlan = view.plan?.bytes
+            snapshot = view.snapshot
         }
     }
 

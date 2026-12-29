@@ -500,6 +500,108 @@ async function check() {
         });
         assert.deepEqual(shared, [{name:"ready", type:2, value:0}, {name:"score", type:1, value:9}]);
         console.log("Shared view, typed slots, checked migration and failed edits passed.");
+        await page.evaluate(async () => {
+            const {FTLSCompiler} = await import("/compiler.js");
+            const compiler = new FTLSCompiler();
+            function check(value) { if (!value) throw Error("invalid FTV3 snapshot"); }
+            const source = String.raw`import SwiftUI
+import Isomer
+import Observation
+@main
+struct SampleApp: App {
+    var body: some Scene { WindowGroup { NavigationStack { Probe() }.preferredColorScheme(.light) } }
+}
+struct Probe: View {
+    @State private var count = 0
+    @State private var ready = false
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Text("Score \(count) \(ready ? "yes" : "no")")
+                .foregroundColor(Color(red: 0.2, green: 0.4, blue: 0.5))
+                .padding(.top, 16)
+                .frame(width: 240, height: 180, alignment: .top)
+            if ready {
+                Text(verbatim: "Done")
+            } else {
+                Text(verbatim: "Wait")
+            }
+            Button("Next") { count += 1; ready = !ready }
+        }
+    }
+}`;
+            async function compile(text, fuel = 8) {
+                const {wasm,diagnostic} = await compiler.compile(text,{sharedView:3,fuel});
+                if (diagnostic) throw Error(diagnostic);
+                const mod = await WebAssembly.compile(wasm);
+                check(WebAssembly.Module.imports(mod).length === 0);
+                const g = new WebAssembly.Instance(mod).exports;
+                check(Object.keys(g).join() === "memory,ftls_plan3,ftls_action3_0");
+                const b = new DataView(g.memory.buffer);
+                check(b.byteLength === 65536 && b.getUint32(0) === 0x46545333);
+                const word = p => b.getUint32(p,true);
+                const half = p => b.getUint16(p,true);
+                const cell = p => b.getBigUint64(p,true);
+                const put = (p,n) => b.setBigUint64(p,BigInt(n),true);
+                const decoder = new TextDecoder("utf-8",{fatal:true});
+                const string = (p,n) => decoder.decode(new Uint8Array(b.buffer,p,n));
+                check(half(4) === 0 && half(6) === 71 && word(8) === 0x05010002);
+                check(string(16,5) === "Probe" && b.getUint8(21) === 1 && string(33,5) === "count");
+                check(b.getUint8(38) === 2 && string(50,5) === "ready");
+                check(word(55) !== 0 && word(59) === 3 && b.getUint8(63) === 1);
+                function render() {
+                    const n = g.ftls_plan3();
+                    check(n >= 16 && n <= 49152 && word(16384) === 0x33565446 && word(16392) === n);
+                    let p = 16400;
+                    const records = [];
+                    for (let i=0; i<half(16390); ++i) {
+                        const op = b.getUint8(p), arity = b.getUint8(p+1), length = half(p+2), id = cell(p+4);
+                        p += 12;
+                        const args = Array.from({length:arity}, (_,j) => cell(p+j*8));
+                        p += arity*8;
+                        records.push({op,id,args,text:string(p,length)});
+                        p += length;
+                    }
+                    check(p === 16384+n);
+                    const find = op => records.find(r=>r.op===op);
+                    check(find(0).text === "Probe" && find(17).args[0] === 1n);
+                    check(find(25).id === find(4).id && find(25).args[0] === 5n);
+                    check(find(6).id === find(9).id && find(8).args[0] === cell(8192));
+                    const choice = records.findIndex(r=>r.op===21);
+                    check(find(21).args[0] === cell(8200));
+                    check(records.slice(choice+1,choice+3).every(r=>r.op===7 && r.id===find(6).id));
+                    check(records[choice+(cell(8200) ? 1 : 2)].text === (cell(8200) ? "yes" : "no"));
+                    check(find(22).args.length === 4 && find(24).args[0] === 1n && find(23).args[4] === 3n);
+                    check(find(18).id === find(19).id && find(18).id === find(20).id);
+                    check(find(18).args[0] === cell(8200));
+                    const arm = records.slice(records.indexOf(find(18)),records.indexOf(find(20))+1);
+                    check(arm.map(r=>r.op).join() === (cell(8200) ? "18,5,19,20" : "18,19,5,20"));
+                    check(find(5).text === (cell(8200) ? "Done" : "Wait"));
+                    check(find(12).args[0] === BigInt(word(55)));
+                    return [find(12).id,find(5).id];
+                }
+                return {render, g, put, cell};
+            }
+            try {
+                const {render,g,put,cell} = await compile(source);
+                const before = render();
+                check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);
+                check(cell(8192) === 0n && cell(8200) === 0n);
+                put(8192,1); put(8200,1);
+                const after = render();
+                check(before[0] === after[0] && before[1] !== after[1]);
+                check(g.ftls_action3_0() === 3 && cell(8448) === 2n && cell(8456) === 0n);
+                const edited = await compile(source.replace("Next","Advance"));
+                check(edited.render()[0] === before[0]);
+                const low = await compile(source,2);
+                let trapped = false;
+                try { low.g.ftls_action3_0(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                check(trapped && low.cell(8192) === 0n && low.cell(8200) === 0n);
+                low.render();
+                const invalid = await compiler.compile(source.replace("if ready","if count"),{sharedView:3});
+                check(invalid.diagnostic && render()[0] === before[0]);
+            } finally { compiler.close(); }
+        });
+        console.log("FTV3 conditional snapshots, stable IDs, staged writes and fuel recovery passed.");
         console.log("513 samples matched Swift. Edits, signature checks, traps and recovery passed.");
     } finally {
         server.close();

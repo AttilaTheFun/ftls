@@ -13,6 +13,11 @@ extension Compiler {
         Compiler(configuration: configuration, parser: LiveViewParser(shared: true))
     }
 
+    /// A guest-rendered FTV3 snapshot with fixed host state cells.
+    public static func snapshotView(configuration: Configuration = .init()) -> Compiler {
+        Compiler(configuration: configuration, parser: LiveViewParser(snapshot: true))
+    }
+
     public static func staticViews(module: String, platform: ARM64Platform,
                                    configuration: Configuration = .init()) -> Compiler {
         let runtime = ModuleInterface(name: "FTLSViewRuntime", platform: platform,
@@ -103,6 +108,7 @@ struct ViewBody {
     let tree: FileTree
     let index: ValueIndex
     private var code: Body
+    private(set) var snapshot: SnapshotPlan?
     private(set) var plan: SharedViewPlan?
     private var constants: [String: NodeID] = [:]
     private var states: [String: UInt64] = [:]
@@ -111,7 +117,8 @@ struct ViewBody {
     init(tree: FileTree, index: ValueIndex) {
         self.tree = tree
         self.index = index
-        if tree.liveView?.shared == true { plan = SharedViewPlan() }
+        if let live = tree.liveView, live.snapshot { snapshot = SnapshotPlan(live, file: tree.file) }
+        else if tree.liveView?.shared == true { plan = SharedViewPlan() }
         code = Body(locals: [index.target == .wasm ? .uint : .nativeUInt])
         for (i, item) in index.imports.enumerated() where item.module == "FTLSViewRuntime" {
             slots[item.symbol] = index.functions.count + i
@@ -139,7 +146,8 @@ struct ViewBody {
         if let live = tree.liveView {
             try bytes(live.name.utf8, at: root)
             try call(.screen, live.navigation ? 1 : 0)
-            for slot in live.slots {
+            if let scheme = live.colorScheme { try snapshot?.append(17, [scheme == "light" ? 1 : 2]) }
+            for slot in live.slots where !live.snapshot {
                 try bytes(slot.name.utf8, at: root)
                 if slot.isBool {
                     try plan?.append(.stateBool, [tree.text(slot.initial) == "true" ? 1 : 0], file: tree.file)
@@ -153,11 +161,16 @@ struct ViewBody {
             states[name] = UInt64(slot)
         }
         _ = try emit(view, depth: 0)
+        if let live = tree.liveView { try snapshot?.finish(live, tree: tree) }
         code.code.append(.exit)
         return code
     }
 
     private mutating func call(_ op: ViewOperation, _ values: UInt64...) throws {
+        if snapshot != nil {
+            try snapshot?.viewOperation(op, values)
+            return
+        }
         if plan != nil {
             guard let operation = SharedViewPlan.Operation(rawValue: op.rawValue) else {
                 throw tree.file.error(0, "unsupported shared view operation '\(op.rawValue)'")
@@ -210,6 +223,10 @@ struct ViewBody {
         // decodes UTF-8 only after all chunks have arrived.
         var bytes = input[...]
         guard bytes.count <= 32_768 else { throw error(id, "text literal exceeds 32 KiB") }
+        if snapshot != nil {
+            snapshot?.text = Array(bytes)
+            return
+        }
         if plan != nil {
             plan?.text = Array(bytes)
             return
@@ -261,6 +278,15 @@ struct ViewBody {
     /// Keep the branch in the compiled body so only the selected bytes are sent.
     private mutating func conditionalString(_ expression: NodeID) throws {
         let parts = tree.children(expression)
+        if snapshot != nil {
+            let (slot, inverted) = try snapshotCondition(parts.first!)
+            try snapshot?.append(21, [0], slot: slot, inverted: inverted)
+            for part in parts.dropFirst() {
+                try literal(part)
+                try call(.keyLiteral)
+            }
+            return
+        }
         guard let test = parts.first, tree[test].kind == .reference, let slot = states[tree.text(test)] else {
             throw error(expression, "expected an @State Bool condition")
         }
@@ -318,6 +344,17 @@ struct ViewBody {
         guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
         let parts = tree.children(id)
         switch tree[id].kind {
+        case .branch where snapshot != nil:
+            let (slot, inverted) = try snapshotCondition(parts.first!)
+            try snapshot?.append(18, [0], slot: slot, inverted: inverted)
+            let branches = parts.dropFirst()
+            for child in tree.children(branches.first!) { try emit(child, depth: depth + 1) }
+            try snapshot?.append(19)
+            if branches.count == 2 {
+                for child in tree.children(branches.last!) { try emit(child, depth: depth + 1) }
+            }
+            try snapshot?.append(20)
+            return .view
         case .builder:
             let callee = parts.first!, name = tree.text(callee)
             let children = tree.children(parts.last!)
@@ -325,7 +362,7 @@ struct ViewBody {
                 let args = tree.children(callee)
                 guard args.count == 1, let title = args.first else { throw error(id, "expected a Button title") }
                 try literal(title)
-                if let live = tree.liveView, live.shared {
+                if let live = tree.liveView, live.shared, !live.snapshot {
                     try call(.button, UInt64(slot), UInt64(live.targets[slot]))
                 } else { try call(.button, UInt64(slot)) }
                 return .view
@@ -427,6 +464,9 @@ struct ViewBody {
                 return .view
             }
             let kind = try emit(base, depth: depth + 1)
+            if snapshot != nil, try snapshotModifier(name, args: Array(args), kind: kind, at: id) {
+                return name == "foregroundColor" ? .text : .view
+            }
             if tree.liveView != nil {
                 if name == "padding", args.isEmpty {
                     try call(.inset)
@@ -582,5 +622,76 @@ struct ViewBody {
         }
         guard let size else { throw error(id, "expected system font size") }
         try call(.system, size, weight ?? 3, design ?? 0)
+    }
+}
+
+private extension ViewBody {
+    func snapshotCondition(_ expression: NodeID) throws -> (Int, Bool) {
+        let inverted = tree[expression].kind == .prefix && tree.text(expression) == "!"
+        let test = inverted ? tree.children(expression).first! : expression
+        guard tree[test].kind == .reference,
+              let slot = tree.liveView?.slots.firstIndex(where: { $0.name == tree.text(test) && $0.isBool }) else {
+            throw error(expression, "expected a Bool state property or its negation")
+        }
+        return (slot, inverted)
+    }
+
+    private mutating func snapshotModifier(_ name: String, args: [NodeID], kind: Kind, at id: NodeID) throws -> Bool {
+        func dimension(_ node: NodeID, signed: Bool = false) throws -> UInt64 {
+            let bits = try number(node), value = Double(bitPattern: bits)
+            guard abs(value) <= 65_536, signed || value >= 0 else { throw error(node, "invalid view dimension") }
+            return bits
+        }
+        switch name {
+        case "foregroundColor" where kind == .text && args.count == 1 && tree[args[0]].kind == .call:
+            let color = args[0], parts = tree.children(color)
+            guard tree.text(color) == "Color", (3...4).contains(parts.count) else { throw error(id, "expected RGB Color") }
+            var channels: [UInt64] = []
+            for (arg, label) in zip(parts, ["red", "green", "blue", "opacity"]) {
+                let (key, value) = argument(arg)
+                let bits = try number(value)
+                guard key == label, (0...1).contains(Double(bitPattern: bits)) else {
+                    throw error(arg, "expected a color channel in 0...1")
+                }
+                channels.append(bits)
+            }
+            if channels.count == 3 { channels.append(Double(1).bitPattern) }
+            try snapshot?.append(22, channels)
+        case "padding" where !args.isEmpty:
+            guard args.count <= 2, args.allSatisfy({ argument($0).0 == "_" }) else { throw error(id, "invalid padding") }
+            var mask: UInt64 = 15
+            if args.count == 2 {
+                let edge = try tag(args[0], ["top","leading","bottom","trailing","vertical","horizontal","all"])
+                mask = [1,2,4,8,5,10,15][Int(edge)]
+            }
+            let amount = try dimension(args.last!, signed: true)
+            try snapshot?.append(24, [mask, amount])
+        case "frame":
+            var modes: [UInt64] = [0,0,0,0,0]
+            var last = -1
+            var expand: Bool?
+            for arg in args {
+                let (label, value) = argument(arg)
+                if label == "alignment", last >= 0 && last < 4 {
+                    modes[4] = try tag(value, Self.alignments)
+                    last = 4
+                    continue
+                }
+                let axis = ["width":0, "height":2, "maxWidth":0, "maxHeight":2][label]
+                let infinite = label.hasPrefix("max")
+                guard let axis, axis > last, expand == nil || expand == infinite else {
+                    throw error(arg, "expected ordered frame dimensions")
+                }
+                last = axis
+                expand = infinite
+                if infinite { _ = try tag(value, ["infinity"]) }
+                modes[axis] = infinite ? 2 : 1
+                modes[axis + 1] = infinite ? 0 : try dimension(value)
+            }
+            guard last >= 0 else { throw error(id, "expected a frame dimension") }
+            try snapshot?.append(23, modes)
+        default: return false
+        }
+        return true
     }
 }
