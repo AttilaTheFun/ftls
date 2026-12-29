@@ -150,6 +150,9 @@ private extension WasmBuffer {
     mutating func readSource(_ source: SnapshotPlan.Source, inverted: Bool = false) {
         switch source {
         case .state(let slot): readState(slot, inverted: inverted)
+        case .constant(let value):
+            literal(.i32, value)
+            if inverted { byte(0x45) }
         case .contains(let slot, let key):
             findMember(slot: slot, key: key, cursor: 5)
             local(0x20, 6)

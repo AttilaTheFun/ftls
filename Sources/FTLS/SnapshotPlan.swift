@@ -4,7 +4,7 @@ import FTLSCore
 /// runtime counter, source offset or displayed value participates in an ID.
 struct SnapshotPlan: Sendable {
     enum Source: Sendable {
-        case state(Int), field(Int), contains(slot: Int, key: UInt64), equalsTag(slot: Int, tag: UInt64)
+        case state(Int), field(Int), constant(UInt64), contains(slot: Int, key: UInt64), equalsTag(slot: Int, tag: UInt64)
     }
     struct Component: Sendable {
         let argument: Int

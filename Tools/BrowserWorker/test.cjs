@@ -1106,6 +1106,151 @@ struct Probe: View {
                 check(large.g.ftls_action3_1() === 3 && large.cell(8456) === 1n);
                 check(memory.subarray(12800+64,14848).every(x=>x===0));
             }
+            async function testComposition() {
+                const source = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct PanelScreen: View {
+                        @State private var count = 3
+                        @State private var active = true
+                        var body: some View {
+                            GeometryReader { geometry in
+                                VStack {
+                                    summary
+                                    detail("Live", count, width: geometry.size.width)
+                                    Button("Next") { count += 1; active = !active }
+                                }
+                            }
+                        }
+
+                        private var summary: some View {
+                            HStack {
+                                Badge(title: "Score", value: count, selected: active)
+                                Badge(title: "Best", value: 9, selected: false)
+                            }
+                        }
+
+                        private func detail(_ title: String, _ value: Int, width size: CGFloat) -> some View {
+                            return Badge(title: title, value: value, selected: active, width: size)
+                        }
+                    }
+
+                    struct Badge: View {
+                        let title: String
+                        let value: Int
+                        let selected: Bool
+                        var width: CGFloat? = nil
+
+                        var body: some View {
+                            VStack {
+                                Text(title)
+                                Text("\(value)")
+                                if selected { Text("Active") }
+                            }
+                            .frame(width: width ?? 60)
+                        }
+                    }`;
+                const view = await snapshot(source,512);
+                function render(v,width,count,active) {
+                    const {b,records,put,half} = v;
+                    check(half(4) === 4);
+                    for (const base of [8192,8448]) {
+                        put(base,count);
+                        put(base+8,active);
+                    }
+                    b.setFloat64(8704,width,true);
+                    b.setFloat64(8712,480,true);
+                    const frame = records();
+                    const find = code=>frame.filter(r=>r.op===code);
+                    check(find(5).filter(r=>r.args[0]===1n).map(r=>r.text).join() === "Score,Best,Live");
+                    check(find(5).filter(r=>r.text==="Active").length===2*active);
+                    check(find(8).map(r=>r.args[0]).join() === [count,9,count].join());
+                    check(find(18).map(r=>r.args[0]).join() === [active,0,active].join());
+                    function double(bits) {
+                        const d=new DataView(new ArrayBuffer(8));
+                        d.setBigUint64(0,bits,true);
+                        return d.getFloat64(0,true);
+                    }
+                    check(find(23).map(r=>double(r.args[1])).join() === [60,60,width,width].join());
+                    const ids=frame.filter(r=>[3,6,12,18].includes(r.op)).map(r=>r.id);
+                    check(new Set(ids).size === ids.length);
+                    return ids.join();
+                }
+                const ids=render(view,0,3,1);
+                check(render(view,320.5,3,1)===ids);
+                check(view.g.ftls_action3_0()===3 && view.cell(8448)===4n && view.cell(8456)===0n);
+                check(render(view,640,4,0)===ids);
+                const edited=await snapshot(source.replace('Text("Active")','Text("Active").font(.body)'),512);
+                check(render(edited,320.5,4,0)===ids);
+                const rows = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct Result: Identifiable {
+                        let id: Int
+                        var points: Int
+                        var leader = false
+                    }
+
+                    struct RowScreen: View {
+                        @State private var results: [Result] = []
+                        @State private var total = 1
+                        var body: some View {
+                            VStack {
+                                ForEach(results) { result in
+                                    line(result, label: "Points")
+                                }
+                                Button("Play") {
+                                    results = [Result(id: -7, points: 20, leader: true), Result(id: 2, points: -9)]
+                                }
+                            }
+                        }
+
+                        private func line(_ item: Result, label title: String, show: Bool = true) -> some View {
+                            HStack {
+                                Cell(title: title, value: item.points, key: item.leader)
+                                if show { Text("Total \(total)") }
+                            }
+                        }
+                    }
+
+                    struct Cell: View {
+                        let title: String
+                        let value: Int
+                        let key: Bool
+                        var body: some View {
+                            VStack {
+                                Text(title)
+                                Text("\(value)")
+                                if key { Text("Leader") }
+                            }
+                        }
+                    }`;
+                const r = await snapshot(rows,512);
+                check(r.half(4)===5);
+                for (const base of [8200,8456]) r.put(base,1);
+                check(r.g.ftls_action3_0()===1);
+                const bytes=new Uint8Array(r.b.buffer);
+                bytes.copyWithin(8192,8448,8704);
+                bytes.copyWithin(9216,12800,14848);
+                function rowIDs(values) {
+                    const frame=r.records();
+                    const ints=frame.filter(x=>x.op===8);
+                    check(ints.map(x=>BigInt.asIntN(32,x.args[0])).join()===values);
+                    check(frame.filter(x=>x.text==="Leader").length===1);
+                    const ids=ints.map(x=>x.id);
+                    check(new Set(ids).size===4);
+                    return ids;
+                }
+                const before=rowIDs("20,1,-9,1");
+                for (const base of [9216,12800]) {
+                    const first=bytes.slice(base,base+64);
+                    bytes.copyWithin(base,base+64,base+128);
+                    bytes.set(first,base+64);
+                }
+                check(rowIDs("-9,1,20,1").join() === before.slice(2).concat(before.slice(0,2)).join());
+            }
             async function testBoundedState() {
                 const source = String.raw`import SwiftUI
                     import Isomer
@@ -1282,6 +1427,7 @@ struct Probe: View {
                 await testBranches();
                 await testOptionalBool();
                 await testBoundedState();
+                await testComposition();
                 await testReplacements();
                 await testViewport();
                 await testSizes();

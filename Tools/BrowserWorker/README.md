@@ -475,6 +475,12 @@ tail, including after an insert that leaves the count unchanged. A size
 write covers width and height together. Dynamic rows and the new view
 operations are reserved for later implementations. Reject any unsupported use before install.
 Every frame uses the schema’s minor version.
+
+[Typed view helpers](../../Documentation/SharedViews.md#typed-helper-calls)
+expand into ordinary snapshot records. Methods can receive the current
+ForEach element and pass its fields to child views. The host needs no
+new reader for composition. Use the operations and state actually
+emitted to determine the required minor.
 Keep using `sharedView:true` for FTV2. The two guest formats have
 different exports.
 

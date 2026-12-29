@@ -3498,3 +3498,35 @@ uncached Bazel tests and ARM64 ABI and segment checks passed.
 These are ordinary Swift functions. Connecting stored inputs and helper
 calls to view composition remains separate. The screen adapter still
 stops at the stored CGFloat on line 80 of Game2048. No timings.
+
+## Typed calls into shared view composition
+
+The FTV3 screen adapter uses the ordinary Swift parameter parser,
+stored-field layout, memberwise argument rules and default checker.
+It expands computed views, methods and child views at the call site.
+The guest reads state, viewport inputs and the current row on each
+redraw. No new record, state type or import is needed.
+
+Stock Swift 6.4 and 6.4.2 compiled both exact files from
+`memberwiseStoredDefaults` with `swiftc -c` on Linux ARM64 in the
+default, Swift 5 and Swift 6 modes. Explicitly passing the private
+`inset` from the other file failed in both language modes on 6.4.
+
+Stock Swift compiled PanelScreen and RowScreen against Isomer for
+wasm32. PanelScreen previously stopped on its computed property at
+line 18. It now uses a 3,505-byte guest. Its frame changes from 948
+to 896 bytes after Next. Chromium checked repeated child IDs, verbatim
+String inputs, viewport widths, state and edits. RowScreen uses a
+2,579-byte guest. Its frame grows from 125 to 815 bytes after Play.
+It passes a record through a helper, captures an Int from the screen
+and preserves the keyed IDs after the rows swap. An independent Node
+test checked both fixtures. Another stock-compiled probe verified
+independent width and height defaults.
+
+SwiftPM passed 194 compiler and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparison on ARM64 and Wasm at both optimization levels passed.
+All thirteen native and Worker probes matched byte for byte, including
+the eleven earlier guests. Game2048 still stops on the stored CGFloat
+at line 80. Helper actions, computed geometry and general arithmetic
+in view inputs remain unsupported. No timings.

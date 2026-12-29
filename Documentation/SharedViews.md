@@ -43,6 +43,39 @@ default budget of 1,000,000. A call needs one unit plus one per
 assignment and the row costs below. Cross-slot expressions, individual
 row changes and animation events remain future extensions.
 
+### Typed helper calls
+
+The screen can declare computed properties and methods returning
+`some View`. Put child `struct …: View` declarations after the screen.
+Each child needs explicit stored input types followed by a single
+`body`. A helper returns one view, implicitly or with `return`.
+Use at most 64 distinct helper names and 32 inputs per declaration.
+Overloading, recursion, unused helpers, additional state owners and
+helper-defined actions are unsupported. Keep buttons on the root screen.
+All expansions count toward the same 32-level builder, operation and
+output limits as direct views.
+
+The compiler binds arguments in declaration order at each call site.
+Method parameters support separate argument labels and local names.
+A screen helper can read screen state. A child can only read its
+inputs. Pass a current ForEach record to a method to project its Int
+and Bool fields there. The following inputs are supported.
+
+| Type | Sources and uses |
+| --- | --- |
+| String | Plain literal or forwarded input. `Text(title)` emits verbatim text |
+| Int | Literal, state, row field or forwarded input for interpolation |
+| Bool | Literal, state, row field or forwarded input for conditions |
+| CGFloat | Literal, viewport dimension or forwarded input for a frame |
+| CGFloat? | A dimension or nil, resolved with a frame fallback such as `width ?? size` |
+
+Numeric, Bool and nil defaults follow the ordinary stored-field rules.
+The guest reads live state, viewport inputs and row fields on each
+redraw. Helper calls produce the same records as their expanded
+view trees. Repeated uses have distinct sibling positions and keep
+row keys. No new import, input ID, state descriptor, record type or
+minimum minor is required for composition.
+
 ## Guest and host
 
 Require Wasm32, zero imports, no table, no start, one unshared memory

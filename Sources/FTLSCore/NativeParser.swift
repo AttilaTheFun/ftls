@@ -386,6 +386,19 @@ struct Parser: ~Copyable {
             }
         }
         let failable = kind == .initializer ? try take("?") : false
+        let parameters = try parameterList(fn, kind: kind)
+        let throwing = try take("throws")
+        if throwing { tree.needsValues = true }
+        let result: String
+        if kind == .initializer { result = failable ? "Self?" : "Self" }
+        else { result = try take("->") ? typeName() : "Void" }
+        let body = try block()
+        tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
+                                       result: result, body: body, owner: owner, kind: kind,
+                                       endOffset: blockEnd, isPublic: isPublic, isThrowing: throwing))
+    }
+
+    mutating func parameterList(_ fn: Token, kind: Function.Kind) throws -> [NodeID] {
         try require("(")
         var parameters: [NodeID] = []
         if try !take(")") {
@@ -415,15 +428,7 @@ struct Parser: ~Copyable {
             } while try take(",") && token.text != ")"
             try require(")")
         }
-        let throwing = try take("throws")
-        if throwing { tree.needsValues = true }
-        let result: String
-        if kind == .initializer { result = failable ? "Self?" : "Self" }
-        else { result = try take("->") ? typeName() : "Void" }
-        let body = try block()
-        tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
-                                       result: result, body: body, owner: owner, kind: kind,
-                                       endOffset: blockEnd, isPublic: isPublic, isThrowing: throwing))
+        return parameters
     }
 
     mutating func typeName(depth: Int = 0) throws -> String {

@@ -680,3 +680,80 @@ private let gestureProbe = #"""
         }
     }
 }
+
+private let panelScreen = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct PanelScreen: View {
+        @State private var count = 3
+        @State private var active = true
+        var body: some View {
+            GeometryReader { geometry in
+                VStack {
+                    summary
+                    detail("Live", count, width: geometry.size.width)
+                    Button("Next") { count += 1; active = !active }
+                }
+            }
+        }
+
+        private var summary: some View {
+            HStack {
+                Badge(title: "Score", value: count, selected: active)
+                Badge(title: "Best", value: 9, selected: false)
+            }
+        }
+
+        private func detail(_ title: String, _ value: Int, width size: CGFloat) -> some View {
+            return Badge(title: title, value: value, selected: active, width: size)
+        }
+    }
+
+    struct Badge: View {
+        let title: String
+        let value: Int
+        let selected: Bool
+        var width: CGFloat? = nil
+
+        var body: some View {
+            VStack {
+                Text(title)
+                Text("\(value)")
+                if selected { Text("Active") }
+            }
+            .frame(width: width ?? 60)
+        }
+    }
+    """#
+
+@Test func snapshotHelperComposition() throws {
+    let compiler = Compiler.snapshotView()
+    let original = try compiler.compile(panelScreen)
+    let implicit = panelScreen.replacingOccurrences(of: "return Badge", with: "Badge")
+    #expect(try compiler.compile(implicit) == original)
+    let omitted = panelScreen.replacingOccurrences(of: "value: 9, selected: false", with: "value: 9, selected: false, width: nil")
+    #expect(try compiler.compile(omitted) == original)
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(panelScreen) }
+    for (from, to) in [
+        ("detail(\"Live\"", "detail(title: \"Live\""), ("width: geometry", "size: geometry"),
+        ("detail(\"Live\", count", "detail(\"Live\", active"),
+        ("title: \"Best\"", "title: 4"), ("value: 9", "value: 2147483648"),
+        ("selected: false", "selected: 0"), ("width: size", "width: active"),
+        ("width: width ?? 60", "width: width ?? selected"), ("width: width ?? 60", "width: count"),
+        ("if selected", "if active"), ("Text(title)", "Text(\"\\(count)\")"),
+        ("Text(title)", "summary"), ("Text(title)", "Text(value)"),
+        ("title: \"Score\", value: count", "value: count, title: \"Score\""),
+        ("return Badge(title: title, value: value, selected: active, width: size)",
+         "return detail(title, value, width: size)"),
+        ("HStack {", "summary; HStack {"), ("summary\n", "summary()\n"),
+        ("private var summary", "private var body"),
+        ("width size: CGFloat", "width title: CGFloat"),
+        ("private var summary", "private var unused: some View { Text(\"Unused\") }; private var summary")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(panelScreen.replacingOccurrences(of: from, with: to))
+        }
+    }
+}

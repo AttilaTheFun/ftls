@@ -110,6 +110,23 @@ struct ViewBody {
     private var code: Body
     private(set) var snapshot: SnapshotPlan?
     private(set) var plan: SharedViewPlan?
+    // Bind references to their original state slot or row lane once.
+    // A child never looks up its caller's locals or captures screen state.
+    private enum Input {
+        case text(NodeID)
+        case int(SnapshotPlan.Source)
+        case bool(SnapshotPlan.Source)
+        case dimension(Length?, optional: Bool)
+    }
+    private enum Length {
+        case literal(UInt64), viewport(Int)
+    }
+    private var inputs: [String: Input] = [:]
+    private var insideChild = false
+    private var activeHelpers = Set<NodeID>()
+    private var usedHelpers = Set<NodeID>()
+    private var screen: FileTree.LiveView? { insideChild ? nil : tree.liveView }
+
     private var geometry: String?
     private var item: (parameter: String, record: FileTree.LiveView.Record)?
     private var storedColors: [String: [UInt64]] = [:]
@@ -168,7 +185,12 @@ struct ViewBody {
             states[name] = UInt64(slot)
         }
         _ = try emit(view, depth: 0)
-        if let live = tree.liveView { try snapshot?.finish(live, tree: tree) }
+        if let live = tree.liveView {
+            if let unused = live.helpers.values.filter({ !usedHelpers.contains($0.body) }).min(by: {
+                tree[$0.body].offset < tree[$1.body].offset
+            }) { throw error(unused.body, "unreferenced view helper cannot be checked") }
+            try snapshot?.finish(live, tree: tree)
+        }
         code.code.append(.exit)
         return code
     }
@@ -346,9 +368,140 @@ struct ViewBody {
         }
     }
 
+    private func bound(_ id: NodeID) -> Input? {
+        tree[id].kind == .reference ? inputs[tree.text(id)] : nil
+    }
+
+    private func length(_ node: NodeID) throws -> Length {
+        if tree[node].kind == .binary, tree.text(node) == "??",
+           let lhs = tree.children(node).first, let rhs = tree.children(node).last,
+           case .dimension(let value, true) = bound(lhs) {
+            let fallback = try length(rhs)
+            return value ?? fallback
+        }
+        if let input = bound(node) {
+            guard case .dimension(let value?, false) = input else { throw error(node, "expected a CGFloat value") }
+            return value
+        }
+        if let address = viewportAddress(node) { return .viewport(address) }
+        let bits = try number(node)
+        guard abs(Double(bitPattern: bits)) <= 65_536 else { throw error(node, "invalid view dimension") }
+        return .literal(bits)
+    }
+
+    private func input(_ node: NodeID, as type: ValueType) throws -> Input {
+        let name = tree.text(node)
+        let slot = tree[node].kind == .reference ? screen?.slots.firstIndex { $0.name == name } : nil
+        switch type {
+        case .string:
+            if case .text(let id) = bound(node) { return .text(id) }
+            if tree[node].kind == .string && !name.utf8.contains(92) { return .text(node) }
+        case .scalar(.int), .bool:
+            if let value = bound(node) {
+                switch (value, type) {
+                case (.int, .scalar(.int)), (.bool, .bool): return value
+                default: break
+                }
+            } else if let slot, let property = screen?.slots[slot] {
+                if property.isInt && type == .scalar(.int) { return .int(.state(slot)) }
+                if property.isBool && type == .bool { return .bool(.state(slot)) }
+            } else if let (index, field) = recordField(node) {
+                if case .int = field, type == .scalar(.int) { return .int(.field(index)) }
+                if case .bool = field, type == .bool { return .bool(.field(index)) }
+            } else if type == .bool, tree[node].kind == .boolean {
+                return .bool(.constant(name == "true" ? 1 : 0))
+            } else if type == .scalar(.int) {
+                return .int(.constant(try SnapshotPlan.intCell(node, tree: tree)))
+            }
+        case .scalar(.f64): return .dimension(try length(node), optional: false)
+        case .optional(.scalar(.f64)):
+            if tree[node].kind == .reference, name == "nil" { return .dimension(nil, optional: true) }
+            if case .dimension(let value, _) = bound(node) { return .dimension(value, optional: true) }
+            return .dimension(try length(node), optional: true)
+        default: break
+        }
+        throw error(node, "expected a matching '\(type.name)' view input")
+    }
+
+    private func defaultInput(_ value: Field.Default, as type: ValueType, at id: NodeID) throws -> Input {
+        switch (type, value) {
+        case (.optional(.scalar(.f64)), .absent): return .dimension(nil, optional: true)
+        case (.scalar(.f64), .scalar(_, let bits)), (.optional(.scalar(.f64)), .scalar(_, let bits)):
+            guard abs(Double(bitPattern: bits)) <= 65_536 else { throw error(id, "invalid view dimension") }
+            return .dimension(.literal(bits), optional: type != type.payload)
+        case (.scalar(.int), .scalar(_, let bits)): return .int(.constant(bits))
+        case (.bool, .scalar(_, let bits)): return .bool(.constant(bits))
+        default: throw error(id, "unsupported view input default")
+        }
+    }
+
+    private mutating func compose(_ helper: FileTree.LiveView.Helper, at id: NodeID, depth: Int) throws -> Kind {
+        let child = helper.kind == .view
+        guard !insideChild || child, (helper.kind == .getter) == (tree[id].kind == .reference),
+              activeHelpers.insert(helper.body).inserted else {
+            throw error(id, "recursive, inaccessible or incorrectly called view helper")
+        }
+        usedHelpers.insert(helper.body)
+        var arguments = tree.children(id)[...]
+        var bindings: [String: Input] = [:]
+        var row: (parameter: String, record: FileTree.LiveView.Record)?
+        let fields = child ? index.layouts[.record(tree.text(id))]?.fields : nil
+        for (offset, parameter) in helper.parameters.enumerated() {
+            let name = tree.text(parameter)
+            let parts = tree.children(parameter)
+            let spelling = tree.text(parts.first!)
+            let label = child ? name : (parts.count < 2 ? "_" : tree.text(parts.dropFirst().first!))
+            let next = arguments.first.map(argument)
+            let field = fields?[offset]
+            let supplied = field?.takesArgument(next?.0) ?? (label == next?.0)
+            if supplied { arguments = arguments.dropFirst() }
+            if !child, let item, spelling == item.record.name {
+                guard supplied, parts.count <= 2, let arg = next?.1, tree[arg].kind == .reference,
+                      tree.text(arg) == item.parameter, row == nil else {
+                    throw error(id, "expected the current ForEach element")
+                }
+                row = (name, item.record)
+                continue
+            }
+            guard ["Int","String","Bool","CGFloat","CGFloat?"].contains(spelling),
+                  let type = index.resolve(spelling) else { throw error(parameter, "unsupported view input type") }
+            var fallback = field?.memberDefault
+            if !child, parts.count == 3 {
+                fallback = try index.memberDefault(parts.last!, type: type, tree: tree)
+            }
+            if supplied, let value = next?.1 { bindings[name] = try input(value, as: type) }
+            else if let fallback { bindings[name] = try defaultInput(fallback, as: type, at: parameter) }
+            else { throw error(id, "expected view input '\(label)' in declaration order") }
+        }
+        guard arguments.isEmpty else { throw error(arguments.first!, "unexpected view argument") }
+        let statements = tree.children(helper.body)
+        guard statements.count == 1, var result = statements.first else {
+            throw error(helper.body, "expected one view result")
+        }
+        if tree[result].kind == .exit {
+            guard let value = tree.children(result).first else { throw error(result, "expected a returned view") }
+            result = value
+        }
+        let saved = (inputs, insideChild, geometry, item)
+        defer {
+            (inputs, insideChild, geometry, item) = saved
+            activeHelpers.remove(helper.body)
+        }
+        inputs = bindings
+        insideChild = child
+        geometry = nil
+        item = row
+        try emit(result, depth: depth + 1)
+        return .view
+    }
+
     @discardableResult
     private mutating func emit(_ id: NodeID, depth: Int, row: Bool = false, allowRows: Bool = false) throws -> Kind {
         guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
+        if snapshot != nil, tree[id].kind == .call || tree[id].kind == .reference,
+           let helper = tree.liveView?.helpers[tree.text(id)] {
+            return try compose(helper, at: id, depth: depth)
+        }
         let parts = tree.children(id)
         switch tree[id].kind {
         case .branch where snapshot != nil:
@@ -388,7 +541,7 @@ struct ViewBody {
                 let parameter = tree.text(id)
                 guard allowRows, item == nil, parameter != geometry, !parameter.isEmpty, !["self", "nil"].contains(parameter),
                       args.count == 1, let arg = args.first, tree[arg].kind == .reference,
-                      let live = tree.liveView,
+                      inputs[parameter] == nil, inputs[tree.text(arg)] == nil, let live = screen,
                       let record = live.slots.first(where: { $0.name == tree.text(arg) })?.record,
                       !live.slots.contains(where: { $0.name == parameter }),
                       !live.colors.contains(where: { $0.name == parameter }) else {
@@ -458,10 +611,13 @@ struct ViewBody {
                     } else {
                         let value = tree.children(segment).first!
                         let args = tree.children(value)
-                        if let (field, type) = recordField(value) {
+                        if let input = bound(value) {
+                            guard case .int(let source) = input else { throw error(value, "expected an Int view input") }
+                            try snapshot?.append(8, [0], source: source)
+                        } else if let (field, type) = recordField(value) {
                             guard case .int = type else { throw error(value, "expected an Int record field") }
                             try snapshot?.append(8, [0], source: .field(field))
-                        } else if tree[value].kind == .reference, let live = tree.liveView,
+                        } else if tree[value].kind == .reference, let live = screen,
                            let slot = live.slots.firstIndex(where: { $0.name == tree.text(value) && $0.isInt }) {
                             if live.shared { try call(.keyInt, UInt64(slot)) }
                             else { try call(.keyInt) }
@@ -480,6 +636,9 @@ struct ViewBody {
                     }
                 }
                 try call(.endKey)
+            } else if case .text(let string) = bound(text) {
+                try literal(string)
+                try call(.text, 1)
             } else if tree[text].kind == .reference, let stored = constants[tree.text(text)] {
                 try literal(stored)
                 try call(.text, 1)
@@ -691,22 +850,26 @@ private extension ViewBody {
     func snapshotCondition(_ expression: NodeID) throws -> (SnapshotPlan.Source, Bool) {
         let inverted = tree[expression].kind == .prefix && tree.text(expression) == "!"
         let test = inverted ? tree.children(expression).first! : expression
+        if let input = bound(test) {
+            guard case .bool(let source) = input else { throw error(test, "expected a Bool view input") }
+            return (source, inverted)
+        }
         if tree[test].kind == .invoke, tree.children(test).count == 2, let method = tree.children(test).first,
            tree[method].kind == .member, tree.text(method) == "contains", let base = tree.children(method).first,
-           tree[base].kind == .reference, let live = tree.liveView,
+           tree[base].kind == .reference, bound(base) == nil, let live = screen,
            let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
            case .intSet = live.slots[slot].kind, let key = tree.children(test).last {
             return (.contains(slot: slot, key: try SnapshotPlan.intCell(key, tree: tree)), inverted)
         }
         if tree[test].kind == .binary, let lhs = tree.children(test).first, let rhs = tree.children(test).last,
-           tree[lhs].kind == .reference, let live = tree.liveView,
+           tree[lhs].kind == .reference, bound(lhs) == nil, let live = screen,
            let slot = live.slots.firstIndex(where: { $0.name == tree.text(lhs) }),
            case .optionalEnum(_, let cases) = live.slots[slot].kind, ["==", "!="].contains(tree.text(test)) {
             let tag = try SnapshotPlan.enumTag(rhs, cases: cases, tree: tree)
             return (.equalsTag(slot: slot, tag: tag), inverted != (tree.text(test) == "!="))
         }
         if tree[test].kind == .binary, let lhs = tree.children(test).first, let rhs = tree.children(test).last,
-           tree[lhs].kind == .reference, let live = tree.liveView,
+           tree[lhs].kind == .reference, bound(lhs) == nil, let live = screen,
            let slot = live.slots.firstIndex(where: { $0.name == tree.text(lhs) }),
            case .optionalBool = live.slots[slot].kind {
             let op = tree.text(test)
@@ -725,7 +888,7 @@ private extension ViewBody {
             return (.field(field), inverted)
         }
         guard tree[test].kind == .reference,
-              let slot = tree.liveView?.slots.firstIndex(where: { $0.name == tree.text(test) && $0.isBool }) else {
+              let slot = screen?.slots.firstIndex(where: { $0.name == tree.text(test) && $0.isBool }) else {
             throw error(expression, "expected a Bool state property or its negation")
         }
         return (.state(slot), inverted)
@@ -745,7 +908,7 @@ private extension ViewBody {
             color = base
         }
         var channels: [UInt64]
-        if allowStored, tree[color].kind == .reference, let stored = storedColors[tree.text(color)] {
+        if allowStored, !insideChild, bound(color) == nil, tree[color].kind == .reference, let stored = storedColors[tree.text(color)] {
             channels = stored
         } else if tree[color].kind == .member, let type = tree.children(color).first,
                   tree[type].kind == .reference, tree.text(type) == "Color",
@@ -820,7 +983,7 @@ private extension ViewBody {
                     components.append(.init(argument: index, address: address))
                     values.append(0)
                 } else if tree[value].kind == .member, let base = tree.children(value).first,
-                   tree[base].kind == .reference, let live = tree.liveView,
+                   tree[base].kind == .reference, bound(base) == nil, let live = screen,
                    let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
                    case .size = live.slots[slot].kind, ["width", "height"].contains(tree.text(value)) {
                     let bank = tree.text(value) == "width" ? 8192 : 11_264
@@ -861,10 +1024,13 @@ private extension ViewBody {
                 expand = infinite
                 if infinite { _ = try tag(value, ["infinity"]) }
                 modes[axis] = infinite ? 2 : 1
-                if let address = viewportAddress(value) {
-                    components.append(.init(argument: axis + 1, address: address))
-                } else if !infinite {
-                    modes[axis + 1] = try dimension(value)
+                if !infinite {
+                    switch try length(value) {
+                    case .viewport(let address): components.append(.init(argument: axis + 1, address: address))
+                    case .literal(let bits):
+                        guard Double(bitPattern: bits) >= 0 else { throw error(value, "invalid view dimension") }
+                        modes[axis + 1] = bits
+                    }
                 }
             }
             guard last >= 0 else { throw error(id, "expected a frame dimension") }

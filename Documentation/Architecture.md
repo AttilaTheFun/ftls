@@ -45,6 +45,9 @@ work. Use an explicit return or a single result expression.
   be omitted, including between required arguments. A mutable optional
   without an initializer defaults to nil. An uninitialized optional
   `let` remains required.
+  FTLS follows Swift 6.4 in both Swift 5 and Swift 6 language modes.
+  A caller in another file can omit a private `var` with a stored
+  default but cannot pass that field as an argument.
 - Memberwise defaults support numeric and Bool literals, including
   payloads of optionals, and nil. The checker validates them in the
   declaring file and lowers them directly into the destination fields.
