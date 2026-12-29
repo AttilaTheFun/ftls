@@ -1,4 +1,5 @@
 import Foundation
+import struct FTLS.Compiler
 @testable import FTLSCore
 import Testing
 
@@ -113,4 +114,32 @@ private let translationProbe = #"""
     let first = try #require(tree.children(block).first)
     #expect(tree[first].kind == .call)
     #expect(tree.text(first) == "input")
+}
+
+@Test func namedCallbacksNeverCompileAsInertViews() throws {
+    let compiler = Compiler.snapshotView()
+    let beforeGesture = try #require(translationProbe.range(of: ".gesture(")?.lowerBound)
+    let prefix = String(translationProbe[..<beforeGesture])
+    let suffix = "\n    }\n}"
+    let cases = [
+        (translationProbe, "onChanged"),
+        (prefix + ".gesture(DragGesture().onEnded { event in count += 1 })" + suffix, "onEnded"),
+        (prefix + ".gesture(DragGesture().onChanged { event in count += 1 })" + suffix, "onChanged"),
+        (prefix + ".onTapGesture { location in count += 1 }" + suffix, "onTapGesture"),
+        (prefix + ".onChange(of: count) { next in count = next }" + suffix, "onChange"),
+        (prefix + ".custom { item in count += 1 }" + suffix, "custom")
+    ]
+    for (source, name) in cases {
+        let start = try #require(source.range(of: "." + name)?.lowerBound)
+        let offset = source[..<start].utf8.count + 1
+        do {
+            _ = try compiler.compile(source)
+            Issue.record("silently accepted .\(name)")
+        } catch let diagnostic as CompilerDiagnostic {
+            #expect(diagnostic.offset == offset)
+            #expect(diagnostic.message == "unsupported named callback '.\(name)' in view builder")
+        }
+    }
+    // A subsequent valid edit continues to compile on the same compiler.
+    #expect(try !compiler.compile(prefix + suffix).isEmpty)
 }

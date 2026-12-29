@@ -957,7 +957,10 @@ struct Parser: ~Copyable {
             } else if !beforeBlock, builderClosures, token.text == "{" {
                 let namedBuilder = (tree[e.id].kind == .call && tree.text(e.id) == "ForEach")
                     || (tree[e.id].kind == .reference && tree.text(e.id) == "GeometryReader")
-                if namedBuilder || tree[e.id].kind == .member {
+                // Both .member { ... } and .member(args) { ... } keep
+                // their receiver. Point diagnostics at the member name.
+                let member = tree[e.id].kind == .invoke ? tree.children(e.id).first! : e.id
+                if namedBuilder || tree[member].kind == .member {
                     // A member trailing closure may bind one value or start
                     // immediately with a statement. Keep the complete block
                     // for subsequent checking, including chained callbacks.
@@ -966,6 +969,9 @@ struct Parser: ~Copyable {
                     if try namedBuilder || (token.kind == .identifier && lexer.followedByIn()) {
                         parameter = try name().text
                         try require("in")
+                        if !namedBuilder, tree.firstNamedCallback == nil {
+                            tree.firstNamedCallback = member
+                        }
                     }
                     let content = try block(opened: true)
                     e.id = tree.append(.builder, at: whereAt, text: parameter, children: [e.id, content])

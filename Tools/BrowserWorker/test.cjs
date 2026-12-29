@@ -1005,8 +1005,15 @@ struct Probe: View {
                             )
                         }
                     }`;
-                const result = await compiler.compile(probe,{sharedView:3});
-                check(!result.wasm && result.diagnostic.includes("unsupported modifier 'gesture'"));
+                const prefix = probe.slice(0,probe.indexOf(".gesture("));
+                const ended = prefix + ".gesture(DragGesture().onEnded { event in count += 1 })\n}\n}";
+                const custom = prefix + ".custom { item in count += 1 }\n}\n}";
+                const change = prefix + ".onChange(of: count) { next in count = next }\n}\n}";
+                for (const [source,name] of [[probe,"onChanged"],[ended,"onEnded"],
+                                             [custom,"custom"],[change,"onChange"]]) {
+                    const result = await compiler.compile(source,{sharedView:3});
+                    check(!result.wasm && result.diagnostic.includes("unsupported named callback '." + name + "'"));
+                }
             }
             async function testStackedReader(probe) {
                 const source = probe.replace("struct LayoutProbe", "struct StackProbe")
