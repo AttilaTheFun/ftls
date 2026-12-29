@@ -30,7 +30,7 @@ func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws 
     let reference = temp.appendingPathComponent("reference").path
     var expected = ""
     for mode in ["-Onone", "-O"] {
-        try run(["swiftc", mode] + urls.map(\.path) + [oracle.path, "-o", reference])
+        try linkNative(["swiftc", mode] + urls.map(\.path) + [oracle.path, "-o", reference])
         var results = try run([reference]).components(separatedBy: "\n")
         guard results.count == probes.count + 2 else { throw Failure("invalid reference output") }
         let time = results.removeLast()

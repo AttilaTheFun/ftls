@@ -2863,3 +2863,22 @@ references and any isolation the compiler cannot enforce until supported.
 Next implement async signatures and await, followed by @Observable,
 opaque results and UI builders. Repeat the per-module counts after each
 expansion and distinguish standalone emission from linked coverage.
+
+### Separate writable data and executable code in Linux clients
+
+The Linux ARM64 ABI warning corresponded to a real writable, executable
+load segment. Swift 6.4 emitted writable .rodata containing conformance
+descriptors in the stock Values object and the Swift-built runtime. The
+default GNU ld.bfd 2.42 link combined this with code. The FTLS Values
+object had read-only .rodata. Both original clients reproduced the
+problem. The Bazel-built stock and mixed VisorHeadless apps already
+separated writable and executable segments.
+
+SwiftPM tools, tests and native client links request separate code
+pages on Linux. The benchmark harness inspects ELF program headers
+before running linked clients. It rejected the two original images and
+accepted both relinked clients, both headless apps, the SwiftPM tools
+and test products and the freestanding FTLS image. Independent readelf
+checks agreed. The payload, String, whole and split record ABI checks
+passed. See [Linux host links](Documentation/Linking.md#linux-host-links)
+for applications using a separate final link.

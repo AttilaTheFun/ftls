@@ -40,7 +40,7 @@ func isolateRemainder(_ sources: URL, driver: String, runs: Int) throws {
         for mul in ["stock", "ftls"] {
             let name = "loops-\(loops)-multiply-\(mul)"
             names.append(name)
-            try run(["swiftc", path("caller.o"), path("loops.\(loops).o"), path("mul.\(mul).o"),
+            try linkNative(["swiftc", path("caller.o"), path("loops.\(loops).o"), path("mul.\(mul).o"),
                      path("arrays.o"), "-o", path(name)])
         }
     }

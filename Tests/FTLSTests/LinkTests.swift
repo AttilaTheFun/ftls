@@ -18,6 +18,10 @@ private func constant(_ text: String) -> SourceFile {
     let original = try session.link(entry: "entry")
     #expect(original.bytes.prefix(4).elementsEqual([127, 69, 76, 70]))
     #expect(original.bytes[16] == 2)
+    // The freestanding ELF image has an RX load segment and an RW stack.
+    #expect(original.bytes[56...57].elementsEqual([2, 0]))
+    #expect(original.bytes[64...71].elementsEqual([1, 0, 0, 0, 5, 0, 0, 0]))
+    #expect(original.bytes[120...127].elementsEqual([0x51, 0xe5, 0x74, 0x64, 6, 0, 0, 0]))
     #expect(original.metrics.functionsLinked == 4)
     #expect(original.metrics.relocationsApplied == 3)
     let same = try session.link(entry: "entry")

@@ -48,7 +48,7 @@ func measure(_ temp: URL, count: Int, runs: Int, target: FTLS.Target, driver: St
                 try Data(artifact.bytes).write(to: object)
                 let symbol = "f\(count - 1)"
                 let caller = "unsigned \(symbol)(unsigned); int main(void) { return \(symbol)(3) != \(count + 8); }"
-                try run(["clang", object.path, "-x", "c", "-", "-o", executable.path], input: caller)
+                try linkNative(["clang", object.path, "-x", "c", "-", "-o", executable.path], input: caller)
                 try run([executable.path])
             }
         }

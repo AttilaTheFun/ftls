@@ -74,7 +74,7 @@ private func compareVisor(_ sources: URL, driver: String, runs: Int) throws {
     let runtime = ["Arrays", "Strings"].map { "\(root)/Sources/FTLSRuntime/\($0).swift" }
     for implementation in implementations {
         let objects = names.map { path("\($0).\(implementation).o") }
-        try run(["swiftc", "-O", path("caller.o")] + objects + (implementation == "stock" ? [] : runtime)
+        try linkNative(["swiftc", "-O", path("caller.o")] + objects + (implementation == "stock" ? [] : runtime)
                 + ["-o", path(implementation)])
     }
 

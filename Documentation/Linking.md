@@ -17,6 +17,31 @@ emit the file on other hosts. The resulting file is owner-executable.
 The existing `--target arm64-linux` command without an entry continues
 to emit a relocatable object.
 
+## Linux host links
+
+The freestanding image has one read/execute load segment and requests a
+nonexecutable stack. For a hosted application the final linker determines
+segment permissions. For example, link a Swift client on Linux with
+
+```sh
+swiftc -use-ld=bfd -Xlinker -z -Xlinker separate-code main.swift Library.o -o client
+readelf -lW client
+```
+
+On Linux ARM64 with Swift 6.4 and GNU ld.bfd 2.42, Swift emitted some
+protocol conformance descriptors in a writable `.rodata` input section.
+The default link placed that section and executable code in one writable,
+executable `PT_LOAD`. This occurred in a stock Swift reference client
+and in a mixed client using the Swift-built runtime. Inspect the final
+ELF program headers even when the FTLS object's code section is read-only.
+
+The SwiftPM tools, test targets and native benchmark clients on Linux
+require GNU ld.bfd with support for `-z separate-code`. They select BFD
+explicitly because some Swift distributions default to gold, which rejects
+that option.
+The benchmark harness also checks Linux client program headers before
+running them. Library consumers control their own final link.
+
 ## Repeated builds
 
 ```swift

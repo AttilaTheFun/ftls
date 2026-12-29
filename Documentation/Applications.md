@@ -531,7 +531,7 @@ precondition(Set(places).count == 3 && places.last?.rawValue == "macos-vm")
 precondition(SessionPlacement(rawValue: "runner") == .runner)
 print(String(decoding: encoded, as: UTF8.self))
 SWIFT
-swiftc -I . main.swift Protocol.o "$runtime/Strings.swift" "$runtime/Arrays.swift" -o client
+swiftc -use-ld=bfd -Xlinker -z -Xlinker separate-code -I . main.swift Protocol.o "$runtime/Strings.swift" "$runtime/Arrays.swift" -o client
 ./client
 ```
 
@@ -570,7 +570,7 @@ let decoded = try JSONDecoder().decode(ImageSize.self, from: data)
 precondition(decoded == size && decoded.width == 960)
 print(String(decoding: data, as: UTF8.self))
 SWIFT
-swiftc -I . main.swift Protocol.o "$runtime"/*.swift -o client
+swiftc -use-ld=bfd -Xlinker -z -Xlinker separate-code -I . main.swift Protocol.o "$runtime"/*.swift -o client
 ./client
 ```
 
@@ -637,7 +637,7 @@ precondition(decoded == [item, copy] && Set(decoded).count == 2)
 precondition(item.name == text && copy.busy && !item.busy)
 print(decoded.count, MemoryLayout<MigrationFile>.size)
 SWIFT
-swiftc -I . main.swift Protocol.o "$runtime"/*.swift -o client
+swiftc -use-ld=bfd -Xlinker -z -Xlinker separate-code -I . main.swift Protocol.o "$runtime"/*.swift -o client
 ./client
 ```
 
@@ -898,7 +898,7 @@ for opt in -Onone -O; do
   .build/debug/swiftc "$opt" -module-name StoryBodies -c --ftls-view-bodies \
     ../isomer/examples/ftls_extracted/ControlsBodies.swift -o "$out/Controls.o" \
     --ftls-declarations "$out/Decl.swift"
-  swiftc -swift-version 6 Tools/ToggleProbe/main.swift "$out/Decl.swift" "$out/Controls.o" -o "$out/probe"
+  swiftc -use-ld=bfd -Xlinker -z -Xlinker separate-code -swift-version 6 Tools/ToggleProbe/main.swift "$out/Decl.swift" "$out/Controls.o" -o "$out/probe"
   "$out/probe"
 done
 ```
@@ -1220,7 +1220,7 @@ for mode in explicit fast compatible; do
     .build/debug/swiftc -module-name KindProbe --ftls-enum-bodies \
         --ftls-runtime "$@" -O -c "$src" -o "$dir/Kind.o" \
         --ftls-declarations "$dir/Imports.swift"
-    swiftc -O "$src" "$dir/Imports.swift" "$dir/main.swift" \
+    swiftc -use-ld=bfd -Xlinker -z -Xlinker separate-code -O "$src" "$dir/Imports.swift" "$dir/main.swift" \
         Sources/FTLSRuntime/Strings.swift Sources/FTLSRuntime/Arrays.swift \
         "$dir/Kind.o" -o "$dir/check"
     "$dir/check"

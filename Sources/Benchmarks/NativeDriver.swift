@@ -125,7 +125,7 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         }
         print(answer(20), scale(10, plus: 3))
         """)
-    try run(["swiftc", "-I", dir.path, path("main.swift"), path("Declarations.swift"),
+    try linkNative(["swiftc", "-I", dir.path, path("main.swift"), path("Declarations.swift"),
              path("SymbolsAPI.swift"), path("Symbols.o"), path("Client.o"), path("A.o"), path("B.o"), "-o", path("integration")])
     guard try run([path("integration")]) == "42 23" else {
         throw Failure("Swift to FTLS to Swift native round trip failed")
@@ -274,7 +274,7 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
         precondition(difference(first: 45, second: 3) == 42)
         print(answer(), add(19, 23), pair(15, plus: 17), flag(true), runDemo(1.5))
         """)
-    try run(["swiftc", "-I", dir.path, path("main.swift"), path("Demo.o"), path("Stock.o"), "-o", path("app")])
+    try linkNative(["swiftc", "-I", dir.path, path("main.swift"), path("Demo.o"), path("Stock.o"), "-o", path("app")])
     guard try run([path("app")]) == "42 42 true false 1.5" else {
         throw Failure("stock module and FTLS symbol results differ")
     }
@@ -332,7 +332,7 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
         """)
     try run(["swiftc", "-I", dir.path, "-c", path("main.swift"), "-o", path("Client.o")])
     for files in [[path("All.o")], objects] {
-        try run(["swiftc", path("Client.o"), "-o", path("client")] + files)
+        try linkNative(["swiftc", path("Client.o"), "-o", path("client")] + files)
         guard try run([path("client")]) == "ok" else { throw Failure("Swift namespace metadata failed") }
     }
     print("ARM64 ELF namespace symbols, reflection, type lookup and split objects passed")
@@ -480,7 +480,7 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
     let runtime = root.appendingPathComponent("Sources/FTLSRuntime")
     let files = try FileManager.default.contentsOfDirectory(at: runtime, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
-    try run(["swiftc", "-j4", "-I", dir.path, path("main.swift"), path("Payloads.o"), "-o", path("client")] + files)
+    try linkNative(["swiftc", "-j4", "-I", dir.path, path("main.swift"), path("Payloads.o"), "-o", path("client")] + files)
     guard try run([path("client")]) == "ok" else { throw Failure("payload conversion or reflection failed") }
 }
 #endif
@@ -954,7 +954,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     for mode in ["-Onone", "-O"] {
         try run([driver, "-module-name", "TextTools", "--ftls-runtime", "--fast", mode,
                  "--ftls-declarations", path("API.swift"), "-c", path("Text.swift"), "-o", path("Text.o")])
-        try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
+        try linkNative(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/PayloadCells.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
@@ -1052,7 +1052,7 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
     try run(compile + ["-output-file-map", path("split.json")] + sources)
     for objects in [[path("All.o")], split] {
         let runtime = ["Arrays", "Strings"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
-        try run(["swiftc", "-I", dir.path, path("main.swift")] + runtime + objects + ["-o", path("client")])
+        try linkNative(["swiftc", "-I", dir.path, path("main.swift")] + runtime + objects + ["-o", path("client")])
         guard try run([path("client")]) == "ok" else { throw Failure("enum value witnesses failed") }
     }
     print("ARM64 ELF enum value witnesses, reflection and nested optionals passed")
@@ -2949,7 +2949,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         """#)
     let runtime = ["Arrays", "Strings", "FoundationStrings", "Records", "IntegerValues", "EnumPayloads", "EnumCollections"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
     for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects)] {
-        try run(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
+        try linkNative(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
         guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
             throw Failure("public raw enum ABI failed")
         }
