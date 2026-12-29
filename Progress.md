@@ -3253,3 +3253,24 @@ templates reach an unsupported import and FloatingMenu needs another
 state initializer. SwiftPM passed 181 compiler tests and 45 reference
 tests. Both uncached Bazel tests, Linux ARM64 ABI checks and 4,097
 Node cases each in Fast and Compatible passed.
+
+### Conditional screen regression coverage
+
+The Chromium test runs the emitted Wasm with all four combinations
+of two Bool slots. An if without else has both markers with no
+children in its second arm. An else-if emits a nested conditional in
+the second arm. For an inner conditional in each arm, all four leaves
+have distinct IDs. Inserting a sibling into each leaf's arm in turn
+leaves the other three leaf IDs, branch sites and trailing text stable.
+Each frame is checked for matching opener and closing IDs and the
+exact sequence of selected children.
+
+The ordinary function parser also parses `if flag` and `while x` with
+builder closures enabled. In both modes the condition is a reference
+and the following block contains the expected return. The test accesses
+the parser through Swift's testable import of FTLSCore.
+
+SwiftPM passed 182 compiler and 45 reference tests. Both uncached
+Bazel tests, the browser suite, ARM64 ABI checks and 4,097 Node inputs
+each in Fast and Compatible passed. Official Swift also compiled
+the three branch patterns against the Isomer Wasm SDK.
