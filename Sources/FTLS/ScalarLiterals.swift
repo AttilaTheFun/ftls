@@ -78,6 +78,22 @@ extension ValueChecker {
         let lower = bounds.first!, upper = bounds.last!
         let context = hint(lower) ?? hint(upper) ?? context
         let lo = snapshot(try expr(lower, expected: context))
+        if lo.type == .character {
+            let hi = snapshot(try require(upper, .character))
+            // Characters are materialized as one grapheme per string. Use
+            // Swift's Unicode ordering, including canonical equivalence.
+            stringCall(.less, hi, lo)
+            body.code += [.branch, .unreachable, .end]
+            let x = try evaluate(.character)
+            stringCall(.less, x, lo)
+            body.code += [.not, .booleanBranch]
+            if tree.text(range) == "..." {
+                stringCall(.less, hi, x)
+                body.code.append(.not)
+            } else { stringCall(.less, x, hi) }
+            body.code += [.alternate, .literal(.bool, 0), .end]
+            return scalar(.bool)
+        }
         guard case .scalar(let s) = lo.type, s.integer || s == .unicode || s.floating else {
             throw error(range, "range membership requires comparable scalar bounds")
         }

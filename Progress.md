@@ -2754,3 +2754,18 @@ one another, the compiler now prints the cycle, such as `A -> B -> A`.
 Fast and Compatible refused both source orders in library tests and
 through the CLI. The companion nonrecursive cross-file example still
 compiled and exported its interface.
+
+### Character ranges and Substring predicates
+
+Internal functions can borrow Character and Substring parameters. String
+and Substring support `dropFirst()` and predicates can use half-open or
+closed Character ranges. The bounds and arguments are evaluated once
+and comparison uses the Swift runtime's Unicode string order.
+
+An ARM64 client checked both optimization modes against Swift, including
+empty slices, combining marks, emoji, range edges and long strings. On
+its own ContainerImageAddress now reaches a split element passed to a
+Substring parameter. Split with an explicit omission flag currently
+materializes strings, losing the original index. Full module probes reach
+ServerControlsChange's JSON property at `7518ea56` and the new internal
+AgentModel method at `9087f9d6`.
