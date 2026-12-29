@@ -2679,6 +2679,7 @@ next ten changes.
 | `810c955a` | `2e1a57e` | Refused | Expected `)` at the label in `answers(tools: Int)` |
 | `188f6fce` | `2e1a57e` | Refused | Same first error in AgentProxyEntryCheck.swift |
 | `7518ea56` | `2e1a57e` | Refused | Same first error in AgentProxyEntryCheck.swift |
+| `9087f9d6` | `9ebc821` | Refused | Expected a literal field default or explicit type in ServerControls.swift line 31 |
 
 ### Labeled enum payloads
 
@@ -2724,3 +2725,24 @@ parser still needs private Substring parameters.
 SwiftPM passed 166 tests, Reference passed 43, and both Bazel targets
 passed with the toolchain test cached. Node repeated the 4,097-case
 Wasm checks under Fast and Compatible.
+
+### Record defaults across source files
+
+For `var labels = Labels()`, Fast and Compatible now resolve the field
+type in its declaring context, giving a nested declaration precedence.
+Explicit still requires the annotation. The default invokes the initializer
+and supplies any default arguments. Linux ARM64 interface version 75
+records a required embedded value whose default comes from a separate
+top-level record. Its layout and protocol conformances are checked when
+the interface is read.
+
+A Swift client imported a two-file FTLS module with the parent file first.
+Over 500 iterations it verified the child initializer's nonempty result,
+heap-backed strings, copies, mutations, equality and reflection. A second
+linked check exercised an enclosing record with a nested type that owns
+the top-level value, as in ServerControls.Settings. Both
+`7518ea56` and `9087f9d6` now reach the Substring argument of
+`ContainerImageAddress.isRegistry`.
+SwiftPM passed 167 tests and Reference passed 43. Both Bazel targets
+passed, with a cached toolchain test. Node executed the Wasm checks in
+both Fast and Compatible.

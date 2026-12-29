@@ -1029,7 +1029,14 @@ struct WordRecord: Codable, Equatable, Sendable {
         let simpleGetters = members?.allSatisfy { $0.readsRecord || $0.returnsRecord } ?? true
         if let parentName {
             guard name == parentName + "." + leafName, isIdentifier(parentName), parentName != "_", nested == nil, list == nil, wrapper == nil,
-                  rawString == nil, identity == nil, embedded == nil, members == nil || nestedParser || (usesTable && simpleGetters) else { return false }
+                  rawString == nil, identity == nil, members == nil || nestedParser || (usesTable && simpleGetters) else { return false }
+            // A nested record may own a top-level record constructed at
+            // its field declaration. It contributes no initializer argument.
+            for child in children {
+                guard fields.indices.contains(child.index), !child.type.contains("."), child.table != nil,
+                      child.required == true, (storedDefaults ?? 0) & (1 << child.index) != 0,
+                      !parameters.contains(child.index) else { return false }
+            }
         }
         guard isIdentifier(leafName), leafName != "_", (1...127).contains(fields.count),
               (mutable | optional | strings | booleans) >> fields.count == 0, !hashable || equatable,
@@ -1107,7 +1114,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             let localChild = child.type.hasPrefix(name + ".") &&
                 isIdentifier(String(child.type.dropFirst(name.count + 1)))
-            guard hasCoders || localChild || child.required != true, fields.indices.contains(i), child.type != name, isIdentifier(child.type) || localChild,
+            guard fields.indices.contains(i), child.type != name, isIdentifier(child.type) || localChild,
+                  hasCoders || localChild || child.required != true || (storedDefaults ?? 0) & (1 << i) != 0,
                   !isString(i), !isList(i), !isByte(i), !isOptional(i), !isDouble(i),
                   (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) || ($0.required == true && optionalRealMask == nil && children.count == 1 && ($0.floatingLanes?.count ?? 0) + (realMask ?? 0).nonzeroBitCount <= 8) }),
                   simpleMembers || optional == 0,
@@ -1410,11 +1418,13 @@ struct WordRecord: Codable, Equatable, Sendable {
             // Nested nominal lookup precedes standard and module types.
             let unwrapped = spelling.hasSuffix("?") ? String(spelling.dropLast()) : spelling
             let local = name + "." + unwrapped
+            let hasLocal = tree.records.contains { $0.name == local }
             let nullable = spelling == "Int?" || spelling == "Int64?" || spelling == "Double?" || spelling == "Date?"
             let variable = tree[field].kind == .variable
             switch spelling {
-            case _ where tree.records.contains(where: { $0.name == local }):
-                guard let field = children[local]?.embedding(at: i, required: spelling == unwrapped) else { return nil }
+            case _ where hasLocal || (parts.count == 2 && spelling == unwrapped && children[unwrapped] != nil):
+                let childName = hasLocal ? local : unwrapped
+                guard let field = children[childName]?.embedding(at: i, required: spelling == unwrapped) else { return nil }
                 if let initial = parts.dropFirst().first {
                     guard variable, field.required == true, tree[initial].kind == .call, tree.text(initial) == unwrapped,
                           tree.children(initial).isEmpty else { return nil }
