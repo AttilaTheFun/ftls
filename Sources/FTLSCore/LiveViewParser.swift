@@ -302,8 +302,24 @@ extension Parser {
             throw error("invalid view helper inputs")
         }
         let body = try block()
-        if child { try require("}") }
-        helpers[key.text] = .init(kind: kind, returnsDimension: returnsDimension, parameters: inputs, body: body)
+        var colors: [(name: String, body: NodeID)] = []
+        if child {
+            var members = Set(names + ["body", "self", "Color"])
+            while token.text != "}" {
+                try separator()
+                _ = try take("private")
+                try require("var")
+                let property = try name()
+                guard colors.count < 16, members.insert(property.text).inserted else {
+                    throw tree.file.error(property.offset, "duplicate or excessive child color property")
+                }
+                try expect(":", "Color")
+                colors.append((property.text, try block()))
+            }
+            try require("}")
+        }
+        helpers[key.text] = .init(kind: kind, returnsDimension: returnsDimension, colorGetters: colors,
+                                  parameters: inputs, body: body)
         try separator(atTopLevel: child)
     }
 

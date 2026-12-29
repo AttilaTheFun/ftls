@@ -1192,3 +1192,60 @@ private let originProbe = #"""
     _ = try compiler.compile(nested(6))
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(nested(7)) }
 }
+
+@Test func snapshotChildColorSwitch() throws {
+    let compiler = Compiler.snapshotView()
+    let end = try #require(board.range(of: "struct Board")?.lowerBound)
+    let source = String(board[..<end]) + """
+        struct Palette: View {
+            @State private var tiles: [Tile] = []
+            var body: some View {
+                ZStack { ForEach(tiles) { tile in Face(value: tile.value) } }
+            }
+        }
+        struct Face: View {
+            let value: Int
+            var body: some View {
+                Rectangle().fill(shade)
+            }
+            private var shade: Color {
+                switch value {
+                case -1: return Color.white
+                case 2: return Color(red: 0.5, green: 1, blue: 0)
+                default: return Color.clear
+                }
+            }
+        }
+        """
+    _ = try compiler.compile(source)
+    _ = try compiler.compile(source.replacingOccurrences(of: "tile.value", with: "2"))
+    _ = try compiler.compile(source.replacingOccurrences(of: "return ", with: ""))
+    for (from, to) in [
+        ("case 2:", "case -1:"),
+        ("case 2:", "case 2, 3:"),
+        ("case 2:", "case value:"),
+        ("case 2:", "case 2147483648:"),
+        ("default: return Color.clear", ""),
+        ("switch value", "switch tile.value"),
+        ("switch value", "switch missing"),
+        ("return Color.clear", "return shade"),
+        ("return Color.clear", "return 1"),
+        ("green: 1", "green: 1.1"),
+        ("red: 0.5", "red: value"),
+        ("var shade:", "var value:"),
+        ("var shade:", "var Color:"),
+        ("var shade: Color", "var shade: CGFloat"),
+        ("shade: Color {", "shade: Color { let a = 1;")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(source.replacingOccurrences(of: from, with: to))
+        }
+    }
+    func cases(_ count: Int) -> String {
+        let arms = (0..<count).map { "case \($0): return Color.white" }.joined(separator: "\n")
+        return source.replacingOccurrences(of: "case -1: return Color.white", with: arms)
+            .replacingOccurrences(of: "case 2: return Color(red: 0.5, green: 1, blue: 0)", with: "")
+    }
+    _ = try compiler.compile(cases(64))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(cases(65)) }
+}

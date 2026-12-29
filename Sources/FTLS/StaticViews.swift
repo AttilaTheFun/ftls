@@ -118,6 +118,7 @@ struct ViewBody {
         case bool(SnapshotPlan.Source)
         case dimension(Length?, optional: Bool)
         case enumTag(slot: Int, names: [String])
+        case color([SnapshotPlan.Component])
     }
     private enum Length {
         case literal(UInt64), dynamic(SnapshotPlan.Component.Source)
@@ -838,6 +839,9 @@ struct ViewBody {
         insideChild = child
         geometry = nil
         item = row
+        for property in helper.colorGetters {
+            inputs[property.name] = .color(try colorSwitch(property.body))
+        }
         try layoutBindings(statements.dropLast(), updates: helper.kind == .method && explicitReturn)
         return try evaluate(&self, result)
     }
@@ -1062,9 +1066,8 @@ struct ViewBody {
                     guard (0...65_536).contains(Double(bitPattern: radius)) else {
                         throw error(base, "invalid shape radius")
                     }
-                    let channels = try snapshotColor(arg)
                     try snapshot?.append(28, [UInt64(shape), radius])
-                    try snapshot?.append(29, channels)
+                    try appendColor(29, arg)
                     return .view
                 }
                 let (color, opacity) = try color(arg)
@@ -1288,6 +1291,60 @@ private extension ViewBody {
         return (.state(slot), inverted)
     }
 
+    // A child getter selects one validated RGBA tuple from a bounded
+    // switch. The host receives ordinary color arguments on every redraw.
+    private mutating func colorSwitch(_ body: NodeID) throws -> [SnapshotPlan.Component] {
+        let statements = tree.children(body)
+        guard statements.count == 1, var result = statements.first else {
+            throw error(body, "expected one color switch")
+        }
+        if tree[result].kind == .exit, let value = tree.children(result).first { result = value }
+        let parts = tree.children(result)
+        guard tree[result].kind == .selection, tree.text(result).isEmpty, (3...66).contains(parts.count),
+              let subject = parts.first, case .int(let source) = bound(subject), let fallback = parts.last else {
+            throw error(result, "expected an Int input switch with 1...64 cases and a default color")
+        }
+        let checker = layoutChecker()
+        let selector: Int
+        switch source {
+        case .constant(let bits):
+            checker.body.code.append(.literal(.int, bits))
+            selector = checker.scalar(.int).first
+        case .state(let slot): selector = loadLayout(8192 + 8 * slot, .int, checker).first
+        case .field(let field): selector = loadRowField(field, checker).first
+        default: throw error(subject, "expected an Int input")
+        }
+        var slots: [Int] = []
+        for bits in try snapshotColor(fallback) {
+            checker.body.code.append(.literal(.f64, bits))
+            slots.append(checker.scalar(.f64).first)
+        }
+        var seen = Set<UInt64>()
+        for arm in parts.dropFirst().dropLast() {
+            let children = tree.children(arm)
+            guard tree[arm].kind == .arm, children.count == 2, let key = children.first,
+                  let color = children.last else { throw error(arm, "expected one Int literal per color case") }
+            let value = try SnapshotPlan.intCell(key, tree: tree)
+            guard seen.insert(value).inserted else { throw error(key, "duplicate color case") }
+            checker.body.code += [.get(selector), .literal(.int, value), .binary(.eq, .int), .branch]
+            for (slot, bits) in zip(slots, try snapshotColor(color)) {
+                checker.body.code += [.literal(.f64, bits), .set(slot)]
+            }
+            checker.body.code.append(.end)
+        }
+        try checkLayoutBudget(checker, at: result)
+        return slots.enumerated().map { .init(argument: $0.offset, source: .computed($0.element)) }
+    }
+
+    private mutating func appendColor(_ op: UInt8, _ node: NodeID) throws {
+        if case .color(let components) = bound(node) {
+            try snapshot?.append(op, [0,0,0,0], components: components)
+        } else {
+            let channels = try snapshotColor(node)
+            try snapshot?.append(op, channels)
+        }
+    }
+
     private func snapshotColor(_ node: NodeID, allowStored: Bool = true) throws -> [UInt64] {
         var color = node
         var opacity = 1.0
@@ -1380,11 +1437,9 @@ private extension ViewBody {
         switch name {
         case "foregroundColor" where kind == .text && args.count == 1 &&
             !(tree[args[0]].kind == .member && tree.children(args[0]).isEmpty):
-            let channels = try snapshotColor(args[0])
-            try snapshot?.append(22, channels)
+            try appendColor(22, args[0])
         case "background" where args.count == 1:
-            let channels = try snapshotColor(args[0])
-            try snapshot?.append(30, channels)
+            try appendColor(30, args[0])
         case "offset":
             guard args.count == 2 else { throw error(id, "expected offset(x:y:)") }
             var values: [UInt64] = []
