@@ -3645,3 +3645,31 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 16 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Per-row layout in FTV3
+
+ForEach can pass the current row's Int fields to scalar layout
+methods and convert them directly to CGFloat. The renderer loads each
+required field after validating the collection and entering the loop.
+Layout instructions for other loops and for the outer frame stay
+separate. The guest shares one local and instruction budget. No new
+host operations, imports or wire version are required.
+
+The two stock Swift 6.4.2 fixtures compile against Isomer for wasm32.
+Before this change TilePositions failed at 32:23 when converting the
+index passed from a tile. It now places rectangles using the same
+origin calculation as Game2048. Node checked 786 frames across 262
+proposals with three rows, reordered rows and empty data. Duplicate
+keys trapped before writes. The two-loop test also covers 32 rows,
+negative coordinates, a frame between loops and matching IDs after
+reordering.
+
+The probe uses immutable local positions. The game's mutable positions,
+entry direction and drag adjustment remain separate work. Unchanged
+Game2048 still stops at 242:30 while parsing `resetGame()`.
+
+SwiftPM passed 207 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 17 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.

@@ -312,7 +312,8 @@ struct WebAssembly: ~Copyable {
 
     // Embed a bounded straight-line computation in the snapshot renderer.
     // Inputs are read after validation and results stay in Wasm locals.
-    static func snapshotLayout(_ body: borrowing Body, inputs: [(address: Int, slot: Int)]) -> SnapshotPlan.Layout {
+    static func snapshotLayout(_ body: borrowing Body, inputs: [(address: Int, slot: Int)],
+                               rows: [SnapshotPlan.RowLayout]) -> SnapshotPlan.Layout {
         var instructions = Buffer()
         for input in inputs {
             instructions.literal(.i32, UInt64(input.address))
@@ -321,9 +322,23 @@ struct WebAssembly: ~Copyable {
             instructions.local(0x21, input.slot)
         }
         var slots = ScratchSlots(next: body.locals.count)
-        encode(body, into: &instructions, slots: &slots, metered: false, definitionCount: 0, importCount: 0)
+        // A row can depend on outer dimensions, never the reverse. Keep
+        // one local namespace and run only the row's slice inside its loop.
+        var start = 0
+        var programs: [Int: SnapshotPlan.Layout.Row] = [:]
+        for row in rows {
+            encode(body, into: &instructions, slots: &slots, metered: false, definitionCount: 0,
+                   importCount: 0, range: start..<row.code.lowerBound)
+            var loop = Buffer()
+            encode(body, into: &loop, slots: &slots, metered: false, definitionCount: 0,
+                   importCount: 0, range: row.code)
+            programs[row.record] = .init(fields: row.fields, instructions: loop.bytes)
+            start = row.code.upperBound
+        }
+        encode(body, into: &instructions, slots: &slots, metered: false, definitionCount: 0,
+               importCount: 0, range: start..<body.code.count)
         let locals = declarations(body, parameters: 0, slots: slots)
-        return .init(declarations: locals.bytes, instructions: instructions.bytes)
+        return .init(declarations: locals.bytes, instructions: instructions.bytes, rows: programs)
     }
 
     private static func declarations(_ body: borrowing Body, parameters: Int, slots: ScratchSlots) -> Buffer {
@@ -354,10 +369,12 @@ struct WebAssembly: ~Copyable {
     }
 
     private static func encode(_ body: borrowing Body, into instructions: inout Buffer,
-                               slots: inout ScratchSlots, metered: Bool, definitionCount: Int, importCount: Int) {
+                               slots: inout ScratchSlots, metered: Bool, definitionCount: Int, importCount: Int,
+                               range: Range<Int>? = nil) {
         var conditionals = 0
         var loops: [Int] = []
-        for op in body.code {
+        for position in range ?? body.code.indices {
+            let op = body.code[position]
             switch op {
             case .literal(let type, let value): instructions.literal(type, value)
             case .get(let i): instructions.load(i, body)

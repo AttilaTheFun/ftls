@@ -9,9 +9,20 @@ struct SnapshotPlan: Sendable {
     // The renderer uses up to seven i32 locals for cursors and bounds.
     // Layout temporaries follow them and never occupy host memory.
     static let rendererLocals = 7
+    struct RowLayout: Sendable {
+        let record: Int
+        let code: Range<Int>
+        let fields: [(field: Int, slot: Int)]
+    }
+
     struct Layout: Sendable {
+        struct Row: Sendable {
+            let fields: [(field: Int, slot: Int)]
+            let instructions: [UInt8]
+        }
         let declarations: [UInt8]
         let instructions: [UInt8]
+        let rows: [Int: Row]
     }
     var layout: Layout?
 
