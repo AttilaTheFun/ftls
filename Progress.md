@@ -2925,3 +2925,13 @@ library. The client exercises present and absent optionals, collection
 mutation and copies, wrapper coding and enum migration. readelf found
 one ABS64 relocation per referenced type and no TEXTREL or writable
 executable load segment in either linked image.
+
+### Check metadata references before the native client link
+
+The Linux native harness inspects relocations and symbols on each
+explicit object input before linking. A PREL32 reference to Swift
+metadata must have a definition in the same object. Testing against
+the preserved inputs caught the earlier BundlePair.o and Inbox.o
+failures. The earlier whole-module object and all three rebuilt objects
+passed. SwiftPM passed 169 tests, Reference passed 43, both Bazel
+targets passed and Node checked 4,097 inputs twice.

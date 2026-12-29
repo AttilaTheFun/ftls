@@ -40,7 +40,12 @@ require GNU ld.bfd with support for `-z separate-code`. They select BFD
 explicitly because some Swift distributions default to gold, which rejects
 that option.
 The benchmark harness also checks Linux client program headers before
-running them. Library consumers control their own final link.
+running them. It uses GNU `readelf` to check the relocations in every
+explicit object input. A PREL32 reference to Swift metadata that is
+only defined in another image can fail a shared-library link. The check
+requires a definition inside that object even when the test will link
+the files into a single executable. Library consumers control their own
+final link.
 
 ## Repeated builds
 
