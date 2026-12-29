@@ -3182,3 +3182,35 @@ per build reproduced both variants on both builds. The label was
 absent once on stock and four times on mixed. After the delayed model
 sheet opened, the two complete listings matched, including the reason
 the model was refused.
+
+### Shared Wasm screens with typed state
+
+The shared screen compiler emits a bounded v2 plan and scalar button
+actions. It accepts up to 32 Int and Bool state slots. The host owns
+the values. Each action targets one slot. The trusted v1 preview still
+uses its existing imports.
+
+At Shaker `ee9aee5`, the Worker compiled the original generated Counter
+source into a 445-byte guest with zero imports. Its 240-byte plan
+contained 17 operations. Chromium ran two taps in the same instance,
+returning 1 then 2. Official Swift 6.4.2 compiled Counter,
+Game2048 and LivingTypography to Wasm objects with the Isomer SDK.
+With FTLS the other nine templates still stop
+at unsupported imports (six), state initializers (two, including
+LivingTypography's Reflow.Document) and the preferredColorScheme
+modifier in Game2048's WindowGroup.
+
+In the browser test, moving a Bool before an Int preserved both values.
+The edited action updated the intended property. A renamed property or
+screen started at its initializer. A conflicting type and a failed
+compile left the installed values and actions usable. These are Worker
+and host fixture checks. Application rendering, event delivery and the
+verifier for shared projects belong to Shaker.
+
+Separate Chromium probes accepted plans of exactly 65,536 bytes and
+1,024 operations. Exceeding either limit by one produced a diagnostic.
+A 32-slot view exported 64 working actions. A 65th was rejected.
+After an Int overflow trap the same instance handled a valid tap.
+SwiftPM passed 178 compiler and 45 reference tests. Both uncached
+Bazel tests, native ABI checks and 4,097 Node inputs each in Fast
+and Compatible passed.

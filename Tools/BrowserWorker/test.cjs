@@ -396,6 +396,110 @@ async function check() {
                          "expandBoth","navigationTitle"],
         });
         console.log("Live screen, UTF-8, checked actions and state identity passed.");
+        // Independent host for this fixture only. Shaker validates module
+        // sections and the entire operation grammar before publication.
+        const shared = await page.evaluate(async () => {
+            const {FTLSCompiler} = await import("/compiler.js");
+            const compiler = new FTLSCompiler();
+            function check(ok) { if (!ok) throw Error("unexpected shared view"); }
+            async function prepare(source, previous) {
+                const {wasm, diagnostic} = await compiler.compile(source, {sharedView:true, fuel:1});
+                if (diagnostic) throw Error(diagnostic);
+                const module = await WebAssembly.compile(wasm);
+                check(WebAssembly.Module.imports(module).length === 0);
+                const guest = new WebAssembly.Instance(module).exports;
+                check(guest.memory.buffer.byteLength === 65536);
+                let fixed = false;
+                try { guest.memory.grow(1); } catch (e) { fixed = e instanceof RangeError; }
+                check(fixed);
+                const size = guest.ftls_plan2();
+                check(size >= 6 && size <= 65536);
+                const data = new DataView(guest.memory.buffer, 0, size);
+                const decoder = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true});
+                const count = data.getUint16(4, true);
+                check(data.getUint32(0) === 0x46545632 && count <= 1024);
+                const arities = [1,1,1,4,0,1,0,0,1,0,1,1,2,1,0,0,0];
+                let offset = 6, name;
+                const states = [], actions = [], operations = [];
+                for (let i = 0; i < count; i++) {
+                    const op = data.getUint8(offset), n = data.getUint8(offset+1);
+                    const length = data.getUint16(offset+2, true);
+                    offset += 4;
+                    check(n === arities[op] && offset + n*8 + length <= size);
+                    const args = Array.from({length:n}, (_, j) => op === 3 && j === 3
+                        ? data.getFloat64(offset+8*j, true) : Number(data.getBigUint64(offset+8*j, true)));
+                    offset += n*8;
+                    const text = decoder.decode(new Uint8Array(data.buffer, offset, length));
+                    offset += length;
+                    operations.push(op);
+                    if (op === 0) {
+                        check(i === 0 && length > 0 && length <= 128);
+                        name = text;
+                    } else if (op === 1 || op === 2) {
+                        check(name && i === states.length+1 && states.length < 32 && length > 0 && length <= 128);
+                        check(!states.some(s => s.name === text) && args[0] <= (op === 1 ? 2147483647 : 1));
+                        const old = previous?.name === name && previous.states.find(s => s.name === text);
+                        if (old && old.type !== op) throw Error("slot type changed");
+                        states.push({name:text, type:op, value:old ? old.value : args[0]});
+                    } else if (op === 8) {
+                        check(states[args[0]]?.name === "score" && states[args[0]].type === 1);
+                    } else if (op === 12) {
+                        check(args[0] === actions.length && args[0] < 64 && states[args[1]]);
+                        actions.push(args[1]);
+                    } else if (op === 3) check(args[3] === 16);
+                    else if (op === 5) check(text === "Ready ✨");
+                }
+                check(offset === size && Object.keys(guest).length === 2 + actions.length);
+                check(operations.join() === "0,1,2,3,5,6,8,9,12,12,4" ||
+                      operations.join() === "0,2,1,3,5,6,8,9,12,12,4");
+                return {name, states, tap(index) {
+                    const state = states[actions[index]];
+                    const value = guest["ftls_action2_" + index](state.value);
+                    check(state.type === 1 || value === 0 || value === 1);
+                    state.value = value;
+                    return value;
+                }};
+            }
+            const source = String.raw`import SwiftUI
+                struct Counter: View {
+                    @State private var score = 0
+                    @State private var ready = false
+                    var body: some View {
+                        VStack(spacing: 16) {
+                            Text("Ready ✨")
+                            Text("\(score)")
+                            Button("Add") { score += 1 }
+                            Button("Change") { ready = !ready }
+                        }
+                    }
+                }`;
+            try {
+                const first = await prepare(source);
+                check(first.tap(0) === 1 && first.tap(1) === 1);
+                const edit = source.replace("ready = false", "score = 99")
+                    .replace("score = 0", "ready = false")
+                    .replace("+= 1", "+= 4");
+                const next = await prepare(edit, first);
+                check(next.tap(0) === 5 && next.tap(1) === 0);
+                let rejected = false;
+                try { await prepare(edit.replace("ready = false","ready = 0").replace("= !ready", "+= 1"), next); }
+                catch (e) { rejected = e.message === "slot type changed"; }
+                check(rejected);
+                for (const options of [{}, {liveView:true}, {floatBatch:true}, {modifiers:[]}, {fuelPerCall:true}]) {
+                    const {diagnostic} = await compiler.compile(!Object.keys(options).length
+                        ? edit + "}" : edit, {sharedView:true, ...options});
+                    check(diagnostic);
+                }
+                check(next.tap(0) === 9 && first.tap(0) === 2 && first.states[1].value === 1);
+                const reset = await prepare(edit.replace("Counter:", "Other:"), next);
+                check(reset.tap(0) === 103);
+                const rename = await prepare(edit.replaceAll("ready","flag"), first);
+                check(rename.tap(1) === 1);
+                return next.states;
+            } finally { compiler.close(); }
+        });
+        assert.deepEqual(shared, [{name:"ready", type:2, value:0}, {name:"score", type:1, value:9}]);
+        console.log("Shared view, typed slots, checked migration and failed edits passed.");
         console.log("513 samples matched Swift. Edits, signature checks, traps and recovery passed.");
     } finally {
         server.close();

@@ -60,13 +60,14 @@ new language frontends.
    through a versioned Wasm view adapter with one host-owned Int.
    Prioritize Shaker's browser and Linux player and remix workflow.
    Start with Slalom's retained state and draw commands. Keep Counter
-   working, then target Game2048 and LivingTypography. Add typed state
-   slots with identity and migration checks, conditional views, color
-   and layout, shapes, and bounded collection iteration. Check the same
-   source with official Swift. Preserve the existing live view interface
-   for trusted previews. Shared projects need zero guest imports. Pass
-   bounded data through exports, validate schema versions, cap memory,
-   tables and operation counts, and preserve the last working version.
+   working with the [shared screen interface](Tools/BrowserWorker/README.md#shared-screen-v2).
+   Its first version covers Int and Bool state with identity and
+   migration checks. Next support conditional views, color and layout,
+   shapes and bounded collection iteration. Game2048 needs tile records,
+   optionals and sets. LivingTypography needs custom document and motion
+   state. Check the same source with official Swift. Preserve the trusted
+   preview interface. Keep shared guests free of imports. Validate the
+   version, memory and operation bounds before replacing a working view.
    Represent host services as explicit requests and responses.
    Track compressed download sizes and compare startup, peak memory
    and edit-to-render time.

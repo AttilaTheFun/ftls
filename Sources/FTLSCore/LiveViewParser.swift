@@ -2,7 +2,8 @@
 /// Reuse the ordinary expression parser and keep button bodies as Swift
 /// statements. Only the host owns the State storage between evaluations.
 public struct LiveViewParser: SourceParser {
-    public init() {}
+    private let shared: Bool
+    public init(shared: Bool = false) { self.shared = shared }
 
     public func parse(_ file: SourceFile) throws -> FileTree {
         var source = file.source
@@ -11,7 +12,7 @@ public struct LiveViewParser: SourceParser {
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
             parser.builderClosures = true
             parser.tree.needsValues = true
-            try parser.liveScreen()
+            try parser.liveScreen(shared: shared)
             parser.tree.directives = parser.lexer.directives
             return parser.tree
         }
@@ -23,7 +24,7 @@ extension Parser {
         for text in tokens { try require(text) }
     }
 
-    mutating func liveScreen() throws {
+    mutating func liveScreen(shared: Bool) throws {
         try advance()
         var swiftUI = false
         while try take("import") {
@@ -56,26 +57,42 @@ extension Parser {
         guard app != view.text, screen == nil || screen == view.text else {
             throw tree.file.error(view.offset, "expected the root View declared by the app")
         }
-        try expect(":", "View", "{", "@", "State", "private", "var")
-        let property = try name()
-        guard property.text != "body" else { throw error("duplicate view property") }
-        if try take(":") { try require("Int") }
-        try require("=")
-        guard token.kind == .integer else { throw error("expected a nonnegative Int literal for @State") }
-        let initial = tree.append(.integer, at: token.offset, text: token.text)
-        try advance()
-        try separator(atTopLevel: true)
+        try expect(":", "View", "{")
+        var properties: [FileTree.LiveView.Slot] = []
+        repeat {
+            try expect("@", "State", "private", "var")
+            let property = try name()
+            guard property.text != "body", !properties.contains(where: { $0.name == property.text }) else {
+                throw tree.file.error(property.offset, "duplicate view property")
+            }
+            guard properties.count < 32 else { throw error("too many live state slots") }
+            let annotation = try take(":") ? try name().text : nil
+            try require("=")
+            let flag = shared && (token.text == "true" || token.text == "false")
+            guard (flag || token.kind == .integer), annotation == nil || annotation == (flag ? "Bool" : "Int") else {
+                throw error("expected a matching literal for @State")
+            }
+            let initial = tree.append(flag ? .boolean : .integer, at: token.offset, text: token.text)
+            properties.append(.init(name: property.text, initial: initial, isBool: flag))
+            try advance()
+            try separator(atTopLevel: true)
+        } while shared && token.text == "@"
         try expect("var", "body", ":", "some", "View")
         let body = try block()
         try require("}")
         try separator(atTopLevel: true)
         guard token.kind == .end else { throw error("expected one live screen") }
-        let context = tree.append(.reference, at: view.offset, text: "UInt")
-        let parameter = tree.append(.parameter, at: view.offset, text: "context", children: [context])
-        tree.functions.append(Function(name: "ftls_body1", offset: view.offset, parameters: [parameter],
-                                       result: "Void", body: body, isPublic: true))
+        if shared {
+            tree.functions.append(Function(name: "ftls_plan2", offset: view.offset, parameters: [],
+                                           result: "UInt", body: body, isPublic: true))
+        } else {
+            let context = tree.append(.reference, at: view.offset, text: "UInt")
+            let parameter = tree.append(.parameter, at: view.offset, text: "context", children: [context])
+            tree.functions.append(Function(name: "ftls_body1", offset: view.offset, parameters: [parameter],
+                                           result: "Void", body: body, isPublic: true))
+        }
         var live = FileTree.LiveView(body: body, name: view.text, navigation: navigation,
-                                     state: property.text, initial: initial)
+                                     shared: shared, slots: properties)
         var stack = [body]
         while let node = stack.popLast() {
             let parts = tree.children(node)
@@ -83,7 +100,8 @@ extension Parser {
                tree.text(call) == "Button", let closure = parts.last {
                 let slot = live.actions.count
                 guard slot < 64 else { throw tree.file.error(Int(tree[node].offset), "too many live actions") }
-                try liveAction(closure, state: property.text, slot: slot)
+                let target = try liveAction(closure, properties: properties, slot: slot, shared: shared)
+                live.targets.append(target)
                 live.actions[node] = slot
             } else {
                 stack.append(contentsOf: parts.reversed())
@@ -92,33 +110,39 @@ extension Parser {
         tree.liveView = live
     }
 
-    /// Synthesize (Int) -> Int around a mutation. The ordinary checker
+    /// Synthesize (T) -> T around a mutation. The ordinary checker
     /// handles typing and checked arithmetic, including overflow traps.
-    private mutating func liveAction(_ closure: NodeID, state: String, slot: Int) throws {
+    private mutating func liveAction(_ closure: NodeID, properties: [FileTree.LiveView.Slot],
+                                     slot: Int, shared: Bool) throws -> Int {
         let offset = Int(tree[closure].offset)
         let statements = tree.children(closure)
         guard statements.count == 1, let mutation = statements.first, tree[mutation].kind == .assign,
-              let lhs = tree.children(mutation).first, tree[lhs].kind == .reference, tree.text(lhs) == state else {
-            throw tree.file.error(offset, "expected one assignment to @State property '\(state)'")
+              let lhs = tree.children(mutation).first, tree[lhs].kind == .reference,
+              let target = properties.firstIndex(where: { $0.name == tree.text(lhs) }) else {
+            throw tree.file.error(offset, "expected one assignment to an @State property")
         }
+        let state = properties[target].name
+        let typeName = properties[target].isBool ? "Bool" : "Int"
         // Keep generated names out of the user's scope.
         var pending = [mutation]
         while let id = pending.popLast() {
             switch tree[id].kind {
             case .reference where tree.text(id) == state, .integer, .binary, .prefix: break
+            case .boolean where shared: break
             case .assign where id == mutation: break
-            default: throw tree.file.error(Int(tree[id].offset), "expected an integer expression using '\(state)'")
+            default: throw tree.file.error(Int(tree[id].offset), "expected a scalar expression using '\(state)'")
             }
             pending.append(contentsOf: tree.children(id))
         }
-        let type = tree.append(.reference, at: offset, text: "Int")
+        let type = tree.append(.reference, at: offset, text: typeName)
         let input = tree.append(.parameter, at: offset, text: "$input", children: [type])
         let value = tree.append(.reference, at: offset, text: "$input")
         let local = tree.append(.variable, at: offset, text: state, children: [type, value])
         let result = tree.append(.reference, at: offset, text: state)
         let exit = tree.append(.exit, at: offset, children: [result])
         let block = tree.append(.block, at: offset, children: [local, mutation, exit])
-        tree.functions.append(Function(name: "ftls_action1_\(slot)", offset: offset, parameters: [input],
-                                       result: "Int", body: block, isPublic: true))
+        tree.functions.append(Function(name: "ftls_action\(shared ? 2 : 1)_\(slot)", offset: offset, parameters: [input],
+                                       result: typeName, body: block, isPublic: true))
+        return target
     }
 }

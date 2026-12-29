@@ -195,8 +195,16 @@ public struct FileTree: Sendable {
         public let body: NodeID
         public let name: String
         public let navigation: Bool
-        public let state: String
-        public let initial: NodeID
+        public struct Slot: Sendable {
+            public let name: String
+            public let initial: NodeID
+            public let isBool: Bool
+        }
+        public let shared: Bool
+        public let slots: [Slot]
+        public var state: String { slots[0].name }
+        public var initial: NodeID { slots[0].initial }
+        public internal(set) var targets: [Int] = []
         public var actions: [NodeID: Int] = [:]
     }
     public internal(set) var liveView: LiveView?
