@@ -3,7 +3,7 @@ import FTLSCore
 /// FTV3 structural sites are assigned while checking both arms. No
 /// runtime counter, source offset or displayed value participates in an ID.
 struct SnapshotPlan: Sendable {
-    enum Source: Sendable { case state(Int), field(Int) }
+    enum Source: Sendable { case state(Int), field(Int), equalsTag(slot: Int, tag: UInt64) }
     struct Component: Sendable {
         let argument: Int
         let address: Int
@@ -40,6 +40,8 @@ struct SnapshotPlan: Sendable {
     private(set) var records: [Record] = []
     private(set) var actions: [UInt32] = []
     private(set) var replacements: [Int: [UInt64]] = [:]
+    private(set) var optionalSlots: [Int] = []
+    private(set) var optionalWrites: [Int: UInt64] = [:]
     let targets: [Int]
     let updates: [Range<Int>]
     let file: SourceFile
@@ -208,6 +210,20 @@ struct SnapshotPlan: Sendable {
                 }
             }
         }
+        func optionalTag(_ id: NodeID) throws -> UInt64 {
+            switch tree.text(id) {
+            case "nil": return 0
+            case "false": return 1
+            case "true": return 2
+            default: throw file.error(Int(tree[id].offset), "invalid Bool? literal")
+            }
+        }
+        optionalSlots = live.slots.indices.filter { index in
+            if case .optionalBool = live.slots[index].kind { return true }
+            return false
+        }
+        if !optionalSlots.isEmpty { minor = 6 }
+        optionalWrites = try live.optionalWrites.mapValues(optionalTag)
         schema = [70,84,83,51, minor,0,0,0, UInt8(live.slots.count),viewport ? 2 : 0,UInt8(actions.count),
                   UInt8(live.name.utf8.count), 0,0,0,0]
         schema += live.name.utf8
@@ -221,6 +237,9 @@ struct SnapshotPlan: Sendable {
             case .bool:
                 type = 2
                 value = tree.text(slot.initial) == "true" ? 1 : 0
+            case .optionalBool:
+                type = 5
+                value = try optionalTag(slot.initial)
             case .records:
                 type = 7
                 value = 0

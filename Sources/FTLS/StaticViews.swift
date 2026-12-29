@@ -691,6 +691,21 @@ private extension ViewBody {
     func snapshotCondition(_ expression: NodeID) throws -> (SnapshotPlan.Source, Bool) {
         let inverted = tree[expression].kind == .prefix && tree.text(expression) == "!"
         let test = inverted ? tree.children(expression).first! : expression
+        if tree[test].kind == .binary, let lhs = tree.children(test).first, let rhs = tree.children(test).last,
+           tree[lhs].kind == .reference, let live = tree.liveView,
+           let slot = live.slots.firstIndex(where: { $0.name == tree.text(lhs) }),
+           case .optionalBool = live.slots[slot].kind {
+            let op = tree.text(test)
+            if op == "??", tree[rhs].kind == .boolean {
+                // nil ?? true is true, so only an explicit false fails.
+                let fallback = tree.text(rhs) == "true"
+                return (.equalsTag(slot: slot, tag: fallback ? 1 : 2), inverted != fallback)
+            }
+            if ["==", "!="].contains(op), tree[rhs].kind == .reference, tree.text(rhs) == "nil" {
+                return (.equalsTag(slot: slot, tag: 0), inverted != (op == "!="))
+            }
+            throw error(test, "expected a Bool literal fallback or comparison with nil")
+        }
         if let (field, type) = recordField(test) {
             guard case .bool = type else { throw error(test, "expected a Bool record field") }
             return (.field(field), inverted)

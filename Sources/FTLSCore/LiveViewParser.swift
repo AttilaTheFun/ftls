@@ -106,7 +106,19 @@ extension Parser {
                 continue
             }
             let annotation = annotated ? try name().text : nil
+            let optionalBool = snapshot && annotation == "Bool" && token.text == "?" && !token.leadingSpace
+            if optionalBool { try advance() }
             try require("=")
+            if optionalBool {
+                guard ["nil", "false", "true"].contains(token.text) else {
+                    throw error("expected nil, false or true for Bool? state")
+                }
+                let initial = tree.append(token.text == "nil" ? .reference : .boolean, at: token.offset, text: token.text)
+                properties.append(.init(name: property.text, initial: initial, kind: .optionalBool))
+                try advance()
+                try separator(atTopLevel: true)
+                continue
+            }
             if snapshot, token.text == "CGSize" || (annotation == "CGSize" && token.text == ".") {
                 guard annotation == nil || annotation == "CGSize" else { throw error("expected CGSize state") }
                 let offset = token.offset
@@ -181,6 +193,9 @@ extension Parser {
                     }
                     if properties[target].record != nil {
                         live.replacements[live.targets.count] = tree.children(mutation).last!
+                    }
+                    if case .optionalBool = properties[target].kind {
+                        live.optionalWrites[live.targets.count] = tree.children(mutation).last!
                     }
                     live.targets.append(target)
                 }
@@ -351,6 +366,13 @@ extension Parser {
               let lhs = tree.children(mutation).first, tree[lhs].kind == .reference,
               let target = properties.firstIndex(where: { $0.name == tree.text(lhs) }) else {
             throw tree.file.error(offset, "expected one assignment to an @State property")
+        }
+        if case .optionalBool = properties[target].kind {
+            guard tree.text(mutation) == "=", let rhs = tree.children(mutation).last,
+                  tree[rhs].kind == .boolean || (tree[rhs].kind == .reference && tree.text(rhs) == "nil") else {
+                throw tree.file.error(offset, "expected assignment of nil, false or true to Bool? state")
+            }
+            return target
         }
         if case .size = properties[target].kind { throw tree.file.error(offset, "CGSize state is read-only") }
         if properties[target].record != nil {

@@ -3410,3 +3410,23 @@ guests retained identical bytes. SwiftPM passed 188 compiler and 45
 reference tests, both uncached Bazel tests passed, and Linux ARM64
 ABI and segment checks and 4,097 Node cases per profile passed.
 Game2048 still stops at its optional Bool on line 71. No timings.
+
+## Optional Bool state in shared screens
+
+The first 3.6 screen adapter change keeps nil, false and true distinct
+in initial state, conditional rendering and staged tap writes. Other
+[3.6 assignments](Documentation/SharedViews.md#minor-6-state-and-rendering)
+remain disabled. This change adds no general-purpose optional lowering.
+
+Official Swift compiled AxisProbe against Isomer for wasm32. Native FTLS
+and the browser Worker emitted the same 2,902 bytes. The guest returned
+489, 517, 449 and 489 bytes through nil, true, false and nil. Chromium
+checked both Bool fallbacks, nil tests, stable buttons, count changes,
+invalid tags, mismatched banks and fuel exhaustion in both update orders.
+An independent Node check rehydrated each result in a new instance.
+The previous nine probes retained byte identity.
+
+SwiftPM passed 189 compiler and 45 reference tests. Both uncached Bazel
+tests, Linux ARM64 ABI and segment checks and 4,097 Node cases per
+profile passed. Game2048 advances from the optional Bool at line 71
+to the optional Direction at line 74. No timings.

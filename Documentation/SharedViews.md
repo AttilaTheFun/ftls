@@ -1,4 +1,4 @@
-# FTV3 shared screen contract, revisions 3.0 through 3.5
+# FTV3 shared screen contract, revisions 3.0 through 3.6
 
 The FTLS compiler and Shaker verifier share these wire assignments.
 An assignment reserves a number. Enable an operation only after both ends
@@ -7,8 +7,9 @@ Keep `sharedView:true` on FTV2. The separate Worker request is
 `sharedView:3`. There is no automatic downgrade.
 
 Use the same minor version in FTS3 and every resulting FTV3 frame.
-Use the highest minor version required by the screen. Collection
-writes require minor 5. A root
+Use the highest minor version required by the screen. The additions listed
+under minor 6 require 3.6. Literal collection replacements require at
+least minor 5. A root
 GeometryReader requires minor 4, size state or offsets require minor 3,
 and record vectors require minor 2. Use minor 1 for a 3.1 operation
 and minor 0 for all other plans.
@@ -21,9 +22,9 @@ mismatched headers and operations newer than the declared version.
 
 Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
 Swift. The compiler checks a single screen with 1...32 state properties
-(Int, Bool, CGSize or a bounded record vector). Only a root
+(Int, Bool, Bool?, CGSize or a bounded record vector). Only a root
 GeometryReader requests inputs. A condition reads one Bool property
-or field, optionally negated.
+or field, optionally negated, or tests a Bool? as described under minor 6.
 The guest computes current interpolated Int values and selects
 conditional string literals. Frame dimensions can read the viewport.
 Color channels must be constants. The first emitter checks the
@@ -72,10 +73,12 @@ Wasm memory as a Swift struct. Snapshot and schema lengths include headers.
 | 8704..<9216 | Inputs, 64 cells |
 | 9216..<11264 | Current rows if present, otherwise zero |
 | 11264..<11520 | Current heights from 3.3, otherwise zero |
-| 11520..<12800 | Reserved, zero |
+| 11520..<11776 | Current set members from 3.6, otherwise zero |
+| 11776..<12800 | Reserved, zero |
 | 12800..<14848 | Candidate rows if present, otherwise zero |
 | 14848..<15104 | Candidate heights from 3.3, otherwise zero |
-| 15104..<16384 | Reserved, zero |
+| 15104..<15360 | Candidate set members from 3.6, otherwise zero |
+| 15360..<16384 | Reserved, zero |
 | 16384..<65536 | Snapshot, maximum 49,152 bytes |
 
 Copy and validate the schema before calling any export. Keep an owned
@@ -83,8 +86,8 @@ copy. The host owns state, input values, the installed tree and the
 generation number. Before every call supply current state, initialize
 candidate state from current state and populate inputs. Zero unused cells.
 A plan may write only to its returned span. An action may write only to
-cells in its returned mask and the associated candidate row span
-for a selected vector in 3.5. Keep the schema and all bytes outside
+cells in its returned mask and the associated candidate spans
+for selected vectors from 3.5 or sets and sizes from 3.6. Keep the schema and all bytes outside
 these authorized spans unchanged. Discard the
 instance on any failure. A fresh instance hydrated from host state must
 produce the same result for the same inputs. Never rely on guest globals
@@ -97,7 +100,7 @@ The first 16 bytes are the following fields in order.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTS3 |
-| 4 | u16 | Minor version, 0 through 5 |
+| 4 | u16 | Minor version, 0 through 6 |
 | 6 | u16 | Total schema bytes, 17...8192 |
 | 8 | u8 | State count S, 0...32 |
 | 9 | u8 | Input count I, 0...64 |
@@ -113,8 +116,9 @@ duplicates. The order defines the zero-based cells and action indices.
 
 * State descriptor — type u8, name length u8, reserved u16 zero,
   initial cell u64, then the property name. Types 1 and 2 mean Int and
-  Bool. Reserve 3 for binary64, 4 for optional Int, 5 for optional Bool,
-  6 for point and 8 for a bounded set. Type 7 is a bounded record vector.
+  Bool. Reserve 3 for binary64, 4 for optional Int and 6 for point.
+  Minor 6 assigns 5 for optional Bool, 8 for a bounded set and 9 for
+  an optional enum. Type 7 is a bounded record vector.
   Type 10 is CGSize, available starting in 3.3.
   State in 3.0 and 3.1 only allows types 1 and 2. Type 3 is available for inputs.
 * Input descriptor — stable input ID u32, type u8, three zero bytes.
@@ -213,7 +217,7 @@ entry cost. Each row compares its key to at most 31 earlier keys.
 | Minor | Allowed function types |
 | --- | --- |
 | 0, 1, 2 | `() → i32`, `(i32) → i32` |
-| 3, 4, 5 | The same two types plus `() → ()` |
+| 3, 4, 5, 6 | The same two types plus `() → ()` |
 
 The emitter declares the signatures in table order. Plan and action
 exports always use the first type. Typed scalar mutations are private
@@ -236,11 +240,11 @@ Preserve both components together by name and type when slots move.
 
 Both height arrays have **32 cells**. Require eight zero bytes for
 each non-size slot and for **every index at or beyond the state count**
-in both arrays. Keep 11520..<12800 and 15104..<16384 zero. If no
+in both arrays. Through 3.5 keep 11520..<12800 and 15104..<16384 zero. If no
 record vector is declared, keep both 2048-byte row regions zero too.
 For earlier minor versions the entire original tails remain zero.
 
-Sizes remain read-only from 3.3 through 3.5. Reject size bits in action masks and
+Sizes remain read-only from 3.3 through 3.5. In these versions reject size bits in action masks and
 any change to a size component. Validate both banks before use.
 Run actions and the proposed redraw on private copies. A rejected
 action, including a trap or a failed redraw, leaves **both installed
@@ -376,6 +380,77 @@ frame. Reject invalid output, stale events or mismatched layouts
 without publishing either the scalar or vector change. Preserve the
 last installed banks, tree, undo history and IDs on any failure.
 
+### Minor 6 state and rendering
+
+These are the agreed assignments for the entire 3.6 series. Check
+support for each actual type, record, signature and action. Refuse
+unsupported features before installation. A minor alone does not
+enable any feature. Retain the 3.5 memory, exports, function types,
+limits, tap events and optional viewport pair. The current compiler
+enables only the optional Bool addition from this section.
+
+**State descriptors.** The following tags extend the 3.5 state types.
+The initial cell and both state banks use the same encoding. Validate
+whole cells before calls, copy current state to candidate state, check
+returned masks and candidate values after each action and before redraw,
+and preserve both installed banks on any failure.
+
+* Type 5 is Bool?. A whole u64 is 0 for nil, 1 for false or 2 for true.
+  Reject all other values including a nonzero upper half. A Bool? is
+  distinct from Bool for migration. The guest traps before plan or
+  action stores for any invalid tag or mismatched candidate cell. It owns one ordinary mask bit.
+  The compiler accepts explicit Bool? with a nil, false or true literal,
+  assignments of these literals, tests against nil using == and !=,
+  and ?? with a Bool literal in conditions. The guest computes flags
+  for the existing condition and text operations. No optional tags
+  reach the renderer.
+* Type 9 is a named optional enum. After the property name read u8 enum
+  name length, u8 case count (1...32), two zero bytes, the enum name,
+  then the case names each prefixed by its u8 byte length. Use the same
+  identifier, case order, uniqueness and tag rules as a type 9 field.
+  Zero means nil. Refuse layout changes on migration and inconsistent
+  descriptions of the same enum. One ordinary mask bit selects the tag.
+* Type 8 is one bounded Set<Int> per screen. No descriptor suffix.
+  The initial cell is zero. The live cell is the count 0...32.
+  Current members occupy 11520..<11776 and candidates 15104..<15360.
+  Use 32 standard wasm32 Int cells with zero high halves, strictly
+  increasing in signed order. Zero unused cells. Its mask bit covers
+  the candidate count and that 256-byte span together. Both spans are
+  zero without a set. Keep 11776..<12800 and 15360..<16384 zero.
+* A writable type 10 uses the existing paired size layout. One bit
+  selects both candidate components. A type 7 writer may build rows
+  dynamically under the same 3.5 bounds. Include every possible write
+  in the declared mask. Only publish fully validated candidates. When
+  unsupported, reject the declared capability even on an inactive path.
+
+**View operations.** Use the previous completed target ID, empty text
+and the exact argument counts below. All numeric values must be finite.
+Apply modifiers in order. Font operations target Text or a completed
+text key. Other operations target a completed view. There are no new
+imports, event kinds, host evaluations or persistent scratch regions.
+
+| Code | Operation | Arguments |
+| ---: | --- | --- |
+| 35 | Rounded clip | Radius f64 in 0...65536 |
+| 36 | Default shadow | Radius f64 in 0...65536 |
+| 37 | Opacity | Alpha f64 in 0...1 |
+| 39 | Centered uniform scale | Factor f64 in 0...16 |
+| 40 | Font weight | u64 index, 0 regular, 1 bold, 2 black |
+| 41 | System font | Size f64 in 0...65536, weight as in 40, design u64 0 default or 1 rounded |
+| 42 | Multiline alignment | u64 index, 0 leading, 1 center, 2 trailing |
+| 48 | Ignore all safe areas | No arguments |
+
+Represent a solid color view by a rectangle and fill. For nested
+geometry accept only a proven full-viewport proposal, with no new
+input IDs. Keep layout math and helper calls in the guest. Lower ranges
+and filtered rows into existing records. A key moving between two
+complementary partitions of the same collection must keep its node
+and descendant IDs. Distinguish unrelated loop sites. Reject duplicate
+keys before filtering, collisions, budget overruns and unsupported
+layouts. Toolbar symbols, plain accessibility labels, appearance,
+drag, scheduled work and animation bindings are deferred to 3.7.
+
+
 ## Snapshot at 16384
 
 A successful plan returns 16...49152 bytes. Copy that many bytes and
@@ -384,7 +459,7 @@ validate before rendering. Zero, negative or larger lengths are errors.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTV3 |
-| 4 | u16 | Minor version, 0 through 5 |
+| 4 | u16 | Minor version, 0 through 6 |
 | 6 | u16 | Record count, 1...1024, including structural markers |
 | 8 | u32 | Exact byte length, equal to the export result |
 | 12 | u32 | Reserved, zero |
@@ -516,9 +591,8 @@ records. Reserve the following space so the verifier can group its checks.
 | --- | --- |
 | 26–27 | Grid and row |
 | 31–34 | Keyed collection identity and record metadata. The guest flattens iteration |
-| 35–37, 39 | Corner radius, shadow, opacity and clipping |
-| 40–47 | Font weight, system font, multiline alignment, text metrics and editing |
-| 48–55 | Geometry, alignment, safe areas and layout constraints |
+| 43–47 | Text metrics and editing |
+| 49–55 | Geometry, alignment and layout constraints |
 | 58–63 | Toolbar, image, accessibility label and navigation |
 | 64–79 | Lifecycle, drag, focus, timer and other input bindings |
 | 80–95 | Animation transactions, transitions and stable keyed movement |
@@ -536,7 +610,9 @@ records. Reserve the following space so the verifier can group its checks.
    event kind. Dispatch at most once on a private copy. The i32 result is
    an unsigned 32-bit write mask, including bit 31. Zero is a valid no-op.
    Bit i selects candidate cell i. Require a subset of the declared write
-   mask. For a type 7 bit in minor 5 include the candidate row span.
+   mask. From minor 5 a type 7 bit includes the candidate row span.
+   From minor 6 a type 8 bit includes its member span and a type 10
+   bit includes its corresponding height cell.
    Reject any changed cell outside the returned mask, including
    unused cells. Validate every selected value before applying any of them.
 3. Render the proposed state through a clean plan invocation using the
