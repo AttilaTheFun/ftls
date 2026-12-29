@@ -186,6 +186,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { record in
+            record.children.contains { child in
+                child.required == true && !child.type.contains(".") && record.fields.indices.contains(child.index) &&
+                    (record.storedDefaults ?? 0) & (1 << child.index) != 0
+            }
+        }) == true { return 75 }
         if records?.contains(where: {
             ($0.parsingOnly == true && $0.indirect) || $0.members?.contains(where: {
                 $0.form == .optionalTextTransform || $0.form == .selfValue || $0.form == .optionalText

@@ -230,8 +230,8 @@ final class ValueChecker {
 
     /// A property initializer belongs to the declaring type's file, even
     /// when an extension supplies the constructor. It cannot see parameters
-    /// or a partially initialized self. Only independent literal trees are
-    /// accepted, so there are no calls into other user initializers here.
+    /// or a partially initialized self. Accept literal trees and empty
+    /// argument lists for the field type's own initializer.
     private func initializeDefaults(_ storage: Value) throws {
         guard let layout = index.layouts[storage.type] else { return }
         // Swift gives mutable optional properties without an explicit
@@ -266,9 +266,10 @@ final class ValueChecker {
             }
         }
         for (field, node) in layout.defaults {
-            let nested = tree[node].kind == .call && tree.children(node).isEmpty &&
-                field.type == .record(storage.type.name + "." + tree.text(node))
-            guard literal(node) || nested else { throw error(node, "expected a literal stored property default") }
+            let constructor = tree[node].kind == .call && tree.children(node).isEmpty &&
+                field.type == index.resolve(tree.text(node), owner: storage.type) &&
+                index.records[field.type.name] != nil
+            guard literal(node) || constructor else { throw error(node, "expected a literal or a call to the field type with no arguments") }
             let value = project(storage, field)
             let mark = temporaries.count
             initializeResult(value, from: try require(node, field.type))

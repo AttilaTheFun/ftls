@@ -705,9 +705,10 @@ struct ValueIndex: Sendable {
                 case .floating: spelling = "Double"
                 case .boolean: spelling = "Bool"
                 case .string: spelling = "String"
-                case .call where tree.children(value).isEmpty && records[name + "." + tree.text(value)] != nil:
+                case .call where tree.children(value).isEmpty &&
+                    (records[name + "." + tree.text(value)] != nil || records[tree.text(value)] != nil):
                     spelling = tree.text(value)
-                default: throw tree.file.error(Int(tree[value].offset), "expected a literal field default or explicit type")
+                default: throw tree.file.error(Int(tree[value].offset), "expected a literal, a record initializer with no arguments or an explicit field type")
                 }
             }
             let file = tree.privateNominals.contains(record.name) ? tree.file.name : nil

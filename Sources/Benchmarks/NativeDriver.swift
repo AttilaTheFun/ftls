@@ -346,6 +346,30 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let source = """
+        public struct Preferences: Equatable {
+            public var title = ""
+            public var state = State()
+            public init() {}
+            public struct State: Equatable {
+                public var user: String
+                public var labels = Labels()
+                public var level: Int?
+                public init(user: String = "", level: Int? = nil) {
+                    self.user = user
+                    self.level = level
+                }
+            }
+        }
+        public struct Labels: Codable, Equatable {
+            public var title: String
+            public var first: String
+            public var second: String
+            public init(title: String = "", first: String = "", second: String = "") {
+                self.title = title + "!"
+                self.first = first
+                self.second = second
+            }
+        }
         public struct Fields: Hashable {
             public let first: String
             public let second: String
@@ -377,6 +401,13 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
         import Payloads
         for n in 0..<100 {
             let s = String(repeating: String(n), count: 32)
+            let initial = Preferences()
+            var changed = initial
+            precondition(initial.state.labels.title == "!")
+            changed.state = Preferences.State(user: s, level: n)
+            changed.state.labels.first = s
+            precondition(changed.state.labels.first == s && changed.state.level == n)
+            precondition(changed != initial && initial.state.labels.first.isEmpty)
             let fields = Fields(s)!
             let dictionary = [fields: n]
             precondition(dictionary[Fields(s)!] == n && Fields("") == nil)

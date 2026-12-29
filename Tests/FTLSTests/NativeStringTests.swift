@@ -1134,3 +1134,47 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let unsupported = source.replacingOccurrences(of: "let path: String", with: "let path: String?")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(unsupported, to: .arm64(.linux)) }
 }
+
+@Test func inferredRecordDefaultAcrossFiles() throws {
+    let labels = SourceFile(name: "Labels.swift", source: """
+        public struct Labels: Codable, Equatable, Sendable {
+            public var title: String
+            public var first: String
+            public var second: String
+            public init(title: String = "", first: String = "", second: String = "") {
+                self.title = title + "!"
+                self.first = first
+                self.second = second
+            }
+        }
+        """)
+    func compile(_ field: String, mode: Configuration.TypeChecking = .compatible) throws -> ModuleInterface {
+        let parent = SourceFile(name: "A.swift", source: """
+            public struct Settings: Equatable, Sendable {
+                public var user: String
+                public var labels \(field)
+                public var level: Int?
+                public init(user: String, level: Int? = nil) {
+                    self.user = user
+                    self.level = level
+                }
+            }
+            """)
+        var session = Compiler(configuration: .init(typeChecking: mode),
+                               module: NativeModule("Defaults", runtime: true)).makeSession()
+        session.update(parent)
+        session.update(labels)
+        _ = try session.compile(to: .arm64(.linux))
+        let snapshot = session.moduleInterface
+        return try #require(snapshot)
+    }
+    let api = try compile("= Labels()")
+    #expect(api.version == 75)
+    #expect(try compile("= Labels()", mode: .fast) == api)
+    #expect(try compile(": Labels = Labels()") == api)
+    let restored = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
+    #expect(try restored.swiftDeclarations().contains("var `labels`: `Labels`"))
+    #expect(throws: CompilerDiagnostic.self) { try compile("= Labels()", mode: .explicit) }
+    #expect(throws: CompilerDiagnostic.self) { try compile("= Unknown()") }
+    #expect(throws: CompilerDiagnostic.self) { try compile(": Labels = Unknown()") }
+}
