@@ -2300,6 +2300,23 @@ Local checks passed 146 compiler, 9 inventory and 32 differential tests,
 both drivers, both Bazel targets and both worker modes. Node passed the
 Unicode scalar sweep and invalid boundaries in Fast and Compatible modes.
 
+### Reproducible browser staging
+
+At `b65b2b53` on Linux ARM64 with Swift 6.4.2 and its matching WASI
+SDK, repeating the combined bridge compile and link changed bytes
+10,149,709 through 10,149,724 of the stripped reactor (one-based).
+The linker map placed them in the bridge object's 16-byte
+`.swift_modhash` entry. Both compiler objects' entries matched.
+Changing only the absolute bridge output path reproduced the difference.
+
+The [Worker build](Tools/BrowserWorker/README.md#reproducing-a-staged-build)
+now gives the bridge a separate compile step and relative output name.
+With this change applied to the pinned sources, two clean git archives
+at different roots passed the Chromium checks and produced identical
+copies of all four files. Shaker independently reproduced the reactor
+digest with the same inputs. This check covers the specified toolchain
+and source revision. It makes no cross-version guarantee.
+
 ## VisorProtocol edit replay
 
 At eebfcd6, the SwiftPM and Bazel builds of the replay tool both passed
