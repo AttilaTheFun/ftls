@@ -4004,3 +4004,30 @@ trapped without changing memory. Valid draws recovered. Debug and
 optimized Chromium checks passed. Native and Worker bytes matched on
 33 fixtures including the previous 32 unchanged. SwiftPM passed 222
 compiler and 50 reference tests. Both uncached Bazel tests passed.
+
+## Safe area background and multiline alignment
+
+The earlier compiler refused the solid background modifier at 14:34
+and the message's multiline alignment during snapshot emission. The
+guest now marks a solid root background for safe area coverage and
+keeps both layout proposals intact. It emits leading, center and
+trailing alignment on Text using FTV3.6 tags.
+
+The 20,075-byte board fixture combines the score row, tiles, both end
+cards and caption. Across 120 draws it preserved IDs, card precedence,
+tile effects and viewport frames. Two 32-row draws each used 15,750
+bytes and kept 128 distinct view IDs after reversal and partition
+changes. Duplicate keys trapped before writes and a valid draw recovered.
+Swift 6.4.2 compiled all eight rendering fixtures to WASI objects
+against the Isomer SDK.
+
+This fixture omits navigation, lifecycle, gestures, card buttons and
+rules. The complete Game2048 source still stops at 242:30 on
+`resetGame()`. Dynamic collection edits and calls between helpers
+are next for game logic.
+
+SwiftPM passed 223 compiler and 50 reference tests. Both uncached
+Bazel tests passed. Debug and optimized Chromium passed. The Worker
+and native compiler emitted identical bytes for 36 guests. Across
+the ten pinned samples, Counter still runs and updates twice. The
+other nine keep the same diagnostics as the rounded clip build.
