@@ -24,7 +24,7 @@ nonexecutable stack. For a hosted application the final linker determines
 segment permissions. For example, link a Swift client on Linux with
 
 ```sh
-swiftc -Xlinker -z -Xlinker separate-code main.swift Library.o -o client
+swiftc -use-ld=bfd -Xlinker -z -Xlinker separate-code main.swift Library.o -o client
 readelf -lW client
 ```
 
@@ -35,7 +35,10 @@ executable `PT_LOAD`. This occurred in a stock Swift reference client
 and in a mixed client using the Swift-built runtime. Inspect the final
 ELF program headers even when the FTLS object's code section is read-only.
 
-The SwiftPM tools and test targets request separate code pages on Linux.
+The SwiftPM tools, test targets and native benchmark clients on Linux
+require GNU ld.bfd with support for `-z separate-code`. They select BFD
+explicitly because some Swift distributions default to gold, which rejects
+that option.
 The benchmark harness also checks Linux client program headers before
 running them. Library consumers control their own final link.
 

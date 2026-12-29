@@ -69,7 +69,7 @@ func checkWorker() throws {
     let extra = stage ? ["-Xlinker", "--strip-all"] : []
     try run(swift + extra + reactor, in: work)
     #if os(Linux)
-    let hostLink = ["-Xlinker", "-z", "-Xlinker", "separate-code"]
+    let hostLink = ["-use-ld=bfd", "-Xlinker", "-z", "-Xlinker", "separate-code"]
     #else
     let hostLink: [String] = []
     #endif

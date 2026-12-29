@@ -36,7 +36,9 @@ func linkNative(_ command: [String], input: String? = nil) throws {
     guard let i = command.lastIndex(of: "-o"), i + 1 < command.count else {
         throw Failure("expected an explicit native output path")
     }
-    try run(command + ["-Xlinker", "-z", "-Xlinker", "separate-code"], input: input)
+    // Swift distributions can default to gold, which rejects separate-code.
+    let linker = command.first == "swiftc" ? "-use-ld=bfd" : "-fuse-ld=bfd"
+    try run(command + [linker, "-Xlinker", "-z", "-Xlinker", "separate-code"], input: input)
     try checkLoadSegments(command[i + 1])
     #else
     try run(command, input: input)

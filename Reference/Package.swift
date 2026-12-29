@@ -4,7 +4,7 @@ import PackageDescription
 // Some Linux toolchains put writable Swift metadata in .rodata. Keep
 // code on separate pages without imposing unsafe flags on library users.
 let hostLink: [LinkerSetting] = [
-    .unsafeFlags(["-Xlinker", "-z", "-Xlinker", "separate-code"], .when(platforms: [.linux])),
+    .unsafeFlags(["-use-ld=bfd", "-Xlinker", "-z", "-Xlinker", "separate-code"], .when(platforms: [.linux])),
 ]
 
 // SwiftSyntax is deliberately outside the production dependency graph.
