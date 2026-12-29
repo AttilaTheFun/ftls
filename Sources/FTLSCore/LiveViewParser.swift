@@ -179,6 +179,9 @@ extension Parser {
                     guard !live.targets[start...].contains(target) else {
                         throw tree.file.error(Int(tree[mutation].offset), "expected one assignment per state slot")
                     }
+                    if properties[target].record != nil {
+                        live.replacements[live.targets.count] = tree.children(mutation).last!
+                    }
                     live.targets.append(target)
                 }
                 live.updates.append(start..<live.targets.count)
@@ -215,6 +218,7 @@ extension Parser {
         }
         try expect("Identifiable", "{")
         var fields: [(name: String, type: FileTree.LiveView.Record.Field)] = []
+        var initialization: [FileTree.LiveView.Record.Initialization] = []
         while token.text != "}" {
             let constant = try take("let")
             if !constant { try require("var") }
@@ -223,28 +227,32 @@ extension Parser {
                 throw tree.file.error(field.offset, "expected up to eight distinct fields")
             }
             let kind: FileTree.LiveView.Record.Field
+            var defaulted = false
             if try take(":") {
                 let annotation = try name().text
                 if annotation == "Int" { kind = .int }
                 else if annotation == "Bool" { kind = .bool }
                 else if let tags, annotation == tags.name {
                     try expect("?", "=", "nil")
+                    defaulted = true
                     kind = .optionalEnum(tags.name, tags.cases)
                 } else { throw error("expected Int, Bool or an optional tag enum") }
             } else {
                 try expect("=", "false")
+                defaulted = true
                 kind = .bool
             }
             if field.text == "id" {
                 guard constant, case .int = kind else { throw error("expected let id: Int") }
             }
             fields.append((field.text, kind))
+            initialization.append(defaulted ? (constant ? .fixedZero : .defaultZero) : .required)
             try separator()
         }
         guard let key = fields.firstIndex(where: { $0.name == "id" }) else { throw error("missing let id: Int") }
         try advance()
         try separator(atTopLevel: true)
-        return .init(name: type, fields: fields, key: key)
+        return .init(name: type, fields: fields, initialization: initialization, key: key)
     }
 
     /// Accept only wrappers whose entire body is a known modifier. The
@@ -304,18 +312,57 @@ extension Parser {
         try expect("*", ")", "{")
     }
 
+    private func rejectCollectionMutation(_ node: NodeID, properties: [FileTree.LiveView.Slot]) throws {
+        // Follow only the receiver. Avoid attributing unrelated operations
+        // inside argument expressions to the state vector.
+        var receiver = node
+        var member: String?
+        var subscripted = false
+        while let parent = tree.children(receiver).first {
+            switch tree[receiver].kind {
+            case .invoke, .transform, .builder: break
+            case .member: member = tree.text(receiver)
+            case .subscriptCall: subscripted = true
+            default: return
+            }
+            receiver = parent
+        }
+        guard tree[receiver].kind == .reference,
+              properties.contains(where: { $0.name == tree.text(receiver) && $0.record != nil }) else { return }
+        let operation: String
+        if subscripted, let member { operation = "field update '.\(member)'" }
+        else if subscripted { operation = "subscript update" }
+        else if let member { operation = "'\(member)'" }
+        else { return }
+        throw tree.file.error(Int(tree[node].offset), "unsupported record array \(operation), assign a complete array literal")
+    }
+
     /// Synthesize (T) -> T around a mutation. The ordinary checker
     /// handles typing and checked arithmetic, including overflow traps.
     private mutating func liveAction(_ mutation: NodeID, properties: [FileTree.LiveView.Slot],
                                      slot: Int, shared: Bool) throws -> Int {
         let offset = Int(tree[mutation].offset)
+        if tree[mutation].kind == .assign, let lhs = tree.children(mutation).first {
+            try rejectCollectionMutation(lhs, properties: properties)
+        } else {
+            try rejectCollectionMutation(mutation, properties: properties)
+        }
         guard tree[mutation].kind == .assign,
               let lhs = tree.children(mutation).first, tree[lhs].kind == .reference,
               let target = properties.firstIndex(where: { $0.name == tree.text(lhs) }) else {
             throw tree.file.error(offset, "expected one assignment to an @State property")
         }
         if case .size = properties[target].kind { throw tree.file.error(offset, "CGSize state is read-only") }
-        guard properties[target].record == nil else { throw tree.file.error(offset, "record arrays are read-only") }
+        if properties[target].record != nil {
+            if let value = tree.children(mutation).last {
+                try rejectCollectionMutation(value, properties: properties)
+            }
+            guard tree.text(mutation) == "=", let value = tree.children(mutation).last,
+                  tree[value].kind == .array else {
+                throw tree.file.error(offset, "expected a complete record array literal")
+            }
+            return target
+        }
         let state = properties[target].name
         let typeName = properties[target].isBool ? "Bool" : "Int"
         // Keep generated names out of the user's scope.

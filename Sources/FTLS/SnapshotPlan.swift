@@ -39,6 +39,7 @@ struct SnapshotPlan: Sendable {
     private(set) var schema: [UInt8] = []
     private(set) var records: [Record] = []
     private(set) var actions: [UInt32] = []
+    private(set) var replacements: [Int: [UInt64]] = [:]
     let targets: [Int]
     let updates: [Range<Int>]
     let file: SourceFile
@@ -129,6 +130,61 @@ struct SnapshotPlan: Sendable {
         return id
     }
 
+    private func replacement(_ array: NodeID, record: FileTree.LiveView.Record,
+                             tree: FileTree) throws -> [UInt64] {
+        let elements = tree.children(array)
+        guard elements.count <= maximumRows else {
+            throw file.error(Int(tree[array].offset), "replacement exceeds the safe row count of \(maximumRows)")
+        }
+        var keys = Set<UInt64>()
+        var result: [UInt64] = []
+        for element in elements {
+            let offset = Int(tree[element].offset)
+            guard tree[element].kind == .call, tree.text(element) == record.name else {
+                throw file.error(offset, "expected a memberwise \(record.name) initializer")
+            }
+            var args = tree.children(element)[...]
+            var row = Array(repeating: UInt64(0), count: 8)
+            for (index, field) in record.fields.enumerated() {
+                if case .fixedZero = record.initialization[index] { continue }
+                guard let arg = args.first, tree[arg].kind == .argument, tree.text(arg) == field.name,
+                      let value = tree.children(arg).first else {
+                    if case .defaultZero = record.initialization[index] { continue }
+                    throw file.error(offset, "expected argument '\(field.name)' in declaration order")
+                }
+                args = args.dropFirst()
+                let position = Int(tree[value].offset)
+                if tree[value].kind == .reference, tree.text(value) != "nil" {
+                    throw file.error(position, "record fields require literals, cannot read '\(tree.text(value))'")
+                }
+                switch field.type {
+                case .int:
+                    let negative = tree[value].kind == .prefix && tree.text(value) == "-"
+                    let literal = negative ? tree.children(value).first! : value
+                    guard tree[literal].kind == .integer else { throw file.error(position, "expected Int literal") }
+                    let bits = try tree.literal(literal, .int, negative: negative, target: .wasm).1
+                    row[index] = UInt64(UInt32(truncatingIfNeeded: bits))
+                    if index == record.key, !keys.insert(row[index]).inserted {
+                        throw file.error(position, "duplicate record id")
+                    }
+                case .bool:
+                    guard tree[value].kind == .boolean else { throw file.error(position, "expected Bool literal") }
+                    row[index] = tree.text(value) == "true" ? 1 : 0
+                case .optionalEnum(_, let cases):
+                    if tree[value].kind == .reference, tree.text(value) == "nil" { continue }
+                    guard tree[value].kind == .member, tree.children(value).isEmpty,
+                          let tag = cases.firstIndex(of: tree.text(value)) else {
+                        throw file.error(position, "expected nil or an enum case")
+                    }
+                    row[index] = UInt64(tag + 1)
+                }
+            }
+            guard args.isEmpty else { throw file.error(offset, "unexpected record argument") }
+            result += row
+        }
+        return result
+    }
+
     mutating func finish(_ live: FileTree.LiveView, tree: FileTree) throws {
         guard scopes.count == 1, actions.count == updates.count, text.isEmpty, validName(live.name) else {
             throw file.error(0, "invalid snapshot screen or bindings")
@@ -143,6 +199,14 @@ struct SnapshotPlan: Sendable {
             var bytes = 0
             for loop in loops { for record in records[loop] { bytes += record.bytes.count } }
             maximumRows = min(32, 1 + (1024 - records.count) / perRow, 1 + (49_152 - size) / bytes)
+        }
+        if let vector, let record = live.slots[vector.slot].record, !live.replacements.isEmpty {
+            minor = 5
+            for update in targets.indices {
+                if let array = live.replacements[update] {
+                    replacements[update] = try replacement(array, record: record, tree: tree)
+                }
+            }
         }
         schema = [70,84,83,51, minor,0,0,0, UInt8(live.slots.count),viewport ? 2 : 0,UInt8(actions.count),
                   UInt8(live.name.utf8.count), 0,0,0,0]

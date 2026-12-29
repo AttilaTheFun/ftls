@@ -427,8 +427,10 @@ Only publish them together with a successful redraw. Check the minor
 version before decoding. Filled shapes, backgrounds, title display mode
 and default scroll anchor need 3.1, even in a conditional arm that is
 currently hidden. A record array needs 3.2. Populate both banks and
-the row count before rendering. Treat the array as read-only and
-retain the previous tree on any trap. CGSize state or an offset
+the row count before rendering. Arrays remain read-only through
+3.4. In 3.5 validate the selected candidate count and entire row
+span after the action returns, including unused bytes, before a
+private redraw. Retain the previous tree on any trap. CGSize state or an offset
 requires 3.3. Zero unused height cells in both banks. Validate both
 components and every offset as finite binary64 values in
 −65536...65536. For a 3.4 GeometryReader, supply the viewport in

@@ -361,7 +361,7 @@ private let board = #"""
             try compiler.compile(board.replacingOccurrences(of: from, with: to))
         }
     }
-    for change in ["Button(\"Toggle\") { list = [] }", "ForEach(list) { i in Button(\"Toggle\") { flag = !flag } }"] {
+    for change in ["Button(\"Toggle\") { list += [] }", "ForEach(list) { i in Button(\"Toggle\") { flag = !flag } }"] {
         #expect(throws: CompilerDiagnostic.self) {
             try compiler.compile(bare.replacingOccurrences(of: "Button(\"Toggle\") { flag = !flag }", with: change))
         }
@@ -467,4 +467,102 @@ private let viewportProbe = #"""
             try compiler.compile(viewportProbe.replacingOccurrences(of: from, with: to))
         }
     }
+}
+
+private let standings = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct ResultRow: Identifiable {
+        let id: Int
+        var points: Int
+        var leader = false
+    }
+
+    struct Standings: View {
+        @State private var round = 0
+        @State private var results: [ResultRow] = []
+        var body: some View {
+            VStack {
+                Text("Round \(round)")
+                ForEach(results) { result in
+                    HStack {
+                        Text("Player \(result.id)")
+                        if result.leader { Text("Leader") }
+                        Text("\(result.points) pts")
+                    }
+                }
+                Button("Start") {
+                    results = [
+                        ResultRow(id: 7, points: 21, leader: true),
+                        ResultRow(id: 3, points: 15),
+                        ResultRow(id: 9, points: 12)
+                    ]
+                    round = 1
+                }
+                Button("Final") {
+                    round += 1
+                    results = [
+                        ResultRow(id: 9, points: 34, leader: true),
+                        ResultRow(id: 7, points: 31)
+                    ]
+                }
+                Button("Reset") { results = []; round = 0 }
+            }
+        }
+    }
+    """#
+
+@Test func snapshotReplacements() throws {
+    let compiler = Compiler.snapshotView()
+    _ = try compiler.compile(standings)
+    let first = "ResultRow(id: 7, points: 21, leader: true)"
+    func refused(_ source: String, _ message: String, at needle: String? = nil) throws {
+        do {
+            _ = try compiler.compile(source)
+            Issue.record("accepted \(message)")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.message.contains(message), "\(error)")
+            if let needle {
+                let start = try #require(source.range(of: needle)?.lowerBound)
+                #expect(error.offset == source[..<start].utf8.count, "\(error)")
+            }
+        }
+    }
+    for (operation, name) in [
+        ("results.append(\(first))", "append"), ("results.removeAll()", "removeAll"),
+        ("results.removeAll { $0.leader }", "removeAll"),
+        ("results = results.filter { $0.leader }", "filter"),
+        ("results[0].points = 12", "field update '.points'"),
+        ("results[0] = \(first)", "subscript update")
+    ] {
+        try refused(standings.replacingOccurrences(of: "results = []", with: operation), name)
+    }
+    for (edit, message) in [
+        ("ResultRow(id: 7)", "expected argument 'points'"),
+        ("ResultRow(points: 1, id: 7)", "expected argument 'id'"),
+        ("ResultRow(id: 7, points: round)", "require literals"),
+        ("ResultRow(id: 7, points: 1 + 2)", "expected Int literal"),
+        ("ResultRow(id: 7, points: 1, leader: 1)", "expected Bool literal"),
+        ("ResultRow(id: 7, points: 1, other: true)", "unexpected record argument"),
+        ("Wrong(id: 7, points: 1)", "memberwise")
+    ] {
+        try refused(standings.replacingOccurrences(of: first, with: edit), message)
+    }
+    let second = "3, points: 15"
+    try refused(standings.replacingOccurrences(of: second, with: "7, points: 15"),
+                "duplicate record id", at: "7, points: 15")
+    try refused(standings.replacingOccurrences(of: second, with: "2147483648, points: 15"),
+                "out of range", at: "2147483648")
+    let rows = (0...32).map { "ResultRow(id: \($0), points: 0)" }.joined(separator: ",")
+    try refused(standings.replacingOccurrences(of: "results = []", with: "results = [\(rows)]"),
+                "safe row count of 32")
+    let tile = "Tile(id: -1, row: 1, col: 0, value: 4)"
+    let other = "Tile(id: -2147483648, row: 1, col: 0, value: 8, entering: .up)"
+    let sample = board.replacingOccurrences(of: "ForEach(tiles)", with:
+        "Button(\"Set\") { tiles = [\(tile), \(other)] }\nForEach(tiles)")
+    let explicit = sample.replacingOccurrences(of: "value: 4)", with: "value: 4, merging: false, entering: nil)")
+    #expect(try compiler.compile(sample) == compiler.compile(explicit))
+    try refused(sample.replacingOccurrences(of: ".up", with: ".invalid"), "enum case", at: "invalid")
 }
