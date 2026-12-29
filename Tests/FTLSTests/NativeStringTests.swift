@@ -1099,3 +1099,38 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
     }
 }
+
+@Test func failableOnlyStringRecord() throws {
+    let source = """
+        public struct Entry: Hashable {
+            public let path: String
+            public let key: String
+            public let value: String
+            public init?(_ text: String) {
+                guard Self.problem(text) == nil else { return nil }
+                path = text
+                key = text
+                value = text
+            }
+            public static func problem(_ text: String) -> String? { text.isEmpty ? "missing" : nil }
+            public var next: Entry { self }
+            public var message: String? { Self.problem(value) }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Items", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Entry.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 74)
+    let restored = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
+    let text = try restored.swiftDeclarations()
+    #expect(text.contains("public init?(_ value: Swift.String)"))
+    #expect(!text.contains("public init("))
+    #expect(text.contains("public static func `problem`(_ value: Swift.String) -> Swift.String?"))
+    #expect(text.contains("public var `next`: `Entry` { get }"))
+    #expect(text.contains("public var `message`: Swift.String? { get }"))
+    let unsupported = source.replacingOccurrences(of: "let path: String", with: "let path: String?")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(unsupported, to: .arm64(.linux)) }
+}

@@ -346,6 +346,20 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let source = """
+        public struct Fields: Hashable {
+            public let first: String
+            public let second: String
+            public let third: String
+            public init?(_ s: String) {
+                guard Self.issue(s) == nil else { return nil }
+                first = s
+                second = s + "2"
+                third = s + "3"
+            }
+            public static func issue(_ s: String) -> String? { s.isEmpty ? "empty" : nil }
+            public var warning: String? { first == "skip" ? nil : second }
+            public var again: Fields { Fields(third)! }
+        }
         public enum Input: Equatable { case empty, text(String), number(Int) }
         public enum ResultValue: Equatable {
             case count(items: Int)
@@ -363,6 +377,12 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
         import Payloads
         for n in 0..<100 {
             let s = String(repeating: String(n), count: 32)
+            let fields = Fields(s)!
+            let dictionary = [fields: n]
+            precondition(dictionary[Fields(s)!] == n && Fields("") == nil)
+            precondition(Fields.issue(s) == nil && Fields.issue("") == "empty")
+            precondition(fields.again.first == s + "3" && fields.warning == s + "2")
+            precondition(Fields("skip")!.warning == nil)
             precondition(ResultValue(from: .empty) == nil)
             precondition(ResultValue(from: .text(s)) == .error(s))
             let result = ResultValue(from: .number(n))!

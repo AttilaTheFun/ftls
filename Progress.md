@@ -2704,3 +2704,23 @@ passed, including a cached toolchain result. A second Linux client checked
 reordered payloads and reflection. Node ran 4,097 cases per profile in
 Fast and Compatible. The system linker warned about an RWX load segment
 for both stock and mixed VisorProtocol clients.
+
+### Failable String initializers and computed record properties
+
+Version 74 supports an indirect record of nonoptional strings whose
+only public construction path is a failable String initializer. The
+Swift interface omits a memberwise initializer. A static function taking
+one String can return an optional String. Computed properties on supported
+indirect records can return Self or an optional String.
+
+A stock Swift client imported the FTLS interface on Linux ARM64, used the
+three-field Hashable value as a dictionary key and exercised heap-backed
+values, nil and getter results for 1,000 rounds. The linked driver test
+also covers these entry points. At Visor `7518ea56` the module now reaches
+`ServerControls.swift` line 31, where a stored property takes its type
+from a call to another record's initializer. In isolation the address
+parser still needs private Substring parameters.
+
+SwiftPM passed 166 tests, Reference passed 43, and both Bazel targets
+passed with the toolchain test cached. Node repeated the 4,097-case
+Wasm checks under Fast and Compatible.
