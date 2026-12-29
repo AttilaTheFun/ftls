@@ -23,10 +23,11 @@ private struct CodingEntry {
         let ref = table + index + 3
         let delta = Int(Int32(bitPattern: ref.pointee))
         if delta == 0 { return String.self }
-        let target = UnsafeRawPointer(ref) + delta
-        // Embedded records use the last word to mark an indirect metadata
-        // reference. Older objects still use direct references.
-        let indirect = date || (embedded && table[index + 4] == 1)
+        // Wrappers, arrays and enum witnesses preserve the last word
+        // and tag bit 0 of the relative offset. Earlier direct references
+        // were word aligned. Clear the tag after sign-extending the offset.
+        let target = UnsafeRawPointer(ref) + (delta & ~1)
+        let indirect = delta & 1 != 0 || date || (embedded && table[index + 4] == 1)
         let type = unsafeBitCast(indirect ? target.load(as: UnsafeRawPointer.self) : target, to: Any.Type.self)
         if dictionary {
             func map<T>(_ element: T.Type) -> Any.Type { [String: [T]].self }

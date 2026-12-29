@@ -2904,3 +2904,24 @@ adds the shared-library client. It copies, mutates, compares, hashes
 and round-trips the pair through JSON. The executable loads libPair.so,
 exports BundlePart metadata and passes the same assertions. Neither
 image has text relocations or a writable executable load segment.
+
+### Collections, wrapper fields and enum witnesses across shared libraries
+
+Moving Inbox.o into the shared-library check exposed eight more
+R_AARCH64_PREL32 failures on Linux ARM64. Batch? was already indirect.
+The direct references were for [Batch], two [Meter] fields, two
+Endpoint wrappers and the Channel and Kind enum witnesses.
+
+The emitter now uses image-local cells for these metadata references
+as well. They need the last word of each entry for other information,
+so bit zero of the aligned relative offset marks indirection. The
+runtime still reads direct offsets and the prior embedded-field marker.
+Batch? and [Batch] share one cell. A client linked against this runtime
+also passed with each of two earlier whole-module objects, from before
+and after the embedded-field change.
+
+The regular check now links BundlePair.o and Inbox.o into the same
+library. The client exercises present and absent optionals, collection
+mutation and copies, wrapper coding and enum migration. readelf found
+one ABS64 relocation per referenced type and no TEXTREL or writable
+executable load segment in either linked image.
