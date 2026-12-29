@@ -3895,3 +3895,26 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 28 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Main actor declaration diagnostics
+
+Both parsers preserve the attribute and declaration keyword offsets
+for top-level `@MainActor` functions, structs, enums and extensions.
+FTLS refuses their compilation until it can enforce isolation. An
+attribute-only edit invalidates the scalar cache. The separate Wasm
+modifier compiler performs the same check.
+
+With Swift 6.4.2 in Swift 6 mode, Linux ARM64 and WASI type checking
+accepted a main actor function calling a main actor extension and
+rejected a synchronous nonisolated call to an isolated static method.
+Both rejected duplicate global actor attributes.
+
+On the same inputs as the array comparison, both Fast targets now
+report unsupported `@Observable` at AgentServerConnection.swift 14:1
+and unsupported `@main` at Game2048.swift 6:1. The native parser stops
+at the second attribute in the Visor file before building its class.
+These are diagnostic changes only.
+
+SwiftPM passed 218 compiler and 46 reference tests. Both uncached
+Bazel tests passed. The debug Chromium Worker matched 513 Swift
+samples and passed the edit and recovery checks. No timings.

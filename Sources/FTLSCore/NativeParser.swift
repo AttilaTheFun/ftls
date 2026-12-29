@@ -63,11 +63,29 @@ struct Parser: ~Copyable {
     mutating func parse() throws {
         try advance()
         while token.kind != .end {
+            var mainActor: Int?
+            while token.text == "@" {
+                let offset = token.offset
+                try advance()
+                let attribute = try name()
+                guard attribute.text == "MainActor" else {
+                    throw tree.file.error(offset, "unsupported declaration attribute '@\(attribute.text)'")
+                }
+                guard mainActor == nil else { throw tree.file.error(offset, "duplicate @MainActor") }
+                guard token.text != "(", token.text != "." else { throw error("expected bare @MainActor") }
+                mainActor = offset
+            }
             let isPublic = try take("public")
             let limited = !isPublic && (token.text == "private" || token.text == "fileprivate")
             if limited {
                 try advance()
                 guard ["struct", "extension"].contains(token.text) else { throw error("expected a struct or extension") }
+            }
+            if let mainActor {
+                guard ["func", "struct", "enum", "extension"].contains(token.text) else {
+                    throw error("unsupported @MainActor declaration")
+                }
+                tree.recordMainActor(at: mainActor, declaration: token.offset)
             }
             if isPublic && token.text != "func" && token.text != "enum" && token.text != "struct" { tree.publicTypeOffset = token.offset }
             switch token.text {

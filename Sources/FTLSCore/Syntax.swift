@@ -128,6 +128,16 @@ public struct Directive: Sendable {
 public struct FileTree: Sendable {
     public var directives: [Directive] = []
     public let file: SourceFile
+    /// UTF-8 offsets of the attribute and the declaration keyword. Keep
+    /// individual extensions and overloaded functions distinct.
+    public private(set) var mainActorDeclarations: [(attribute: Int, declaration: Int)] = []
+
+    public mutating func recordMainActor(at offset: Int, declaration: Int) {
+        mainActorDeclarations.append((offset, declaration))
+        // An attribute-only edit must invalidate the scalar index.
+        needsValues = true
+    }
+
     public var functions: [Function] = []
     public var readWriteProperties: [Function] = []
     public var records: [Record] = []

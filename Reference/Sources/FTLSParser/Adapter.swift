@@ -61,11 +61,28 @@ private struct Adapter: ~Copyable {
     var operators = OperatorTable.standardOperators
 
     mutating func declaration(_ item: CodeBlockItemSyntax) throws {
+        if let attributes = item.item.as(DeclSyntax.self)?.asProtocol(WithAttributesSyntax.self)?.attributes,
+           !attributes.isEmpty {
+            for attr in attributes {
+                guard let attribute = attr.as(AttributeSyntax.self),
+                      spelling(attribute.attributeName) == "MainActor", attribute.leftParen == nil else {
+                    throw error(attr, "unsupported declaration attribute")
+                }
+                guard attr.id == attributes.first?.id else { throw error(attr, "duplicate @MainActor") }
+                guard let keyword = item.item.as(FunctionDeclSyntax.self)?.funcKeyword
+                    ?? item.item.as(StructDeclSyntax.self)?.structKeyword
+                    ?? item.item.as(EnumDeclSyntax.self)?.enumKeyword
+                    ?? item.item.as(ExtensionDeclSyntax.self)?.extensionKeyword else {
+                    throw error(attr, "unsupported @MainActor declaration")
+                }
+                tree.recordMainActor(at: attr.offset, declaration: keyword.offset)
+            }
+        }
         if let fn = item.item.as(FunctionDeclSyntax.self) {
             guard !fn.modifiers.contains(where: { ["private", "fileprivate"].contains($0.name.text) }) else {
                 throw error(fn, "restricted top-level functions are unsupported")
             }
-            try function(fn, owner: "")
+            try function(fn, owner: "", topLevel: true)
             return
         }
         tree.needsValues = true
@@ -183,6 +200,9 @@ private struct Adapter: ~Copyable {
     }
 
     func restriction(_ member: MemberBlockItemSyntax, fileDefault: Bool = false) throws -> FileTree.Restriction? {
+        if let attribute = member.decl.asProtocol(WithAttributesSyntax.self)?.attributes.first {
+            throw error(attribute, "unsupported member attribute")
+        }
         let access: FileTree.Restriction?
         switch member.decl.firstToken(viewMode: .sourceAccurate)?.text {
         case "private": access = .lexical
@@ -377,9 +397,9 @@ private struct Adapter: ~Copyable {
         return true
     }
 
-    mutating func function(_ fn: FunctionDeclSyntax, owner: String) throws {
+    mutating func function(_ fn: FunctionDeclSyntax, owner: String, topLevel: Bool = false) throws {
         guard let body = fn.body, fn.genericParameterClause == nil,
-              fn.genericWhereClause == nil, fn.attributes.isEmpty,
+              fn.genericWhereClause == nil, topLevel || fn.attributes.isEmpty,
               fn.modifiers.allSatisfy({ ["public", "private", "fileprivate", "static", "mutating"].contains($0.name.text) }) else {
             throw error(fn, "expected a synchronous function definition")
         }

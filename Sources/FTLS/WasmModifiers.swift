@@ -61,6 +61,7 @@ public struct WasmModifierInterface: Sendable {
     public func compile(_ source: SourceFile, fuel: UInt32 = 1_000_000,
                         parser: any SourceParser = NativeParser()) throws -> [UInt8] {
         let tree = try parser.parse(source)
+        try tree.checkIsolationSupport()
         func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
             source.error(Int(tree[id].offset), message)
         }
