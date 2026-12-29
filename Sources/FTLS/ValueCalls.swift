@@ -736,6 +736,13 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if value.type == .string, name == "components", tree.importsFoundation,
+               args.count == 1, args[0].label == "separatedBy" {
+                stringCall(.components, value, try require(args[0].value, .string))
+                let result = allocate(.array(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if value.type == .string, name == "addingPercentEncoding", tree.importsFoundation,
                args.map(\.label) == ["withAllowedCharacters"] {
                 stringCall(.percentEncode, value, try require(args[0].value, .allowedCharacters))
@@ -818,12 +825,14 @@ extension ValueChecker {
                 }
                 return try acceptOwned(result, at: id)
             }
-            if value.type == .substring, name == "range", args.count == 1, args[0].label == "of" {
+            if value.type == .substring || value.type == .string, name == "range", args.count == 1, args[0].label == "of" {
                 stringCall(.range, value, try require(args[0].value, .string))
                 let result = allocate(.optional(.stringRange))
                 pop(result)
-                for slot in [result.first + 1, result.first + 2] {
-                    body.code += [.get(slot), .get(value.first + 2), .binary(.add, .nativeInt), .set(slot)]
+                if value.type == .substring {
+                    for slot in [result.first + 1, result.first + 2] {
+                        body.code += [.get(slot), .get(value.first + 2), .binary(.add, .nativeInt), .set(slot)]
+                    }
                 }
                 return result
             }
@@ -894,6 +903,25 @@ extension ValueChecker {
             return try invoke(name, value.type, value, place(base), args, context: context, at: id)
         case .subscriptCall:
             let base = try scalarReceiver(parts.first!)
+            if base.type == .substring || base.type == .string, args.count == 1, args[0].label == "_",
+               tree[args[0].value].kind == .binary, ["...", "..<"].contains(tree.text(args[0].value)) {
+                let range = args[0].value
+                let bounds = tree.children(range)
+                let lower = try require(bounds.first!, .stringIndex)
+                let upper = try require(bounds.last!, .stringIndex)
+                func localOffset(_ index: Value) -> Value {
+                    guard base.type == .substring else { return index }
+                    body.code += [.get(index.first), .get(base.first + 2), .binary(.sub, .nativeInt)]
+                    return scalar(.nativeInt)
+                }
+                body.code.append(.literal(.bool, tree.text(range) == "..." ? 1 : 0))
+                let inclusive = scalar(.bool)
+                stringCall(.sliceBounds, base, localOffset(lower), localOffset(upper), inclusive)
+                let result = allocate(.substring)
+                body.code.append(.get(lower.first))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if base.type == .substring || base.type == .string, args.count == 1, tree[args[0].value].kind == .partialRange,
                let bound = tree.children(args[0].value).first,
                let op = StringOperation(rawValue: tree.text(args[0].value)), [.from, .before, .through].contains(op) {

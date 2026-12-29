@@ -76,9 +76,10 @@ new language frontends.
    Track each new VisorProtocol revision before compiler changes. Use
    [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
    to bring more of VisorServices across the ABI boundary. Prioritize
-   Character predicates, Substring indexing and split results used by
-   container image addresses, then Error conformances, service protocols
-   and actor isolation. Extend single labeled enum payloads to multiple
+   the linked headless build with the 126-file protocol module. Its
+   address parser and model searches now compile on Linux ARM64.
+   Cover Error conformances, service protocols and actor isolation as
+   the services require them. Extend single labeled enum payloads to multiple
    associated values as needed. Measure the cost of the shared module step. The
    [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
    now includes five VisorClient implementations, three MessageCache

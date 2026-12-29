@@ -655,9 +655,14 @@ private struct Adapter: ~Copyable {
         } else if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), call.leftParen == nil {
             method = ref.baseName.text
         } else { return nil }
-        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "prefix", "max", "mapValues", "compactMapValues"].contains(method) else { return nil }
+        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "prefix", "max", "mapValues", "compactMapValues"].contains(method) else { return nil }
         if call.leftParen == nil { return call.trailingClosure }
-        let label = method == "max" ? "by" : (["contains", "first", "firstIndex"].contains(method) ? "where" : nil)
+        let label: String? = switch method {
+        case "max": "by"
+        case "prefix": "while"
+        case "contains", "first", "firstIndex", "lastIndex": "where"
+        default: nil
+        }
         guard call.trailingClosure == nil, call.arguments.count == 1, let argument = call.arguments.first,
               argument.label?.text == label else { return nil }
         return argument.expression.as(ClosureExprSyntax.self)
@@ -703,7 +708,8 @@ private struct Adapter: ~Copyable {
                c.arguments.count == 1, let argument = c.arguments.first, argument.trailingComma == nil,
                let path = argument.expression.as(KeyPathExprSyntax.self), path.root == nil {
                 let method = member.declName.baseName.text
-                let transform = (["contains", "first", "firstIndex"].contains(method) && argument.label?.text == "where") ||
+                let transform = (["contains", "first", "firstIndex", "lastIndex"].contains(method) && argument.label?.text == "where") ||
+                      (method == "prefix" && argument.label?.text == "while") ||
                       (["map", "flatMap", "compactMap", "mapValues", "compactMapValues", "filter", "allSatisfy"].contains(method) && argument.label == nil)
                 guard (1...62).contains(path.components.count) else { throw error(path, "unsupported key path transform") }
                 let callee = try postfix(c.calledExpression)

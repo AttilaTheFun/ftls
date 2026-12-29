@@ -272,13 +272,6 @@ public func characterNewline(_ text: String) -> Bool { Character(text).isNewline
 @_silgen_name("ftls1_string_dropLast")
 public func droppingSuffix(_ text: String) -> String { String(text.dropLast()) }
 
-@_silgen_name("ftls1_string_range")
-public func characterRange(_ text: String, _ key: String) -> (Bool, Int, Int) {
-    guard !key.isEmpty, let range = text.firstRange(of: key) else { return (false, 0, 0) }
-    return (true, text.utf8.distance(from: text.startIndex, to: range.lowerBound),
-            text.utf8.distance(from: text.startIndex, to: range.upperBound))
-}
-
 @_silgen_name("ftls1_string_removeFirstSlice")
 public func removeFirstSlice(_ value: consuming String) -> (String, Int) {
     let start = value.utf8.count
@@ -368,6 +361,21 @@ public func nextCharacter(_ text: String, _ offset: Int) -> (String, Int) {
     let index = position(text, offset)
     guard index != text.endIndex else { return ("", -1) }
     return (String(text[index]), text.utf8.distance(from: text.startIndex, to: text.index(after: index)))
+}
+
+@_silgen_name("ftls1_string_previousCharacter")
+public func previousCharacter(_ text: String, _ offset: Int) -> (String, Int) {
+    let end = position(text, offset)
+    guard end != text.startIndex else { return ("", -1) }
+    let index = text.index(before: end)
+    return (String(text[index]), text.utf8.distance(from: text.startIndex, to: index))
+}
+
+@_silgen_name("ftls1_string_sliceBounds")
+public func sliceBounds(_ text: String, _ start: Int, _ end: Int, _ inclusive: Bool) -> String {
+    let lower = position(text, start)
+    let upper = position(text, end)
+    return inclusive ? String(text[lower...upper]) : String(text[lower..<upper])
 }
 
 @_silgen_name("ftls1_string_isASCII")

@@ -566,6 +566,11 @@ func rejection(_ source: String) {
             let (_, result) = (word + input, word)
             return "\(result) \(n)"
         }
+        public func digits(_ text: String) -> Int {
+            guard let first = text.firstIndex(where: \.isNumber),
+                  let last = text.lastIndex(where: { $0.isNumber }) else { return 0 }
+            return text[first...last].prefix(while: \.isNumber).utf8.count
+        }
         public func firstPart(_ text: String, _ omit: Bool) -> String {
             String(text.split(separator: "/", omittingEmptySubsequences: omit).first ?? "fallback")
         }

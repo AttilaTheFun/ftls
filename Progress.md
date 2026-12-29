@@ -2958,3 +2958,33 @@ Reference passed 43, both Bazel targets passed and Node checked 4,097
 inputs per mode.
 The full module at Visor `b52285e7` now reaches the String range search
 in AgentCatalog.swift line 88.
+
+### Model search and container image settings
+
+The native and SwiftSyntax parsers lower labeled prefix and index predicates.
+String and Substring searches walk Character boundaries in predicate order,
+including backward searches for the last matching index. Bounded slices
+carry their UTF-8 origins. UTF-8 count reads the view without allocating
+a byte array. The runtime uses Foundation for components and range searches,
+including searches inside a multi-scalar grapheme.
+
+On Linux ARM64 the Compatible driver emitted a single object and importable
+interface for all 126 VisorProtocol inputs at `7518ea56`, `9087f9d6` and
+`b52285e7`. The last manifest lists 398 declarations. At `b52285e7` a stock
+Swift client ran with the FTLS object and again with the stock module.
+All 2,057 lines matched, including model aliases, version suffixes, missing
+models, image trimming, user byte limits, certificate counts and JSON
+round trips. Six unchanged XCTest cases from ModelFallbackTests,
+ServerAddressTests and VersionTitleTests passed with both modules.
+The original links warned about RWX. Repeating the client checks
+with separate code segments at -Onone and -O produced the same output.
+None of those four executables or either XCTest client had a writable
+executable segment. These checks do not cover the headless app.
+
+SwiftPM passed 170 tests, Reference passed 43 and both Bazel test
+targets ran and passed. Node executed 4,097 cases per profile in Fast
+and Compatible. The linked String fixture matched stock Swift with
+and without optimization.
+The owned String temporary on the left of `??` and an early return
+in the fallback passed LeakSanitizer on hits and misses at both
+optimization levels. A separate control detected a 7,654-byte leak.

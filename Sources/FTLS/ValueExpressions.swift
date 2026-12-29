@@ -253,6 +253,13 @@ extension ValueChecker {
             pop(result)
             return try acceptOwned(result, at: id)
         }
+        if index.runtime, name == "count", tree[first].kind == .member, tree.text(first) == "utf8",
+           let base = tree.children(first).first, hint(base).map({ $0 == .string || $0 == .substring }) ?? true {
+            let text = try scalarReceiver(base, allowString: true)
+            guard text.type == .string || text.type == .substring else { throw error(base, "expected String or Substring") }
+            stringCall(.utf8Count, text)
+            return scalar(.nativeInt)
+        }
         if name == "count", let (text, separator) = try splitOperands(first) {
             stringCall(.splitCount, text, separator)
             return scalar(.nativeInt)
@@ -326,7 +333,7 @@ extension ValueChecker {
             pop(result)
             return result
         }
-        if value.type == .substring, name == "first" || name == "last" {
+        if value.type == .string || value.type == .substring, name == "first" || name == "last" {
             stringCall(name == "first" ? .firstCharacter : .lastCharacter, value)
             let result = allocate(.optional(.character))
             pop(result)
