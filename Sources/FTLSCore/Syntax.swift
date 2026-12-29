@@ -201,6 +201,9 @@ public struct FileTree: Sendable {
             public let isBool: Bool
         }
         public let shared: Bool
+        public let snapshot: Bool
+        public let colorScheme: String?
+        public internal(set) var updates: [Range<Int>] = []
         public let slots: [Slot]
         public var state: String { slots[0].name }
         public var initial: NodeID { slots[0].initial }

@@ -3214,3 +3214,42 @@ After an Int overflow trap the same instance handled a valid tap.
 SwiftPM passed 178 compiler and 45 reference tests. Both uncached
 Bazel tests, native ABI checks and 4,097 Node inputs each in Fast
 and Compatible passed.
+
+### Guest-rendered Wasm snapshots
+
+The [FTV3 contract](Documentation/SharedViews.md) separates typed
+property descriptors from a guest-rendered snapshot. The Swift API
+is `Compiler.snapshotView()`. The Worker option is `sharedView:3`.
+The trusted preview and FTV2 exports keep their previous contracts.
+FTV2 rejects conditional string interpolation with a regression test.
+
+The first emitter handles Bool conditions and their negations, Int
+interpolation, conditional literal text, ZStack, constant frame and
+padding dimensions, foreground RGBA and a light or dark screen request.
+A branch emits explicit boundaries around its selected children. The
+guest reads host-owned state and proposes a mask and new values for
+one or more independent assignments. Publication still requires host
+validation of every write and the replacement snapshot.
+
+At Shaker `ee9aee5`, native FTLS and the Chromium Worker produced
+identical Wasm for the original Counter (1,272 bytes), a two-property
+screen (1,140 bytes) and a layout variant (1,561 bytes). Each ran 16
+taps and then trapped at Int overflow. Official Swift 6.4.2 compiled
+the same sources to Wasm objects with the Isomer SDK. Browser tests
+covered both branch arms, high-bit masks, 32 properties, 64 actions,
+stable button IDs after a title edit and rejection of a 65th action.
+A fuel trap during the second write left the current state unchanged.
+A separate verifier fixture rejected an invalid Bool, an undeclared
+write and a duplicate ID on redraw without committing either value.
+
+This stage emits no input cells. Cross-slot calculations, shapes,
+collections and animation remain open. Screen compilation rechecks
+the plan and action bodies on each edit. No timing runs were made.
+
+Of the ten unchanged templates at this pin, Counter runs. Game2048
+now passes the color scheme request and stops at the View extension
+on line 19. LivingTypography still stops at Reflow.Document. Six
+templates reach an unsupported import and FloatingMenu needs another
+state initializer. SwiftPM passed 181 compiler tests and 45 reference
+tests. Both uncached Bazel tests, Linux ARM64 ABI checks and 4,097
+Node cases each in Fast and Compatible passed.

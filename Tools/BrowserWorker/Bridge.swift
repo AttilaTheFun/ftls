@@ -47,6 +47,7 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
         }
         let compiler: Compiler
         switch contractSize {
+        case -3: compiler = .snapshotView(configuration: configuration)
         case -2:
             configuration.wasmFuelPerCall = true
             compiler = .sharedView(configuration: configuration)

@@ -415,6 +415,17 @@ view between events. Discard stale events and keep the prior instance
 on failure. The browser test includes a small host for its own fixture.
 The application supplies its section verifier, renderer and storage.
 
+## Guest-rendered screen v3
+
+Use `compiler.compile(source, {sharedView:3, fuel:512})` to opt into the
+[FTV3 contract](../../Documentation/SharedViews.md). Validate the guest
+and its FTS3 schema before use. Populate its fixed state bank, call
+`ftls_plan3()` and validate the returned byte span starting at 16384.
+Each button references an action ID in the schema. The corresponding
+`ftls_action3_N()` writes candidate values and returns their bit mask.
+Only publish them together with a successful redraw. Keep using
+`sharedView:true` for FTV2. The two guest formats have different exports.
+
 ## Verification scope
 
 The check runs the four-input `Radius.swift` function on 513 samples

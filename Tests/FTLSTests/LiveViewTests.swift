@@ -135,3 +135,73 @@ private let pair = screen
         #expect(String(describing: error).contains("expected an @State Bool condition"))
     }
 }
+
+private let probe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+    @main
+    struct SampleApp: App {
+        var body: some Scene { WindowGroup { NavigationStack { Probe() }.preferredColorScheme(.light) } }
+    }
+    struct Probe: View {
+        @State private var count = 0
+        @State private var ready = false
+        var body: some View {
+            VStack(spacing: 8) {
+                Text("Score \(count)")
+                if ready {
+                    Text(verbatim: "Done")
+                } else {
+                    Text(verbatim: "Wait")
+                }
+                Button("Next") { count += 1; ready = !ready }
+            }
+        }
+    }
+    """#
+
+@Test func snapshotEdits() throws {
+    let compiler = Compiler.snapshotView()
+    var session = compiler.makeSession()
+    let changed = probe.replacingOccurrences(of: "if ready", with: "if !ready")
+    for source in [probe, changed, pair, screen, probe] {
+        session.update(SourceFile(name: "Screen.swift", source: source))
+        let result = try session.compile()
+        #expect(result.bytes == (try compiler.compile(source)))
+        #expect(result.bytes.contains(Array("FTS3".utf8)))
+        #expect(result.bytes.contains(Array("ftls_plan3".utf8)))
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(probe) }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(probe, to: .arm64(.linux)) }
+    for (from, to) in [("if ready", "if count"), ("if ready", "if missing"),
+                       ("ready = !ready", "count -= 1"), ("ready = !ready", "ready = count > 1"),
+                       ("ready = !ready", "ready = 1"), (".light", ".other"),
+                       ("spacing: 8", "spacing: 65537")] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(probe.replacingOccurrences(of: from, with: to))
+        }
+    }
+}
+
+@Test func snapshotLimitsAndLayout() throws {
+    let compiler = Compiler.snapshotView()
+    let view = probe.replacingOccurrences(of: "VStack(spacing: 8)", with: "ZStack(alignment: .topLeading)")
+        .replacingOccurrences(of: "Text(verbatim: \"Done\")", with: #"""
+            Text("\(ready ? "a" : "b")")
+                .foregroundColor(Color(red: 0.1, green: 0.2, blue: 0.3))
+                .padding(.horizontal, 20)
+                .frame(width: 200, height: 100, alignment: .top)
+            """#)
+    _ = try compiler.compile(view)
+    for (from, to) in [
+        ("red: 0.1", "red: 1.1"), ("width: 200", "width: -1"),
+        (".horizontal", ".invalid"), ("ready ?", "count ?"),
+        ("\"a\" : \"b\"", "\"a\" : count"), ("alignment: .top)", "alignment: .other)"),
+        ("Text(\"Score", String(repeating: "Text(\"\(String(repeating: "w", count: 25000))\")\n", count: 2) + "Text(\"Score")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to.prefix(40))") {
+            try compiler.compile(view.replacingOccurrences(of: from, with: to))
+        }
+    }
+}

@@ -1,0 +1,259 @@
+# FTV3 shared screen contract, revision 3.0
+
+The FTLS compiler and Shaker verifier share these wire assignments.
+An assignment reserves a number. Enable an operation only after both ends
+implement it. Reject unsupported records even if their lengths are valid.
+Keep `sharedView:true` on FTV2. The separate Worker request is
+`sharedView:3`. There is no automatic downgrade.
+
+## Compiler coverage
+
+Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
+Swift. The compiler checks a single screen with 1...32 Int and Bool
+properties and emits no input descriptors yet. A condition reads one
+Bool property or its negation. The guest computes current interpolated
+Int values and selects conditional string literals. Layout dimensions
+and color channels must be constants. The first emitter checks the
+total size of both arms against the output limits. It assigns IDs by
+lexical sibling position within each parent and gives each conditional
+arm a separate range. Structural edits can change these IDs. State
+migration uses property names independently of view identity.
+
+A button can change several properties. Each assignment can read only
+its own prior value and literals. Writing a slot twice is rejected.
+A screen may have up to 128 assignments across all its buttons. Plan
+and action calls refill their fuel budget on entry. Nil selects a
+default budget of 1,000,000. A call needs one unit plus one per
+assignment. Cross-slot expressions, dynamic geometry inputs, collection
+iteration and animation events remain future extensions.
+
+## Guest and host
+
+Require Wasm32, zero imports, no table, no start, one unshared memory
+with minimum and maximum one page, and exactly these exports.
+
+| Export | Type | Meaning |
+| --- | --- | --- |
+| memory | memory 0 | Fixed 65,536 bytes |
+| ftls_plan3 | () → i32 | Snapshot length in bytes at address 16384 |
+| ftls_action3_N | () → i32 | Bit mask of proposed slot replacements |
+
+N is a canonical decimal index from zero to action count minus one.
+Validate sections, types, memory limits, code and data budgets before
+instantiation. Reject unexpected exports. Allow one active segment
+at address zero containing the schema. Constant bytes for a snapshot
+may occupy a second active segment at 16384. No other segments, shared
+memory, imported services or host pointers. Limit the guest to 1 MiB
+and 256 functions. A metered guest refills its budget on each exported
+call. Apply independent deadlines and call limits in an isolated runner.
+
+Memory addresses are absolute. Header offsets are relative to the header. All numbers are little-endian. Read
+unaligned fields by value. All spans are half-open. Never interpret
+Wasm memory as a Swift struct. Snapshot and schema lengths include headers.
+
+| Address range | Content |
+| --- | --- |
+| 0..<8192 | Immutable schema, exact first segment length |
+| 8192..<8448 | Current state, 32 cells |
+| 8448..<8704 | Candidate state, 32 cells |
+| 8704..<9216 | Inputs, 64 cells |
+| 9216..<16384 | Reserved, zero |
+| 16384..<65536 | Snapshot, maximum 49,152 bytes |
+
+Copy and validate the schema before calling any export. Keep an owned
+copy. The host owns state, input values, the installed tree and the
+generation number. Before every call supply current state, initialize
+candidate state from current state and populate inputs. Zero unused cells.
+A plan may write only to its returned span. An action may write only to
+cells in its returned mask. Schema and unused cells must remain unchanged. Discard the
+instance on any failure. A fresh instance hydrated from host state must
+produce the same result for the same inputs. Never rely on guest globals
+to retain application state.
+
+## Schema at zero
+
+The first 16 bytes are the following fields in order.
+
+| Offset | Type | Content |
+| --- | --- | --- |
+| 0 | 4 bytes | ASCII FTS3 |
+| 4 | u16 | Minor version, exactly 0 |
+| 6 | u16 | Total schema bytes, 17...8192 |
+| 8 | u8 | State count S, 0...32 |
+| 9 | u8 | Input count I, 0...64 |
+| 10 | u8 | Action count A, 0...64 |
+| 11 | u8 | Screen name byte count, 1...128 |
+| 12 | u32 | Reserved, zero |
+
+Follow the header with the screen type name, S state descriptors, I
+input descriptors and A action descriptors in that order, without padding.
+Require exact consumption. Names use the ASCII identifier subset [A-Za-z_][A-Za-z0-9_]* of
+1...128 bytes, without NUL. Compare the exact encoded names. Reject
+duplicates. The order defines the zero-based cells and action indices.
+
+* State descriptor — type u8, name length u8, reserved u16 zero,
+  initial cell u64, then the property name. Types 1 and 2 mean Int and
+  Bool. Reserve 3 for binary64, 4 for optional Int, 5 for optional Bool,
+  6 for point, 7 for a bounded record vector and 8 for a bounded set.
+  State in 3.0 only allows types 1 and 2. Type 3 is available for inputs.
+* Input descriptor — stable input ID u32, type u8, three zero bytes.
+  The ID determines meaning across recompiles. The cell index can change.
+  IDs 1 and 2 are viewport width and height, 3 is display scale, 4...7
+  are safe insets top, leading, bottom and trailing, 8 is elapsed seconds,
+  9 and 10 are drag translation x and y. All ten require type 3, a finite
+  binary64. Reserve 11...15 for gesture phase, sequence and velocity,
+  16...31 for animation and lifecycle, 32...47 for keyboard and focus,
+  48...63 for accessibility and environment, 64...127 for host services.
+  ID zero and unassigned IDs are invalid. Reject unavailable inputs.
+* Action descriptor — stable nonzero action ID u32, allowed write mask
+  u32, event kind u8, seven zero bytes. Require unique action IDs, no bits for
+  undeclared slots and an exact export for every action. Kind 1 is tap.
+  Reserve 2 for appear, 3...5 for drag begin/change/end, 6 for timer and
+  7 for toolbar. Never dispatch an action without a matching active
+  binding and generation. Index N selects the export. The ID identifies
+  the action across recompiles. It is independent of slot and node IDs.
+
+Int occupies the low 32 bits of a cell as a two's complement wasm32 value.
+The high 32 bits must be zero, including for negative values. Bool is a
+whole cell equal to 0 or 1. Other patterns are invalid. Host geometry and
+gesture values must be finite and within host limits. Reject missing and
+duplicate inputs. The guest computes expressions from this fixed snapshot.
+
+## Snapshot at 16384
+
+A successful plan returns 16...49152 bytes. Copy that many bytes and
+validate before rendering. Zero, negative or larger lengths are errors.
+
+| Offset | Type | Content |
+| --- | --- | --- |
+| 0 | 4 bytes | ASCII FTV3 |
+| 4 | u16 | Minor version, exactly 0 |
+| 6 | u16 | Record count, 1...1024, including structural markers |
+| 8 | u32 | Exact byte length, equal to the export result |
+| 12 | u32 | Reserved, zero |
+
+Each record has a 12-byte header, then argument cells and text without
+padding. The header is opcode u8, argument count u8, text byte length
+u16 and node ID u64. Require the exact arity of the opcode and at most
+eight arguments. A cell is u64 unless specified otherwise. Allow at most
+32,768 bytes of strict UTF-8 per literal. Empty text is required wherever
+the table omits text. Check lengths against remaining bytes before every
+read or allocation. Consume exactly the advertised records and bytes.
+
+Use opaque nonzero 64-bit node IDs. Keep all bits, including in JavaScript.
+Each view, key, and conditional introduces a unique ID. Modifiers and
+structural markers repeat the ID of their target. Scope animation identity
+to project, screen, node ID and view kind. Generate IDs from structural
+identity and explicit stable keys. Preserve them across state changes,
+literal edits and reorderings of keyed collections. Never use byte offsets,
+render order, mutable values or the current frame number as identity.
+Give branch sites and their children separate identities. The screen ID is also unique. Reject duplicate
+keys and collisions. Render one concrete subtree per item in the guest,
+with stable per-item keys. No host expression evaluator or loop expansion.
+
+## Operation assignments
+
+Exactly one screen comes first with a name matching the schema. It may be
+followed by a single color scheme request, then one root view. Limit
+nesting to 32 including branches and keys. Stack and zStack contain children and
+close with code 4 repeating the opener ID. Modifiers apply to the most recently completed
+view at the same level. Key fragments occur only inside one open key and
+use its ID. Reject invalid targets, unmatched markers and trailing roots.
+For the shared subset, accept only the codes the renderer implements.
+
+| Code | Name | Arguments in order | Text |
+| ---: | --- | --- | --- |
+| 0 | screen | navigation flag | Screen type |
+| 1–2 | reserved | State now lives in FTS3 | |
+| 3 | stack | horizontal flag, alignment, spacing present flag, spacing f64 | |
+| 4 | end | | |
+| 5 | text | verbatim flag | Literal |
+| 6 | beginKey | | |
+| 7 | keyLiteral | | Literal |
+| 8 | keyInt | resolved Int cell | |
+| 9 | endKey | | |
+| 10 | font | font index | |
+| 11 | color | named color index | |
+| 12 | button | action ID | Resolved title |
+| 13 | buttonStyle | style index | |
+| 14 | expandBoth | | |
+| 15 | inset | | |
+| 16 | navigationTitle | | Title |
+| 17 | preferredColorScheme | 1 light, 2 dark | |
+| 18 | ifBool | selected flag | |
+| 19 | otherwise | | |
+| 20 | endIf | | |
+| 21 | keyChoice | selected flag | |
+| 22 | foregroundRGBA | red, green, blue, alpha as f64 | |
+| 23 | frame | width mode, width f64, height mode, height f64, alignment | |
+| 24 | paddingEdges | edge mask, amount f64 | |
+| 25 | zStack | alignment | |
+
+Flag values are exactly 0 (false) or 1 (true). For 3, alignment 0 means center,
+1 and 2 mean top/bottom or leading/trailing. Require zero spacing if
+absent. Codes 10, 11 and 13 use the FTV2 zero-based orders.
+Fonts are largeTitle, title, title2, title3, headline, body, callout,
+subheadline, footnote, caption, caption2. Colors are primary, secondary,
+red, orange, blue, green, purple, pink. Button styles are automatic,
+bordered, borderedProminent.
+Code 12 must reference a declared tap action. The screen owns code 17.
+It expresses a host preference and grants no host access.
+
+Both arms have explicit boundaries. For a view emit 18, true arm, 19,
+false arm, 20 with the same branch ID on all three markers. Only the
+selected arm contains rendered children. The other arm is empty. An
+absent else still has its marker. Validate each arm independently with
+no open child crossing a boundary. For an interpolated conditional use
+21 inside a key followed by exactly two 7 records in true/false order
+with the same key ID. The guest selects the flag and only the selected
+literal contributes text. Never append both. Reject an incomplete pair.
+
+Color channels are finite in 0...1. Dimension modes are 0 unspecified,
+1 fixed, 2 expand. Use zero for unused dimensions. Alignment order is
+center, leading, trailing, top, bottom, topLeading, topTrailing,
+bottomLeading, bottomTrailing. Padding uses bits 1 top, 2 leading,
+4 bottom and 8 trailing. Require a nonempty mask without other bits.
+Require finite numbers, sizes in 0...65536 and signed spacing and
+padding in −65536...65536. Reject invalid enum values and extra flags.
+
+### Reserved groups
+
+These numbers cannot be emitted or accepted until a versioned extension
+defines their payloads and both ends enable them. Never skip unknown
+records. Reserve the following space so the verifier can group its checks.
+
+| Codes | Group |
+| --- | --- |
+| 26–27 | Grid and row |
+| 28–30 | Shape, fill and background |
+| 31–34 | Keyed collection identity and record metadata. The guest flattens iteration |
+| 35–39 | Corner radius, shadow, opacity, offset and clipping |
+| 40–47 | Font weight, system font, multiline alignment, text metrics and editing |
+| 48–55 | Geometry, alignment, safe areas and layout constraints |
+| 56–63 | Toolbar, image, accessibility label, navigation and title display |
+| 64–79 | Lifecycle, drag, focus, timer and other input bindings |
+| 80–95 | Animation transactions, transitions and stable keyed movement |
+| 96–111 | Bounded collection state, optionals and sets |
+| 112–127 | Explicit host service requests and responses |
+
+## Atomic publication
+
+1. For an edit, validate the candidate module and schema in isolation.
+   Within one project and screen, match slots by property name and
+   require the same type. Preserve retained values, initialize new names
+   and drop removed names. Reject a conflicting type. A new screen starts
+   from defaults. Stage the entire candidate before publishing anything.
+2. For an event, verify the installed generation, node, action ID and
+   event kind. Dispatch at most once on a private copy. The i32 result is
+   an unsigned 32-bit write mask, including bit 31. Zero is a valid no-op.
+   Bit i selects candidate cell i. Require a subset of the declared write
+   mask. Reject any changed cell outside the returned mask, including
+   unused cells. Validate every selected value before applying any of them.
+3. Render the proposed state through a clean plan invocation using the
+   same input snapshot. Reject invalid lengths, records, identity or
+   resource use. Recheck the generation at commit. Publish the state,
+   tree, bindings and animation identities together between events.
+   An input-only redraw uses the same plan validation without writes.
+4. A diagnostic, trap, timeout, stale event, malformed result or rejected
+   redraw leaves the previous instance, state, undo history and tree
+   intact. A failed event never consumes a successful undo entry.

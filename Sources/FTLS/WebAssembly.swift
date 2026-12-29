@@ -10,7 +10,9 @@ private extension Scalar {
     }
 }
 
-private struct Buffer: ~Copyable {
+private typealias Buffer = WasmBuffer
+
+struct WasmBuffer: ~Copyable {
     var bytes: [UInt8] = []
 
     mutating func byte(_ byte: UInt8) { bytes.append(byte) }
@@ -33,12 +35,12 @@ private struct Buffer: ~Copyable {
         byte(UInt8(truncatingIfNeeded: n) & 0x7f)
     }
 
-    mutating func chunk(_ buffer: borrowing Buffer) {
+    mutating func chunk(_ buffer: borrowing WasmBuffer) {
         unsigned(buffer.bytes.count)
         bytes.append(contentsOf: buffer.bytes)
     }
 
-    mutating func section(_ tag: UInt8, _ buffer: borrowing Buffer) {
+    mutating func section(_ tag: UInt8, _ buffer: borrowing WasmBuffer) {
         byte(tag)
         chunk(buffer)
     }
@@ -290,6 +292,12 @@ struct WebAssembly: ~Copyable {
     }
 
     mutating func append(_ body: borrowing Body, parameters: Int) {
+        code.chunk(Self.function(body, parameters: parameters, metered: metered,
+                                 definitionCount: definitionCount, importCount: importCount))
+    }
+
+    static func function(_ body: borrowing Body, parameters: Int, metered: Bool,
+                         definitionCount: Int, importCount: Int) -> WasmBuffer {
         var instructions = Buffer()
         if metered { instructions.consumeFuel() }
         // Lazily allocate three reusable scratch slots per integer width.
@@ -321,7 +329,7 @@ struct WebAssembly: ~Copyable {
         slots.declare(in: &function)
         function.bytes.append(contentsOf: instructions.bytes)
         function.byte(0x0b)
-        code.chunk(function)
+        return function
     }
 
     private static func encode(_ body: borrowing Body, into instructions: inout Buffer,

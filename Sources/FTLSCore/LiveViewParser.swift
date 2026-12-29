@@ -3,7 +3,11 @@
 /// statements. Only the host owns the State storage between evaluations.
 public struct LiveViewParser: SourceParser {
     private let shared: Bool
-    public init(shared: Bool = false) { self.shared = shared }
+    private let snapshot: Bool
+    public init(shared: Bool = false, snapshot: Bool = false) {
+        self.shared = shared || snapshot
+        self.snapshot = snapshot
+    }
 
     public func parse(_ file: SourceFile) throws -> FileTree {
         var source = file.source
@@ -12,7 +16,7 @@ public struct LiveViewParser: SourceParser {
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
             parser.builderClosures = true
             parser.tree.needsValues = true
-            try parser.liveScreen(shared: shared)
+            try parser.liveScreen(shared: shared, snapshot: snapshot)
             parser.tree.directives = parser.lexer.directives
             return parser.tree
         }
@@ -24,7 +28,7 @@ extension Parser {
         for text in tokens { try require(text) }
     }
 
-    mutating func liveScreen(shared: Bool) throws {
+    mutating func liveScreen(shared: Bool, snapshot: Bool) throws {
         try advance()
         var swiftUI = false
         while try take("import") {
@@ -38,6 +42,7 @@ extension Parser {
         }
         guard swiftUI else { throw error("expected import SwiftUI") }
         var navigation = false
+        var colorScheme: String?
         var screen: String?
         var app: String?
         if try take("@") {
@@ -49,6 +54,13 @@ extension Parser {
             screen = try name().text
             try expect("(", ")")
             if navigation { try require("}") }
+            if snapshot, try take(".") {
+                try expect("preferredColorScheme", "(", ".")
+                guard token.text == "light" || token.text == "dark" else { throw error("expected light or dark") }
+                colorScheme = token.text
+                try advance()
+                try require(")")
+            }
             try expect("}", "}", "}")
             try separator(atTopLevel: true)
         }
@@ -83,7 +95,7 @@ extension Parser {
         try separator(atTopLevel: true)
         guard token.kind == .end else { throw error("expected one live screen") }
         if shared {
-            tree.functions.append(Function(name: "ftls_plan2", offset: view.offset, parameters: [],
+            tree.functions.append(Function(name: snapshot ? "ftls_plan3" : "ftls_plan2", offset: view.offset, parameters: [],
                                            result: "UInt", body: body, isPublic: true))
         } else {
             let context = tree.append(.reference, at: view.offset, text: "UInt")
@@ -92,7 +104,7 @@ extension Parser {
                                            result: "Void", body: body, isPublic: true))
         }
         var live = FileTree.LiveView(body: body, name: view.text, navigation: navigation,
-                                     shared: shared, slots: properties)
+                                     shared: shared, snapshot: snapshot, colorScheme: colorScheme, slots: properties)
         var stack = [body]
         while let node = stack.popLast() {
             let parts = tree.children(node)
@@ -100,8 +112,20 @@ extension Parser {
                tree.text(call) == "Button", let closure = parts.last {
                 let slot = live.actions.count
                 guard slot < 64 else { throw tree.file.error(Int(tree[node].offset), "too many live actions") }
-                let target = try liveAction(closure, properties: properties, slot: slot, shared: shared)
-                live.targets.append(target)
+                let start = live.targets.count
+                let mutations = Array(tree.children(closure))
+                guard !mutations.isEmpty, snapshot || mutations.count == 1,
+                      start + mutations.count <= 128 else {
+                    throw tree.file.error(Int(tree[closure].offset), "unsupported number of state updates")
+                }
+                for mutation in mutations {
+                    let target = try liveAction(mutation, properties: properties, slot: live.targets.count, shared: shared)
+                    guard !live.targets[start...].contains(target) else {
+                        throw tree.file.error(Int(tree[mutation].offset), "expected one assignment per state slot")
+                    }
+                    live.targets.append(target)
+                }
+                live.updates.append(start..<live.targets.count)
                 live.actions[node] = slot
             } else {
                 stack.append(contentsOf: parts.reversed())
@@ -112,11 +136,10 @@ extension Parser {
 
     /// Synthesize (T) -> T around a mutation. The ordinary checker
     /// handles typing and checked arithmetic, including overflow traps.
-    private mutating func liveAction(_ closure: NodeID, properties: [FileTree.LiveView.Slot],
+    private mutating func liveAction(_ mutation: NodeID, properties: [FileTree.LiveView.Slot],
                                      slot: Int, shared: Bool) throws -> Int {
-        let offset = Int(tree[closure].offset)
-        let statements = tree.children(closure)
-        guard statements.count == 1, let mutation = statements.first, tree[mutation].kind == .assign,
+        let offset = Int(tree[mutation].offset)
+        guard tree[mutation].kind == .assign,
               let lhs = tree.children(mutation).first, tree[lhs].kind == .reference,
               let target = properties.firstIndex(where: { $0.name == tree.text(lhs) }) else {
             throw tree.file.error(offset, "expected one assignment to an @State property")

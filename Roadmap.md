@@ -61,9 +61,10 @@ new language frontends.
    Prioritize Shaker's browser and Linux player and remix workflow.
    Start with Slalom's retained state and draw commands. Keep Counter
    working with the [shared screen interface](Tools/BrowserWorker/README.md#shared-screen-v2).
-   Its first version covers Int and Bool state with identity and
-   migration checks. Next support conditional views, color and layout,
-   shapes and bounded collection iteration. Game2048 needs tile records,
+   The [FTV3 snapshot](Documentation/SharedViews.md) adds conditional
+   views, fixed layout, color and staged multi-property actions. Next
+   add shapes, geometry inputs and bounded collection iteration with
+   stable item identities. Game2048 needs tile records,
    optionals and sets. LivingTypography needs custom document and motion
    state. Check the same source with official Swift. Preserve the trusted
    preview interface. Keep shared guests free of imports. Validate the

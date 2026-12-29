@@ -174,6 +174,9 @@ final class ValueChecker {
     func check() throws -> Body {
         let fn = info.function
         if tree.viewBodies || tree.liveView?.body == fn.body {
+            // The snapshot body has already been checked in ValueIndex.
+            // Its variable-length result is emitted by the Wasm snapshot writer.
+            if index.snapshot != nil { return Body() }
             if let plan = index.sharedPlan {
                 return Body(code: [.literal(.uint, UInt64(plan.count)), .exit])
             }
