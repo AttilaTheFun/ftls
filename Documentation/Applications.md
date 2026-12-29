@@ -417,10 +417,12 @@ inputs only.
 
 ### MessageCache and VisorUI
 
-Use a fresh checkout at the same Visor revision as the VisorClient
-example. The two extra flags are cumulative. Stop at `--mixed-cache`
-to keep VisorUI entirely on official Swift. Both modules keep Swift 5
-language mode for their official Swift actions on Linux.
+For all 126 VisorProtocol files use a clean disposable checkout at
+`9087f9d6393a58445e96975a73317c3e080135f8`. The earlier VisorClient pin
+still selects 123 protocol files. The two extra flags are cumulative.
+Stop at `--mixed-cache` to keep VisorUI entirely on official Swift.
+Both modules keep Swift 5 language mode for their official Swift actions
+on Linux.
 
 ```sh
 swift build --package-path Reference --product Compatibility
@@ -434,7 +436,8 @@ bazel build --config=headless --strategy=FTLSCompile=worker \
   //applications/visor_headless //libraries/message_cache:message_cache_manifest \
   //libraries/visor_ui:visor_ui_manifest
 bazel test --config=headless --strategy=FTLSCompile=worker \
-  //tests/visor_client_proto_tests //tests/message_cache_tests //tests/feature_map_tests
+  //tests/visor_client_proto_tests //tests/message_cache_tests \
+  //tests/feature_map_tests //tests/feature_map_tests:feature_map_chat_tests
 bazel aquery --config=headless --include_param_files --include_artifacts --output=jsonproto \
   'mnemonic("FTLSCompile|SwiftCompile.*|SwiftMixed.*", deps(//applications/visor_headless))' >/tmp/actions.json
 bin="$(bazel info --config=headless bazel-bin)"
