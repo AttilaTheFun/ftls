@@ -3754,3 +3754,29 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 20 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Conditional text styles
+
+A reduced board now compiles Game2048's entire TileFace unchanged.
+Previously the system font stopped at 86:49 and the foreground without
+that font stopped at 86:45. The guest selects the size and channels
+from signed Int comparisons. It validates both arms at compile time
+and rejects nesting beyond eight tests. Font weight and system font
+use the agreed 3.6 records 40 and 41. Color selection alone requires
+no new minor.
+
+Stock Swift 6.4.2 compiled the two boards and the score fixture against
+Isomer for Wasm. Node checked 7,500 frames per board against Swift
+geometry and fill results, plus expected text color, font size where
+present and stable IDs. Chromium checked both sides of 4, 128 and
+1024, signed endpoints, size limits, rejected edits and the version
+of an empty row loop with a font.
+
+The complete game still stops at 242:30 on `resetGame()`. The fixtures
+use host-supplied state. They do not handle drag events or play moves.
+
+SwiftPM passed 211 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 23 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.

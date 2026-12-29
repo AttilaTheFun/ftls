@@ -548,7 +548,8 @@ unsupported features before installation. A minor alone does not
 enable any feature. Retain the 3.5 memory, exports, function types,
 limits, tap events and optional viewport pair. The current compiler
 enables the optional Bool, optional enum, bounded set and writable
-size additions. Dynamic rows and the new view operations are pending.
+size additions, plus font operations 40 and 41. Dynamic rows and
+the other new view operations are pending.
 
 **State descriptors.** The following tags extend the 3.5 state types.
 The initial cell and both state banks use the same encoding. Validate
@@ -619,6 +620,13 @@ imports, event kinds, host evaluations or persistent scratch regions.
 | 41 | System font | Size f64 in 0...65536, weight as in 40, design u64 0 default or 1 rounded |
 | 42 | Multiline alignment | u64 index, 0 leading, 1 center, 2 trailing |
 | 48 | Ignore all safe areas | No arguments |
+
+For example, `.font(.caption2.weight(.bold))` emits 10 with index 10
+then 40 with index 1. A separate `.fontWeight(.regular)` emits 40
+with index 0. For `.font(.system(size: 23, weight: .black, design: .rounded))`
+use 41 with (23.0, 2, 1). Omitted weight and design each default to
+index 0. Both 40 and 41 require minor 6 for the whole screen, even
+when a row or arm using them is absent from the current frame.
 
 Represent a solid color view by a rectangle and fill. For nested
 geometry accept only a proven full-viewport proposal, with no new
@@ -774,6 +782,22 @@ The guest computes the channels once for each child evaluation,
 including once per row in a ForEach. Each use emits a normal RGBA
 record. No new host operation or minimum minor is required. These
 getters share the layout instruction and local limits.
+
+System font sizes and foreground, fill and background colors can
+use ternaries up to eight levels deep. Each test compares a signed
+Int input with a signed Int literal using `==`, `!=`, `<`, `<=`,
+`>` or `>=`. Both arms must be valid even for a constant test.
+Size leaves are finite literals in 0...65536. Color leaves can
+also use computed child colors or contextual `.white`, `.black`
+and `.clear`. The guest selects values without changing IDs.
+Selected colors use the existing records 22, 29 and 30.
+
+```swift
+Text("\(value)")
+    .font(.system(size: value < 128 ? 28 : (value < 1024 ? 23 : 18),
+                  weight: .black, design: .rounded))
+    .foregroundColor(value <= 4 ? Color(red: 0.45, green: 0.38, blue: 0.31) : .white)
+```
 
 A file can define zero-argument `@ViewBuilder` methods in `extension View`
 wrapping one `toolbarTitleDisplayMode` or `defaultScrollAnchor` call.
