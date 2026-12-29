@@ -121,10 +121,15 @@ import Testing
         "struct S { let x: Int = 1; init() { self.x = 2 } }",
         "struct S { var x: Int = false; init() {} }",
         "struct S { var x: Int = y; init(_ y: Int) {} }",
-        "struct S { var x: Int = 1 }",
+        "struct S { var x: Int = false }",
     ] {
         #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source) }
     }
+}
+
+@Test func synthesizedDefaultInitializer() throws {
+    _ = try Compiler().compile("struct S { var x: Int = 1 }")
+    _ = try Compiler().compile("struct S { var x: Int = 1 }\nfunc get() -> Int { S().x }")
 }
 
 @Test func storedDefaultEditInvalidatesInitializer() throws {

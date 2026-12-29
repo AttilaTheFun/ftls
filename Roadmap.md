@@ -73,8 +73,10 @@ new language frontends.
    first layout. Minor 5 adds staged replacement or reset of a whole
    record array. Minor 6 adds optional Bool and enum state,
    a bounded set of signed Int values and writable sizes. Complete the
-   contract with dynamic rows and keyed partitions. Implement ordinary
-   Swift helpers in the shared checker and backends. Compare compiling
+   contract with dynamic rows and keyed partitions. The general checker
+   now handles literal and optional defaults in synthesized memberwise
+   initializers. Next connect typed helper inputs and calls to view
+   composition, preserving identity across repeated uses. Compare compiling
    Isomer's own views with extending the snapshot protocol before adding
    the proposed 3.7 input, lifecycle and animation operations.
    Require deterministic move replay and a working host before calling

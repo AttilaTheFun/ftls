@@ -37,11 +37,20 @@ work. Use an explicit return or a single result expression.
 
 ## Value types
 
-- Structs have nonempty, explicitly typed stored properties. Use one type
-  per declaration, as in `var x, y: Float`. The compiler synthesizes a
-  memberwise initializer when the struct body declares no initializers.
-  Explicit initializers can assign fields, assign self or delegate to another
-  initializer. Literal defaults and argument labels are supported.
+- Structs have at least one stored property. Explicit requires field
+  types. Fast and Compatible can infer numeric and Bool literal types.
+  With no initializer in the struct body, the compiler synthesizes a
+  memberwise initializer. Pass labels in declaration order. A stored
+  `let` with a default takes no argument. A `var` with a default can
+  be omitted, including between required arguments. A mutable optional
+  without an initializer defaults to nil. An uninitialized optional
+  `let` remains required.
+- Memberwise defaults support numeric and Bool literals, including
+  payloads of optionals, and nil. The checker validates them in the
+  declaring file and lowers them directly into the destination fields.
+  Explicit initializers can assign fields, assign self or delegate to
+  another initializer. An initializer declared in an extension preserves
+  the synthesized memberwise initializer.
 - Methods take a value receiver. Mutating methods also write back an updated
   receiver. Extensions, static functions, read-only computed properties
   (including static properties), getter subscripts, type aliases, Sendable
