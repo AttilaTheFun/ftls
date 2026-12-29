@@ -900,14 +900,14 @@ struct ApplicationOverlay: ParsableCommand {
         guard !mixedClient || mixedServices else {
             throw ValidationError("--mixed-client requires --mixed-services")
         }
-        let revision: String
-        if mixedClient { revision = "77c7f89ea209a24296f7d2c0de771d211fdb4ba3" }
-        else if wholeProtocol { revision = "e9b66cf2ae4278640605328dca39d8d7459c1d3e" }
-        else { revision = application.revision }
-        guard try git("rev-parse", "HEAD") == revision,
+        let revision = try git("rev-parse", "HEAD")
+        let previous = mixedClient ? "77c7f89ea209a24296f7d2c0de771d211fdb4ba3" : "e9b66cf2ae4278640605328dca39d8d7459c1d3e"
+        let current = "9087f9d6393a58445e96975a73317c3e080135f8"
+        let supported = wholeProtocol ? [previous, current] : [application.revision]
+        guard supported.contains(revision),
               try git("status", "--porcelain").isEmpty,
               FileManager.default.fileExists(atPath: compiler.appendingPathComponent("Toolchain/defs.bzl").path) else {
-            throw ValidationError("expected clean revision \(revision) and FTLS with Toolchain/defs.bzl")
+            throw ValidationError("expected clean revision \(supported.joined(separator: " or ")) and FTLS with Toolchain/defs.bzl")
         }
         var overlay = Overlay(root: root, app: application)
         guard !views || application == .storybook else { throw ValidationError("--views requires storybook") }
@@ -924,7 +924,7 @@ struct ApplicationOverlay: ParsableCommand {
                 }
                 print("\(folder) input tree \(try git("rev-parse", "HEAD:" + folder)), \(count) Swift files")
             }
-            try verifyInputs("libraries/visor_protocol/Sources", count: 123)
+            try verifyInputs("libraries/visor_protocol/Sources", count: revision == current ? 126 : 123)
             try overlay.wholeProtocol(ftls: compiler.path)
             if mixedServices {
                 try verifyInputs("libraries/visor_services/Sources", count: 20)
