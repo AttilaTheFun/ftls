@@ -63,11 +63,16 @@ struct Parser: ~Copyable {
     mutating func parse() throws {
         try advance()
         while token.kind != .end {
-            var mainActor: Int?
+            var mainActor: Int?, entry: Int?
             while token.text == "@" {
                 let offset = token.offset
                 try advance()
                 let attribute = try name()
+                if attribute.text == "main" {
+                    guard entry == nil else { throw tree.file.error(offset, "duplicate @main") }
+                    entry = offset
+                    continue
+                }
                 guard attribute.text == "MainActor" else {
                     throw tree.file.error(offset, "unsupported declaration attribute '@\(attribute.text)'")
                 }
@@ -80,6 +85,9 @@ struct Parser: ~Copyable {
             if limited {
                 try advance()
                 guard ["struct", "extension"].contains(token.text) else { throw error("expected a struct or extension") }
+            }
+            if let entry, token.text != "struct" && token.text != "enum" {
+                throw tree.file.error(entry, "@main requires a supported top-level struct or enum")
             }
             if let mainActor {
                 guard ["func", "struct", "enum", "extension"].contains(token.text) else {
@@ -101,10 +109,10 @@ struct Parser: ~Copyable {
                 tree.needsValues = true
             case "enum":
                 tree.needsValues = true
-                try enumeration(owner: "", isPublic: isPublic)
+                try enumeration(owner: "", isPublic: isPublic, entry: entry)
             case "struct", "extension":
                 tree.needsValues = true
-                try record(isPublic: isPublic, limited: limited)
+                try record(isPublic: isPublic, limited: limited, entry: entry)
             case "typealias":
                 tree.needsValues = true
                 try advance()
@@ -131,10 +139,11 @@ struct Parser: ~Copyable {
         }
     }
 
-    mutating func enumeration(owner: String, isPublic: Bool = false, restricted: Bool = false) throws {
+    mutating func enumeration(owner: String, isPublic: Bool = false, restricted: Bool = false, entry: Int? = nil) throws {
         let first = tree.functions.count
         try require("enum")
         let type = try name()
+        if let entry { try tree.recordEntryType(type.text, at: entry) }
         let full = owner.isEmpty ? type.text : owner + "." + type.text
         if restricted && type.text != "CodingKeys" { throw error("restricted nested types are unsupported") }
         var hasStrings = false, iterable = false, equatable = false
@@ -276,11 +285,12 @@ struct Parser: ~Copyable {
                                        endOffset: first.offset + first.text.utf8.count, isPublic: isPublic))
     }
 
-    mutating func record(isPublic: Bool, parent: String = "", limited: Bool = false) throws {
+    mutating func record(isPublic: Bool, parent: String = "", limited: Bool = false, entry: Int? = nil) throws {
         guard parent.split(separator: ".").count < 16 else { throw error("excessive type nesting") }
         let ext = token.text == "extension"
         try advance()
         let type = try name()
+        if let entry { try tree.recordEntryType(type.text, at: entry) }
         var owner = parent.isEmpty ? type.text : parent + "." + type.text
         if ext {
             while try take(".") { owner += "." + (try name().text) }
@@ -299,8 +309,11 @@ struct Parser: ~Copyable {
             var bases: [(String, Int)] = []
             repeat {
                 let inherited = try name()
-                guard ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable", "Error", "CustomStringConvertible"].contains(inherited.text),
-                      !bases.contains(where: { $0.0 == inherited.text }) else {
+                let known = ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable", "Error", "CustomStringConvertible"]
+                if entry != nil, !known.contains(inherited.text) {
+                    throw tree.file.error(inherited.offset, "unsupported @main conformance '\(inherited.text)'")
+                }
+                guard known.contains(inherited.text), !bases.contains(where: { $0.0 == inherited.text }) else {
                     throw tree.file.error(inherited.offset, "unsupported or duplicate struct inheritance")
                 }
                 bases.append((inherited.text, inherited.offset))
@@ -405,6 +418,7 @@ struct Parser: ~Copyable {
         }
         let failable = kind == .initializer ? try take("?") : false
         let parameters = try parameterList(fn, kind: kind)
+        if token.text == "async" { throw error("async functions are not yet supported") }
         let throwing = try take("throws")
         if throwing { tree.needsValues = true }
         let result: String

@@ -63,12 +63,23 @@ private struct Adapter: ~Copyable {
     mutating func declaration(_ item: CodeBlockItemSyntax) throws {
         if let attributes = item.item.as(DeclSyntax.self)?.asProtocol(WithAttributesSyntax.self)?.attributes,
            !attributes.isEmpty {
+            var isolated = false
             for attr in attributes {
-                guard let attribute = attr.as(AttributeSyntax.self),
-                      spelling(attribute.attributeName) == "MainActor", attribute.leftParen == nil else {
+                guard let attribute = attr.as(AttributeSyntax.self), attribute.leftParen == nil else {
                     throw error(attr, "unsupported declaration attribute")
                 }
-                guard attr.id == attributes.first?.id else { throw error(attr, "duplicate @MainActor") }
+                let name = spelling(attribute.attributeName)
+                if name == "main" {
+                    guard let type = item.item.as(StructDeclSyntax.self)?.name
+                        ?? item.item.as(EnumDeclSyntax.self)?.name else {
+                        throw error(attr, "@main requires a supported top-level struct or enum")
+                    }
+                    try tree.recordEntryType(type.text, at: attr.offset)
+                    continue
+                }
+                guard name == "MainActor" else { throw error(attr, "unsupported declaration attribute") }
+                guard !isolated else { throw error(attr, "duplicate @MainActor") }
+                isolated = true
                 guard let keyword = item.item.as(FunctionDeclSyntax.self)?.funcKeyword
                     ?? item.item.as(StructDeclSyntax.self)?.structKeyword
                     ?? item.item.as(EnumDeclSyntax.self)?.enumKeyword

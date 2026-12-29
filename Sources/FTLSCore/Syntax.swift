@@ -138,6 +138,14 @@ public struct FileTree: Sendable {
         needsValues = true
     }
 
+    public private(set) var entryType: (name: String, attribute: Int)?
+
+    public mutating func recordEntryType(_ name: String, at offset: Int) throws {
+        guard entryType == nil else { throw file.error(offset, "only one @main type is allowed per module") }
+        entryType = (name, offset)
+        needsValues = true
+    }
+
     public var functions: [Function] = []
     public var readWriteProperties: [Function] = []
     public var records: [Record] = []

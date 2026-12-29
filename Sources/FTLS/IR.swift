@@ -99,8 +99,36 @@ struct Index: Sendable {
 
     init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
         for tree in trees { try tree.checkIsolationSupport() }
+        try Self.checkEntryType(trees)
         try self.init(trees, for: target, module: module, checking: checking)
         if let module { try publish(module, trees: trees) }
+    }
+
+    // A free main selected by the linker cannot satisfy a type's
+    // @main request. Look only for direct static methods (including
+    // extensions), then stop before lowering until a thunk exists.
+    private static func checkEntryType(_ trees: [FileTree]) throws {
+        var entry: (file: SourceFile, name: String, offset: Int)?
+        for tree in trees {
+            guard let type = tree.entryType else { continue }
+            guard entry == nil else {
+                throw tree.file.error(type.attribute, "only one @main type is allowed per module")
+            }
+            entry = (tree.file, type.name, type.attribute)
+        }
+        guard let entry else { return }
+        var found = false
+        for tree in trees {
+            for fn in tree.functions where fn.owner == entry.name && fn.kind == .typeMethod &&
+                fn.name == "main" && fn.parameters.isEmpty && fn.result == "Void" {
+                guard !found else { throw tree.file.error(fn.offset, "ambiguous static main() for @main") }
+                found = true
+            }
+        }
+        guard found else {
+            throw entry.file.error(entry.offset, "@main requires a supported static func main() returning Void")
+        }
+        throw entry.file.error(entry.offset, "@main entry point emission is not yet supported")
     }
 
     private init(_ trees: [FileTree], for target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
