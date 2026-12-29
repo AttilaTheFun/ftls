@@ -736,7 +736,7 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
-            if value.type == .string, name == "components", tree.importsFoundation,
+            if value.type == .string, name == "components", index.hasFoundationExtensions,
                args.count == 1, args[0].label == "separatedBy" {
                 stringCall(.components, value, try require(args[0].value, .string))
                 let result = allocate(.array(.string))
@@ -825,7 +825,8 @@ extension ValueChecker {
                 }
                 return try acceptOwned(result, at: id)
             }
-            if value.type == .substring || value.type == .string, name == "range", args.count == 1, args[0].label == "of" {
+            if value.type == .substring || value.type == .string, name == "range", index.hasFoundationExtensions,
+               args.count == 1, args[0].label == "of" {
                 stringCall(.range, value, try require(args[0].value, .string))
                 let result = allocate(.optional(.stringRange))
                 pop(result)

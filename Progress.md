@@ -2988,3 +2988,20 @@ and without optimization.
 The owned String temporary on the left of `??` and an early return
 in the fallback passed LeakSanitizer on hits and misses at both
 optimization levels. A separate control detected a 7,654-byte leak.
+
+### Foundation search visibility
+
+Swift 6.4 and 6.4.2 on Linux ARM64 rejected String and Substring
+`range(of:)` with no Foundation import and accepted both with an import
+in another source of the same module. AgentCatalog.swift relies on this
+visibility. FTLS now checks for a module-wide Foundation import for
+those methods and String `components(separatedBy:)`. An explicit
+FoundationEssentials import alone can provide components in stock
+Swift. FTLS still requires Foundation for this API.
+
+Tests remove and restore the only import in an incremental session
+and compare the object after recovery. The native and SwiftSyntax
+paths agree. SwiftPM passed 171 tests twice, Reference passed 44
+and both Bazel targets passed. Node checked 4,097 inputs per mode.
+All three 126-file protocol revisions above compiled and imported.
+The client at `b52285e7` matched all 2,057 lines at -Onone and -O.

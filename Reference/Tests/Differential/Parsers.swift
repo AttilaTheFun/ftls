@@ -90,6 +90,24 @@ func language(_ source: String) throws {
     try compare([SourceFile(name: "probe.swift", source: source)])
 }
 
+@Test func foundationInSibling() throws {
+    let source = SourceFile(name: "Search.swift", source: """
+        public func count(_ text: String, _ key: String) -> Int {
+            guard let match = text.dropFirst().range(of: key) else { return 0 }
+            return text.components(separatedBy: key).count
+        }
+        """)
+    let module = NativeModule("Search", runtime: true)
+    let configuration = Configuration(typeChecking: .compatible)
+    let native = Compiler(configuration: configuration, module: module)
+    let reference = Compiler(configuration: configuration, parser: SwiftSyntaxParser(), module: module)
+    let files = [source, SourceFile(name: "Other.swift", source: "import Foundation")]
+    let a = try native.compile(sources: files, to: .arm64(.linux))
+    let b = try reference.compile(sources: files, to: .arm64(.linux))
+    #expect(a.bytes == b.bytes)
+    #expect(throws: CompilerDiagnostic.self) { try reference.compile(sources: [source], to: .arm64(.linux)) }
+}
+
 @Test func generated() throws {
     let operators = ["+", "-", "*", "&+", "&-", "&*", "%", "/"]
     var lines = [String]()
