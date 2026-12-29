@@ -346,7 +346,28 @@ Optional enum fields support exhaustive layout switches as described
 above. Nested loops, modifiers on the loop itself, filtering, per-row
 actions and other enum expressions remain unsupported.
 
-Budget one copy of each loop body at compile time. Count all static
+The compiler also accepts a nonempty half-open range of 1–32 literal
+signed Int keys, independent of the record array. It expands the body
+at compile time. Every copy counts against the fixed byte, record and
+layout budgets. A range adds no new operations or minimum minor.
+Reserve one sibling position for the whole loop. Within that site,
+derive the child positions from the 32-bit key and the ordinal in the
+body. Changing the endpoints preserves the IDs of overlapping keys
+and following siblings if the body and parent structure are unchanged.
+
+```swift
+ForEach(0..<16, id: \.self) { index in
+    Rectangle().fill(Color.white)
+        .offset(x: origin(index % 4), y: origin(index / 4))
+}
+```
+
+An Int helper argument can take the remainder or quotient of a bound
+constant Int and a literal. Division truncates toward zero. A zero
+divisor or Int32.min with −1 is refused. Nested loops and buttons in
+the body are unsupported for both loop forms.
+
+Budget one copy of each record array loop body at compile time. Count all static
 records and both conditional arms, even when only one arm renders.
 For each byte or record budget B, with fixed cost F and combined cost
 R per row, the safe count is floor((B − F) / R) when R is positive.

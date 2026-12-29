@@ -3780,3 +3780,24 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 23 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Literal ranges in shared views
+
+The reduced board first stopped at 31:45 on the range form of
+ForEach. FTLS now lays out the original 16 empty cells before the
+moving tiles. It expands at most 32 signed keys, folds constant
+division and remainder at helper calls, and assigns each key a
+separate set of child positions. This uses existing wire records.
+
+Stock Swift 6.4.2 compiled Grid and Cells against Isomer for Wasm.
+Node checked the 16 cells in 7,500 frames, including the size,
+offset, fill and distinct IDs, alongside the Swift geometry and
+style comparisons for the moving tile. The filtered loop fixture
+still stops at 30:54. Game2048 still stops at 242:30 on the action
+method. No drag events or moves were run.
+
+SwiftPM passed 212 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 25 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.
