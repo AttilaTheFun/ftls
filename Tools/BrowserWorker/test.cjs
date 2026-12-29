@@ -1106,6 +1106,119 @@ struct Probe: View {
                 check(large.g.ftls_action3_1() === 3 && large.cell(8456) === 1n);
                 check(memory.subarray(12800+64,14848).every(x=>x===0));
             }
+            async function testBoundedState() {
+                const source = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    enum Heading { case up, down, left, right }
+
+                    struct GestureProbe: View {
+                        @State private var step: Heading? = nil
+                        @State private var keys: Set<Int> = []
+                        @State private var offset = CGSize.zero
+                        @State private var taps = 0
+                        var body: some View {
+                            VStack {
+                                if step == .left { Text("Left") }
+                                if step != nil { Text("Moving") }
+                                if keys.contains(-7) { Text("Selected") }
+                                if !keys.contains(0) { Text("No origin") }
+                                Text("Taps \(taps)").offset(x: offset.width, y: offset.height)
+                                Button("Start") {
+                                    step = .left
+                                    keys = [5, -9, 0]
+                                    offset = CGSize(width: -2.75, height: 4.5)
+                                    taps += 1
+                                }
+                                Button("Insert") { keys.insert(-7) }
+                                Button("Clear") { keys = []; step = nil; offset = .zero }
+                                Button("More") { offset = .zero; keys.insert(42); taps += 1 }
+                            }
+                        }
+                    }`;
+                const {g,b,cell,word,half,put,records,string} = await snapshot(source,512);
+                const bytes = new Uint8Array(b.buffer);
+                check(half(4) === 6 && half(6) === 188);
+                check(half(28) === 0x409 && cell(32) === 0n && string(40,4) === "step");
+                check(word(44) === 0x407 && string(48,7) === "Heading");
+                check(string(55,19) === "\x02up\x04down\x04left\x05right");
+                check(half(74) === 0x408 && half(90) === 0x60a);
+                // Independently validate the candidate before applying its mask.
+                function members() {
+                    const n = Number(cell(8456));
+                    if (n > 32) return null;
+                    const keys = [];
+                    for (let i=0; i<32; i++) {
+                        const x = cell(15104+8*i);
+                        if (i >= n) {
+                            if (x !== 0n) return null;
+                        } else {
+                            const k = Number(BigInt.asIntN(32,x));
+                            if (x > 0xffffffffn || (i && keys[i-1] >= k)) return null;
+                            keys.push(k);
+                        }
+                    }
+                    return keys;
+                }
+                function tap(i,mask,want) {
+                    const prior = bytes.slice(8192,8448);
+                    const bank = bytes.slice(9216,12800);
+                    check(g["ftls_action3_"+i]() === mask && word(128+i*16) === mask);
+                    check(prior.every((v,j)=>bytes[8192+j]===v) && bank.every((v,j)=>bytes[9216+j]===v));
+                    check(members()?.join() === want);
+                    bytes.copyWithin(8192,8448,8704);
+                    bytes.copyWithin(11264,14848,15360);
+                }
+                function render(flags,x,y) {
+                    const frame = records();
+                    check(frame.filter(r=>r.op===18).map(r=>r.args[0]).join("") === flags);
+                    check(b.getFloat64(8208,true) === x && b.getFloat64(11280,true) === y);
+                    const offset = frame.find(r=>r.op===38);
+                    check(offset.args[0] === cell(8208) && offset.args[1] === cell(11280));
+                }
+                render("0001",0,0);
+                tap(0,15,"-9,0,5");
+                render("1100",-2.75,4.5);
+                tap(1,2,"-9,-7,0,5");
+                render("1110",-2.75,4.5);
+                tap(1,2,"-9,-7,0,5");
+                const old = bytes.slice();
+                for (const value of [-9,-10]) {
+                    put(15112,BigInt.asUintN(32,BigInt(value)));
+                    check(members() === null); // duplicate or unordered, no publication
+                    bytes.set(old);
+                }
+                function refuse(call,mem=bytes) {
+                    const prior = mem.slice();
+                    let trapped = false;
+                    try { call(); } catch(e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                    check(trapped && prior.every((x,i)=>x===mem[i]));
+                }
+                for (const [address,value] of [[8192,5],[8448,1],[8200,33],[11520,1n<<32n],[11768,1]]) {
+                    put(address,value);
+                    if (address < 8448) put(address+256,value);
+                    if (address >= 11520) put(address+3584,value);
+                    refuse(g.ftls_plan3);
+                    refuse(g.ftls_action3_2);
+                    bytes.set(old);
+                }
+                put(8200,32); put(8456,32);
+                for (let i=0; i<32; ++i) {
+                    const k = BigInt.asUintN(32,BigInt(i-16));
+                    put(11520+i*8,k); put(15104+i*8,k);
+                }
+                tap(1,2,Array.from({length:32},(_,i)=>i-16).join());
+                refuse(g.ftls_action3_3); // no 33rd member or partial size reset
+                render("1110",-2.75,4.5);
+                tap(2,7,"");
+                render("0001",0,0);
+                tap(3,14,"42");
+                tap(1,2,"-7,42");
+                render("0011",0,0);
+                const late = await snapshot(source,4);
+                refuse(late.g.ftls_action3_0,new Uint8Array(late.b.buffer));
+            }
             async function testOptionalBool() {
                 const source = String.raw`import SwiftUI
                     import Isomer
@@ -1168,6 +1281,7 @@ struct Probe: View {
             try {
                 await testBranches();
                 await testOptionalBool();
+                await testBoundedState();
                 await testReplacements();
                 await testViewport();
                 await testSizes();

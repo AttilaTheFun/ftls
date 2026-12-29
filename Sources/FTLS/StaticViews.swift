@@ -691,6 +691,20 @@ private extension ViewBody {
     func snapshotCondition(_ expression: NodeID) throws -> (SnapshotPlan.Source, Bool) {
         let inverted = tree[expression].kind == .prefix && tree.text(expression) == "!"
         let test = inverted ? tree.children(expression).first! : expression
+        if tree[test].kind == .invoke, tree.children(test).count == 2, let method = tree.children(test).first,
+           tree[method].kind == .member, tree.text(method) == "contains", let base = tree.children(method).first,
+           tree[base].kind == .reference, let live = tree.liveView,
+           let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
+           case .intSet = live.slots[slot].kind, let key = tree.children(test).last {
+            return (.contains(slot: slot, key: try SnapshotPlan.intCell(key, tree: tree)), inverted)
+        }
+        if tree[test].kind == .binary, let lhs = tree.children(test).first, let rhs = tree.children(test).last,
+           tree[lhs].kind == .reference, let live = tree.liveView,
+           let slot = live.slots.firstIndex(where: { $0.name == tree.text(lhs) }),
+           case .optionalEnum(_, let cases) = live.slots[slot].kind, ["==", "!="].contains(tree.text(test)) {
+            let tag = try SnapshotPlan.enumTag(rhs, cases: cases, tree: tree)
+            return (.equalsTag(slot: slot, tag: tag), inverted != (tree.text(test) == "!="))
+        }
         if tree[test].kind == .binary, let lhs = tree.children(test).first, let rhs = tree.children(test).last,
            tree[lhs].kind == .reference, let live = tree.liveView,
            let slot = live.slots.firstIndex(where: { $0.name == tree.text(lhs) }),

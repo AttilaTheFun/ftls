@@ -3430,3 +3430,31 @@ SwiftPM passed 189 compiler and 45 reference tests. Both uncached Bazel
 tests, Linux ARM64 ABI and segment checks and 4,097 Node cases per
 profile passed. Game2048 advances from the optional Bool at line 71
 to the optional Direction at line 74. No timings.
+
+## Optional enum, set and size updates in shared screens
+
+The 3.6 screen adapter now accepts a named optional enum, one bounded
+Set<Int> and writes to CGSize. One bit covers both size dimensions.
+The guest validates both banks, searches in signed order, checks
+capacity and completes all fallible scalar work before any stores.
+The host still validates the entire proposed state before publication.
+
+GestureProbe used a 4,364-byte guest. Chromium checked a negative
+fractional width and positive height, two inserts of the same value,
+a duplicate at capacity, refusal of a 33rd distinct member with all
+memory unchanged, low fuel and host refusal of duplicate and unordered
+candidates. An independent Node probe checked every insertion position
+and duplicate for counts 0...32, including signed Int boundary values.
+
+A separate host test preserved frames through a property reorder
+and refused a different enum case order. Another guest combined a
+set insertion with a shorter record vector and kept the size and both
+optional states intact. Stock Swift compiled all four probes against
+Isomer for wasm32. Native FTLS and Chromium matched across eleven
+probes including all ten previous guests.
+
+SwiftPM passed 190 compiler and 45 reference tests. Both uncached
+Bazel tests, Linux ARM64 ABI and segment checks and 4,097 independent
+Node cases per profile passed. Game2048 now reaches its stored CGFloat
+at line 80. Computed assignments, local collections, optional binding
+and switches in the screen's helpers remain ahead. No timings.

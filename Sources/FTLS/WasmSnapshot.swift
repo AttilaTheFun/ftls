@@ -2,7 +2,7 @@
 // Helper functions use the normal Swift expression checker and scalar ABI.
 extension WebAssembly {
     static func snapshot(_ plan: SnapshotPlan, values: ValueIndex, configuration: Configuration) throws -> [UInt8] {
-        let mutations = plan.targets.count - plan.replacements.count - plan.optionalWrites.count
+        let mutations = plan.targets.count - plan.replacements.count - plan.writes.count
         guard values.imports.isEmpty, values.functions.count == mutations + 1,
               configuration.wasmFloatBatch == nil else {
             throw plan.file.error(0, "expected a standalone snapshot")
@@ -54,7 +54,9 @@ extension WebAssembly {
         for range in plan.updates {
             var action = WasmBuffer()
             let replacement = range.compactMap { plan.replacements[$0] }.first
-            if replacement != nil { action.bytes = [1,1,0x7f] } // scratch row cursor
+            if let set = plan.setSlot, range.contains(where: { plan.targets[$0] == set }) {
+                action.bytes = [1,3,0x7f] // replacement cursor, insertion index, membership
+            } else if replacement != nil { action.bytes = [1,1,0x7f] } // scratch row cursor
             else { action.byte(0) }
             action.startSnapshot(fuel)
             if let validator { action.local(0x10, validator) }
@@ -63,9 +65,27 @@ extension WebAssembly {
                 let target = plan.targets[update]
                 mask |= 1 << target
                 action.literal(.i32, UInt64(8448 + 8 * target))
-                if let tag = plan.optionalWrites[update] {
+                if let write = plan.writes[update] {
                     action.consumeFuel()
-                    action.literal(.i32, tag)
+                    switch write {
+                    case .tag(let tag): action.literal(.i32, tag)
+                    case .size(let width, let height):
+                        action.literal(.i64, width)
+                        action.literal(.i32, UInt64(14_848 + target * 8))
+                        action.literal(.i64, height)
+                    case .members(let members): action.literal(.i32, UInt64(members.count))
+                    case .insert(let key):
+                        action.findMember(slot: target, key: key, cursor: 1)
+                        action.readState(target)
+                        action.literal(.i32, 32)
+                        action.byte(0x46)
+                        action.local(0x20, 2)
+                        action.bytes += [0x45,0x71] // full and absent
+                        action.trapIf()
+                        action.readState(target)
+                        action.local(0x20, 2)
+                        action.bytes += [0x45,0x6a] // count + !found
+                    }
                 } else if let rows = plan.replacements[update] {
                     action.consumeFuel()
                     action.literal(.i32, UInt64(rows.count / 8))
@@ -79,9 +99,19 @@ extension WebAssembly {
             // Keep address/value pairs on the Wasm stack until all
             // checked mutations succeed. Targets are distinct, so reverse
             // store order is unobservable. Older guests retain their bytes.
-            if let replacement { action.replaceRows(replacement) }
+            if let replacement { action.replaceCells(replacement, start: 12_800, end: 14_848) }
             if plan.minor >= 3 {
-                for _ in range { action.bytes += [0x36,2,0] }
+                for index in range.reversed() {
+                    switch plan.writes[index] {
+                    case .size:
+                        action.bytes += [0x37,3,0,0x37,3,0]
+                        continue
+                    case .members(let cells): action.replaceCells(cells, start: 15_104, end: 15_360)
+                    case .insert(let key): action.insertMember(slot: plan.targets[index], key: key)
+                    default: break
+                    }
+                    action.bytes += [0x36,2,0]
+                }
             }
             action.literal(.i32, UInt64(mask))
             action.byte(0x0b)
@@ -120,6 +150,10 @@ private extension WasmBuffer {
     mutating func readSource(_ source: SnapshotPlan.Source, inverted: Bool = false) {
         switch source {
         case .state(let slot): readState(slot, inverted: inverted)
+        case .contains(let slot, let key):
+            findMember(slot: slot, key: key, cursor: 5)
+            local(0x20, 6)
+            if inverted { byte(0x45) }
         case .equalsTag(let slot, let tag):
             readState(slot)
             literal(.i32, tag)
@@ -150,15 +184,118 @@ private extension WasmBuffer {
         bytes += [0x0c,0,0x0b,0x0b]
     }
 
+    // Both render and actions use the same lower bound search. The
+    // validator has already checked count, signed ordering and padding.
+    // cursor holds the insertion index, cursor+1 is the membership bit.
+    mutating func findMember(slot: Int, key: UInt64, cursor: Int) {
+        literal(.i32, 0)
+        local(0x21, cursor)
+        literal(.i32, 0)
+        local(0x21, cursor + 1)
+        bytes += [0x02,0x40,0x03,0x40] // block, loop
+        local(0x20, cursor)
+        readState(slot)
+        bytes += [0x4f,0x0d,1] // reached count
+        memberAddress(cursor)
+        bytes += [0x28,2,0]
+        literal(.i32, key)
+        bytes += [0x4e,0x04,0x40] // member >= key (signed)
+        memberAddress(cursor)
+        bytes += [0x28,2,0]
+        literal(.i32, key)
+        byte(0x46)
+        local(0x21, cursor + 1)
+        bytes += [0x0c,2,0x0b] // exit search
+        advanceMember(cursor)
+        bytes += [0x0c,0,0x0b,0x0b]
+    }
+
+    mutating func memberAddress(_ index: Int, base: UInt64 = 11_520) {
+        local(0x20, index)
+        literal(.i32, 3)
+        byte(0x74)
+        literal(.i32, base)
+        byte(0x6a)
+    }
+
+    mutating func advanceMember(_ index: Int) {
+        local(0x20, index)
+        literal(.i32, 1)
+        byte(0x6a)
+        local(0x21, index)
+    }
+
+    mutating func validateSet(_ slot: Int) {
+        loadCell(8192 + slot * 8)
+        literal(.i64, 32)
+        byte(0x56)
+        trapIf()
+        loadCell(8192 + slot * 8)
+        loadCell(8448 + slot * 8)
+        byte(0x52)
+        trapIf()
+        // Local zero starts at zero. Scan exactly 32 cells in each bank.
+        bytes += [0x03,0x40]
+        memberAddress(0)
+        bytes += [0x29,3,0]
+        memberAddress(0, base: 15_104)
+        bytes += [0x29,3,0,0x52]
+        trapIf()
+        local(0x20, 0)
+        readState(slot)
+        bytes += [0x49,0x04,0x40] // active
+        memberAddress(0)
+        bytes += [0x28,2,4] // high half
+        trapIf()
+        local(0x20, 0)
+        bytes += [0x04,0x40] // predecessor exists
+        memberAddress(0, base: 11_512)
+        bytes += [0x28,2,0]
+        memberAddress(0)
+        bytes += [0x28,2,0,0x4e]
+        trapIf()
+        bytes += [0x0b,0x05] // unused
+        memberAddress(0)
+        bytes += [0x29,3,0,0x50,0x45]
+        trapIf()
+        byte(0x0b)
+        advanceMember(0)
+        local(0x20, 0)
+        literal(.i32, 32)
+        bytes += [0x49,0x0d,0,0x0b]
+    }
+
+    // The source bank is immutable. After capacity and all scalar
+    // checks succeed, shift the suffix directly into the candidate.
+    mutating func insertMember(slot: Int, key: UInt64) {
+        local(0x20, 2)
+        bytes += [0x45,0x04,0x40] // absent
+        memberAddress(1, base: 15_104)
+        literal(.i64, key)
+        bytes += [0x37,3,0]
+        bytes += [0x02,0x40,0x03,0x40]
+        local(0x20, 1)
+        readState(slot)
+        bytes += [0x4f,0x0d,1]
+        memberAddress(1, base: 15_112)
+        memberAddress(1)
+        bytes += [0x29,3,0,0x37,3,0]
+        advanceMember(1)
+        bytes += [0x0c,0,0x0b,0x0b,0x0b]
+    }
+
     // One private function shared by all 3.3 exports. Compare the
     // binary64 magnitude bits as unsigned so every NaN encoding and
     // both infinities fail the same bound before any state is written.
     mutating func validateInputs(_ plan: SnapshotPlan) {
-        byte(0) // no locals
-        for slot in plan.optionalSlots {
+        if let slot = plan.setSlot {
+            bytes += [1,1,0x7f]
+            validateSet(slot)
+        } else { byte(0) }
+        for (slot, limit) in plan.optionalSlots {
             let current = 8192 + slot * 8
             loadCell(current)
-            literal(.i64, 2)
+            literal(.i64, limit)
             byte(0x56) // i64.gt_u, including any nonzero high half
             trapIf()
             loadCell(current)
@@ -207,10 +344,10 @@ private extension WasmBuffer {
         byte(0x0b)
     }
 
-    // Every address is constant or bounded by this fixed 256-cell
+    // Every address is constant or bounded by this fixed 32- or 256-cell
     // sweep. No user code or fuel check runs once staging has begun.
-    mutating func replaceRows(_ cells: [UInt64]) {
-        literal(.i32, 12_800)
+    mutating func replaceCells(_ cells: [UInt64], start: Int, end: Int) {
+        literal(.i32, UInt64(start))
         local(0x21, 0)
         bytes += [0x03,0x40] // loop
         local(0x20, 0)
@@ -220,10 +357,10 @@ private extension WasmBuffer {
         literal(.i32, 8)
         byte(0x6a)
         local(0x22, 0)
-        literal(.i32, 14_848)
-        bytes += [0x49,0x0d,0,0x0b] // repeat while cursor < candidate heights
+        literal(.i32, UInt64(end))
+        bytes += [0x49,0x0d,0,0x0b]
         for (index, value) in cells.enumerated() where value != 0 {
-            literal(.i32, UInt64(12_800 + index * 8))
+            literal(.i32, UInt64(start + index * 8))
             literal(.i64, value)
             bytes += [0x37,3,0]
         }
@@ -311,7 +448,7 @@ private extension WasmBuffer {
     }
 
     mutating func render(_ plan: SnapshotPlan, fuel: UInt32, validator: Int?) {
-        bytes = [1,plan.vector == nil ? 2 : 5,0x7f]
+        bytes = [1,plan.setSlot != nil ? 7 : (plan.vector == nil ? 2 : 5),0x7f]
         startSnapshot(fuel)
         if let validator { local(0x10, validator) }
         if let vector = plan.vector { validateRows(plan, slot: vector.slot, key: vector.key) }
