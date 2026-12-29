@@ -186,6 +186,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: {
+            ($0.parsingOnly == true && $0.indirect) || $0.members?.contains(where: {
+                $0.form == .optionalTextTransform || $0.form == .selfValue || $0.form == .optionalText
+            }) == true
+        }) == true { return 74 }
         if unions?.contains(where: {
             $0.labels != nil || $0.twoPayloads || $0.entries?.contains(where: { $0.form == .payloadInitializer }) == true
         }) == true { return 73 }
@@ -736,7 +741,10 @@ extension Index {
                        let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
-                        if member.wrapsReceiver || member.typeMember || member.form == .staticString {
+                        if member.form == .optionalTextTransform {
+                            declarations[slot].signature.nullableResult = true
+                            declarations[slot].linkName = symbol
+                        } else if member.wrapsReceiver || member.typeMember || member.form == .staticString {
                             if member.form == .recordText || member.form == .renderText || member.form == .staticString { declarations[slot].signature.swiftTuple = true }
                             if case .nestedText = member.form { declarations[slot].signature.swiftTuple = true }
                             declarations[slot].linkName = symbol + "_ftls"

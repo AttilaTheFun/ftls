@@ -33,10 +33,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             case recordQuery(first: String, type: String, second: String)
             case staticText, constant, staticString
             case staticInt64, staticIntegers(words: Int)
-            case indirectText, directText, optionalSelf
+            case indirectText, directText, optionalSelf, selfValue, optionalText
             case select(label: String, type: String, text: Bool)
             case testText, testWrapped(String, String), lookupWrapped(String, String, String)
-            case sliceInit, listGetter(String), recordGetter(String), nestedText(String), textTransform
+            case sliceInit, listGetter(String), recordGetter(String), nestedText(String), textTransform, optionalTextTransform
             case parse(label: String)
             case convert(type: String)
             case transform(label: String, item: String, enumeration: Bool)
@@ -135,6 +135,12 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         init?(_ info: Callable, record: WordRecord, records: [String: WordRecord]) {
             name = info.function.name
+            if info.function.kind == .typeMethod, info.function.isPublic, !info.function.isThrowing,
+               info.parameters.count == 1, let arg = info.parameters.first, arg.type == .string,
+               arg.label == "_", arg.defaultValue == nil, info.result == .optional(.string) {
+                form = .optionalTextTransform
+                return
+            }
             if record.hasRequiredNested, info.function.isPublic, !info.function.isThrowing {
                 let arg = info.parameters.first
                 if info.function.kind == .getter, case .collection(let type, false) = info.result,
@@ -298,6 +304,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             switch fn.kind {
             case .getter where fn.name != "id" || owner.identity == nil:
                 if info.result == .string { form = owner.singleString ? .directText : .indirectText }
+                else if info.result == .record(owner.name) && owner.indirect { form = .selfValue }
+                else if info.result == .optional(.string) && owner.indirect { form = .optionalText }
                 else if info.result == optionalSelf && owner.indirect { form = .optionalSelf }
                 else { return nil }
             case .typeGetter where owner.indirect && info.result == .string && info.tree.storedGetterOffsets.contains(fn.offset):
@@ -322,7 +330,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         var usesStringLayout: Bool {
             switch form {
-            case .sliceInit, .staticString, .indirectText, .optionalSelf, .select, .parse, .convert: true
+            case .sliceInit, .staticString, .indirectText, .optionalSelf, .selfValue, .optionalText, .select, .parse, .convert: true
             default: false
             }
         }
@@ -354,7 +362,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         var wrapsReceiver: Bool {
             switch form {
-            case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .nestedText, .datedPredicate, .renderText, .recordQuery, .recordText, .recordInt, .recordDouble, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .select, .parse, .convert: true
+            case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .nestedText, .datedPredicate, .renderText, .recordQuery, .recordText, .recordInt, .recordDouble, .recordBool, .predicate, .applying, .query, .indirectText, .optionalSelf, .selfValue, .optionalText, .select, .parse, .convert: true
             default: false
             }
         }
@@ -383,6 +391,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .directText: return owner.singleString
             case .parse: return owner.stringLayout || owner.singleString || owner.hasRequiredNested
             case .sliceInit: return owner.nestedParser
+            case .optionalTextTransform: return true
             case .textTransform: return owner.hasRequiredNested
             case .nestedText(let child): return owner.hasRequiredNested && owner.embedded?.type == child &&
                 records.contains { $0.name == child && $0.nestedParser }
@@ -396,7 +405,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .listGetter(let type): return owner.usesTable && owner.indirect && records.contains { $0.name == type }
             case .indirectText: return owner.stringLayout || owner.nestedParser
             case .staticString: return owner.stringLayout || owner.hasRequiredNested
-            case .optionalSelf, .select: return owner.stringLayout
+            case .optionalSelf, .selfValue, .optionalText, .select: return owner.stringLayout
             case .staticInt64: return owner.integerLayout
             case .staticIntegers(let words): return owner.integerLayout && words == owner.words
             case .constant: return owner.integerDefault == name
@@ -426,7 +435,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var enumType: String? {
             switch form {
             case .select(_, let type, _), .predicate(let type): type
-            case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .nestedText, .textTransform, .pairInit, .stringLookup, .convert, .indirectText, .directText, .optionalSelf, .staticString, .parse, .staticInt64, .staticIntegers: nil
+            case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .nestedText, .textTransform, .optionalTextTransform, .pairInit, .stringLookup, .convert, .indirectText, .directText, .optionalSelf, .selfValue, .optionalText, .staticString, .parse, .staticInt64, .staticIntegers: nil
             case .datedPredicate, .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
             case .string(_, let type), .pair(_, let type, _, _): type
             }
@@ -443,6 +452,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .recordGetter(let type): return "  public var \(base): `\(type)` { get }\n"
             case .listGetter(let type): return "  public var \(base): [\(type)] { get }\n"
             case .nestedText(let type): return "  public static func \(base)(_ value: \(type)) -> Swift.String\n"
+            case .optionalTextTransform: return "  public static func \(base)(_ value: Swift.String) -> Swift.String?\n"
             case .textTransform: return "  public static func \(base)(_ value: Swift.String) -> Swift.String\n"
             case .pairInit: return "  public init(_ value: Swift.String)\n"
             case .stringLookup(let label, _): return "  public func \(base)(`\(label)` value: Swift.String) -> Swift.String?\n"
@@ -467,6 +477,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .recordBool: return "  public var \(base): Swift.Bool { get }\n"
             case .predicate(let type): return "  public func \(base)(_ value: `\(type)`) -> Swift.Bool\n"
             case .recordText, .indirectText, .directText: return "  public var \(base): Swift.String { get }\n"
+            case .selfValue: return "  public var \(base): `\(owner)` { get }\n"
+            case .optionalText: return "  public var \(base): Swift.String? { get }\n"
             case .optionalSelf: return "  public var \(base): `\(owner)`? { get }\n"
             case .select(let label, let type, let text):
                 let arg = label == "_" ? "_" : "`\(label)`"
@@ -1266,7 +1278,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                   managed?.defaults == 0, storedDefaults == nil, rawString == nil,
                   identity == nil, equatable, parentName == nil else { return false }
         }
-        if let parsingOnly { return parsingOnly && singleString && parameters.isEmpty && !hasCoders }
+        if let parsingOnly {
+            let indirectStrings = stringLayout && wrapper == nil && nullableStrings == 0 && fields.indices.allSatisfy(isString)
+            return parsingOnly && (singleString || indirectStrings) && parameters.isEmpty && !hasCoders
+        }
         return SwiftSymbol.recordInitializer(module: module, type: self) != nil
     }
 
@@ -1506,7 +1521,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer && $0.result == "Self" }
         // Single-argument conversions delegate to the field initializer.
         let primary = initializers.filter { initializers.count == 1 || $0.parameters.count > 1 }
-        let parsingOnly = initializers.isEmpty && fields.count == 1 && strings == 1 && nullableStrings == 0 &&
+        let parsingOnly = initializers.isEmpty && strings.nonzeroBitCount == fields.count && nullableStrings == 0 &&
             tree.functions.contains { fn in
                 guard fn.owner == name, fn.kind == .initializer, fn.isPublic, fn.result == "Self?",
                       fn.parameters.count == 1, let arg = fn.parameters.first else { return false }

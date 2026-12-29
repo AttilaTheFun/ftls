@@ -1181,7 +1181,9 @@ extension ELFMetadata {
         case .indirectText:
             load(0, output)
             load(1, output + 1)
-        case .select(_, _, true) where owner.indirect, .parse where owner.singleString:
+        case .optionalText where owner.indirect,
+             .select(_, _, true) where owner.indirect,
+             .parse where owner.singleString:
             load(9, output)
             load(0, output + 1)
             load(1, output + 2)
@@ -1190,7 +1192,8 @@ extension ELFMetadata {
             load(0, saved + 1)
             recordShape(owner, register: 1, text: &text)
             text.words(0x910003e2 | (output << 13))
-            call(external(source == nil ? "ftls1_record_finishOptional" : "ftls1_record_finish", strings: &strings))
+            let optional = source == nil && member.form != .selfValue
+            call(external(optional ? "ftls1_record_finishOptional" : "ftls1_record_finish", strings: &strings))
         }
         load(30, saved)
         text.words(0x910003ff | (frame << 13), 0xd65f03c0)
@@ -1473,7 +1476,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
-        case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .textTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .parse, .convert, .select: preconditionFailure()
+        case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .textTransform, .optionalTextTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .selfValue, .optionalText, .parse, .convert, .select: preconditionFailure()
         case .pairInit:
             // Save the consumed argument's owner and preserve the four
             // result registers across its release.
