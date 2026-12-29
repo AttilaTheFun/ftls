@@ -431,7 +431,12 @@ the row count before rendering. Treat the array as read-only and
 retain the previous tree on any trap. CGSize state or an offset
 requires 3.3. Zero unused height cells in both banks. Validate both
 components and every offset as finite binary64 values in
-−65536...65536. Every frame uses the schema’s minor version.
+−65536...65536. For a 3.4 GeometryReader, supply the viewport in
+logical points, initially zero, at 8704 and 8712. Measure the outer
+preview independently and coalesce resizes. The plan reuses the same
+state on resize. Check the private validator signature in the
+[function type table](../../Documentation/SharedViews.md#guest-function-types-by-minor-version).
+Every frame uses the schema’s minor version.
 Keep using `sharedView:true` for FTV2. The two guest formats have
 different exports.
 
