@@ -25,6 +25,9 @@ public func containsText(_ text: String, _ part: String) -> Bool { text.contains
 @_silgen_name("ftls1_string_count")
 public func characterCount(_ text: String) -> Int { text.count }
 
+@_silgen_name("ftls1_string_utf8Count")
+public func utf8Count(_ text: String) -> Int { text.utf8.count }
+
 @_silgen_name("ftls1_string_isEmpty")
 public func emptyString(_ text: String) -> Bool { text.isEmpty }
 
@@ -299,6 +302,14 @@ public func caseHashInto(_ hasher: inout Hasher, _ tag: UInt8) { hasher.combine(
 @_silgen_name("ftls1_tag_rawHash")
 public func caseRawHash(_ seed: Int, _ tag: UInt8) -> Int { Int(tag)._rawHashValue(seed: seed) }
 
+// Materialized slices keep indices relative to the original string,
+// even when splitting a slice or retaining empty subsequences.
+@_silgen_name("ftls1_string_splitParts")
+public func splitParts(_ text: String, _ separator: String, _ omit: Bool, _ origin: Int) -> ([String], [Int]) {
+    let slices = text.split(separator: Character(separator), omittingEmptySubsequences: omit)
+    return (slices.map(String.init), slices.map { origin + text.utf8.distance(from: text.startIndex, to: $0.startIndex) })
+}
+
 @_silgen_name("ftls1_string_splitOmitting")
 public func splitOmitting(_ text: String, _ separator: String, _ omit: Bool) -> [String] {
     text.split(separator: Character(separator), omittingEmptySubsequences: omit).map(String.init)
@@ -397,6 +408,5 @@ public func parseInt(_ text: String) -> (Bool, Int) {
 
 @_silgen_name("ftls1_string_splitSlices")
 public func splitSlices(_ text: String, _ separator: String) -> ([String], [Int]) {
-    let slices = text.split(separator: Character(separator))
-    return (slices.map(String.init), slices.map { text.utf8.distance(from: text.startIndex, to: $0.startIndex) })
+    splitParts(text, separator, true, 0)
 }

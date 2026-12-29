@@ -2786,3 +2786,80 @@ arrays, mutation, copies, generic equality and concrete comparisons. The
 two builds agreed on size 105, stride 112 and field offsets 40 and 88.
 VisorProtocol at `7518ea56` now reaches the split result passed to
 `isRegistry` in ContainerImageAddress.
+
+### Substring indices through nested splits
+
+For a literal scalar separator and an explicit `omittingEmptySubsequences`
+flag, FTLS keeps the UTF-8 origin of each component alongside its storage.
+A second split includes the parent slice's origin. Indexed reads, iteration
+and predicate searches can carry an index back to the original text.
+A named nonthrowing predicate can check every component after the first
+without copying the suffix. This is an internal representation for these
+operations. Exporting an arbitrary array of Substring still needs ABI work.
+
+A Linux ARM64 Swift client imported the FTLS build of the unchanged
+ContainerImageAddress file at Visor `7518ea56`. Its output matched the
+stock build byte for byte for 2,223 inputs, including 90 accepted addresses.
+Both links warned about an RWX segment. The linked String tests compared
+nested splits and iteration with stock Swift in both optimization modes,
+including empty components, emoji, combining marks and long fields.
+The raw enum client also passed its multi-line label parser checks.
+
+The full module at `7518ea56` reaches `user.utf8.count` in ContainerImageSetting.
+At `9087f9d6`, the first failure is still the internal AgentModel method.
+
+SwiftPM passed 169 tests and Reference passed 43. Both Bazel targets
+ran and passed. Node ran 4,097 labeled Wasm cases in each of Fast and
+Compatible.
+
+The split client also checks the original text on each side of a
+component's startIndex and endIndex, with both values of the omission
+flag. Empty and multibyte components exercise the stored byte origin
+and UTF-8 length. For closed and half-open Character ranges the client
+checks equal and ordered variable bounds. Reversed bounds trapped with
+SIGTRAP in child processes at both optimization levels. The final
+local verification used separate code pages for host links. The
+repository-wide linker change follows separately.
+
+### Full-module blockers at Visor cc182ca2
+
+These are development results from the local integration branch at
+`6c2fa1761de1768f03620ca67aa05f2fc6e8de38`, ahead of the split change.
+With the VisorHeadless source and import lists at
+`cc182ca200b8e286dafcb22c8ea0299ce5366224`, both stock and mixed
+builds passed 95 tests and matched on 18 fixture screens. The five
+FTLS objects cover 145 of the 339 application Swift files, including
+all 126 VisorProtocol sources. Official Swift still imports that
+interface, compiles the remaining 194 files and emits the four mixed
+modules. Those four modules account for 183 of the 194 stock inputs.
+
+I tried each full module with FTLS and then added each stock primary
+individually to its FTLS partition, keeping its imports. The table counts
+files, with one first diagnostic per failed addition. Dependencies on
+other stock files can affect these results.
+
+| Module | FTLS | Stock | First stopped by @MainActor | First failure compiling the full module |
+| --- | ---: | ---: | ---: | --- |
+| VisorServices | 10 | 10 | 2 | Dictionary parameter in an async throwing HTTP extension |
+| MessageCache | 3 | 7 | 0 | MemoryStorage class declaration |
+| VisorClient | 5 | 64 | 15 | AccountAuthenticator conformance |
+| VisorUI | 1 | 102 | 49 | Actor-isolated AccountSection view |
+
+The @MainActor restriction stopped 66 of 183 first. In VisorUI, 42 of
+these are View structs. In VisorClient, eight reach @Observable and
+11 other files first fail at async signatures. SwiftSyntax found await
+in 36 of 64 remaining VisorClient files. MessageCache also needs throwing
+closures, imported TranscriptEntry layouts and multiline SQL literals.
+Three VisorServices files reach protocol defaults. Two individual probes
+emitted objects. VisorTextCleanup needs a stock client check. The
+String+Trimmed getter still lacks the symbol required by Swift callers.
+Neither probe changes the linked coverage.
+
+After the split, separate writable Swift metadata from executable code
+on Linux. Then start with non-UI classes in MessageCache. Check ARC
+retain and release balance, deinitialization order, protocol witnesses
+and actor isolation against stock Swift. Refuse weak and unowned
+references and any isolation the compiler cannot enforce until supported.
+Next implement async signatures and await, followed by @Observable,
+opaque results and UI builders. Repeat the per-module counts after each
+expansion and distinguish standalone emission from linked coverage.

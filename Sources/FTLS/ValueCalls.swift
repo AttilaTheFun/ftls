@@ -315,6 +315,27 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if name == "allSatisfy", args.count == 1, args[0].label == "_",
+               tree[args[0].value].kind == .reference, local(tree.text(args[0].value)) == nil,
+               localFunctions[tree.text(args[0].value)] == nil, let slots = index.overloads[tree.text(args[0].value)] {
+                // Fuse dropFirst with iteration over the original array.
+                var input = base
+                if tree[base].kind == .invoke, tree.children(base).count == 1,
+                   let method = tree.children(base).first, tree[method].kind == .member, tree.text(method) == "dropFirst",
+                   let collection = tree.children(method).first { input = collection }
+                let source = try expr(input)
+                let type: ValueType
+                if source.type == .splitParts { type = .substring }
+                else if case .array(let element) = source.type { type = element.type }
+                else { throw error(base, "expected an array") }
+                let matches = slots.filter { slot in
+                    let fn = index.functions[slot]
+                    return visible(fn) && fn.receiver == nil && (fn.owner == info.owner || fn.owner == nil) &&
+                        fn.parameters.count == 1 && fn.parameters[0].type == type && !fn.function.isThrowing && fn.result == .bool
+                }
+                guard matches.count == 1, let slot = matches.first else { throw error(id, "expected one predicate") }
+                return try transform(id, context, predicate: (source, slot, nil), skippingFirst: input != base)
+            }
             if name == "first", args.count == 1, args[0].label == "where",
                tree[args[0].value].kind == .member, let receiver = tree.children(args[0].value).first {
                 let source = try expr(base)
@@ -656,8 +677,11 @@ extension ValueChecker {
             }
             if name == "split", args.map(\.label) == ["separator", "omittingEmptySubsequences"],
                let (text, separator) = try splitOperands(id, allowOmitFlag: true) {
-                stringCall(.splitOmitting, text, separator, try require(args[1].value, .bool))
-                let result = allocate(.array(.string))
+                let omit = try require(args[1].value, .bool)
+                let origin = text.type == .substring ? Value(type: .scalar(.nativeInt), first: text.first + 2, count: 1)
+                    : zero(.scalar(.nativeInt))
+                stringCall(.splitParts, text, separator, omit, origin)
+                let result = allocate(.splitParts)
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
@@ -665,7 +689,9 @@ extension ValueChecker {
                tree.children(base).count == 2, let source = tree.children(base).first,
                let range = tree.children(base).last, tree[range].kind == .partialRange,
                tree.text(range) == "from", let start = tree.children(range).first {
-                let array = try require(source, .array(.string))
+                let input = try expr(source, expected: .array(.string))
+                let array = input.type == .splitParts ? splitStrings(input) : input
+                guard array.type == .array(.string) else { throw error(source, "expected a sequence of strings") }
                 let offset = try require(start, .scalar(.nativeInt))
                 stringCall(.joinSuffix, array, offset, try require(args[0].value, .string))
                 let result = allocate(.string)
@@ -866,6 +892,10 @@ extension ValueChecker {
             if case .collection(let item, let keyed) = base.type, args.count == 1, args[0].label == "_" {
                 let key = try require(args[0].value, keyed ? .string : intType)
                 return try readCell(base, item: item, keyed: keyed, key: key, at: id)
+            }
+            if base.type == .splitParts, args.count == 1, args[0].label == "_" {
+                let offset = try require(args[0].value, intType)
+                return try acceptOwned(splitItem(base, offset), at: id)
             }
             if base.type == .characterArray, args.count == 1, args[0].label == "_" {
                 stringCall(.characterAt, base, try require(args[0].value, intType))

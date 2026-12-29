@@ -495,6 +495,35 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Compile the same mutations into the FTLS library and into the
     // stock Swift client. Each state transition appends a decimal digit.
     let order = """
+        public func traceOrderBounds(_ text: String, _ skip: Bool) -> String {
+            let parts = text.dropFirst().split(separator: "/", omittingEmptySubsequences: skip)
+            guard parts.count > 1 else { return "" }
+            let part = parts[1]
+            return String(text[..<part.startIndex]) + "|" + String(text[part.endIndex...])
+        }
+        public func traceOrderSplit(_ text: String) -> String {
+            let parts = text.dropFirst().split(separator: "🎨", omittingEmptySubsequences: false)
+            guard parts.count >= 2 else { return "" }
+            let fields = parts[1].split(separator: "/", omittingEmptySubsequences: true)
+            guard let part = fields.last, let marker = part.range(of: "=") else { return "" }
+            return String(text[marker.upperBound...])
+        }
+        public func traceOrderLoop(_ text: String) -> String {
+            let parts = text.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+            for field in parts {
+                if let marker = field.firstIndex(of: "=") { return String(text[..<marker]) }
+            }
+            return ""
+        }
+        func traceOrderValid(_ field: Substring) -> Bool {
+            !field.isEmpty && field != "?"
+        }
+        public func traceOrderTail(_ text: String) -> String {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.dropFirst().allSatisfy(traceOrderValid),
+                  let i = parts.firstIndex(where: { !$0.isEmpty }) else { return "-" }
+            return parts[(i + 1)...].joined(separator: "/")
+        }
         public func traceOrderSlice(_ text: String) -> String {
             var value = Substring(text)
             guard let marker = value.range(of: "=") else { return "" }
@@ -549,6 +578,12 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """
     let library = order + "\n" + #"""
+        public func characterRange(_ bounds: String, _ closed: Bool) -> Bool {
+            let slice = Substring(bounds)
+            guard let lower = slice.first, let upper = slice.last else { return false }
+            if closed { return (lower...upper).contains(lower) }
+            return (lower..<upper).contains(lower)
+        }
         func isToken(_ c: Character) -> Bool {
             ("a"..."z").contains(c) || ("0"..<"9").contains(c)
         }
@@ -799,6 +834,17 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         """#
     let host = order.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
         import Foundation
+        if let flag = CommandLine.arguments.dropFirst().first {
+            print(characterRange("za", flag == "closed"))
+            exit(0)
+        }
+        precondition(characterRange("az", true) && characterRange("az", false))
+        precondition(characterRange("aa", true) && !characterRange("aa", false))
+        for input in ["éa//β/💬", "🍓me/e\u{301}🌊/λ", "x//", "xab/end", "z///", "x/β/中/"] {
+            for skip in [true, false] {
+                precondition(traceOrderBounds(input, skip) == stockOrderBounds(input, skip))
+            }
+        }
         for input in ["😀pré=雪&fin", "👨‍👧é=答案&", "e\u{301}β=result&more", "😀missing"] {
             precondition(traceOrderSlice(input) == stockOrderSlice(input))
             precondition(traceOrderBase(input) == stockOrderBase(input))
@@ -810,6 +856,12 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             let suffix = input.dropFirst()
             let valid = suffix.allSatisfy { ("a"..."z").contains($0) || ("0"..<"9").contains($0) || $0 == "-" }
             precondition(tokenSuffix(input) == (valid && suffix.contains { $0.isLetter }))
+        }
+        for input in ["", "a🎨", "👪🎨//", "x🎨/e\u{301}=🍓/🎨tail", "😀🎨a//λ=foo🎨end", "/a/b", "a/?",
+                      "x🎨/" + String(repeating: "abc😀", count: 128) + "=long/"] {
+            precondition(traceOrderLoop(input) == stockOrderLoop(input))
+            precondition(traceOrderSplit(input) == stockOrderSplit(input))
+            precondition(traceOrderTail(input) == stockOrderTail(input))
         }
         precondition(stockOrder() == 123442 && traceOrder() == stockOrder())
         @inline(never) func output(_ i: Int) -> String {
@@ -907,6 +959,18 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
                  root.appendingPathComponent("Sources/FTLSRuntime/PayloadCells.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
         guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
+        for flag in ["closed", "half-open"] {
+            let probe = Process()
+            probe.executableURL = URL(fileURLWithPath: path("app"))
+            probe.arguments = [flag]
+            probe.environment = ProcessInfo.processInfo.environment.merging(["SWIFT_BACKTRACE": "disable"]) { _, new in new }
+            probe.standardError = FileHandle.nullDevice
+            try probe.run()
+            probe.waitUntilExit()
+            guard probe.terminationReason == .uncaughtSignal, probe.terminationStatus == SIGTRAP else {
+                throw Failure("reversed \(flag) Character range failed to trap")
+            }
+        }
     }
     print("String ABI, Unicode and owned return checks passed")
     #if os(Linux)

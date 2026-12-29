@@ -101,7 +101,8 @@ extension ValueChecker {
     /// A nonescaping, single-expression closure is checked once in the
     /// caller's scopes. Bind the parameter to the borrowed payload or to
     /// the current element. No function object or capture box escapes.
-    func transform(_ id: NodeID, _ expected: ValueType?, predicate bound: (source: Value, slot: Int, receiver: Value)? = nil) throws -> Value {
+    func transform(_ id: NodeID, _ expected: ValueType?, predicate bound: (source: Value, slot: Int, receiver: Value?)? = nil,
+                   skippingFirst: Bool = false) throws -> Value {
         let parts = tree.children(id)
         let member = parts.first!, expression = parts.last!
         guard let base = tree.children(member).first else { throw error(id, "missing transform receiver") }
@@ -119,7 +120,12 @@ extension ValueChecker {
         if method == "map", let result = try rawCaseProjection(base, parameter: name, body: expression, at: id) {
             return result
         }
-        let source = try bound?.source ?? expr(base)
+        let receiver = try bound?.source ?? expr(base)
+        let slices = receiver.type == .splitParts
+        if slices && !["first", "firstIndex", "allSatisfy", "contains"].contains(method) {
+            throw error(id, "unsupported Substring array transform")
+        }
+        let source = slices ? splitStrings(receiver) : receiver
         if method == "max", case .collection(let item, false) = source.type {
             return try maximumRecord(source, item: item, comparison: expression, at: id)
         }
@@ -373,13 +379,18 @@ extension ValueChecker {
             if let keys { manage(keys, copy: false) }
             return try acceptOwned(output, at: id)
         case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex"].contains(method):
-            let i = zero(.scalar(.nativeInt))
+            body.code.append(.literal(.nativeInt, skippingFirst ? 1 : 0))
+            let i = scalar(.nativeInt)
             arrayCall(element, .count, source)
             let count = scalar(.nativeInt)
             func beginLoop() -> Value {
                 body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
-                arrayCall(element, .get, source, i)
-                let item = popArrayItem(element)
+                let item: Value
+                if slices { item = splitItem(receiver, i) }
+                else {
+                    arrayCall(element, .get, source, i)
+                    item = popArrayItem(element)
+                }
                 scopes[scopes.count - 1][name] = Place(value: item, mutable: false)
                 return item
             }
@@ -433,7 +444,7 @@ extension ValueChecker {
                     arrayCall(element, .make, arraySeed(element), i)
                     pop(output)
                 } else if method == "first" {
-                    output = zero(.optional(element.type))
+                    output = zero(.optional(slices ? .substring : element.type))
                 } else if method == "firstIndex" {
                     output = zero(.optional(.scalar(.nativeInt)))
                 } else {

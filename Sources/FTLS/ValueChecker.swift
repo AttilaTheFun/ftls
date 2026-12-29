@@ -351,6 +351,7 @@ final class ValueChecker {
         defer { owners.removeLast(owners.count - mark) }
         let i = zero(.scalar(.nativeInt))
         switch array.type {
+        case .splitParts: arrayCall(.string, .count, splitStrings(array))
         case .array(let element): arrayCall(element, .count, array)
         case .collection(_, false): cellCall(.countList, array)
         default: throw error(sequence, "expected an array for iteration")
@@ -369,6 +370,8 @@ final class ValueChecker {
         let itemMark = owners.count
         let item: Value
         switch array.type {
+        case .splitParts:
+            item = try acceptOwned(splitItem(array, i), at: id)
         case .array(let element):
             arrayCall(element, .get, array, i)
             item = try arrayItem(element, at: id)
