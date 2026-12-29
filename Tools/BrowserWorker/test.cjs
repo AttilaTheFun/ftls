@@ -529,13 +529,12 @@ struct Probe: View {
         }
     }
 }`;
-            async function compile(text, fuel = 8) {
+            async function snapshot(text, fuel = 8) {
                 const {wasm,diagnostic} = await compiler.compile(text,{sharedView:3,fuel});
                 if (diagnostic) throw Error(diagnostic);
                 const mod = await WebAssembly.compile(wasm);
                 check(WebAssembly.Module.imports(mod).length === 0);
                 const g = new WebAssembly.Instance(mod).exports;
-                check(Object.keys(g).join() === "memory,ftls_plan3,ftls_action3_0");
                 const b = new DataView(g.memory.buffer);
                 check(b.byteLength === 65536 && b.getUint32(0) === 0x46545333);
                 const word = p => b.getUint32(p,true);
@@ -544,11 +543,7 @@ struct Probe: View {
                 const put = (p,n) => b.setBigUint64(p,BigInt(n),true);
                 const decoder = new TextDecoder("utf-8",{fatal:true});
                 const string = (p,n) => decoder.decode(new Uint8Array(b.buffer,p,n));
-                check(half(4) === 0 && half(6) === 71 && word(8) === 0x05010002);
-                check(string(16,5) === "Probe" && b.getUint8(21) === 1 && string(33,5) === "count");
-                check(b.getUint8(38) === 2 && string(50,5) === "ready");
-                check(word(55) !== 0 && word(59) === 3 && b.getUint8(63) === 1);
-                function render() {
+                function records() {
                     const n = g.ftls_plan3();
                     check(n >= 16 && n <= 49152 && word(16384) === 0x33565446 && word(16392) === n);
                     let p = 16400;
@@ -562,6 +557,20 @@ struct Probe: View {
                         p += length;
                     }
                     check(p === 16384+n);
+                    return records;
+                }
+                return {records, g, b, word, half, cell, put, string};
+            }
+            async function compile(text, fuel) {
+                const view = await snapshot(text, fuel);
+                const {g, b, word, half, cell, put, string} = view;
+                check(Object.keys(g).join() === "memory,ftls_plan3,ftls_action3_0");
+                check(half(4) === 0 && half(6) === 71 && word(8) === 0x05010002);
+                check(string(16,5) === "Probe" && b.getUint8(21) === 1 && string(33,5) === "count");
+                check(b.getUint8(38) === 2 && string(50,5) === "ready");
+                check(word(55) !== 0 && word(59) === 3 && b.getUint8(63) === 1);
+                function render() {
+                    const records = view.records();
                     const find = op => records.find(r=>r.op===op);
                     check(find(0).text === "Probe" && find(17).args[0] === 1n);
                     check(find(25).id === find(4).id && find(25).args[0] === 5n);
@@ -581,7 +590,90 @@ struct Probe: View {
                 }
                 return {render, g, put, cell};
             }
+            async function testBranches() {
+                const single = 'if outer { Text("A") }';
+                const chain = single + ' else if inner { Text("B") } else { Text("C") }';
+                const nested = 'if outer { if inner { Text("A") } else { Text("B") } }' +
+                    ' else { if inner { Text("C") } else { Text("D") } }';
+                async function run(body, expected) {
+                    const {put, records} = await snapshot(`import SwiftUI
+                        struct Paths: View {
+                            @State private var outer = false
+                            @State private var inner = false
+                            var body: some View {
+                                VStack {
+                                    ${body}
+                                    Text("tail")
+                                }
+                            }
+                        }`);
+                    const ids = new Map();
+                    for (const [outer, inner] of [[1,1],[1,0],[0,1],[0,0]]) {
+                        put(8192,outer);
+                        put(8200,inner);
+                        const frame = records();
+                        let index = 0;
+                        function read(op) {
+                            const record = frame[index++];
+                            check(record?.op === op && record.id !== 0n);
+                            return record;
+                        }
+                        function site(key, record) {
+                            if (ids.has(key)) check(ids.get(key) === record.id);
+                            ids.set(key, record.id);
+                        }
+                        function text(label) {
+                            const record = read(5);
+                            check(record.text === label);
+                            site(label, record);
+                        }
+                        function branch(key, flag, yes, no) {
+                            const start = read(18);
+                            site(key, start);
+                            check(start.args[0] === BigInt(flag));
+                            if (flag) yes();
+                            check(read(19).id === start.id);
+                            if (!flag) no();
+                            check(read(20).id === start.id);
+                        }
+                        site("screen", read(0));
+                        const stack = read(3);
+                        site("stack", stack);
+                        expected(branch, text, outer, inner);
+                        text("tail");
+                        check(read(4).id === stack.id && index === frame.length);
+                    }
+                    check(new Set(ids.values()).size === ids.size);
+                    return ids;
+                }
+                await run(single, (branch,text,x) =>
+                    branch("outer", x, () => text("A"), () => {}));
+                await run(chain, (branch,text,x,y) =>
+                    branch("outer", x, () => text("A"), () =>
+                        branch("else-if", y, () => text("B"), () => text("C"))));
+
+                // Insert a sibling in each arm in turn. Even structural edits
+                // inside that arm must leave all other paths intact.
+                function paths(edited) {
+                    return (branch,text,x,y) => {
+                        function leaf(label) {
+                            if (edited === label) text("extra");
+                            text(label);
+                        }
+                        branch("outer", x,
+                            () => branch("first", y, () => leaf("A"), () => leaf("B")),
+                            () => branch("second", y, () => leaf("C"), () => leaf("D")));
+                    };
+                }
+                const original = await run(nested, paths());
+                for (const label of "ABCD") {
+                    const target = 'Text("' + label + '")';
+                    const edited = await run(nested.replace(target, 'Text("extra")\n' + target), paths(label));
+                    for (const [key, id] of original) if (key !== label) check(edited.get(key) === id);
+                }
+            }
             try {
+                await testBranches();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);
