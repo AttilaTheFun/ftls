@@ -914,6 +914,63 @@ struct ViewBody {
         return true
     }
 
+    private mutating func emitRows(_ id: NodeID, callee: NodeID, children: ArraySlice<NodeID>,
+                                   depth: Int, allowRows: Bool, filter: Filter?) throws -> Kind {
+        let args = tree.children(callee)
+        let parameter = tree.text(id)
+        guard allowRows, item == nil, parameter != geometry, !parameter.isEmpty, !["self", "nil"].contains(parameter),
+              inputs[parameter] == nil, storedDimensions[parameter] == nil, let live = screen,
+              !live.slots.contains(where: { $0.name == parameter }),
+              !live.colors.contains(where: { $0.name == parameter }) else {
+            throw error(id, "expected ForEach over a record array in a stack with a distinct parameter")
+        }
+        if args.count == 2, let range = args.first, tree[range].kind == .binary,
+           tree.text(range) == "..<", let second = args.last {
+            let (label, path) = argument(second)
+            guard label == "id", tree[path].kind == .keyPath, let key = tree.children(path).first,
+                  tree[key].kind == .reference, tree.text(key) == "$0",
+                  let start = tree.children(range).first, let end = tree.children(range).last else {
+                throw error(id, "expected id: \\.self on a literal range")
+            }
+            let lower = Int32(truncatingIfNeeded: try SnapshotPlan.intCell(start, tree: tree))
+            let upper = Int32(truncatingIfNeeded: try SnapshotPlan.intCell(end, tree: tree))
+            guard lower < upper, Int64(upper) - Int64(lower) <= 32, !children.isEmpty else {
+                throw error(range, "expected 1...32 elements and a nonempty ForEach body")
+            }
+            try snapshot?.beginRange()
+            defer {
+                inputs[parameter] = nil
+                snapshot?.endRange()
+            }
+            for index in lower..<upper {
+                inputs[parameter] = .int(.constant(UInt64(UInt32(bitPattern: index))))
+                snapshot?.beginElement(index)
+                for child in children { try emit(child, depth: depth + 1) }
+            }
+            return .view
+        }
+        guard args.count == 1, let arg = args.first,
+              tree[arg].kind == .reference || filter != nil else {
+            throw error(id, "expected a record array or literal range in ForEach")
+        }
+        let collection = filter?.collection ?? tree.text(arg)
+        guard inputs[collection] == nil,
+              let record = live.slots.first(where: { $0.name == collection })?.record else {
+            throw error(id, "expected a record array or literal range in ForEach")
+        }
+        item = (parameter, record)
+        try snapshot?.beginRows(partition: filter?.test)
+        let start = layout?.body.code.count ?? 0
+        layoutFields.removeAll(keepingCapacity: true)
+        for child in children { try emit(child, depth: depth + 1) }
+        try snapshot?.endRows()
+        if !layoutFields.isEmpty, let layout, let loop = snapshot?.loops.last {
+            layoutRows.append(.init(record: loop.lowerBound, code: start..<layout.body.code.count, fields: layoutFields))
+        }
+        item = nil
+        return .view
+    }
+
     @discardableResult
     private mutating func emit(_ id: NodeID, depth: Int, row: Bool = false, allowRows: Bool = false,
                                viewport: Bool = false, filter: Filter? = nil) throws -> Kind {
@@ -968,59 +1025,8 @@ struct ViewBody {
                 return .view
             }
             if name == "ForEach", snapshot != nil {
-                let args = tree.children(callee)
-                let parameter = tree.text(id)
-                guard allowRows, item == nil, parameter != geometry, !parameter.isEmpty, !["self", "nil"].contains(parameter),
-                      inputs[parameter] == nil, storedDimensions[parameter] == nil, let live = screen,
-                      !live.slots.contains(where: { $0.name == parameter }),
-                      !live.colors.contains(where: { $0.name == parameter }) else {
-                    throw error(id, "expected ForEach over a record array in a stack with a distinct parameter")
-                }
-                if args.count == 2, let range = args.first, tree[range].kind == .binary,
-                   tree.text(range) == "..<", let second = args.last {
-                    let (label, path) = argument(second)
-                    guard label == "id", tree[path].kind == .keyPath, let key = tree.children(path).first,
-                          tree[key].kind == .reference, tree.text(key) == "$0",
-                          let start = tree.children(range).first, let end = tree.children(range).last else {
-                        throw error(id, "expected id: \\.self on a literal range")
-                    }
-                    let lower = Int32(truncatingIfNeeded: try SnapshotPlan.intCell(start, tree: tree))
-                    let upper = Int32(truncatingIfNeeded: try SnapshotPlan.intCell(end, tree: tree))
-                    guard lower < upper, Int64(upper) - Int64(lower) <= 32, !children.isEmpty else {
-                        throw error(range, "expected 1...32 elements and a nonempty ForEach body")
-                    }
-                    try snapshot?.beginRange()
-                    defer {
-                        inputs[parameter] = nil
-                        snapshot?.endRange()
-                    }
-                    for index in lower..<upper {
-                        inputs[parameter] = .int(.constant(UInt64(UInt32(bitPattern: index))))
-                        snapshot?.beginElement(index)
-                        for child in children { try emit(child, depth: depth + 1) }
-                    }
-                    return .view
-                }
-                guard args.count == 1, let arg = args.first,
-                      tree[arg].kind == .reference || filter != nil else {
-                    throw error(id, "expected a record array or literal range in ForEach")
-                }
-                let collection = filter?.collection ?? tree.text(arg)
-                guard inputs[collection] == nil,
-                      let record = live.slots.first(where: { $0.name == collection })?.record else {
-                    throw error(id, "expected a record array or literal range in ForEach")
-                }
-                item = (parameter, record)
-                try snapshot?.beginRows(partition: filter?.test)
-                let start = layout?.body.code.count ?? 0
-                layoutFields.removeAll(keepingCapacity: true)
-                for child in children { try emit(child, depth: depth + 1) }
-                try snapshot?.endRows()
-                if !layoutFields.isEmpty, let layout, let loop = snapshot?.loops.last {
-                    layoutRows.append(.init(record: loop.lowerBound, code: start..<layout.body.code.count, fields: layoutFields))
-                }
-                item = nil
-                return .view
+                return try emitRows(id, callee: callee, children: children, depth: depth,
+                                    allowRows: allowRows, filter: filter)
             }
             if let slot = tree.liveView?.actions[id] {
                 let args = tree.children(callee)
@@ -1168,126 +1174,133 @@ struct ViewBody {
                 return .view
             }
             let kind = try emit(base, depth: depth + 1)
-            if snapshot != nil, try snapshotModifier(name, args: Array(args), kind: kind, at: id) {
-                return name == "foregroundColor" ? .text : .view
-            }
-            if tree.liveView != nil {
-                if name == "padding", args.isEmpty {
-                    try call(.inset)
-                    return .view
-                }
-                if name == "navigationTitle", args.count == 1, let title = args.first {
-                    try literal(title)
-                    try call(.navigationTitle)
-                    return .view
-                }
-                if name == "buttonStyle", args.count == 1, let style = args.first {
-                    try call(.buttonStyle, tag(style, ["automatic", "bordered", "borderedProminent"]))
-                    return .view
-                }
-                if name == "frame", args.count == 2, let x = args.first, let y = args.last,
-                   argument(x).0 == "maxWidth", argument(y).0 == "maxHeight" {
-                    _ = try tag(argument(x).1, ["infinity"])
-                    _ = try tag(argument(y).1, ["infinity"])
-                    try call(.expandBoth)
-                    return .view
-                }
-            }
-            if kind == .text, name == "underline" || name == "strikethrough" {
-                var color: UInt64 = 0
-                if !args.isEmpty {
-                    guard args.count == 1, let first = args.first, argument(first).0 == "color" else {
-                        throw error(id, "expected color argument")
-                    }
-                    color = try tag(argument(first).1, Self.colors) + 1
-                }
-                try call(name == "underline" ? .underline : .strike, color)
-                return .text
-            }
-            if name == "frame", (1...2).contains(args.count), let first = args.first {
-                var alignment: UInt64 = 0
-                if args.count == 2 {
-                    let (label, value) = argument(args.last!)
-                    if label == "height", argument(first).0 == "width" {
-                        try call(.dimensions, number(argument(first).1), number(value))
-                        return .view
-                    }
-                    guard label == "alignment" else { throw error(id, "expected frame alignment") }
-                    alignment = try tag(value, ["center", "leading", "trailing"])
-                }
-                let (label, value) = argument(first)
-                if label == "width" {
-                    try call(.width, number(value), alignment)
-                } else if label == "maxWidth", tree[value].kind == .member, tree.children(value).isEmpty,
-                          tree.text(value) == "infinity" {
-                    try call(.expand, alignment)
-                } else { throw error(first, "expected width or infinite maxWidth") }
-                return .view
-            }
-            if name == "fixedSize", args.count == 2 {
-                let (h, x) = argument(args.first!)
-                let (v, y) = argument(args.last!)
-                guard h == "horizontal", v == "vertical", tree[x].kind == .boolean, tree[y].kind == .boolean else {
-                    throw error(id, "expected horizontal and vertical Boolean literals")
-                }
-                try call(.fixedSize, tree.text(x) == "true" ? 1 : 0, tree.text(y) == "true" ? 1 : 0)
-                return .view
-            }
-            if args.count == 1, let arg = args.first, argument(arg).0 == "_" {
-                switch name {
-                case "disabled" where tree[arg].kind == .boolean:
-                    try call(.disabled, tree.text(arg) == "true" ? 1 : 0)
-                    return .view
-                case "layoutPriority":
-                    try call(.priority, number(arg))
-                    return .view
-                case "padding":
-                    try call(.padding, number(arg))
-                    return .view
-                case "background":
-                    let (color, opacity) = try color(arg)
-                    try call(.background, color, opacity)
-                    return .view
-                case "tracking": try call(.tracking, number(arg))
-                case "foregroundColor" where kind == .text: try call(.color, tag(arg, Self.colors))
-                case "foregroundStyle" where kind == .text: try call(.style, tag(arg, Self.colors))
-                case "kerning" where kind == .text: try call(.kerning, number(arg))
-                case "fontWeight" where kind == .text:
-                    if snapshot != nil {
-                        let weight = try tag(arg, Self.snapshotWeights)
-                        try snapshot?.append(40, [weight])
-                    } else { try call(.weight, tag(arg, Self.weights)) }
-                case "font" where kind == .text: try font(arg)
-                case "font": try call(.font, tag(arg, Self.fonts))
-                case "lineLimit" where tree[arg].kind == .integer:
-                    try call(.lines, tree.literal(arg, .nativeInt, negative: false, target: index.target).1)
-                    return .view
-                case "multilineTextAlignment":
-                    try call(.textAlignment, tag(arg, ["center", "leading", "trailing"]))
-                    return .view
-                case "truncationMode":
-                    try call(.truncation, tag(arg, ["head", "middle", "tail"]))
-                    return .view
-                case "minimumScaleFactor":
-                    try call(.scale, number(arg))
-                    return .view
-                case "labelStyle":
-                    try call(.labelStyle, tag(arg, ["automatic", "titleAndIcon", "iconOnly", "titleOnly"]))
-                    return .view
-                default: throw error(member, "unsupported modifier '\(name)'")
-                }
-            } else if args.isEmpty, kind == .text {
-                switch name {
-                case "bold": try call(.bold)
-                case "italic": try call(.italic)
-                case "monospaced": try call(.monospaced)
-                case "monospacedDigit": try call(.digits)
-                default: throw error(member, "unsupported Text modifier '\(name)'")
-                }
-            } else { throw error(id, "unsupported view modifier arguments") }
-            return kind
+            return try applyModifier(name, member: member, at: id, args: args, kind: kind)
         default: throw error(id, "unsupported view builder expression")
         }
+    }
+
+    // Modifier dispatch happens after recursively emitting the base. Keep its
+    // temporaries out of every recursive frame in unoptimized Wasm builds.
+    private mutating func applyModifier(_ name: String, member: NodeID, at id: NodeID,
+                                        args: ArraySlice<NodeID>, kind: Kind) throws -> Kind {
+        if snapshot != nil, try snapshotModifier(name, args: Array(args), kind: kind, at: id) {
+            return name == "foregroundColor" ? .text : .view
+        }
+        if tree.liveView != nil {
+            if name == "padding", args.isEmpty {
+                try call(.inset)
+                return .view
+            }
+            if name == "navigationTitle", args.count == 1, let title = args.first {
+                try literal(title)
+                try call(.navigationTitle)
+                return .view
+            }
+            if name == "buttonStyle", args.count == 1, let style = args.first {
+                try call(.buttonStyle, tag(style, ["automatic", "bordered", "borderedProminent"]))
+                return .view
+            }
+            if name == "frame", args.count == 2, let x = args.first, let y = args.last,
+               argument(x).0 == "maxWidth", argument(y).0 == "maxHeight" {
+                _ = try tag(argument(x).1, ["infinity"])
+                _ = try tag(argument(y).1, ["infinity"])
+                try call(.expandBoth)
+                return .view
+            }
+        }
+        if kind == .text, name == "underline" || name == "strikethrough" {
+            var color: UInt64 = 0
+            if !args.isEmpty {
+                guard args.count == 1, let first = args.first, argument(first).0 == "color" else {
+                    throw error(id, "expected color argument")
+                }
+                color = try tag(argument(first).1, Self.colors) + 1
+            }
+            try call(name == "underline" ? .underline : .strike, color)
+            return .text
+        }
+        if name == "frame", (1...2).contains(args.count), let first = args.first {
+            var alignment: UInt64 = 0
+            if args.count == 2 {
+                let (label, value) = argument(args.last!)
+                if label == "height", argument(first).0 == "width" {
+                    try call(.dimensions, number(argument(first).1), number(value))
+                    return .view
+                }
+                guard label == "alignment" else { throw error(id, "expected frame alignment") }
+                alignment = try tag(value, ["center", "leading", "trailing"])
+            }
+            let (label, value) = argument(first)
+            if label == "width" {
+                try call(.width, number(value), alignment)
+            } else if label == "maxWidth", tree[value].kind == .member, tree.children(value).isEmpty,
+                      tree.text(value) == "infinity" {
+                try call(.expand, alignment)
+            } else { throw error(first, "expected width or infinite maxWidth") }
+            return .view
+        }
+        if name == "fixedSize", args.count == 2 {
+            let (h, x) = argument(args.first!)
+            let (v, y) = argument(args.last!)
+            guard h == "horizontal", v == "vertical", tree[x].kind == .boolean, tree[y].kind == .boolean else {
+                throw error(id, "expected horizontal and vertical Boolean literals")
+            }
+            try call(.fixedSize, tree.text(x) == "true" ? 1 : 0, tree.text(y) == "true" ? 1 : 0)
+            return .view
+        }
+        if args.count == 1, let arg = args.first, argument(arg).0 == "_" {
+            switch name {
+            case "disabled" where tree[arg].kind == .boolean:
+                try call(.disabled, tree.text(arg) == "true" ? 1 : 0)
+                return .view
+            case "layoutPriority":
+                try call(.priority, number(arg))
+                return .view
+            case "padding":
+                try call(.padding, number(arg))
+                return .view
+            case "background":
+                let (color, opacity) = try color(arg)
+                try call(.background, color, opacity)
+                return .view
+            case "tracking": try call(.tracking, number(arg))
+            case "foregroundColor" where kind == .text: try call(.color, tag(arg, Self.colors))
+            case "foregroundStyle" where kind == .text: try call(.style, tag(arg, Self.colors))
+            case "kerning" where kind == .text: try call(.kerning, number(arg))
+            case "fontWeight" where kind == .text:
+                if snapshot != nil {
+                    let weight = try tag(arg, Self.snapshotWeights)
+                    try snapshot?.append(40, [weight])
+                } else { try call(.weight, tag(arg, Self.weights)) }
+            case "font" where kind == .text: try font(arg)
+            case "font": try call(.font, tag(arg, Self.fonts))
+            case "lineLimit" where tree[arg].kind == .integer:
+                try call(.lines, tree.literal(arg, .nativeInt, negative: false, target: index.target).1)
+                return .view
+            case "multilineTextAlignment":
+                try call(.textAlignment, tag(arg, ["center", "leading", "trailing"]))
+                return .view
+            case "truncationMode":
+                try call(.truncation, tag(arg, ["head", "middle", "tail"]))
+                return .view
+            case "minimumScaleFactor":
+                try call(.scale, number(arg))
+                return .view
+            case "labelStyle":
+                try call(.labelStyle, tag(arg, ["automatic", "titleAndIcon", "iconOnly", "titleOnly"]))
+                return .view
+            default: throw error(member, "unsupported modifier '\(name)'")
+            }
+        } else if args.isEmpty, kind == .text {
+            switch name {
+            case "bold": try call(.bold)
+            case "italic": try call(.italic)
+            case "monospaced": try call(.monospaced)
+            case "monospacedDigit": try call(.digits)
+            default: throw error(member, "unsupported Text modifier '\(name)'")
+            }
+        } else { throw error(id, "unsupported view modifier arguments") }
+        return kind
     }
 
     private static let snapshotWeights = ["regular", "bold", "black"]
