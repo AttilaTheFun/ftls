@@ -115,3 +115,23 @@ private let pair = screen
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(pair.replacingOccurrences(of: from, with: to)) }
     }
 }
+
+// A v2 plan has no branch records. A branch in the native instruction
+// stream alone would leave both string literals in the exported plan.
+@Test func sharedV2RejectsConditionalInterpolation() throws {
+    let source = #"""
+        import SwiftUI
+        struct Flag: View {
+            @State private var ready = false
+            var body: some View {
+                Text("\(ready ? "a" : "b")")
+            }
+        }
+        """#
+    do {
+        _ = try Compiler.sharedView().compile(source)
+        Issue.record("v2 accepted a conditional interpolation without a branch operation")
+    } catch let error as CompilerDiagnostic {
+        #expect(String(describing: error).contains("expected an @State Bool condition"))
+    }
+}
