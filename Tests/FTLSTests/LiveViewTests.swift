@@ -1128,3 +1128,67 @@ private let originProbe = #"""
         }
     }
 }
+
+@Test func snapshotLayoutConditions() throws {
+    let compiler = Compiler.snapshotView()
+    let end = try #require(board.range(of: "struct Board")?.lowerBound)
+    let source = String(board[..<end]) + """
+        struct Preview: View {
+            @State private var tiles: [Tile] = []
+            @State private var offset = CGSize.zero
+            @State private var heading: Direction? = nil
+            @State private var moving: Set<Int> = []
+            var body: some View {
+                ZStack { ForEach(tiles) { tile in face(tile) } }
+            }
+            private func face(_ tile: Tile) -> some View {
+                var x: CGFloat = 0
+                if let direction = heading {
+                    if moving.contains(tile.id) || tile.merging {
+                        x += offset.width
+                    } else {
+                        let delta = abs(offset.height) / 2
+                        switch direction {
+                        case .left: x -= delta
+                        case .right: x += delta
+                        case .up: break
+                        case .down: break
+                        }
+                    }
+                }
+                return Rectangle().fill(Color.white).offset(x: x, y: 0)
+            }
+        }
+        """
+    _ = try compiler.compile(source)
+    _ = try compiler.compile(source.replacingOccurrences(of: "|| tile.merging", with: "&& !tile.merging"))
+    for (from, to) in [
+        ("let direction = heading", "let direction = offset"),
+        ("let direction = heading", "let tile = heading"),
+        ("let direction = heading", "let x = heading"),
+        ("moving.contains(tile.id)", "moving.contains(tile.merging)"),
+        ("moving.contains(tile.id)", "moving.contains(tile.entering)"),
+        ("moving.contains(tile.id)", "tiles.contains(tile.id)"),
+        ("|| tile.merging", "|| tile.value"),
+        ("case .up: break", "case nil: break"),
+        ("case .up: break", "case .down: break"),
+        ("case .up: break", ""),
+        ("x += offset.width", "x += offset.depth"),
+        ("x += offset.width", "offset.width = 1"),
+        ("x += offset.width", "x += delta"),
+        ("x: x, y: 0", "x: x, y: delta"),
+        ("x: x, y: 0", "x: x, y: direction"),
+        ("var x: CGFloat", "let x: CGFloat")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(source.replacingOccurrences(of: from, with: to))
+        }
+    }
+    func nested(_ count: Int) -> String {
+        let body = String(repeating: "if tile.merging { ", count: count)
+            + "x += offset.width" + String(repeating: " }", count: count)
+        return source.replacingOccurrences(of: "x += offset.width", with: body)
+    }
+    _ = try compiler.compile(nested(6))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(nested(7)) }
+}

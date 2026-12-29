@@ -926,6 +926,109 @@ struct Probe: View {
                 }
                 moving.put(9216+40,5);
                 refuse(moving);
+                const previewSource = board.slice(0,board.indexOf("struct Board")) + `
+                    struct TilePreview: View {
+                        @State private var tiles: [Tile] = []
+                        @State private var dragOffset = CGSize.zero
+                        @State private var previewDirection: Direction? = nil
+                        @State private var movingIDs: Set<Int> = []
+                        private let gap: CGFloat = 8
+
+                        var body: some View {
+                            GeometryReader { geometry in
+                                let boardSize = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+                                let tileSize = (boardSize - gap * 5) / 4
+                                ZStack {
+                                    ForEach(tiles) { tile in tileView(tile, tileSize: tileSize) }
+                                }
+                                .frame(width: boardSize, height: boardSize)
+                            }
+                        }
+
+                        private func origin(_ index: Int, _ tileSize: CGFloat) -> CGFloat {
+                            gap + CGFloat(index) * (tileSize + gap)
+                        }
+
+                        private func tileView(_ tile: Tile, tileSize: CGFloat) -> some View {
+                            var x = origin(tile.col, tileSize)
+                            var y = origin(tile.row, tileSize)
+                            var width = tileSize
+                            var height = tileSize
+                            switch tile.entering {
+                            case .left: x += tileSize + gap
+                            case .right: x -= tileSize + gap
+                            case .up: y += tileSize + gap
+                            case .down: y -= tileSize + gap
+                            case nil: break
+                            }
+                            if let direction = previewDirection {
+                                if movingIDs.contains(tile.id) || tile.merging {
+                                    x += dragOffset.width
+                                    y += dragOffset.height
+                                } else {
+                                    let limit = tileSize * 0.35
+                                    let progress = min(1, max(abs(dragOffset.width), abs(dragOffset.height)) / limit)
+                                    let stretch = tileSize * 0.08 * progress
+                                    let squeeze = tileSize * 0.04 * progress
+                                    switch direction {
+                                    case .left: x -= stretch; width += stretch; height -= squeeze; y += squeeze / 2
+                                    case .right: width += stretch; height -= squeeze; y += squeeze / 2
+                                    case .up: y -= stretch; height += stretch; width -= squeeze; x += squeeze / 2
+                                    case .down: height += stretch; width -= squeeze; x += squeeze / 2
+                                    }
+                                }
+                            }
+                            return Rectangle().fill(Color.white)
+                                .frame(width: width, height: height)
+                                .offset(x: x, y: y)
+                        }
+                    }`;
+                const preview = await snapshot(previewSource,512);
+                const previewKeys = [-2147483648,-7,0,1,23,2147483647];
+                setRows(preview,previewKeys);
+                function configure(v,tag,dx) {
+                    for (const [base,bank] of [[8192,9216],[8448,12800]]) {
+                        v.b.setFloat64(base+8,dx,true);
+                        v.put(base+16,tag);
+                        v.put(base+24,3);
+                        [-2147483648,0,23].forEach((key,i)=>v.put(bank+2304+8*i,key>>>0));
+                        previewKeys.forEach((key,i)=>{
+                            v.put(bank+64*i+32,+(key===1));
+                            v.put(bank+64*i+40,0);
+                        });
+                    }
+                }
+                let stablePreview;
+                for (const tag of [0,3,0,3]) {
+                    configure(preview,tag,-14);
+                    const frame = preview.records();
+                    const offsets = frame.filter(r=>r.op===38);
+                    const sizes = frame.filter(r=>r.op===23);
+                    check(offsets.length===6 && sizes.length===8);
+                    const ids = frame.map(r=>r.id).join();
+                    if (stablePreview) check(stablePreview===ids);
+                    stablePreview = ids;
+                    for (const [i,key] of previewKeys.entries()) {
+                        const blocked = tag && (key===-7 || key===2147483647);
+                        const x = !tag ? 8 : blocked ? 8-3.2 : -6;
+                        check(offsets[i].args.join()===[bits(x),bits(blocked ? 8.8 : 8)].join());
+                        check(sizes[i].args[1]===bits(blocked ? 43.2 : 40));
+                        check(sizes[i].args[3]===bits(blocked ? 38.4 : 40));
+                    }
+                }
+                preview.put(11528,0x80000000);
+                refuse(preview);
+                configure(preview,0,0);
+                preview.records();
+                const signed = await snapshot(previewSource.replace("width: width, height: height",
+                    "width: dragOffset.width, height: height"),512);
+                setRows(signed,previewKeys);
+                configure(signed,0,-1);
+                let trapped = false;
+                try { signed.records(); } catch (error) { trapped = error instanceof WebAssembly.RuntimeError; }
+                check(trapped);
+                configure(signed,0,2);
+                check(signed.records().find(r=>r.op===23).args[1]===bits(2));
                 for (const [offset,value] of [[8192,33],[8192,1n<<32n],[9216,1n<<32n],[9248,2],[9256,5]]) {
                     setRows(view,[1]);
                     put(offset,value);

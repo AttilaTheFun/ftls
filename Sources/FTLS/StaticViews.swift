@@ -718,7 +718,7 @@ struct ViewBody {
             guard case .dimension(let value?, false) = input else { throw error(node, "expected a CGFloat value") }
             return value
         }
-        if let address = viewportAddress(node) ?? sizeAddress(node) { return .dynamic(.memory(address)) }
+        if let address = viewportAddress(node) { return .dynamic(.memory(address)) }
         let literal = tree[node].kind == .prefix && tree.text(node) == "-" ? tree.children(node).first! : node
         if inferred || ![.integer, .floating].contains(tree[literal].kind) {
             return try computedLength(node, inferred: inferred)
@@ -1392,6 +1392,13 @@ private extension ViewBody {
             for (index, arg) in args.enumerated() {
                 let (label, value) = argument(arg)
                 guard label == (index == 0 ? "x" : "y") else { throw error(arg, "expected offset(x:y:)") }
+                // Signed size cells are valid offsets. A frame must instead
+                // use a checked local so negative dimensions trap.
+                if let address = sizeAddress(value) {
+                    components.append(.init(argument: index, source: .memory(address)))
+                    values.append(0)
+                    continue
+                }
                 switch try length(value) {
                 case .literal(let bits): values.append(bits)
                 case .dynamic(let source):
