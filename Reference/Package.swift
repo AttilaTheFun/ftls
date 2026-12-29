@@ -1,6 +1,12 @@
 // swift-tools-version: 6.2
 import PackageDescription
 
+// Some Linux toolchains put writable Swift metadata in .rodata. Keep
+// code on separate pages without imposing unsafe flags on library users.
+let hostLink: [LinkerSetting] = [
+    .unsafeFlags(["-Xlinker", "-z", "-Xlinker", "separate-code"], .when(platforms: [.linux])),
+]
+
 // SwiftSyntax is deliberately outside the production dependency graph.
 let package = Package(
     name: "FTLSReference",
@@ -27,15 +33,15 @@ let package = Package(
         .executableTarget(name: "Compatibility", dependencies: [
             "Inventory", .product(name: "FTLS", package: "FTLS"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
-        ]),
+        ], linkerSettings: hostLink),
         .executableTarget(name: "ApplicationOverlay", dependencies: [
             "Inventory", .product(name: "ArgumentParser", package: "swift-argument-parser"),
             .product(name: "SwiftSyntax", package: "swift-syntax"),
             .product(name: "SwiftParser", package: "swift-syntax"),
-        ]),
-        .testTarget(name: "InventoryTests", dependencies: ["Inventory", .product(name: "FTLS", package: "FTLS")]),
+        ], linkerSettings: hostLink),
+        .testTarget(name: "InventoryTests", dependencies: ["Inventory", .product(name: "FTLS", package: "FTLS")], linkerSettings: hostLink),
         .testTarget(name: "Differential", dependencies: [
             "FTLSParser", .product(name: "FTLS", package: "FTLS"),
-        ]),
+        ], linkerSettings: hostLink),
     ]
 )

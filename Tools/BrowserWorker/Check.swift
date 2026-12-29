@@ -68,9 +68,14 @@ func checkWorker() throws {
     ]
     let extra = stage ? ["-Xlinker", "--strip-all"] : []
     try run(swift + extra + reactor, in: work)
+    #if os(Linux)
+    let hostLink = ["-Xlinker", "-z", "-Xlinker", "separate-code"]
+    #else
+    let hostLink: [String] = []
+    #endif
     // Compile the same unmodified function with official Swift as an oracle.
     try run(["swiftc", "-j", "1", "Radius.swift", test.appendingPathComponent("Reference.swift").path,
-             "-o", "reference"], in: work)
+             "-o", "reference"] + hostLink, in: work)
     try run(["node", "test.cjs"], in: work)
     if let shaker = ProcessInfo.processInfo.environment["FTLS_SHAKER_ROOT"] {
         // Optional oracle against the host's actual Swift modules. Nothing
@@ -88,7 +93,7 @@ func checkWorker() throws {
             objects.append(output)
         }
         try run(native + ["Finish.swift", "FinishInputs.swift", "FinishChoice.swift", test.appendingPathComponent("ModifierReference.swift").path,
-                          "-o", "modifier-reference"] + objects, in: work)
+                          "-o", "modifier-reference"] + objects + hostLink, in: work)
         try run(["./modifier-reference"], in: work)
 
         // Keep the native FTLS objects separate from the production-style
@@ -97,7 +102,7 @@ func checkWorker() throws {
         try files.createDirectory(at: host, withIntermediateDirectories: false)
         try buildCompiler(native, in: host)
         try run(native + [test.appendingPathComponent("NativeReference.swift").path,
-                          "FTLSCore.o", "FTLS.o", "-o", "native-reference"], in: host)
+                          "FTLSCore.o", "FTLS.o", "-o", "native-reference"] + hostLink, in: host)
         try run(["host/native-reference"], in: work)
     }
     if let destination {

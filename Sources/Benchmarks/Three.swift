@@ -131,7 +131,7 @@ func verifyThree(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) th
     try swiftHost.write(to: main, atomically: true, encoding: .utf8)
     var expected: [Float] = []
     for mode in ["-Onone", "-O"] {
-        try run(["swiftc", mode] + paths.map(\.path) + [main.path, "-lm", "-o", binary.path])
+        try linkNative(["swiftc", mode] + paths.map(\.path) + [main.path, "-lm", "-o", binary.path])
         let values = try compareThree(run([binary.path]), "swiftc \(mode)", expected: expected)
         if expected.isEmpty { expected = values }
     }
@@ -154,7 +154,7 @@ func verifyThree(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) th
                 output = try run(["node", "-e", wasmHost, file.path])
             case .arm64(let platform):
                 flag = platform.flag
-                try run(["clang", "-O2", host.path, file.path, "-lm", "-o", binary.path])
+                try linkNative(["clang", "-O2", host.path, file.path, "-lm", "-o", binary.path])
                 output = try run([binary.path])
             }
             if let driver, optimize {

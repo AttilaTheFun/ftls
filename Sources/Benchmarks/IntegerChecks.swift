@@ -194,7 +194,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
     try host.write(to: path("main.swift"), atomically: true, encoding: .utf8)
     try source.write(to: path("Bits.swift"), atomically: true, encoding: .utf8)
     let executable = path("app").path
-    try run(["swiftc", path("Bits.swift").path, path("main.swift").path, "-o", executable])
+    try linkNative(["swiftc", path("Bits.swift").path, path("main.swift").path, "-o", executable])
     let expected = try run([executable])
     func check(_ output: String, _ label: String) throws {
         guard output != expected else { return }
@@ -217,7 +217,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             try Data(product.bytes).write(to: path("Bits.o"))
             guard let api = session.moduleInterface else { throw Failure("missing integer interface") }
             try api.swiftDeclarations().write(to: path("API.swift"), atomically: true, encoding: .utf8)
-            try run(["swiftc", path("API.swift").path, path("Bits.o").path, path("main.swift").path, "-o", executable])
+            try linkNative(["swiftc", path("API.swift").path, path("Bits.o").path, path("main.swift").path, "-o", executable])
             try check(run([executable]), "ARM64")
         }
     }

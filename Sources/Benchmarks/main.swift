@@ -29,6 +29,46 @@ func run(_ command: [String], input: String? = nil) throws -> String {
     return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
+/// Use the same final link policy for the reference and FTLS clients.
+/// Do not pass linker options to compilation or interface import actions.
+func linkNative(_ command: [String], input: String? = nil) throws {
+    #if os(Linux)
+    guard let i = command.lastIndex(of: "-o"), i + 1 < command.count else {
+        throw Failure("expected an explicit native output path")
+    }
+    try run(command + ["-Xlinker", "-z", "-Xlinker", "separate-code"], input: input)
+    try checkLoadSegments(command[i + 1])
+    #else
+    try run(command, input: input)
+    #endif
+}
+
+#if os(Linux)
+/// Inspect ELF64 program headers before executing the client. Section
+/// permissions on individual input objects cannot establish this property.
+func checkLoadSegments(_ path: String) throws {
+    let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .alwaysMapped)
+    let invalid = Failure("invalid Linux ELF64 program headers in \(path)")
+    guard data.count >= 64, data.prefix(6).elementsEqual([127, 69, 76, 70, 2, 1]) else { throw invalid }
+    try data.withUnsafeBytes { bytes in
+        let offset = UInt64(littleEndian: bytes.loadUnaligned(fromByteOffset: 32, as: UInt64.self))
+        let stride = Int(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: 54, as: UInt16.self)))
+        let count = Int(UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: 56, as: UInt16.self)))
+        guard stride >= 56, offset <= bytes.count, count <= (bytes.count - Int(offset)) / stride else { throw invalid }
+        var executable = false
+        for i in 0..<count {
+            let start = Int(offset) + stride * i
+            guard UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: start, as: UInt32.self)) == 1 else { continue }
+            let flags = bytes[start + 4]
+            if flags & 1 == 0 { continue }
+            guard flags & 2 == 0 else { throw Failure("writable executable PT_LOAD in \(path)") }
+            executable = true
+        }
+        guard executable else { throw invalid }
+    }
+}
+#endif
+
 func available(_ name: String) -> Bool {
     let path = ProcessInfo.processInfo.environment["PATH"] ?? ""
     return path.split(separator: ":").contains {

@@ -636,7 +636,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
              "-emit-module-path", path("Buffers.swiftmodule"), "-c", path("Buffers.swift"), "-o", path("Stock.o")])
     // One stock binary interface serves both the reference and FTLS object.
     let hostArgs = ["-I", dir.path, path("StockBuffers.o"), path("main.swift"), "-o", app]
-    try run(["swiftc", path("Stock.o")] + hostArgs)
+    try linkNative(["swiftc", path("Stock.o")] + hostArgs)
     // A bad index must trap, but only after the right operand runs.
     // A separate process lets the test observe the write and the trap.
     func checkTraps() throws {
@@ -674,7 +674,7 @@ func verifyNativeArrays(_ root: URL, _ temp: URL, _ driver: String) throws {
                 throw Failure("unexpected array helper selection for \(helper) in \(mode)")
             }
         }
-        try run(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
+        try linkNative(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
                  path("Buffers.o")] + hostArgs)
         try checkTraps()

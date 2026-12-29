@@ -70,7 +70,7 @@ func replayProtocolEdits(sources: URL, driver: String) throws {
             let cache = path(step + "-cache")
             try run(["swiftc", "-frontend", "-compile-module-from-interface", outputs[2], "-module-name", module,
                      "-module-cache-path", cache, "-o", path(module + ".swiftmodule")])
-            try run(["swiftc", "-j4", "-module-cache-path", cache, "-I", temp.path, path("main.swift"),
+            try linkNative(["swiftc", "-j4", "-module-cache-path", cache, "-I", temp.path, path("main.swift"),
                      outputs[0], path("Runtime.o"), "-o", path("client")])
             let actual = try run([path("client")])
             guard actual == expected else { throw Failure("\(step) expected \(expected), got \(actual)") }

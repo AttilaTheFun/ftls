@@ -139,7 +139,7 @@ func compareExecution(_ temp: URL, driver: String?, runs: Int, platform: ARM64Pl
             let args = ext == "zig" ? [input.path, "-femit-bin=" + object.path] : ["-o", object.path, input.path]
             try run(command + args)
             let linker = tool == "swiftc" ? "swiftc" : "clang"
-            try run([linker, host.path, object.path, "-o", binary.path])
+            try linkNative([linker, host.path, object.path, "-o", binary.path])
             try FileManager.default.removeItem(at: object)
         }
         let output = try run([binary.path]).split(separator: "\n")
