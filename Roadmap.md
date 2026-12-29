@@ -80,10 +80,12 @@ new language frontends.
    layout calculations use the general checker for frames and offsets.
    A reader can share a root ZStack with a solid color. The parser
    retains named member callbacks. Scalar layout methods can supply
-   dimensions using the current row's Int fields. Next handle mutable
-   tile geometry, branching and style expressions. Compare compiling
-   Isomer's own views with extending the snapshot protocol before
-   adding the proposed 3.7 input, lifecycle and animation operations.
+   dimensions using the current row's Int fields. Local CGFloat updates
+   and optional enum switches handle entry positions. Next handle
+   conditional drag geometry, set membership by row ID and style
+   expressions. Compare compiling Isomer's own views with extending
+   the snapshot protocol before adding the proposed 3.7 input,
+   lifecycle and animation operations.
    Require deterministic move replay and a working host before calling
    Game2048 playable.
    LivingTypography needs custom document and motion state.
