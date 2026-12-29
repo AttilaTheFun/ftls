@@ -758,12 +758,15 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
-            if value.type == .substring, args.isEmpty, name == "dropFirst" || name == "dropLast" {
+            if args.isEmpty, (value.type == .string && name == "dropFirst") ||
+                (value.type == .substring && (name == "dropFirst" || name == "dropLast")) {
                 let result = allocate(.substring)
                 if name == "dropFirst" {
                     stringCall(.sliceTail, value)
                     pop(result)
-                    body.code += [.get(result.first + 2), .get(value.first + 2), .binary(.add, .nativeInt), .set(result.first + 2)]
+                    if value.type == .substring {
+                        body.code += [.get(result.first + 2), .get(value.first + 2), .binary(.add, .nativeInt), .set(result.first + 2)]
+                    }
                 } else {
                     stringCall(.dropLast, value)
                     pop(Value(type: .string, first: result.first, count: 2))

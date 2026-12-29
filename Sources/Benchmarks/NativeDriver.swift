@@ -500,6 +500,16 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """
     let library = order + "\n" + #"""
+        func isToken(_ c: Character) -> Bool {
+            ("a"..."z").contains(c) || ("0"..<"9").contains(c)
+        }
+        func allowed(_ value: Substring) -> Bool {
+            value.allSatisfy { isToken($0) || $0 == "-" }
+        }
+        public func tokenSuffix(_ s: String) -> Bool {
+            let suffix = s.dropFirst()
+            return allowed(suffix) && suffix.contains { $0.isLetter }
+        }
         private struct PairReader {
             let digits: [Unicode.Scalar]
             var position: Int
@@ -745,6 +755,12 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(traceOrderBase(input) == stockOrderBase(input))
             precondition(traceOrderBack(input) == stockOrderBack(input))
             precondition(traceOrderReslice(input) == stockOrderReslice(input))
+        }
+        for input in ["", "🎨", "1--", "1a2", "xa9", "1abc8", "xA", "xab-Z", "Éx", "x🍓", "xe\u{301}", "xabz", "x0a",
+                      "x" + String(repeating: "abc-0", count: 512)] {
+            let suffix = input.dropFirst()
+            let valid = suffix.allSatisfy { ("a"..."z").contains($0) || ("0"..<"9").contains($0) || $0 == "-" }
+            precondition(tokenSuffix(input) == (valid && suffix.contains { $0.isLetter }))
         }
         precondition(stockOrder() == 123442 && traceOrder() == stockOrder())
         @inline(never) func output(_ i: Int) -> String {

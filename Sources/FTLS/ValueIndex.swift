@@ -796,12 +796,16 @@ struct ValueIndex: Sendable {
         let parameters = try fn.parameters.map { p -> Parameter in
             let parts = tree.children(p)
             let name = tree.text(parts.first!)
-            if name == "Substring", runtime, fn.kind == .initializer, fn.result == "Self?",
-               parts.count == 1, resolve(name, owner: owner, file: scope) == nil {
-                return Parameter(label: "_", type: .substring, defaultValue: nil)
-            }
             if decoder { return Parameter(label: "from", type: .string, defaultValue: nil) }
-            guard let type = resolve(name, owner: owner, file: scope), type != .void else {
+            var resolved = resolve(name, owner: owner, file: scope)
+            // Internal calls borrow materialized slice or character lanes.
+            // The public failable initializer has a separate ABI conversion.
+            if resolved == nil, runtime {
+                if name == "Substring", !fn.isPublic || (fn.kind == .initializer && fn.result == "Self?" && parts.count == 1) {
+                    resolved = .substring
+                } else if name == "Character", !fn.isPublic { resolved = .character }
+            }
+            guard let type = resolved, type != .void else {
                 throw error("unknown value type '\(name)'")
             }
             let label = parts.count > 1 ? tree.text(parts[parts.startIndex + 1]) : "_"

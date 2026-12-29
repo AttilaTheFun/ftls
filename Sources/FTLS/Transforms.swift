@@ -185,7 +185,7 @@ extension ValueChecker {
             stringCall(.allNumbers, source)
             return scalar(.bool)
         case .string where method == "allSatisfy" || method == "contains" || method == "prefix",
-             .substring where method == "prefix":
+             .substring where method == "prefix" || method == "allSatisfy" || method == "contains":
             let prefix = method == "prefix"
             let count = prefix ? zero(.scalar(.nativeInt)) : .void
             let all = method == "allSatisfy"
