@@ -3590,3 +3590,30 @@ uncached Bazel tests passed. ARM64 ABI and segment checks and the
 integer comparisons against stock Swift on ARM64 and Wasm passed.
 All 15 screen guests matched byte for byte across the native compiler
 and Worker. No timings.
+
+## Named trailing closures on view members
+
+The view parser recognizes a single parameter followed by the keyword
+`in` in a member's trailing closure, including after a call with
+arguments. It preserves each receiver, parameter and statement block.
+A statement at the start of a parameterless closure stays in the body.
+
+Stock Swift 6.4.2 compiled TranslationProbe and an onChange(of:)
+variant against Isomer for wasm32. Previously FTLS stopped at the
+first `sample in`. It now parses both drag callbacks but refuses
+the first unsupported member at its name before lowering the screen.
+Six compiler cases check exact source positions and rejection followed
+by a valid edit. Chromium checks for diagnostics and no guest bytes.
+
+Unchanged Game2048 now parses through both callbacks. Its first error
+moved from line 136 to line 170, column 63. The view helper parser
+expects `some View` at the CGFloat result of `origin(_:_:)`.
+This is syntax coverage only. No gesture dispatch or new event binding
+is enabled.
+
+SwiftPM passed 203 compiler and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks, and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Both Chromium Worker modes
+matched 513 Swift samples each. All 15 screen guests matched byte for
+byte across native FTLS and the Worker. The direct and stacked reader
+probes each matched 262 stock layouts. No timings.
