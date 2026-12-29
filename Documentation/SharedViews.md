@@ -1,10 +1,17 @@
-# FTV3 shared screen contract, revision 3.0
+# FTV3 shared screen contract, revisions 3.0 and 3.1
 
 The FTLS compiler and Shaker verifier share these wire assignments.
 An assignment reserves a number. Enable an operation only after both ends
 implement it. Reject unsupported records even if their lengths are valid.
 Keep `sharedView:true` on FTV2. The separate Worker request is
 `sharedView:3`. There is no automatic downgrade.
+
+Use the same minor version in FTS3 and every resulting FTV3 frame.
+Emit minor 0 unless the plan uses an operation introduced in 3.1.
+A 3.1 operation in either conditional arm requires minor 1 for the
+entire module, even on frames where that arm is empty. An unused
+extension does not change the version. Reject newer minor versions,
+mismatched headers and operations newer than the declared version.
 
 ## Compiler coverage
 
@@ -77,7 +84,7 @@ The first 16 bytes are the following fields in order.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTS3 |
-| 4 | u16 | Minor version, exactly 0 |
+| 4 | u16 | Minor version, 0 or 1 |
 | 6 | u16 | Total schema bytes, 17...8192 |
 | 8 | u8 | State count S, 0...32 |
 | 9 | u8 | Input count I, 0...64 |
@@ -95,7 +102,7 @@ duplicates. The order defines the zero-based cells and action indices.
   initial cell u64, then the property name. Types 1 and 2 mean Int and
   Bool. Reserve 3 for binary64, 4 for optional Int, 5 for optional Bool,
   6 for point, 7 for a bounded record vector and 8 for a bounded set.
-  State in 3.0 only allows types 1 and 2. Type 3 is available for inputs.
+  State in 3.0 and 3.1 only allows types 1 and 2. Type 3 is available for inputs.
 * Input descriptor — stable input ID u32, type u8, three zero bytes.
   The ID determines meaning across recompiles. The cell index can change.
   IDs 1 and 2 are viewport width and height, 3 is display scale, 4...7
@@ -127,7 +134,7 @@ validate before rendering. Zero, negative or larger lengths are errors.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTV3 |
-| 4 | u16 | Minor version, exactly 0 |
+| 4 | u16 | Minor version, 0 or 1 |
 | 6 | u16 | Record count, 1...1024, including structural markers |
 | 8 | u32 | Exact byte length, equal to the export result |
 | 12 | u32 | Reserved, zero |
@@ -216,6 +223,39 @@ bottomLeading, bottomTrailing. Padding uses bits 1 top, 2 leading,
 Require finite numbers, sizes in 0...65536 and signed spacing and
 padding in −65536...65536. Reject invalid enum values and extra flags.
 
+### Minor 1 operations
+
+| Code | Name | Arguments in order |
+| ---: | --- | --- |
+| 28 | shape | kind, corner radius f64 |
+| 29 | fill | red, green, blue, alpha as f64 |
+| 30 | background | red, green, blue, alpha as f64 |
+| 56 | titleDisplayMode | 0 automatic, 1 inline, 2 large |
+| 57 | defaultScrollAnchor | UnitPoint index |
+
+All five operations have empty text. A shape introduces a leaf with
+a fresh node ID. The kind is 0 rectangle, 1 roundedRectangle, 2 circle,
+3 capsule or 4 ellipse. Only roundedRectangle takes a radius, finite
+in 0...65536. Require zero for the other four kinds. Require exactly one
+fill immediately after each shape with that shape's ID. Reject fills
+on any other node. A background or navigation modifier repeats the
+completed target's ID. All RGBA channels must be finite in 0...1.
+For code 57 use 0 center, 1 top, 2 bottom, 3 leading, 4 trailing,
+5 topLeading, 6 topTrailing, 7 bottomLeading and 8 bottomTrailing.
+
+The compiler accepts a single constant color per fill or background.
+Use `Color(red:green:blue:)` with optional opacity, or explicit
+`Color.white`, `Color.black` and `Color.clear`. One literal
+`.opacity(...)` multiplies the base alpha. Up to 64 private constant
+colors can follow the state declarations.
+
+A file can define zero-argument `@ViewBuilder` methods in `extension View`
+wrapping one `toolbarTitleDisplayMode` or `defaultScrollAnchor` call.
+The wrapper may guard that call with an Apple-only `#available` list
+ending in a wildcard and an `else { self }` fallback. For the non-Apple
+Wasm target the wildcard selects the call. The host still validates the
+modifier as it would for a direct call.
+
 ### Reserved groups
 
 These numbers cannot be emitted or accepted until a versioned extension
@@ -225,12 +265,11 @@ records. Reserve the following space so the verifier can group its checks.
 | Codes | Group |
 | --- | --- |
 | 26–27 | Grid and row |
-| 28–30 | Shape, fill and background |
 | 31–34 | Keyed collection identity and record metadata. The guest flattens iteration |
 | 35–39 | Corner radius, shadow, opacity, offset and clipping |
 | 40–47 | Font weight, system font, multiline alignment, text metrics and editing |
 | 48–55 | Geometry, alignment, safe areas and layout constraints |
-| 56–63 | Toolbar, image, accessibility label, navigation and title display |
+| 58–63 | Toolbar, image, accessibility label and navigation |
 | 64–79 | Lifecycle, drag, focus, timer and other input bindings |
 | 80–95 | Animation transactions, transitions and stable keyed movement |
 | 96–111 | Bounded collection state, optionals and sets |

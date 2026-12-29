@@ -20,6 +20,7 @@ struct SnapshotPlan: Sendable {
     private var used: Set<UInt64> = [1]
     private var size = 16
     var text: [UInt8] = []
+    private(set) var minor: UInt8 = 0
     private(set) var schema: [UInt8] = []
     private(set) var records: [Record] = []
     private(set) var actions: [UInt32] = []
@@ -43,7 +44,7 @@ struct SnapshotPlan: Sendable {
         guard scopes.count == 1, actions.count == updates.count, text.isEmpty, validName(live.name) else {
             throw file.error(0, "invalid snapshot screen or bindings")
         }
-        schema = [70,84,83,51, 0,0,0,0, UInt8(live.slots.count),0,UInt8(actions.count),
+        schema = [70,84,83,51, minor,0,0,0, UInt8(live.slots.count),0,UInt8(actions.count),
                   UInt8(live.name.utf8.count), 0,0,0,0]
         schema += live.name.utf8
         for slot in live.slots {
@@ -90,9 +91,10 @@ struct SnapshotPlan: Sendable {
     }
 
     mutating func append(_ op: UInt8, _ args: [UInt64] = [], slot: Int? = nil, inverted: Bool = false) throws {
+        if op >= 26 { minor = 1 }
         var values = args
         switch op {
-        case 3, 5, 6, 12, 18, 25:
+        case 3, 5, 6, 12, 18, 25, 28:
             let parent = scopes.count - 1
             scopes[parent].child += 1
             last = scopes[parent].id &* 1_099_511_628_211 ^ (scopes[parent].child << 8) ^ UInt64(op)
@@ -105,7 +107,7 @@ struct SnapshotPlan: Sendable {
                 actions.append(id)
                 values = [UInt64(id)]
             }
-            if op != 5 && op != 12 {
+            if op != 5 && op != 12 && op != 28 {
                 guard scopes.count <= 32 else { throw file.error(0, "snapshot nesting exceeds 32") }
                 scopes.append(Scope(id: last))
             }

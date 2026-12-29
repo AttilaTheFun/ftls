@@ -596,7 +596,7 @@ struct Probe: View {
                 const nested = 'if outer { if inner { Text("A") } else { Text("B") } }' +
                     ' else { if inner { Text("C") } else { Text("D") } }';
                 async function run(body, expected) {
-                    const {put, records} = await snapshot(`import SwiftUI
+                    const {put, records, half} = await snapshot(`import SwiftUI
                         struct Paths: View {
                             @State private var outer = false
                             @State private var inner = false
@@ -612,6 +612,7 @@ struct Probe: View {
                         put(8192,outer);
                         put(8200,inner);
                         const frame = records();
+                        check(half(4) === 0 && half(16388) === 0);
                         let index = 0;
                         function read(op) {
                             const record = frame[index++];
@@ -672,8 +673,56 @@ struct Probe: View {
                     for (const [key, id] of original) if (key !== label) check(edited.get(key) === id);
                 }
             }
+            async function testShapes() {
+                const {records, half, put} = await snapshot(`import SwiftUI
+                    extension View {
+                        @ViewBuilder func compactTitle() -> some View {
+                            if #available(iOS 17.0, macOS 14.0, *) {
+                                toolbarTitleDisplayMode(.inline)
+                            } else { self }
+                        }
+                    }
+                    struct Palette: View {
+                        @State private var ready = false
+                        private let ink = Color(red: 0.11, green: 0.10, blue: 0.13, opacity: 0.5)
+                        var body: some View {
+                            VStack {
+                                if ready {
+                                    Rectangle().fill(ink)
+                                    RoundedRectangle(cornerRadius: 10).fill(Color.clear)
+                                    Circle().fill(Color.white.opacity(0.78))
+                                    Capsule().fill(ink.opacity(0.5))
+                                    Ellipse().fill(Color.black)
+                                    Text("On").compactTitle().background(ink).defaultScrollAnchor(.bottomTrailing)
+                                }
+                            }
+                        }
+                    }`);
+                const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                const ink = [0.11,0.10,0.13,0.5];
+                const colors = [ink,[0,0,0,0],[1,1,1,0.78],[0.11,0.10,0.13,0.25],[0,0,0,1]];
+                for (const visible of [0,1,0]) {
+                    put(8192,visible);
+                    const frame = records();
+                    check(half(4) === 1 && half(16388) === 1);
+                    const ops = frame.filter(r => r.op >= 28);
+                    check(ops.length === (visible ? 13 : 0));
+                    if (!visible) continue;
+                    for (const [kind, color] of colors.entries()) {
+                        const shape = ops[kind*2], fill = ops[kind*2+1];
+                        check(shape.op === 28 && shape.args.join() === [BigInt(kind), bits(kind === 1 ? 10 : 0)].join());
+                        check(fill.op === 29 && fill.id === shape.id && fill.args.join() === color.map(bits).join());
+                    }
+                    const text = frame.find(r => r.op === 5);
+                    check(ops.slice(10).every(r => r.id === text.id && !r.text));
+                    check(ops[10].op === 56 && ops[10].args.join() === "1");
+                    check(ops[11].op === 30 && ops[11].args.join() === ink.map(bits).join());
+                    check(ops[12].op === 57 && ops[12].args.join() === "8");
+                }
+            }
             try {
                 await testBranches();
+                await testShapes();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);

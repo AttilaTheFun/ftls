@@ -62,11 +62,13 @@ new language frontends.
    Start with Slalom's retained state and draw commands. Keep Counter
    working with the [shared screen interface](Tools/BrowserWorker/README.md#shared-screen-v2).
    The [FTV3 snapshot](Documentation/SharedViews.md) adds conditional
-   views, fixed layout, color and staged multi-property actions. Next
-   add shapes, geometry inputs and bounded collection iteration with
-   stable item identities. Game2048 needs tile records,
-   optionals and sets. LivingTypography needs custom document and motion
-   state. Check the same source with official Swift. Preserve the trusted
+   views, fixed layout, color and staged multi-property actions.
+   Minor 1 adds filled shapes, solid backgrounds and two navigation
+   and scrolling modifiers through simple View extension methods.
+   Next add bounded record collections with stable item identities,
+   then geometry inputs. Game2048 also needs optionals and sets.
+   LivingTypography needs custom document and motion state.
+   Check the same source with official Swift. Preserve the trusted
    preview interface. Keep shared guests free of imports. Validate the
    version, memory and operation bounds before replacing a working view.
    Represent host services as explicit requests and responses.

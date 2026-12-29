@@ -110,6 +110,7 @@ struct ViewBody {
     private var code: Body
     private(set) var snapshot: SnapshotPlan?
     private(set) var plan: SharedViewPlan?
+    private var storedColors: [String: [UInt64]] = [:]
     private var constants: [String: NodeID] = [:]
     private var states: [String: UInt64] = [:]
     private var slots: [String: Int] = [:]
@@ -147,6 +148,10 @@ struct ViewBody {
             try bytes(live.name.utf8, at: root)
             try call(.screen, live.navigation ? 1 : 0)
             if let scheme = live.colorScheme { try snapshot?.append(17, [scheme == "light" ? 1 : 2]) }
+            for (name, value) in live.colors {
+                let channels = try snapshotColor(value, allowStored: false)
+                storedColors[name] = channels
+            }
             for slot in live.slots where !live.snapshot {
                 try bytes(slot.name.utf8, at: root)
                 if slot.isBool {
@@ -459,6 +464,15 @@ struct ViewBody {
                     }
                     radius = try number(argument(input).1)
                 } else if !inputs.isEmpty { throw error(base, "unexpected shape arguments") }
+                if snapshot != nil {
+                    guard (0...65_536).contains(Double(bitPattern: radius)) else {
+                        throw error(base, "invalid shape radius")
+                    }
+                    let channels = try snapshotColor(arg)
+                    try snapshot?.append(28, [UInt64(shape), radius])
+                    try snapshot?.append(29, channels)
+                    return .view
+                }
                 let (color, opacity) = try color(arg)
                 try call(.fill, UInt64(shape), radius, color, opacity)
                 return .view
@@ -636,17 +650,34 @@ private extension ViewBody {
         return (slot, inverted)
     }
 
-    private mutating func snapshotModifier(_ name: String, args: [NodeID], kind: Kind, at id: NodeID) throws -> Bool {
-        func dimension(_ node: NodeID, signed: Bool = false) throws -> UInt64 {
-            let bits = try number(node), value = Double(bitPattern: bits)
-            guard abs(value) <= 65_536, signed || value >= 0 else { throw error(node, "invalid view dimension") }
-            return bits
+    private func snapshotColor(_ node: NodeID, allowStored: Bool = true) throws -> [UInt64] {
+        var color = node
+        var opacity = 1.0
+        if tree[node].kind == .invoke {
+            let args = tree.children(node)
+            guard args.count == 2, let method = args.first, tree[method].kind == .member,
+                  tree.text(method) == "opacity", let base = tree.children(method).first else {
+                throw error(node, "expected a constant Color opacity")
+            }
+            opacity = Double(bitPattern: try number(args.last!))
+            guard (0...1).contains(opacity) else { throw error(node, "invalid Color opacity") }
+            color = base
         }
-        switch name {
-        case "foregroundColor" where kind == .text && args.count == 1 && tree[args[0]].kind == .call:
-            let color = args[0], parts = tree.children(color)
-            guard tree.text(color) == "Color", (3...4).contains(parts.count) else { throw error(id, "expected RGB Color") }
-            var channels: [UInt64] = []
+        var channels: [UInt64]
+        if allowStored, tree[color].kind == .reference, let stored = storedColors[tree.text(color)] {
+            channels = stored
+        } else if tree[color].kind == .member, let type = tree.children(color).first,
+                  tree[type].kind == .reference, tree.text(type) == "Color",
+                  ["white", "black", "clear"].contains(tree.text(color)) {
+            let value = tree.text(color) == "white" ? 1.0 : 0.0
+            channels = Array(repeating: value.bitPattern, count: 3)
+            channels.append(tree.text(color) == "clear" ? 0 : Double(1).bitPattern)
+        } else {
+            let parts = tree.children(color)
+            guard tree[color].kind == .call, tree.text(color) == "Color", (3...4).contains(parts.count) else {
+                throw error(color, "expected a constant RGB Color")
+            }
+            channels = []
             for (arg, label) in zip(parts, ["red", "green", "blue", "opacity"]) {
                 let (key, value) = argument(arg)
                 let bits = try number(value)
@@ -656,7 +687,35 @@ private extension ViewBody {
                 channels.append(bits)
             }
             if channels.count == 3 { channels.append(Double(1).bitPattern) }
+        }
+        channels[3] = (Double(bitPattern: channels[3]) * opacity).bitPattern
+        return channels
+    }
+
+    private mutating func snapshotModifier(_ name: String, args: [NodeID], kind: Kind, at id: NodeID) throws -> Bool {
+        func dimension(_ node: NodeID, signed: Bool = false) throws -> UInt64 {
+            let bits = try number(node), value = Double(bitPattern: bits)
+            guard abs(value) <= 65_536, signed || value >= 0 else { throw error(node, "invalid view dimension") }
+            return bits
+        }
+        if let wrapper = tree.liveView?.modifiers[name], args.isEmpty {
+            try snapshot?.append(wrapper.method == .toolbarTitleDisplayMode ? 56 : 57, [UInt64(wrapper.option)])
+            return true
+        }
+        if let method = FileTree.LiveView.Modifier(rawValue: name) {
+            guard args.count == 1, let arg = args.first else { throw error(id, "expected one modifier option") }
+            let option = try tag(arg, method.options)
+            try snapshot?.append(method == .toolbarTitleDisplayMode ? 56 : 57, [option])
+            return true
+        }
+        switch name {
+        case "foregroundColor" where kind == .text && args.count == 1 &&
+            !(tree[args[0]].kind == .member && tree.children(args[0]).isEmpty):
+            let channels = try snapshotColor(args[0])
             try snapshot?.append(22, channels)
+        case "background" where args.count == 1:
+            let channels = try snapshotColor(args[0])
+            try snapshot?.append(30, channels)
         case "padding" where !args.isEmpty:
             guard args.count <= 2, args.allSatisfy({ argument($0).0 == "_" }) else { throw error(id, "invalid padding") }
             var mask: UInt64 = 15

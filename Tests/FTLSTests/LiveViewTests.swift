@@ -205,3 +205,78 @@ private let probe = #"""
         }
     }
 }
+
+private let swatches = """
+    import SwiftUI
+    import Isomer
+    import Observation
+    struct Swatches: View {
+        @State private var ready = false
+        private let boardColor = Color(red: 0.73, green: 0.67, blue: 0.60)
+        private let ink: Color = Color(red: 0.11, green: 0.10, blue: 0.13, opacity: 0.5)
+        var body: some View {
+            VStack {
+                Rectangle().fill(ink).frame(height: 1)
+                RoundedRectangle(cornerRadius: 10).fill(boardColor)
+                Circle().fill(Color.white.opacity(0.78))
+                Capsule().fill(ink.opacity(0.5))
+                Ellipse().fill(Color.black)
+                if ready { Text("On").background(boardColor) }
+                Button("Toggle") { ready = !ready }
+            }.background(Color.white)
+        }
+    }
+    """
+
+@Test func snapshotShapes() throws {
+    let compiler = Compiler.snapshotView()
+    _ = try compiler.compile(swatches)
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(swatches) }
+    for (from, to) in [
+        ("Rectangle().fill(ink)", "Rectangle()"),
+        ("Rectangle().fill(ink)", "Rectangle().fill(ink).fill(ink)"),
+        ("Rectangle().fill(ink)", "Text(\"Hi\").fill(ink)"),
+        ("Rectangle().fill(ink)", "Rectangle(cornerRadius: 2).fill(ink)"),
+        ("Circle()", "Circle(cornerRadius: 1)"), ("cornerRadius: 10", "cornerRadius: -1"),
+        ("cornerRadius: 10", "cornerRadius: 65537"), ("cornerRadius: 10", "style: 1"),
+        ("red: 0.73", "red: -1"), ("opacity: 0.5", "opacity: 1.1"),
+        ("opacity(0.78)", "opacity(1.2)"), ("background(Color.white)", "background(ready)"),
+        ("private let ink", "private let ready"), ("private let ink", "private let boardColor"),
+        ("fill(ink)", "fill(missing)"), ("fill(ink)", "fill(Color.primary)")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(swatches.replacingOccurrences(of: from, with: to))
+        }
+    }
+}
+
+@Test func snapshotViewExtensions() throws {
+    let declaration = """
+        extension View {
+            @ViewBuilder func compactTitle() -> some View {
+                if #available(iOS 17.0, macOS 14.0, tvOS 17.0, watchOS 10.0, *) {
+                    toolbarTitleDisplayMode(.inline)
+                } else { self }
+            }
+            @ViewBuilder func anchor() -> some View { self.defaultScrollAnchor(.bottomTrailing) }
+        }
+        """
+    let compiler = Compiler.snapshotView()
+    let unused = screen + "\n" + declaration
+    #expect(try compiler.compile(screen) == compiler.compile(unused))
+    let source = unused.replacingOccurrences(of: ".padding()", with: ".compactTitle().anchor()")
+    let direct = screen.replacingOccurrences(of: ".padding()", with:
+        ".toolbarTitleDisplayMode(.inline).defaultScrollAnchor(.bottomTrailing)")
+    #expect(try compiler.compile(source) == compiler.compile(direct))
+    for (from, to) in [
+        ("compactTitle", "padding"), ("compactTitle", "anchor"), (".compactTitle()", ".compactTitle(1)"),
+        (".inline", ".unknown"), ("bottomTrailing", "right"), ("extension View", "extension Other"),
+        ("17.0", "1e2"), ("macOS", "iOS"), ("iOS", "Linux"), (", *", ""),
+        ("else { self }", "else { Text(\"other\") }"), ("else { self }", ""),
+        ("self.defaultScrollAnchor(.bottomTrailing)", "self.anchor()")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(source.replacingOccurrences(of: from, with: to))
+        }
+    }
+}
