@@ -2,7 +2,7 @@ import FTLSCore
 
 // ARM64 Linux multi-payload enums whose largest payload is a String.
 // A full-width numeric payload leaves no shared spare bits. The tag is
-// the byte at offset 16. Swift groups the empty case after all payloads.
+// the byte at offset 16. Swift groups empty cases after all payloads.
 struct UnionLayout: Codable, Equatable, Sendable {
     enum Kind: Int, Codable, Sendable {
         case empty, flag, integer, real, text, list, map, optionalText, nested
@@ -86,7 +86,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
               Set(cases).count == cases.count else { return false }
         if twoPayloads { return true }
         guard (3...16).contains(cases.count) else { return false }
-        return optionalTexts || (!kinds.contains(.optionalText) && kinds.filter { $0 == .empty }.count == 1 &&
+        return optionalTexts || (!kinds.contains(.optionalText) && kinds.contains(.empty) &&
             kinds.contains(.text) && (kinds.contains(.real) || kinds.contains(.integer)))
     }
 
@@ -96,9 +96,25 @@ struct UnionLayout: Codable, Equatable, Sendable {
         kinds.indices.filter { kinds[$0] != .empty } + kinds.indices.filter { kinds[$0] == .empty }
     }
 
-    // One nibble per ABI tag. Only the first fifteen can carry payloads.
+    var payloadCount: Int { kinds.filter { $0 != .empty }.count }
+    var sharedEmptyTag: Int? { cases.count > payloadCount + 1 ? payloadCount : nil }
+
+    // Swift gives each case a unique metadata ordinal. All empty cases
+    // share one physical tag and store a zero-based index at byte zero.
+    func representation(_ ordinal: Int) -> (tag: Int, index: Int?) {
+        if let tag = sharedEmptyTag, ordinal >= tag { return (tag, ordinal - tag) }
+        return (ordinal, nil)
+    }
+
+    // One nibble per physical tag. Only the first fifteen can carry payloads.
     var shape: Int {
-        order.enumerated().reduce(0) { $0 | (kinds[$1.element].rawValue << ($1.offset * 4)) }
+        // Empty indices fit in the low word. The Int operations compare
+        // that word and never retain or release either payload word.
+        let shared = sharedEmptyTag
+        return order.enumerated().reduce(0) { bits, entry in
+            let kind: Kind = entry.offset == shared ? .integer : kinds[entry.element]
+            return bits | (kind.rawValue << (entry.offset * 4))
+        }
     }
 
     var declarations: String {

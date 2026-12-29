@@ -59,8 +59,13 @@ extension ValueChecker {
         let result = zero(.record(layout.name))
         let fields = index.payloads[result.type]!
         for (abi, ordinal) in layout.order.enumerated() {
-            body.code += [.get(tag.first), .literal(.nativeUInt, UInt64(abi)), .binary(.eq, .nativeUInt), .branch,
-                          .literal(.i32, UInt64(ordinal)), .set(result.first)]
+            let representation = layout.representation(abi)
+            body.code += [.get(tag.first), .literal(.nativeUInt, UInt64(representation.tag)), .binary(.eq, .nativeUInt)]
+            if let index = representation.index {
+                body.code += [.get(low.first), .literal(.nativeUInt, UInt64(index)), .binary(.eq, .nativeUInt),
+                              .binary(.bitAnd, .bool)]
+            }
+            body.code += [.branch, .literal(.i32, UInt64(ordinal)), .set(result.first)]
             if let field = fields[ordinal] {
                 push(low)
                 switch field.type {
@@ -84,7 +89,11 @@ extension ValueChecker {
         let fields = index.payloads[item.type]!
         for (abi, ordinal) in layout.order.enumerated() {
             testTags([ordinal], of: item)
-            body.code += [.branch, .literal(.nativeUInt, UInt64(abi)), .set(tag.first)]
+            let representation = layout.representation(abi)
+            body.code += [.branch, .literal(.nativeUInt, UInt64(representation.tag)), .set(tag.first)]
+            if let index = representation.index {
+                body.code += [.literal(.nativeUInt, UInt64(index)), .set(low.first)]
+            }
             if let field = fields[ordinal] {
                 push(project(item, field))
                 switch field.type {

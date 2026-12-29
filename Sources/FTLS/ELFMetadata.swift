@@ -150,7 +150,8 @@ struct ELFMetadata {
         // The packed layout rotates the five unused bits instead.
         // Generic iteration writes Optional.none through this witness,
         // then the specialized caller compares its tag directly with 255.
-        let limit = layout.cases.count << 10
+        let tagCount = layout.sharedEmptyTag.map { $0 + 1 } ?? layout.cases.count
+        let limit = tagCount << 10
         let get = text.count
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)
@@ -163,12 +164,26 @@ struct ELFMetadata {
         text.words(0x14000000)
         if packed { tailCall("ftls1_packed_storeExtra", text: &text, strings: &strings) }
         else { text.words(0x4b0103e1) }
+        // An extra inhabitant always stores the raw byte, bypassing
+        // the ordinary case injection below.
+        if layout.sharedEmptyTag != nil { text.words(0x39004001, 0xd65f03c0) }
         let inject = text.count
+        if let tag = layout.sharedEmptyTag {
+            // subs w9,w1,#tag; b.lo store; stp x9,xzr,[x0]; mov w1,#tag
+            text.words(0x71000029 | (tag << 10), 0x54000063, 0xa9007c09, 0x52800001 | (tag << 5))
+        }
         if packed { tailCall("ftls1_packed_inject", text: &text, strings: &strings) }
         else { text.words(0x39004001, 0xd65f03c0) }
         let tag = text.count
-        text.words(0x39404000)
-        if packed { text.words(0x53061c00) }
+        if let base = layout.sharedEmptyTag {
+            // Return the byte for a payload or base + the low word for
+            // a shared empty case. Discard the unused word for payloads.
+            text.words(0x39404009, 0xb940000a, 0x1100014a | (base << 10),
+                       0x7100013f | (base << 10), 0x1a8a3120)
+        } else {
+            text.words(0x39404000)
+            if packed { text.words(0x53061c00) }
+        }
         text.words(0xd65f03c0)
 
         let rw = Section.metadata.rawValue
@@ -177,7 +192,7 @@ struct ELFMetadata {
             parts[rw].pointer(to: localCount, offset: address, absolute: true)
         }
         parts[rw].data.quads(17, 24)
-        parts[rw].data.words(0x2210007, packed ? 29 : 256 - layout.cases.count)
+        parts[rw].data.words(0x2210007, packed ? 29 : 256 - tagCount)
         for address in [tag, project, inject] {
             parts[rw].pointer(to: localCount, offset: address, absolute: true)
         }
@@ -440,7 +455,7 @@ struct ELFMetadata {
             parts[ro].pointer(to: accessor)
             let fieldOffset = parts[fields].data.count
             parts[ro].pointer(to: Section.fields.symbol, offset: fieldOffset)
-            let payloads = type.union?.kinds.filter { $0 != .empty }.count ?? 0
+            let payloads = type.union?.payloadCount ?? 0
             parts[ro].data.words(payloads, count - payloads)
 
             parts[rw].data.quads(0)
@@ -960,6 +975,10 @@ extension ELFMetadata {
             mov(9, parameters)
             mov(10, parameters + 1)
             text.words(0x53001c0b | ((parameters + 2) << 5)) // uxtb w11, tag
+            if let base = (input?.layout ?? layout).sharedEmptyTag {
+                // Expand a shared tag to its ordinal before selecting the private lanes.
+                text.words(0x1100012c | (base << 10), 0x7100017f | (base << 10), 0x1a8b018b)
+            }
             let real = fields.compactMap { $0 }.first { $0.type == .scalar(.f64) }?.first
             var gp = 1
             for field in fields.compactMap({ $0 }) where field.type != .scalar(.f64) {
@@ -1087,9 +1106,14 @@ extension ELFMetadata {
             mov(1, 31)
             mov(2, 31)
             for (tag, ordinal) in ordered.enumerated() {
-                immediate(12, tag)
+                let representation = layout.representation(tag)
+                immediate(12, representation.tag)
                 text.words(0x7100017f | (ordinal << 10))
                 select(2, 12)
+                if let index = representation.index {
+                    immediate(9, index)
+                    select(0, 9)
+                }
                 if let field = fields[ordinal] {
                     let lane = first + field.first + (layout.optionalTexts ? 1 : 0)
                     guard lane < 10 else { throw error }
@@ -2464,6 +2488,8 @@ extension ELFMetadata {
             ], strings: &strings)
         }
         if record.errorConformance == true {
+            // Linux Swift uses these three Error witnesses. An Apple target
+            // would also need the _getEmbeddedNSError witness.
             // The default Error accessors take the same metadata, witness table
             // and indirect self as the generic protocol call.
             var requirements: [Witness] = []

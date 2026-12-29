@@ -1201,6 +1201,31 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func sharedEmptyEnumTag() throws {
+    let source = """
+        public enum Transfer: Equatable, Sendable {
+            case idle, done
+            case running(fraction: Double)
+            case failed(String)
+        }
+        """
+    var session = Compiler(configuration: .init(typeChecking: .compatible),
+                           module: NativeModule("State", runtime: true)).makeSession()
+    session.update(SourceFile(name: "Transfer.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 78)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let text = try decoded.swiftDeclarations()
+    #expect(text.contains("case `idle`\n  case `done`\n  case `running`(`fraction`: Swift.Double)"))
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    object["version"] = 73
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+}
+
 @Test func labeledPayloadConversion() throws {
     let source = """
         public enum Input: Equatable { case missing, count(Int), text(String) }
