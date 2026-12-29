@@ -428,9 +428,12 @@ version before decoding. Filled shapes, backgrounds, title display mode
 and default scroll anchor need 3.1, even in a conditional arm that is
 currently hidden. A record array needs 3.2. Populate both banks and
 the row count before rendering. Treat the array as read-only and
-retain the previous tree on any trap. Every frame uses the schema’s
-minor version. Keep using
-`sharedView:true` for FTV2. The two guest formats have different exports.
+retain the previous tree on any trap. CGSize state or an offset
+requires 3.3. Zero unused height cells in both banks. Validate both
+components and every offset as finite binary64 values in
+−65536...65536. Every frame uses the schema’s minor version.
+Keep using `sharedView:true` for FTV2. The two guest formats have
+different exports.
 
 ## Verification scope
 

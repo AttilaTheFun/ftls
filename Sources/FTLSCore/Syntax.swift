@@ -206,8 +206,14 @@ public struct FileTree: Sendable {
         public struct Slot: Sendable {
             public let name: String
             public let initial: NodeID
-            public let isBool: Bool
-            public internal(set) var record: Record?
+            public enum Kind: Sendable { case int, bool, size, records(Record) }
+            public let kind: Kind
+            public var isBool: Bool { if case .bool = kind { return true }; return false }
+            public var isInt: Bool { if case .int = kind { return true }; return false }
+            public var record: Record? {
+                if case .records(let record) = kind { return record }
+                return nil
+            }
         }
         public let shared: Bool
         public let snapshot: Bool

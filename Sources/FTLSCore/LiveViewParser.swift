@@ -101,18 +101,28 @@ extension Parser {
                 try expect(record.name, "]", "=")
                 let initial = tree.append(.array, at: token.offset)
                 try expect("[", "]")
-                properties.append(.init(name: property.text, initial: initial, isBool: false, record: record))
+                properties.append(.init(name: property.text, initial: initial, kind: .records(record)))
                 try separator(atTopLevel: true)
                 continue
             }
             let annotation = annotated ? try name().text : nil
             try require("=")
+            if snapshot, token.text == "CGSize" || (annotation == "CGSize" && token.text == ".") {
+                guard annotation == nil || annotation == "CGSize" else { throw error("expected CGSize state") }
+                let offset = token.offset
+                _ = try take("CGSize")
+                try expect(".", "zero")
+                let initial = tree.append(.member, at: offset, text: "zero")
+                properties.append(.init(name: property.text, initial: initial, kind: .size))
+                try separator(atTopLevel: true)
+                continue
+            }
             let flag = shared && (token.text == "true" || token.text == "false")
             guard (flag || token.kind == .integer), annotation == nil || annotation == (flag ? "Bool" : "Int") else {
                 throw error("expected a matching literal for @State")
             }
             let initial = tree.append(flag ? .boolean : .integer, at: token.offset, text: token.text)
-            properties.append(.init(name: property.text, initial: initial, isBool: flag))
+            properties.append(.init(name: property.text, initial: initial, kind: flag ? .bool : .int))
             try advance()
             try separator(atTopLevel: true)
         } while shared && token.text == "@"
@@ -182,7 +192,7 @@ extension Parser {
 
     private mutating func recordEnum() throws -> (name: String, cases: [String]) {
         let type = try name().text
-        guard !["Int", "Bool", "View", "Identifiable"].contains(type) else {
+        guard !["Int", "Bool", "View", "Identifiable", "CGSize"].contains(type) else {
             throw error("conflicting enum type")
         }
         try expect("{", "case")
@@ -200,7 +210,7 @@ extension Parser {
     }
 
     private mutating func recordType(_ type: String, tags: (name: String, cases: [String])?) throws -> FileTree.LiveView.Record {
-        guard !["Int", "Bool", "View", "Identifiable"].contains(type), tags?.name != type else {
+        guard !["Int", "Bool", "View", "Identifiable", "CGSize"].contains(type), tags?.name != type else {
             throw error("conflicting record type")
         }
         try expect("Identifiable", "{")
@@ -304,6 +314,7 @@ extension Parser {
               let target = properties.firstIndex(where: { $0.name == tree.text(lhs) }) else {
             throw tree.file.error(offset, "expected one assignment to an @State property")
         }
+        if case .size = properties[target].kind { throw tree.file.error(offset, "CGSize state is read-only") }
         guard properties[target].record == nil else { throw tree.file.error(offset, "record arrays are read-only") }
         let state = properties[target].name
         let typeName = properties[target].isBool ? "Bool" : "Int"

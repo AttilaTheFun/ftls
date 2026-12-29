@@ -1,4 +1,4 @@
-# FTV3 shared screen contract, revisions 3.0 through 3.2
+# FTV3 shared screen contract, revisions 3.0 through 3.3
 
 The FTLS compiler and Shaker verifier share these wire assignments.
 An assignment reserves a number. Enable an operation only after both ends
@@ -7,8 +7,9 @@ Keep `sharedView:true` on FTV2. The separate Worker request is
 `sharedView:3`. There is no automatic downgrade.
 
 Use the same minor version in FTS3 and every resulting FTV3 frame.
-Use minor 2 for a record vector. Otherwise emit minor 0 unless the
-plan uses an operation introduced in 3.1.
+Use minor 3 for size state or an offset, even when the screen also
+uses a record vector. Otherwise use minor 2 for a record vector,
+minor 1 for a 3.1 operation and minor 0 for all other plans.
 A 3.1 operation in either conditional arm requires at least minor 1 for the
 entire module, even on frames where that arm is empty. An unused
 extension does not change the version. Reject newer minor versions,
@@ -18,7 +19,7 @@ mismatched headers and operations newer than the declared version.
 
 Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
 Swift. The compiler checks a single screen with 1...32 state properties
-(Int, Bool or a bounded record vector) and emits no input descriptors
+(Int, Bool, CGSize or a bounded record vector) and emits no input descriptors
 yet. A condition reads one Bool property or field, optionally negated.
 The guest computes current interpolated Int values and selects
 conditional string literals. Layout dimensions
@@ -66,8 +67,12 @@ Wasm memory as a Swift struct. Snapshot and schema lengths include headers.
 | 8192..<8448 | Current state, 32 cells |
 | 8448..<8704 | Candidate state, 32 cells |
 | 8704..<9216 | Inputs, 64 cells |
-| 9216..<12800 | Current rows in 3.2, otherwise zero |
-| 12800..<16384 | Candidate rows in 3.2, otherwise zero |
+| 9216..<11264 | Current rows if present, otherwise zero |
+| 11264..<11520 | Current heights in 3.3, otherwise zero |
+| 11520..<12800 | Reserved, zero |
+| 12800..<14848 | Candidate rows if present, otherwise zero |
+| 14848..<15104 | Candidate heights in 3.3, otherwise zero |
+| 15104..<16384 | Reserved, zero |
 | 16384..<65536 | Snapshot, maximum 49,152 bytes |
 
 Copy and validate the schema before calling any export. Keep an owned
@@ -87,7 +92,7 @@ The first 16 bytes are the following fields in order.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTS3 |
-| 4 | u16 | Minor version, 0, 1 or 2 |
+| 4 | u16 | Minor version, 0 through 3 |
 | 6 | u16 | Total schema bytes, 17...8192 |
 | 8 | u8 | State count S, 0...32 |
 | 9 | u8 | Input count I, 0...64 |
@@ -105,6 +110,7 @@ duplicates. The order defines the zero-based cells and action indices.
   initial cell u64, then the property name. Types 1 and 2 mean Int and
   Bool. Reserve 3 for binary64, 4 for optional Int, 5 for optional Bool,
   6 for point and 8 for a bounded set. Type 7 is a bounded record vector.
+  Type 10 is CGSize, available starting in 3.3.
   State in 3.0 and 3.1 only allows types 1 and 2. Type 3 is available for inputs.
 * Input descriptor — stable input ID u32, type u8, three zero bytes.
   The ID determines meaning across recompiles. The cell index can change.
@@ -131,8 +137,8 @@ duplicate inputs. The guest computes expressions from this fixed snapshot.
 
 ### Minor 2 record vectors
 
-Minor 2 has exactly one type 7 slot. Its name, cell and ordinal follow
-the existing state rules. Its schema initializer is zero. A live cell
+Minor 2 has exactly one type 7 slot. Minor 3 permits zero or one.
+The vector name, cell and ordinal follow the existing state rules. Its schema initializer is zero. A live cell
 holds the row count as a u64, 0...32. No other descriptors change.
 
 Immediately after that property's name and before the next descriptor
@@ -152,15 +158,17 @@ read these packed bytes, in order.
   for repeated enum types. The key must be an Int named id.
   Keep the total schema under the existing 8192-byte limit.
 
-Use 9216..<12800 for the current rows and 12800..<16384 for the
+Use 9216..<11264 for the current rows and 12800..<14848 for the
 candidate rows. Row i starts at bank base + 64 * i. Each field occupies
 one 8-byte cell in declaration order with the standard scalar encoding.
 Encode a signed wasm32 Int as its low 32 two's complement bits and
 four zero bytes above them. For example, -1 is ff ff ff ff 00 00 00 00.
 Encode Bool as u64 0 or 1. Compare keys by equality of the exact low
 32 bits after checking all upper bits are zero. Zero every unused byte,
-including unused fields and rows and the reserved 1536 bytes at the
-end of each bank. Require distinct keys across the entire live vector,
+including unused fields and rows. Minor 2 reserves the following
+1536 bytes in each bank as zero. Minor 3 uses the first 256 bytes
+of each tail for heights as described below. Require distinct keys
+across the entire live vector,
 even for hidden rows. Check the count before computing any offsets.
 
 Collections are read-only in minor 2. The host supplies both banks
@@ -195,6 +203,71 @@ all banks and frame limits, including zero padding. Meter one unit
 per validated row and one per rendered iteration in addition to the
 entry cost. Each row compares its key to at most 31 earlier keys.
 
+### Minor 3 size state and offsets
+
+Use state type 10 for CGSize. Its initial cell must be eight zero
+bytes, representing `CGSize.zero`. Each size occupies one named slot.
+For slot i, read the current width at 8192 + 8i and height at
+11264 + 8i. Candidate width and height are at 8448 + 8i and
+14848 + 8i. Store both as little-endian binary64, finite and in
+−65536...65536, including fractional and negative drag distances.
+Preserve both components together by name and type when slots move.
+
+Both height arrays have **32 cells**. Require eight zero bytes for
+each non-size slot and for **every index at or beyond the state count**
+in both arrays. Keep 11520..<12800 and 15104..<16384 zero. If no
+record vector is declared, keep both 2048-byte row regions zero too.
+For earlier minor versions the entire original tails remain zero.
+
+Sizes are read-only in 3.3. Reject size bits in action masks and
+any change to a size component. Validate both banks before use.
+Run actions and the proposed redraw on private copies. A rejected
+action, including a trap or a failed redraw, leaves **both installed
+banks unchanged**, including size heights and record rows. Discard
+the private copies on failure.
+
+Operation 38 applies an offset to the most recently completed view.
+Repeat its ID. Require exactly two signed binary64 arguments in x, y
+order with the same bounds as the size components and empty text.
+The guest resolves the coordinates. The host applies the visual
+translation without changing the space reserved by layout.
+
+Reject every NaN (either sign, quiet or signaling), positive and
+negative infinity, and magnitudes above 65536. Never clamp, substitute
+zero or publish a partial result. Validate the two offset arguments
+even if the state is valid. For a refusal test, place one of the
+following bit patterns in both copies of a component or in either
+offset argument. Each row must be refused independently.
+
+| Value | Little-endian bytes |
+| --- | --- |
+| Quiet NaN | `01 00 00 00 00 00 f8 7f` |
+| Positive infinity | `00 00 00 00 00 00 f0 7f` |
+| Negative infinity | `00 00 00 00 00 00 f0 ff` |
+
+The compiler accepts `CGSize.zero` or a typed `CGSize` property with
+`.zero`. Supply both offset arguments as signed literals or reads of
+a size property's width or height. A plan or action checks the two
+banks' size components for bitwise equality and valid values, including
+the zero padding in both height arrays, before any store. For minor 3
+the guest also computes every proposed scalar replacement before it
+writes any of them. Always validate independently on the host.
+
+For example, let `dragOffset` be slot 1 after an Int property.
+
+```swift
+@State private var dragOffset = CGSize.zero
+
+// Inside the view body
+Rectangle().fill(Color.white)
+    .offset(x: dragOffset.width, y: dragOffset.height)
+```
+
+For a drag to (−12.75, 6.125), supply −12.75 at 8200 and 8456,
+and 6.125 at 11272 and 14856. The shape, fill and offset all carry
+the same ID. The final record has code 38, arity 2, text length 0,
+then the ID and the two resolved values −12.75 and 6.125.
+
 ## Snapshot at 16384
 
 A successful plan returns 16...49152 bytes. Copy that many bytes and
@@ -203,7 +276,7 @@ validate before rendering. Zero, negative or larger lengths are errors.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTV3 |
-| 4 | u16 | Minor version, 0, 1 or 2 |
+| 4 | u16 | Minor version, 0 through 3 |
 | 6 | u16 | Record count, 1...1024, including structural markers |
 | 8 | u32 | Exact byte length, equal to the export result |
 | 12 | u32 | Reserved, zero |
@@ -335,7 +408,7 @@ records. Reserve the following space so the verifier can group its checks.
 | --- | --- |
 | 26–27 | Grid and row |
 | 31–34 | Keyed collection identity and record metadata. The guest flattens iteration |
-| 35–39 | Corner radius, shadow, opacity, offset and clipping |
+| 35–37, 39 | Corner radius, shadow, opacity and clipping |
 | 40–47 | Font weight, system font, multiline alignment, text metrics and editing |
 | 48–55 | Geometry, alignment, safe areas and layout constraints |
 | 58–63 | Toolbar, image, accessibility label and navigation |

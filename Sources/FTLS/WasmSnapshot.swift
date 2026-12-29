@@ -7,18 +7,25 @@ extension WebAssembly {
             throw plan.file.error(0, "expected a standalone snapshot")
         }
         let fuel = configuration.wasmFuel ?? 1_000_000
-        let count = values.functions.count + plan.actions.count
+        let exportsAndMutations = values.functions.count + plan.actions.count
+        let validator = plan.minor >= 3 ? exportsAndMutations : nil
+        let count = exportsAndMutations + (validator == nil ? 0 : 1)
         var module = WasmBuffer()
         module.bytes = [0,97,115,109,1,0,0,0]
         var types = WasmBuffer(), functions = WasmBuffer(), exports = WasmBuffer()
         // () -> i32 for the plan and action exports, (i32) -> i32 for
         // private typed slot mutations.
         types.bytes = [2, 0x60,0,1,0x7f, 0x60,1,0x7f,1,0x7f]
+        if validator != nil {
+            types.bytes[0] = 3
+            types.bytes += [0x60,0,0] // () -> () for size validation
+        }
         module.section(1, types)
         functions.unsigned(count)
         functions.byte(0)
         functions.bytes += Array(repeating: 1, count: plan.targets.count)
         functions.bytes += Array(repeating: 0, count: plan.actions.count)
+        if validator != nil { functions.byte(2) }
         module.section(3, functions)
         var memory = WasmBuffer(), globals = WasmBuffer()
         memory.bytes = [1,1,1,1]
@@ -35,7 +42,7 @@ extension WebAssembly {
 
         var code = WasmBuffer(), render = WasmBuffer()
         code.unsigned(count)
-        render.render(plan, fuel: fuel)
+        render.render(plan, fuel: fuel, validator: validator)
         code.chunk(render)
         for slot in values.functions.indices.dropFirst() {
             try Task.checkCancellation()
@@ -46,6 +53,7 @@ extension WebAssembly {
             var action = WasmBuffer()
             action.byte(0)
             action.startSnapshot(fuel)
+            if let validator { action.local(0x10, validator) }
             var mask: UInt32 = 0
             for update in range {
                 let target = plan.targets[update]
@@ -53,11 +61,22 @@ extension WebAssembly {
                 action.literal(.i32, UInt64(8448 + 8 * target))
                 action.readState(target)
                 action.local(0x10, update + 1) // private mutation
-                action.bytes += [0x36,2,0] // i32.store, high half stays zero
+                if plan.minor < 3 { action.bytes += [0x36,2,0] }
+            }
+            // Keep address/value pairs on the Wasm stack until all
+            // checked mutations succeed. Targets are distinct, so reverse
+            // store order is unobservable. Older guests retain their bytes.
+            if plan.minor >= 3 {
+                for _ in range { action.bytes += [0x36,2,0] }
             }
             action.literal(.i32, UInt64(mask))
             action.byte(0x0b)
             code.chunk(action)
+        }
+        if validator != nil {
+            var check = WasmBuffer()
+            check.validateSizes(plan.sizes)
+            code.chunk(check)
         }
         module.section(10, code)
         var data = WasmBuffer()
@@ -111,6 +130,42 @@ private extension WasmBuffer {
         byte(0x6a)
         local(0x21, cursor)
         bytes += [0x0c,0,0x0b,0x0b]
+    }
+
+    // One private function shared by all 3.3 exports. Compare the
+    // binary64 magnitude bits as unsigned so every NaN encoding and
+    // both infinities fail the same bound before any state is written.
+    mutating func validateSizes(_ slots: Set<Int>) {
+        byte(0) // no locals
+        for index in 0..<32 {
+            let height = 11_264 + 8 * index
+            if slots.contains(index) {
+                for (current, candidate) in [(8192 + 8 * index, 8448 + 8 * index), (height, height + 3584)] {
+                    loadCell(current)
+                    literal(.i64, UInt64.max >> 1)
+                    byte(0x83) // i64.and
+                    literal(.i64, Double(65_536).bitPattern)
+                    byte(0x56) // i64.gt_u
+                    trapIf()
+                    loadCell(current)
+                    loadCell(candidate)
+                    byte(0x52) // i64.ne
+                    trapIf()
+                }
+            } else {
+                // Includes every cell beyond the declared state count.
+                loadCell(height)
+                loadCell(height + 3584)
+                bytes += [0x84,0x50,0x45] // i64.or, i64.eqz, i32.eqz
+                trapIf()
+            }
+        }
+        byte(0x0b)
+    }
+
+    mutating func loadCell(_ address: Int) {
+        literal(.i32, UInt64(address))
+        bytes += [0x29,3,0]
     }
 
     mutating func validateRows(_ plan: SnapshotPlan, slot: Int, key: Int) {
@@ -176,6 +231,11 @@ private extension WasmBuffer {
             readSource(source, inverted: record.inverted)
             bytes += [0x36,0,12] // patch the first cell after the record header
         }
+        for component in record.components {
+            local(0x20, 0)
+            loadCell(component.address)
+            bytes += [0x37,0,UInt8(12 + 8 * component.argument)] // unaligned i64.store
+        }
         for (index, delta) in [record.bytes.count, 1].enumerated() {
             local(0x20, index)
             literal(.i32, UInt64(delta))
@@ -184,9 +244,10 @@ private extension WasmBuffer {
         }
     }
 
-    mutating func render(_ plan: SnapshotPlan, fuel: UInt32) {
+    mutating func render(_ plan: SnapshotPlan, fuel: UInt32, validator: Int?) {
         bytes = [1,plan.vector == nil ? 2 : 5,0x7f]
         startSnapshot(fuel)
+        if let validator { local(0x10, validator) }
         if let vector = plan.vector { validateRows(plan, slot: vector.slot, key: vector.key) }
         literal(.i32, 16_400)
         local(0x21, 0)

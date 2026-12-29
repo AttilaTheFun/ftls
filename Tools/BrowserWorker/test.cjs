@@ -825,8 +825,91 @@ struct Probe: View {
                     refuse(v);
                 }
             }
+            async function testSizes() {
+                const probe = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct DragProbe: View {
+                        @State private var taps = 0
+                        @State private var dragOffset = CGSize.zero
+                        @State private var visible = true
+                        var body: some View {
+                            VStack {
+                                if visible {
+                                    RoundedRectangle(cornerRadius: 4)
+                                        .fill(Color.white)
+                                        .offset(x: dragOffset.width, y: dragOffset.height)
+                                }
+                                Text("Taps \(taps)").offset(x: dragOffset.height, y: -2.5)
+                                Button("Next") { taps += 1; visible = !visible }
+                            }
+                        }
+                    }`;
+                function populate(v, width = -12.75, height = 6.125) {
+                    for (const [base, heights] of [[8192,11264],[8448,14848]]) {
+                        v.b.setFloat64(base+8,width,true);
+                        v.b.setFloat64(heights+8,height,true);
+                        v.put(base+16,1);
+                    }
+                }
+                function refuse(v, fn) {
+                    const bytes = new Uint8Array(v.b.buffer);
+                    const before = bytes.slice();
+                    let trapped = false;
+                    try { fn(); } catch (error) { trapped = error instanceof WebAssembly.RuntimeError; }
+                    check(trapped && bytes.every((value,i)=>value === before[i]));
+                }
+                const v = await snapshot(probe);
+                check(v.half(4) === 3 && v.half(41) === 0x0a0a && v.cell(45) === 0n);
+                check(v.string(53,10) === "dragOffset");
+                for (const [width,height] of [[-12.75,6.125],[-65536,65536],[0,-0]]) {
+                    populate(v,width,height);
+                    const frame = v.records();
+                    check(v.half(16388) === 3);
+                    const offsets = frame.filter(r=>r.op===38);
+                    check(offsets.length === 2);
+                    const bits = x=>new BigUint64Array(new Float64Array([x]).buffer)[0];
+                    for (const [i,[x,y]] of [[width,height],[height,-2.5]].entries()) {
+                        const r = offsets[i];
+                        check(!r.text && r.id === frame[frame.indexOf(r)-1].id);
+                        check(r.args.length === 2 && r.args[0] === bits(x) && r.args[1] === bits(y));
+                    }
+                }
+                check(v.g.ftls_action3_0() === 5 && v.cell(8448) === 1n && v.cell(8464) === 0n);
+                check(v.cell(8200) === v.cell(8456) && v.cell(11272) === v.cell(14856));
+                // A failure in the second mutation cannot leave the first
+                // replacement behind, even in the guest's staging bank.
+                const low = await snapshot(probe,2);
+                populate(low);
+                refuse(low,low.g.ftls_action3_0);
+                const bad = await snapshot(probe);
+                for (const [a,b] of [[8200,8456],[11272,14856]]) {
+                    for (const bits of [0x7ff8000000000001n,0x7ff0000000000000n,0xfff0000000000000n,
+                                        0x7ff0000000000001n,0x40f0000000000001n]) {
+                        populate(bad);
+                        bad.put(a,bits);
+                        bad.put(b,bits);
+                        refuse(bad,bad.g.ftls_plan3);
+                        refuse(bad,bad.g.ftls_action3_0);
+                    }
+                    populate(bad);
+                    bad.put(b,0);
+                    refuse(bad,bad.g.ftls_action3_0);
+                }
+                populate(bad);
+                for (const base of [11264,14848]) {
+                    for (const index of [0,2,3,31]) {
+                        bad.put(base+index*8,1n<<63n);
+                        refuse(bad,bad.g.ftls_plan3);
+                        refuse(bad,bad.g.ftls_action3_0);
+                        bad.put(base+index*8,0);
+                    }
+                }
+            }
             try {
                 await testBranches();
+                await testSizes();
                 await testShapes();
                 await testRows();
                 const {render,g,put,cell} = await compile(source);
