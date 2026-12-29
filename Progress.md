@@ -4031,3 +4031,22 @@ Bazel tests passed. Debug and optimized Chromium passed. The Worker
 and native compiler emitted identical bytes for 36 guests. Across
 the ten pinned samples, Counter still runs and updates twice. The
 other nine keep the same diagnostics as the rounded clip build.
+
+## First matching row and membership tests
+
+Standalone bounded arrays now support `first(where:)` and
+`contains(where:)`. The previous compiler refused the first row
+projection at 14:29 on ARM64 and Wasm. The coordinate lookup from
+Game2048 and its win threshold now compile in isolation. A lookup
+returns an independent optional value. Both searches stop immediately
+when a predicate succeeds.
+
+Swift 6.4.2 on Linux ARM64 and WASI agreed on 4,554 outputs, including
+empty and full arrays, duplicate coordinates, skipped merging tiles,
+missing matches and predicate visit counts. FTLS matched both targets
+with optimization on and off. SwiftPM passed 224 compiler and 50
+reference tests. Both uncached Bazel tests and both Chromium builds
+passed. All 36 snapshot guests retained their previous bytes.
+
+This step leaves the screen interface and application coverage
+unchanged. The next step is reading a row from supplied screen state.
