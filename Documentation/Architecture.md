@@ -122,6 +122,23 @@ Supported operations include `count`, `isEmpty`, `append`, indexed
 reads, element replacement and direct writes to mutable element fields.
 Bindings, parameters and return values have independent value semantics.
 
+`firstIndex(where:)` stops at the first match. `filter` and
+`removeAll(where:)` visit elements from the start and preserve the
+order of survivors. Each predicate takes one element and returns
+Bool. It may be a single expression with a named, shorthand or ignored
+parameter, or a directly referenced local helper. The compiler emits
+one loop and no escaping closure object. Filtering builds a fresh
+array. Removal copies the survivors back after the last decision.
+
+A nonrecursive local helper reads current scalar bindings, can update
+captured scalar variables and may read a captured array. Its body is
+limited to 512 IR instructions and has a single result path in this
+subset. An in-range literal subscript checks the live count before
+reading the known slot. A predicate cannot mutate its input. Removal
+also rejects reads of that array during the predicate, including
+through a local helper. Stored closures and escaping parameters are
+unsupported.
+
 Each array has room for 32 elements. A longer literal is a compile
 error. Appending to a full array traps. Stock Swift can continue growing.
 A negative index or an index at or above the current count traps before
