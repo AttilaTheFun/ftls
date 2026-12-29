@@ -874,9 +874,49 @@ struct ViewBody {
         ])
     }
 
+    // Admit only adjacent complementary filters with exactly the same
+    // binding and body. The renderer shares one row site across both passes.
+    private struct Filter {
+        let collection: String
+        let test: SnapshotPlan.Partition
+        let body: NodeID
+    }
+
+    private func rowFilter(_ id: NodeID) throws -> Filter? {
+        let parts = tree.children(id)
+        guard tree[id].kind == .builder, let call = parts.first, tree[call].kind == .call,
+              tree.text(call) == "ForEach", tree.children(call).count == 1,
+              let source = tree.children(call).first, tree[source].kind == .transform,
+              let method = tree.children(source).first, tree.text(method) == "filter" else { return nil }
+        guard tree[method].kind == .member, let base = tree.children(method).first,
+              tree[base].kind == .reference, inputs[tree.text(base)] == nil,
+              let record = screen?.slots.first(where: { $0.name == tree.text(base) })?.record,
+              let predicate = tree.children(source).last else { throw error(source, "expected a filtered record array") }
+        let inverted = tree[predicate].kind == .prefix && tree.text(predicate) == "!"
+        let test = inverted ? tree.children(predicate).first! : predicate
+        guard tree[test].kind == .member, let row = tree.children(test).first,
+              tree[row].kind == .reference, tree.text(row) == tree.text(source),
+              let field = record.fields.firstIndex(where: { $0.name == tree.text(test) }),
+              case .bool = record.fields[field].type else {
+            throw error(predicate, "expected a Bool field or its negation in a row filter")
+        }
+        return Filter(collection: tree.text(base), test: .init(field: field, inverted: inverted), body: parts.last!)
+    }
+
+    private func sameBody(_ first: NodeID, _ second: NodeID) -> Bool {
+        var pending = [(first, second)]
+        while let (a, b) = pending.popLast() {
+            let left = tree.children(a), right = tree.children(b)
+            guard tree[a].kind == tree[b].kind, tree.text(a).utf8.elementsEqual(tree.text(b).utf8),
+                  left.count == right.count else { return false }
+            pending.append(contentsOf: zip(left, right))
+        }
+        return true
+    }
+
     @discardableResult
     private mutating func emit(_ id: NodeID, depth: Int, row: Bool = false, allowRows: Bool = false,
-                               viewport: Bool = false) throws -> Kind {
+                               viewport: Bool = false, filter: Filter? = nil) throws -> Kind {
         guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
         if snapshot != nil, tree[id].kind == .call || tree[id].kind == .reference,
            let helper = tree.liveView?.helpers[tree.text(id)] {
@@ -961,13 +1001,17 @@ struct ViewBody {
                     }
                     return .view
                 }
-                guard args.count == 1, let arg = args.first, tree[arg].kind == .reference,
-                      inputs[tree.text(arg)] == nil,
-                      let record = live.slots.first(where: { $0.name == tree.text(arg) })?.record else {
+                guard args.count == 1, let arg = args.first,
+                      tree[arg].kind == .reference || filter != nil else {
+                    throw error(id, "expected a record array or literal range in ForEach")
+                }
+                let collection = filter?.collection ?? tree.text(arg)
+                guard inputs[collection] == nil,
+                      let record = live.slots.first(where: { $0.name == collection })?.record else {
                     throw error(id, "expected a record array or literal range in ForEach")
                 }
                 item = (parameter, record)
-                try snapshot?.beginRows()
+                try snapshot?.beginRows(partition: filter?.test)
                 let start = layout?.body.code.count ?? 0
                 layoutFields.removeAll(keepingCapacity: true)
                 for child in children { try emit(child, depth: depth + 1) }
@@ -1012,9 +1056,19 @@ struct ViewBody {
                 try call(.end)
                 return .stack
             }
-            for child in children {
+            var remaining = children
+            while let child = remaining.popFirst() {
                 if name == "Grid" && tree[child].kind != .builder { throw error(child, "expected a GridRow") }
-                try emit(child, depth: depth + 1, row: name == "Grid", allowRows: name != "Grid")
+                let filter = snapshot == nil ? nil : try rowFilter(child)
+                if let filter {
+                    guard let next = remaining.popFirst(), let other = try rowFilter(next),
+                          filter.collection == other.collection, filter.test.field == other.test.field,
+                          filter.test.inverted != other.test.inverted, tree.text(child) == tree.text(next),
+                          sameBody(filter.body, other.body) else {
+                        throw error(child, "expected adjacent complementary filters with identical row bodies")
+                    }
+                }
+                try emit(child, depth: depth + 1, row: name == "Grid", allowRows: name != "Grid", filter: filter)
             }
             try call(.end)
             return .stack

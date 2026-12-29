@@ -52,6 +52,11 @@ struct SnapshotPlan: Sendable {
     private var staticPrefixes: Set<UInt32> = [0]
     private var dynamicPrefixes: Set<UInt32> = []
     private(set) var loops: [Range<Int>] = []
+    struct Partition: Sendable {
+        let field: Int
+        let inverted: Bool
+    }
+    private(set) var partitions: [Int: Partition] = [:]
     private(set) var maximumRows = 32
     private(set) var fieldLimits: [UInt64] = []
     let sizes: Set<Int>
@@ -147,8 +152,9 @@ struct SnapshotPlan: Sendable {
         inRange = false
     }
 
-    mutating func beginRows() throws {
+    mutating func beginRows(partition: Partition?) throws {
         guard !inRange, rowStart == nil, vector != nil else { throw file.error(0, "unexpected nested ForEach") }
+        if let partition { partitions[records.count] = partition }
         rowStart = records.count
         let site = try nextSite(31)
         scopes.append(Scope(id: site))

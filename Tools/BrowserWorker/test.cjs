@@ -727,6 +727,80 @@ struct Probe: View {
                     check(ops[12].op === 57 && ops[12].args.join() === "8");
                 }
             }
+            async function testPartitions() {
+                const source = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct Row: Identifiable {
+                        let id: Int
+                        var active = false
+                        var marked = false
+                    }
+
+                    struct Pairs: View {
+                        @State private var rows: [Row] = []
+                        var body: some View {
+                            VStack {
+                                ForEach(rows.filter { $0.active }) { row in Text("First \(row.id)") }
+                                ForEach(rows.filter { !$0.active }) { row in Text("First \(row.id)") }
+                                ForEach(rows.filter { !$0.marked }) { row in Text("Last \(row.id)") }
+                                ForEach(rows.filter { $0.marked }) { row in Text("Last \(row.id)") }
+                            }
+                        }
+                    }`;
+                const guest = await snapshot(source,512);
+                const {b,half,records,put} = guest;
+                check(half(4)===2);
+                const ids = new Map();
+                function fill(rows) {
+                    for (const [slot,base] of [[8192,9216],[8448,12800]]) {
+                        put(slot,rows.length);
+                        for (let i=0;i<32;i++) {
+                            const [key,active,marked] = rows[i]??[0,0,0];
+                            put(base+64*i,key>>>0);
+                            put(base+64*i+8,active);
+                            put(base+64*i+16,marked);
+                        }
+                    }
+                }
+                function render(rows) {
+                    fill(rows);
+                    const before = new Uint8Array(b.buffer,0,16384).slice();
+                    const frame = records();
+                    check(before.every((v,i)=>v===b.getUint8(i)));
+                    const keys = frame.filter(r=>r.op===8);
+                    check(keys.length===rows.length*2);
+                    for (const [pass,field,first] of [[0,1,1],[1,2,0]]) {
+                        const order = rows.filter(r=>r[field]===first).concat(rows.filter(r=>r[field]!==first));
+                        for (let i=0;i<rows.length;i++) {
+                            const key = order[i][0];
+                            const record = keys[i+pass*rows.length];
+                            check(Number(BigInt.asIntN(32,record.args[0]))===key);
+                            check(Number(BigInt.asIntN(32,record.id))===key);
+                            const name = pass+"/"+key;
+                            if (ids.has(name)) check(ids.get(name)===record.id);
+                            ids.set(name,record.id);
+                        }
+                    }
+                    check(new Set(ids.values()).size===ids.size);
+                }
+                render([]);
+                const rows = Array.from({length:32},(_,i)=>[i===0?-2147483648:i===31?2147483647:i-16,i%2,(i>>1)%2]);
+                render(rows);
+                render(rows.slice().reverse().map(([k,a,m])=>[k,1-a,1-m]));
+                render(rows.map(([k])=>[k,0,1]));
+                render(rows.map(([k])=>[k,1,0]));
+                for (const bad of [[[7,0,1],[7,1,0]],[[1,2,0]],[[1,0,2]]]) {
+                    fill(bad);
+                    const before = new Uint8Array(b.buffer).slice();
+                    let trapped = false;
+                    try { records(); } catch(e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                    check(trapped && before.every((v,i)=>v===b.getUint8(i)));
+                    render(rows);
+                }
+                render([]);
+            }
             async function testLiteralRanges() {
                 const source = String.raw`import SwiftUI
                     import Isomer
@@ -2014,6 +2088,7 @@ struct Probe: View {
                 await testRows();
                 await testTextStyles();
                 await testLiteralRanges();
+                await testPartitions();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);

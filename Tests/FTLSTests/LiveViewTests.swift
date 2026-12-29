@@ -1349,3 +1349,51 @@ private let originProbe = #"""
         try compiler.compile(source.replacingOccurrences(of: "Rectangle()", with: many + "Rectangle()"))
     }
 }
+
+@Test func snapshotComplementaryFilters() throws {
+    let source = #"""
+        import SwiftUI
+        import Isomer
+        import Observation
+
+        struct Row: Identifiable {
+            let id: Int
+            var active = false
+            var marked = false
+        }
+
+        struct Pairs: View {
+            @State private var rows: [Row] = []
+            var body: some View {
+                VStack {
+                    ForEach(rows.filter { $0.active }) { row in Text("First \(row.id)") }
+                    ForEach(rows.filter { !$0.active }) { row in Text("First \(row.id)") }
+                    ForEach(rows.filter { !$0.marked }) { row in Text("Last \(row.id)") }
+                    ForEach(rows.filter { $0.marked }) { row in Text("Last \(row.id)") }
+                }
+            }
+        }
+        """#
+    let compiler = Compiler.snapshotView()
+    _ = try compiler.compile(source)
+    _ = try compiler.compile(source.replacingOccurrences(of: "$0.active", with: "item.active")
+        .replacingOccurrences(of: "filter { item", with: "filter { item in item")
+        .replacingOccurrences(of: "filter { !item", with: "filter { item in !item"))
+    let second = #"ForEach(rows.filter { !$0.active }) { row in Text("First \(row.id)") }"#
+    let missing = source.replacingOccurrences(of: second, with: "")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(missing) }
+    for (from, to) in [
+        ("!$0.active", "$0.active"), ("!$0.active", "!$0.marked"),
+        ("!$0.active", "!$0.absent"), ("!$0.active", "$0.id"),
+        ("!$0.active", "$0.id > 0"), ("!$0.active", "!rows.active"),
+        ("!$0.active", "!$0.active && $0.marked"),
+        ("rows.filter", "others.filter"), ("rows.filter", "rows.map"),
+        ("row in", "other in"), ("First", "Second"), ("row.id", "row.active"),
+        ("ForEach", "Text(\"separator\")\nForEach")
+    ] {
+        let different = second.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self, "accepted \(different)") {
+            try compiler.compile(source.replacingOccurrences(of: second, with: different))
+        }
+    }
+}
