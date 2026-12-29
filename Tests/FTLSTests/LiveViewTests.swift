@@ -1048,3 +1048,83 @@ private let originProbe = #"""
         }
     }
 }
+
+@Test func snapshotLayoutAssignments() throws {
+    let compiler = Compiler.snapshotView()
+    let end = try #require(board.range(of: "struct Board")?.lowerBound)
+    let source = String(board[..<end]) + """
+        struct TileEntry: View {
+            @State private var tiles: [Tile] = []
+            private let gap: CGFloat = 8
+
+            var body: some View {
+                GeometryReader { geometry in
+                    let boardSize = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+                    let tileSize = (boardSize - gap * 5) / 4
+                    ZStack {
+                        ForEach(tiles) { tile in tileView(tile, tileSize: tileSize) }
+                    }
+                    .frame(width: boardSize, height: boardSize)
+                }
+            }
+
+            private func origin(_ index: Int, _ tileSize: CGFloat) -> CGFloat {
+                gap + CGFloat(index) * (tileSize + gap)
+            }
+
+            private func tileView(_ tile: Tile, tileSize: CGFloat) -> some View {
+                var x = origin(tile.col, tileSize)
+                var y = origin(tile.row, tileSize)
+                var width = tileSize
+                var height = tileSize
+                switch tile.entering {
+                case .left: x += tileSize + gap
+                case .right: x -= tileSize + gap
+                case .up: y += tileSize + gap
+                case .down: y -= tileSize + gap
+                case nil: break
+                }
+                return Rectangle().fill(Color.white)
+                    .frame(width: width, height: height)
+                    .offset(x: x, y: y)
+            }
+        }
+        """
+    _ = try compiler.compile(source)
+    let edits = source.replacingOccurrences(of: "case .left: x += tileSize + gap",
+        with: "case .left: x += tileSize + gap; width = x; height -= gap; x = y")
+        .replacingOccurrences(of: "switch tile.entering", with: "let initial = x; x = initial; switch tile.entering")
+    _ = try compiler.compile(edits)
+    // Multiple assignments in a single arm still share the layout budget.
+    let large = Array(repeating: "x += gap", count: 640).joined(separator: "; ")
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile(source.replacingOccurrences(of: "x += tileSize + gap", with: large))
+    }
+    for (from, to) in [
+        ("var x =", "let x ="),
+        ("x += tileSize", "tileSize += tileSize"),
+        ("x += tileSize", "gap += tileSize"),
+        ("x += tileSize", "tile.col += 1"),
+        ("x += tileSize", "x += tile.row"),
+        ("x += tileSize", "x += tile.merging"),
+        ("x += tileSize", "x += missing"),
+        ("x += tileSize", "x *= tileSize"),
+        ("var width = tileSize", "var tile = tileSize"),
+        ("var x =", "var x: Int ="),
+        ("x += tileSize", "tiles = []"),
+        ("switch tile.entering", "switch tile.value"),
+        ("case .left:", "case .missing:"),
+        ("case .left:", "case .left where true:"),
+        ("case .left: x += tileSize + gap", "case .left: x += tileSize; tiles = []"),
+        ("case .left:", "case .right:"),
+        ("case .left:", "case .left, .right:"),
+        ("case nil: break", ""),
+        ("case nil: break", "default: break"),
+        ("case nil: break", "case nil: return Rectangle()"),
+        ("return Rectangle()", "Rectangle()")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(source.replacingOccurrences(of: from, with: to))
+        }
+    }
+}

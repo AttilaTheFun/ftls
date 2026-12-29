@@ -393,16 +393,24 @@ struct ViewBody {
         return inputs[name] ?? (insideChild ? nil : storedDimensions[name])
     }
 
-    // Check the same arithmetic AST as a Swift function. Bind only the
-    // immutable leaves available at this call site. No host callbacks,
-    // user functions or loop bodies can enter the renderer prelude.
-    private mutating func computedLength(_ node: NodeID, inferred: Bool) throws -> Length {
-        if layout == nil {
-            let checker = ValueChecker(index, 0, .init(typeChecking: index.checking))
-            checker.body.locals = Array(repeating: .int, count: SnapshotPlan.rendererLocals)
-            layout = checker
+    private mutating func layoutChecker() -> ValueChecker {
+        if let layout { return layout }
+        let checker = ValueChecker(index, 0, .init(typeChecking: index.checking))
+        checker.body.locals = Array(repeating: .int, count: SnapshotPlan.rendererLocals)
+        layout = checker
+        return checker
+    }
+
+    private func checkLayoutBudget(_ checker: ValueChecker, at node: NodeID) throws {
+        guard checker.body.locals.count <= 1024, checker.body.code.count <= 4096 else {
+            throw error(node, "layout computation exceeds the guest limit")
         }
-        let checker = layout!
+    }
+
+    // Check the same arithmetic AST as a Swift function. Bind only the
+    // leaves available at this call site, each with its current value.
+    private mutating func computedLength(_ node: NodeID, inferred: Bool) throws -> Length {
+        let checker = layoutChecker()
         checker.scopes = [[:]]
         checker.boundProjections.removeAll(keepingCapacity: true)
         var pending = [(node, false)]
@@ -483,9 +491,7 @@ struct ViewBody {
         }
         guard contextual || !inferred else { throw error(node, "annotate the layout constant with CGFloat") }
         let value = try checker.require(node, .scalar(.f64))
-        guard checker.body.locals.count <= 1024, checker.body.code.count <= 4096 else {
-            throw error(node, "layout computation exceeds the guest limit")
-        }
+        try checkLayoutBudget(checker, at: node)
         return .dynamic(.computed(value.first))
     }
 
@@ -507,20 +513,97 @@ struct ViewBody {
         return value
     }
 
-    private mutating func layoutBindings(_ nodes: ArraySlice<NodeID>) throws {
+    private mutating func pushLength(_ length: Length, _ checker: ValueChecker) {
+        switch length {
+        case .literal(let bits): checker.body.code.append(.literal(.f64, bits))
+        case .dynamic(.computed(let slot)): checker.body.code.append(.get(slot))
+        case .dynamic(.memory(let address)):
+            let input = loadLayout(address, .f64, checker)
+            checker.body.code.append(.get(input.first))
+        }
+    }
+
+    private mutating func updateLength(_ node: NodeID, mutable: Set<String>,
+                                       when condition: (slot: Int, tag: UInt64)? = nil) throws {
+        let parts = tree.children(node)
+        let op = tree.text(node)
+        guard tree[node].kind == .assign, let lhs = parts.first, let rhs = parts.last,
+              tree[lhs].kind == .reference, mutable.contains(tree.text(lhs)),
+              case .dimension(let old?, false) = bound(lhs), ["=", "+=", "-="].contains(op) else {
+            throw error(node, "expected an assignment to a local CGFloat variable")
+        }
+        // Each update gets a fresh local. A prior binding can still name
+        // the old value, including a copy made before a conditional update.
+        let checker = layoutChecker()
+        pushLength(old, checker)
+        let next = checker.scalar(.f64)
+        if let condition {
+            checker.body.code += [.get(condition.slot), .literal(.int, condition.tag), .binary(.eq, .int), .branch]
+        }
+        let value = try length(rhs)
+        if op != "=" { checker.body.code.append(.get(next.first)) }
+        pushLength(value, checker)
+        if op != "=" { checker.body.code.append(.binary(op == "+=" ? .add : .sub, .f64)) }
+        checker.body.code.append(.set(next.first))
+        if condition != nil { checker.body.code.append(.end) }
+        inputs[tree.text(lhs)] = .dimension(.dynamic(.computed(next.first)), optional: false)
+        try checkLayoutBudget(checker, at: node)
+    }
+
+    private mutating func layoutSwitch(_ node: NodeID, mutable: Set<String>) throws {
+        let parts = tree.children(node)
+        guard let subject = parts.first, let (field, type) = recordField(subject),
+              case .optionalEnum(_, let names) = type, tree.text(node) == "exhaustive" else {
+            throw error(node, "expected an exhaustive switch over an optional enum field")
+        }
+        let checker = layoutChecker()
+        let slot = loadRowField(field, checker).first
+        var seen = Set<Int>()
+        for arm in parts.dropFirst() {
+            let pieces = tree.children(arm)
+            guard tree[arm].kind == .arm, pieces.count == 2, let pattern = pieces.first, let block = pieces.last,
+                  tree[block].kind == .block, tree.children(pattern).isEmpty else {
+                throw error(arm, "expected one enum case or nil per arm")
+            }
+            let tag: Int
+            if tree[pattern].kind == .reference, tree.text(pattern) == "nil" { tag = 0 }
+            else if tree[pattern].kind == .member, let index = names.firstIndex(of: tree.text(pattern)) {
+                tag = index + 1
+            } else { throw error(pattern, "unknown layout switch case") }
+            guard seen.insert(tag).inserted else { throw error(pattern, "duplicate layout switch case") }
+            for update in tree.children(block) {
+                try updateLength(update, mutable: mutable, when: (slot, UInt64(tag)))
+            }
+        }
+        guard seen.count == names.count + 1 else { throw error(node, "non-exhaustive layout switch") }
+        try checkLayoutBudget(checker, at: node)
+    }
+
+    private mutating func layoutBindings(_ nodes: ArraySlice<NodeID>, updates: Bool = false) throws {
         guard nodes.count <= 32 else { throw error(nodes.first!, "too many layout bindings") }
+        var mutable = Set<String>()
         for node in nodes {
             let name = tree.text(node), parts = tree.children(node)
-            guard tree[node].kind == .constant, parts.count == 2, let type = parts.first,
+            if updates, tree[node].kind == .assign {
+                try updateLength(node, mutable: mutable)
+                continue
+            }
+            if updates, tree[node].kind == .statementSwitch {
+                try layoutSwitch(node, mutable: mutable)
+                continue
+            }
+            let variable = updates && tree[node].kind == .variable
+            guard tree[node].kind == .constant || variable, parts.count == 2, let type = parts.first,
                   let value = parts.last, ["", "CGFloat"].contains(tree.text(type)),
                   !["self", "nil", "CGFloat", "min", "max", "abs"].contains(name),
                   inputs[name] == nil, name != geometry, name != item?.parameter, storedColors[name] == nil,
                   storedDimensions[name] == nil, screen?.helpers[name] == nil,
                   screen?.slots.contains(where: { $0.name == name }) != true else {
-                throw error(node, "expected a distinct immutable CGFloat binding")
+                throw error(node, "expected a distinct CGFloat binding")
             }
             let length = try length(value, inferred: tree.text(type).isEmpty)
             inputs[name] = .dimension(length, optional: false)
+            if variable { mutable.insert(name) }
         }
     }
 
@@ -643,8 +726,9 @@ struct ViewBody {
         guard var result = statements.last else {
             throw error(helper.body, "expected one view result")
         }
-        if tree[result].kind == .exit {
-            guard let value = tree.children(result).first else { throw error(result, "expected a returned view") }
+        let explicitReturn = tree[result].kind == .exit
+        if explicitReturn {
+            guard let value = tree.children(result).first else { throw error(result, "expected a returned result") }
             result = value
         } else if helper.returnsDimension && statements.count > 1 {
             throw error(result, "expected return in a multi-statement CGFloat helper")
@@ -658,7 +742,7 @@ struct ViewBody {
         insideChild = child
         geometry = nil
         item = row
-        try layoutBindings(statements.dropLast())
+        try layoutBindings(statements.dropLast(), updates: helper.kind == .method && explicitReturn)
         return try evaluate(&self, result)
     }
 

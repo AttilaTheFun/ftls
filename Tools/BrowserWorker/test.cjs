@@ -869,6 +869,47 @@ struct Probe: View {
                 }
                 setRows(positions,[1,1]);
                 refuse(positions);
+                const entry = positioned.replace("let x = origin", "var x = origin")
+                    .replace("let y = origin", "var y = origin")
+                    .replace("return Rectangle()", `
+                        let oldX = x
+                        var width = size
+                        switch tile.entering {
+                        case .left: x += size + gap; width = oldX
+                        case .right: x -= size + gap
+                        case .up: y += size + gap
+                        case .down: y -= size + gap
+                        case nil: break
+                        }
+                        return Rectangle()`)
+                    .replace("frame(width: size, height: size)", "frame(width: width, height: size)");
+                const moving = await snapshot(entry,512);
+                const keys = [4,2,3,0,-1];
+                setRows(moving,keys);
+                moving.b.setFloat64(8704,288.5,true);
+                moving.b.setFloat64(8712,400,true);
+                let entryIDs;
+                for (const tag of [0,1,2,3,4,0]) {
+                    for (const start of [9216,12800]) keys.forEach((_,i) => {
+                        moving.put(start+64*i+40,(tag+i)%5);
+                        moving.put(start+64*i+16,1);
+                    });
+                    const frame = moving.records();
+                    const offsets = frame.filter(r=>r.op===38);
+                    const sizes = frame.filter(r=>r.op===23);
+                    const ids = frame.map(r=>r.id).join();
+                    if (entryIDs) check(ids===entryIDs);
+                    entryIDs = ids;
+                    for (let i=0; i<keys.length; ++i) {
+                        const direction = (tag+i)%5;
+                        const x = [78.125,78.125,78.125,148.25,8][direction];
+                        const y = [8,78.125,-62.125,8,8][direction];
+                        check(offsets[i].args.join()===[bits(x),bits(y)].join());
+                        check(sizes[i].args[1]===bits(direction===3 ? 78.125 : 62.125));
+                    }
+                }
+                moving.put(9216+40,5);
+                refuse(moving);
                 for (const [offset,value] of [[8192,33],[8192,1n<<32n],[9216,1n<<32n],[9248,2],[9256,5]]) {
                     setRows(view,[1]);
                     put(offset,value);
