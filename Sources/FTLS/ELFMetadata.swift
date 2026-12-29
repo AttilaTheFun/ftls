@@ -302,7 +302,8 @@ struct ELFMetadata {
     }
 
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord],
-                       initializers: [String: (Int, Signature)], identityGetters: [String: Int], text: inout Bytes,
+                       initializers: [String: (Int, Signature)], identityGetters: [String: Int],
+                       descriptionGetters: [String: Int], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int, needsRecordTable: Bool) throws {
         guard needsRecordTable || !owners.isEmpty || !records.isEmpty else {
             firstGlobal = 1 + functionCount
@@ -359,7 +360,8 @@ struct ELFMetadata {
         for record in records {
             exported = true
             try emit(record, module: module, getTag: getTag, storeTag: getTag + 1,
-                     identityGetter: identityGetters[record.name], text: &text, strings: &strings)
+                     identityGetter: identityGetters[record.name], descriptionGetter: descriptionGetters[record.name],
+                     text: &text, strings: &strings)
             if record.internalMemberwise == true {
                 guard record.stringPair, let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
                     throw SourceFile(name: module, source: "").error(0, "unsupported memberwise initializer")
@@ -2044,7 +2046,7 @@ extension ELFMetadata {
     }
 
     private mutating func emit(_ record: WordRecord, module: String, getTag: Int, storeTag: Int,
-                               identityGetter: Int?, text: inout Bytes, strings: inout Bytes) throws {
+                               identityGetter: Int?, descriptionGetter: Int?, text: inout Bytes, strings: inout Bytes) throws {
         guard let prefix = SwiftSymbol.recordContext(module: module, name: record.name, enumParent: record.enumParent == true) else {
             throw SourceFile(name: module, source: "").error(0, "cannot encode struct name")
         }
@@ -2112,7 +2114,7 @@ extension ELFMetadata {
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
         parts[fields].data.words(0, 12 << 16, count)
         var rawGetter: Int?
-        var idGetter = identityGetter
+        var idGetter = identityGetter, descriptionGetter = descriptionGetter
         for (i, field) in record.fields.enumerated() {
             guard let base = SwiftSymbol.recordContext(module: module, name: record.name, member: field, enumParent: record.enumParent == true) else {
                 throw SourceFile(name: module, source: "").error(0, "unsupported stored property symbol")
@@ -2293,6 +2295,7 @@ extension ELFMetadata {
             }
             computedProperty(member + "vg", strings: &strings)
             if record.rawString == true && field == "rawValue" { rawGetter = get }
+            if record.customDescription == true && field == "description" { descriptionGetter = get }
             if record.identity == .stored && field == "id" { idGetter = get }
             recordMethod(member + "vg", get, text.count, strings: &strings)
             if writable {
@@ -2458,6 +2461,31 @@ extension ELFMetadata {
                 Witness("8RawValueSYTl", reference: stringRef),
                 Witness("SY8rawValuexSg03RawB0Qz_tcfCTq", function: initialize),
                 Witness("SY8rawValue03RawB0QzvgTq", function: getter),
+            ], strings: &strings)
+        }
+        if record.errorConformance == true {
+            // The default Error accessors take the same metadata, witness table
+            // and indirect self as the generic protocol call.
+            var requirements: [Witness] = []
+            for accessor in ["7_domainSSvg", "5_codeSivg", "9_userInfoyXlSgvg"] {
+                let thunk = text.count
+                tailCall("$ss5ErrorPsE" + accessor, text: &text, strings: &strings)
+                requirements.append(Witness("s5ErrorP" + accessor + "Tq", function: thunk))
+            }
+            conformance("s5Error", prefix: prefix, descriptor: descriptor, requirements: requirements, strings: &strings)
+        }
+        if record.customDescription == true {
+            guard let descriptionGetter else {
+                throw SourceFile(name: module, source: "").error(0, "missing public String description getter")
+            }
+            // A single String record is passed directly to its concrete getter.
+            // Load the borrowed value from generic self and return the owned String.
+            let witness = text.count
+            text.words(0xa9400680) // ldp x0,x1,[x20]
+            let delta = UInt32(truncatingIfNeeded: (descriptionGetter - text.count) / 4)
+            text.u32(0x14000000 | (delta & 0x03ffffff))
+            conformance("s23CustomStringConvertible", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("s23CustomStringConvertibleP11descriptionSSvgTq", function: witness),
             ], strings: &strings)
         }
         if record.identity != nil {

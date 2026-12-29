@@ -283,12 +283,19 @@ struct ValueIndex: Sendable {
                         throw tree.file.error(Int(tree[inheritance].offset), "CodingKeys requires a supported Codable record")
                     }
                 }
-                for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(tree.text(base)) {
+                for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable", "Error", "CustomStringConvertible"].contains(tree.text(base)) {
+                    if tree.text(base) == "Error", wordRecords[tree.text(inheritance)]?.errorConformance == true { continue }
+                    if tree.text(base) == "CustomStringConvertible", wordRecords[tree.text(inheritance)]?.customDescription == true { continue }
                     if tree.text(base) == "RawRepresentable", wordRecords[tree.text(inheritance)]?.rawString == true { continue }
                     if tree.text(base) == "Identifiable", wordRecords[tree.text(inheritance)]?.identity != nil { continue }
                     if rawEnums.contains(tree.text(inheritance)) || wordRecords[tree.text(inheritance)] != nil,
                        ["Hashable", "Codable"].contains(tree.text(base)) { continue }
                     throw tree.file.error(Int(tree[base].offset), "unsupported conformance '\(tree.text(base))' on '\(tree.text(inheritance))'")
+                }
+            }
+            for fn in tree.functions where fn.kind == .getter && wordRecords[fn.owner]?.errorConformance == true {
+                if ["_domain", "_code", "_userInfo"].contains(fn.name) {
+                    throw tree.file.error(fn.offset, "custom Error witness '\(fn.name)' is unsupported")
                 }
             }
             for op in tree.operators {

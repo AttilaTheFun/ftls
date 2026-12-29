@@ -1219,6 +1219,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             """)
     }
     try write("Kind.swift", """
+        public struct Refusal: Error, Sendable, CustomStringConvertible {
+            public let reason: String
+            public init(_ reason: String) { self.reason = reason }
+            public var description: String { reason }
+        }
+        public struct Caption: CustomStringConvertible {
+            public let description: String
+            public init(description: String) { self.description = description }
+        }
         public func selectLabel(_ text: String) -> String {
             let item = Labels.Item(title: "!", value: "?", note: "none")
             return item.select(text)
@@ -2967,6 +2976,20 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(selectLabel("unmarked") == "none")
         precondition(selectLabel("?second/!" + long) == long)
         precondition(selectLabel("?second/other") == "second")
+        @inline(never) func describe<T: CustomStringConvertible>(_ value: T) -> String { value.description }
+        @inline(never) func refuse(_ reason: String) throws { throw Refusal(reason) }
+        for message in ["", "📱", long] {
+            precondition(describe(Caption(description: message)) == message)
+            precondition(describe(Refusal(message)) == message)
+            do {
+                try refuse(message)
+                fatalError("missing throw")
+            } catch {
+                precondition((error as? Refusal)?.reason == message)
+                precondition(String(describing: error) == message)
+                precondition(error._domain == "WireABI.Refusal" && error._code == 1 && error._userInfo == nil)
+            }
+        }
         let decorated = Labels.decorate("🇳🇿::🥝 :: " + long + "\n\n 🌱\n\n" + long + "  ")
         let labelItem = Labels.Item(title: "🇳🇿::🥝", value: long, note: "🌱\n\n" + long)
         precondition(Labels.parse("\n  \n\u{2003}" + decorated) == labelItem)

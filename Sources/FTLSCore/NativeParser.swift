@@ -281,7 +281,7 @@ struct Parser: ~Copyable {
             var bases: [(String, Int)] = []
             repeat {
                 let inherited = try name()
-                guard ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable"].contains(inherited.text),
+                guard ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable", "Error", "CustomStringConvertible"].contains(inherited.text),
                       !bases.contains(where: { $0.0 == inherited.text }) else {
                     throw tree.file.error(inherited.offset, "unsupported or duplicate struct inheritance")
                 }

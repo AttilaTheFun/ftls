@@ -237,10 +237,16 @@ public enum SwiftSymbol {
         guard let leaf = words.encode(type.leafName) else { return nil }
         symbol += leaf + "V"
         let position = type.parentName == nil ? 2 : 4
-        for label in type.labels {
-            if label == "_" { symbol += "_"; continue }
-            guard let suffix = words.encode(label) else { return nil }
-            symbol += suffix
+        // A completely unlabeled initializer uses the empty label list.
+        let labels = type.labels
+        if !labels.isEmpty, labels.allSatisfy({ $0 == "_" }) {
+            symbol += "y"
+        } else {
+            for label in labels {
+                if label == "_" { symbol += "_"; continue }
+                guard let suffix = words.encode(label) else { return nil }
+                symbol += suffix
+            }
         }
         guard let first = type.parameters.first else { return symbol + (position == 2 ? "ACycfC" : "AEycfC") }
         var encoder = Types(words: words, next: words.seen.count + position / 2)
@@ -354,6 +360,7 @@ public enum SwiftSymbol {
         }
         encoder.tokens.append(.reference(position)) // constructed struct
         guard parameter(first, to: &encoder) else { return nil }
+        if labels == ["_"] { return symbol + encoder.render() + "cfC" }
         encoder.tokens.append(.literal("_"))
         for i in type.parameters.dropFirst() {
             guard parameter(i, to: &encoder) else { return nil }

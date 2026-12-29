@@ -153,7 +153,7 @@ private struct Adapter: ~Copyable {
         let fields = try members(record.memberBlock, owner: name)
         let inherited = record.inheritanceClause?.inheritedTypes.map { $0.type.trimmedDescription } ?? []
         guard Set(inherited).count == inherited.count,
-              inherited.allSatisfy({ ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable"].contains($0) }),
+              inherited.allSatisfy({ ["Equatable", "Sendable", "Hashable", "Codable", "Identifiable", "RawRepresentable", "Error", "CustomStringConvertible"].contains($0) }),
               record.genericParameterClause == nil else { throw error(record, "unsupported struct") }
         tree.records.append(Record(name: name, offset: record.name.offset, fields: fields,
             equatable: inherited.contains("Equatable") || inherited.contains("Hashable"),

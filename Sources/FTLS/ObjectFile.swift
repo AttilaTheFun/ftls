@@ -127,12 +127,15 @@ struct ObjectFile {
                 return index.values?.records[record.name]?.0.file.name == source
             }
             var initializers: [String: (Int, Signature)] = [:]
-            var identityGetters: [String: Int] = [:]
+            var identityGetters: [String: Int] = [:], descriptionGetters: [String: Int] = [:]
             if records.contains(where: { $0.needsWrapper }) {
                 for slot in definitions {
                     let fn = index.declarations[slot].function
                     if fn.kind == .initializer, fn.result == "Self", index.declarations[slot].recordMember == nil, index.declarations[slot].projection == nil {
                         initializers[fn.owner] = (slot - definitions.lowerBound, index.declarations[slot].signature)
+                    }
+                    if fn.kind == .getter, fn.name == "description", fn.isPublic {
+                        descriptionGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
                     }
                     if fn.kind == .getter, fn.name == "id" {
                         identityGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
@@ -148,7 +151,8 @@ struct ObjectFile {
                     (decl.projection != nil && index.values?.wordRecords[decl.function.owner]?.usesTable == true)
             }
             try metadata.emit(module: api.name, owners: owners, records: records,
-                              initializers: initializers, identityGetters: identityGetters, text: &table.text,
+                              initializers: initializers, identityGetters: identityGetters,
+                              descriptionGetters: descriptionGetters, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count, needsRecordTable: needsRecordTable)
             for label in api.integerLabels ?? [] {
                 if let slot = index.values?.integerInitializers[label], definitions.contains(slot),
