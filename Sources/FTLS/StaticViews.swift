@@ -1159,7 +1159,11 @@ struct ViewBody {
                 case "foregroundColor" where kind == .text: try call(.color, tag(arg, Self.colors))
                 case "foregroundStyle" where kind == .text: try call(.style, tag(arg, Self.colors))
                 case "kerning" where kind == .text: try call(.kerning, number(arg))
-                case "fontWeight" where kind == .text: try call(.weight, tag(arg, Self.weights))
+                case "fontWeight" where kind == .text:
+                    if snapshot != nil {
+                        let weight = try tag(arg, Self.snapshotWeights)
+                        try snapshot?.append(40, [weight])
+                    } else { try call(.weight, tag(arg, Self.weights)) }
                 case "font" where kind == .text: try font(arg)
                 case "font": try call(.font, tag(arg, Self.fonts))
                 case "lineLimit" where tree[arg].kind == .integer:
@@ -1193,11 +1197,55 @@ struct ViewBody {
         }
     }
 
+    private static let snapshotWeights = ["regular", "bold", "black"]
+
+    private mutating func snapshotFont(_ id: NodeID) throws {
+        let parts = tree.children(id)
+        guard tree[id].kind == .invoke, let callee = parts.first, tree[callee].kind == .member else {
+            throw error(id, "expected a text style or system font")
+        }
+        if tree.text(callee) == "weight", let base = tree.children(callee).first, parts.count == 2 {
+            let style = try tag(base, Self.fonts)
+            let weight = try tag(parts.last!, Self.snapshotWeights)
+            try snapshot?.append(10, [style])
+            try snapshot?.append(40, [weight])
+            return
+        }
+        guard tree.text(callee) == "system", tree.children(callee).isEmpty,
+              let first = parts.dropFirst().first, argument(first).0 == "size" else {
+            throw error(id, "expected a system font with size first")
+        }
+        var weight: UInt64?, design: UInt64?
+        for part in parts.dropFirst(2) {
+            let (label, value) = argument(part)
+            switch label {
+            case "weight" where weight == nil && design == nil: weight = try tag(value, Self.snapshotWeights)
+            case "design" where design == nil: design = try tag(value, ["default", "rounded"])
+            default: throw error(part, "unexpected system font argument")
+            }
+        }
+        let sizes = try styleValues(argument(first).1) { view, node in
+            let bits = try view.number(node)
+            guard (0...65_536).contains(Double(bitPattern: bits)) else { throw view.error(node, "invalid font size") }
+            return [.literal(bits)]
+        }
+        let size: UInt64
+        var components: [SnapshotPlan.Component] = []
+        switch sizes[0] {
+        case .literal(let bits): size = bits
+        case .dynamic(let source):
+            size = 0
+            components.append(.init(argument: 0, source: source))
+        }
+        try snapshot?.append(41, [size, weight ?? 0, design ?? 0], components: components)
+    }
+
     private mutating func font(_ id: NodeID) throws {
         if tree[id].kind == .member {
             try call(.font, tag(id, Self.fonts))
             return
         }
+        if snapshot != nil { return try snapshotFont(id) }
         var custom = id
         let invocation = tree.children(id)
         if tree[id].kind == .invoke, invocation.count == 1, let member = invocation.first,
@@ -1305,15 +1353,7 @@ private extension ViewBody {
             throw error(result, "expected an Int input switch with 1...64 cases and a default color")
         }
         let checker = layoutChecker()
-        let selector: Int
-        switch source {
-        case .constant(let bits):
-            checker.body.code.append(.literal(.int, bits))
-            selector = checker.scalar(.int).first
-        case .state(let slot): selector = loadLayout(8192 + 8 * slot, .int, checker).first
-        case .field(let field): selector = loadRowField(field, checker).first
-        default: throw error(subject, "expected an Int input")
-        }
+        let selector = try styleSelector(source, at: subject, checker)
         var slots: [Int] = []
         for bits in try snapshotColor(fallback) {
             checker.body.code.append(.literal(.f64, bits))
@@ -1336,16 +1376,71 @@ private extension ViewBody {
         return slots.enumerated().map { .init(argument: $0.offset, source: .computed($0.element)) }
     }
 
+    private mutating func styleSelector(_ source: SnapshotPlan.Source, at id: NodeID,
+                                        _ checker: ValueChecker) throws -> Int {
+        switch source {
+        case .constant(let bits):
+            checker.body.code.append(.literal(.int, bits))
+            return checker.scalar(.int).first
+        case .state(let slot): return loadLayout(8192 + 8 * slot, .int, checker).first
+        case .field(let field): return loadRowField(field, checker).first
+        default: throw error(id, "expected an Int input")
+        }
+    }
+
+    // Leaves are validated constants or already computed locals. Only
+    // these pure, nontrapping values may be selected without a branch.
+    private mutating func styleValues(_ node: NodeID, depth: Int = 0,
+                                      leaf: (Self, NodeID) throws -> [Length]) throws -> [Length] {
+        guard tree[node].kind == .conditional else { return try leaf(self, node) }
+        let parts = tree.children(node)
+        guard depth < 8, parts.count == 3, let test = parts.first, tree[test].kind == .binary,
+              let comparison = Binary(rawValue: tree.text(test)), comparison.comparison,
+              let lhs = tree.children(test).first, let rhs = tree.children(test).last,
+              case .int(let source) = try input(lhs, as: .scalar(.int)) else {
+            throw error(node, "expected an Int comparison in a style expression of depth at most 8")
+        }
+        let checker = layoutChecker()
+        let selector = try styleSelector(source, at: lhs, checker)
+        let key = try SnapshotPlan.intCell(rhs, tree: tree)
+        checker.body.code += [.get(selector), .literal(.int, key), .binary(comparison, .int)]
+        let condition = checker.scalar(.bool)
+        let yes = try styleValues(parts[parts.startIndex + 1], depth: depth + 1, leaf: leaf)
+        let no = try styleValues(parts.last!, depth: depth + 1, leaf: leaf)
+        var values: [Length] = []
+        for (a, b) in zip(yes, no) {
+            pushLength(a, checker)
+            pushLength(b, checker)
+            checker.body.code += [.get(condition.first), .select(.f64)]
+            values.append(.dynamic(.computed(checker.scalar(.f64).first)))
+        }
+        try checkLayoutBudget(checker, at: node)
+        return values
+    }
+
     private mutating func appendColor(_ op: UInt8, _ node: NodeID) throws {
-        if case .color(let components) = bound(node) {
+        if tree[node].kind == .conditional {
+            let values = try styleValues(node) { view, id in
+                if case .color(let components) = view.bound(id) {
+                    return components.map { .dynamic($0.source) }
+                }
+                return try view.snapshotColor(id, contextual: true).map(Length.literal)
+            }
+            var components: [SnapshotPlan.Component] = []
+            for (index, value) in values.enumerated() {
+                guard case .dynamic(let source) = value else { throw error(node, "expected a selected color") }
+                components.append(.init(argument: index, source: source))
+            }
+            try snapshot?.append(op, [0,0,0,0], components: components)
+        } else if case .color(let components) = bound(node) {
             try snapshot?.append(op, [0,0,0,0], components: components)
         } else {
-            let channels = try snapshotColor(node)
+            let channels = try snapshotColor(node, contextual: op == 22)
             try snapshot?.append(op, channels)
         }
     }
 
-    private func snapshotColor(_ node: NodeID, allowStored: Bool = true) throws -> [UInt64] {
+    private func snapshotColor(_ node: NodeID, allowStored: Bool = true, contextual: Bool = false) throws -> [UInt64] {
         var color = node
         var opacity = 1.0
         if tree[node].kind == .invoke {
@@ -1368,9 +1463,8 @@ private extension ViewBody {
         var channels: [UInt64]
         if allowStored, !insideChild, bound(color) == nil, tree[color].kind == .reference, let stored = storedColors[tree.text(color)] {
             channels = stored
-        } else if tree[color].kind == .member, let type = tree.children(color).first,
-                  tree[type].kind == .reference, tree.text(type) == "Color",
-                  ["white", "black", "clear"].contains(tree.text(color)) {
+        } else if tree[color].kind == .member, ["white", "black", "clear"].contains(tree.text(color)),
+                  tree.children(color).first.map({ tree[$0].kind == .reference && tree.text($0) == "Color" }) ?? contextual {
             let value = tree.text(color) == "white" ? 1.0 : 0.0
             channels = Array(repeating: value.bitPattern, count: 3)
             channels.append(tree.text(color) == "clear" ? 0 : Double(1).bitPattern)
@@ -1436,7 +1530,7 @@ private extension ViewBody {
         }
         switch name {
         case "foregroundColor" where kind == .text && args.count == 1 &&
-            !(tree[args[0]].kind == .member && tree.children(args[0]).isEmpty):
+            !(tree[args[0]].kind == .member && tree.children(args[0]).isEmpty && Self.colors.contains(tree.text(args[0]))):
             try appendColor(22, args[0])
         case "background" where args.count == 1:
             try appendColor(30, args[0])

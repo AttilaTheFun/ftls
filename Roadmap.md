@@ -83,8 +83,9 @@ new language frontends.
    dimensions using the current row's Int fields. Local CGFloat updates
    and optional enum switches handle entry positions. Host-supplied
    sizes, directions and moving IDs drive conditional tile geometry.
-   Child views can switch on an Int input to choose a color. Next handle
-   conditional foregrounds, font thresholds, ranges and keyed partitions.
+   Child views can switch on an Int input to choose a color. Text
+   supports conditional foregrounds, font sizes, weights and rounded
+   design. Next handle ranges and keyed partitions.
    Compare compiling Isomer's own views with extending
    the snapshot protocol before adding the proposed 3.7 input,
    lifecycle and animation operations.

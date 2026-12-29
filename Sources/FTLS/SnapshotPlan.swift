@@ -125,7 +125,7 @@ struct SnapshotPlan: Sendable {
 
     mutating func useViewport() {
         viewport = true
-        minor = 4
+        minor = max(minor, 4)
     }
 
     mutating func beginRows() throws {
@@ -274,7 +274,7 @@ struct SnapshotPlan: Sendable {
             maximumRows = min(32, 1 + (1024 - records.count) / perRow, 1 + (49_152 - size) / bytes)
         }
         if let vector, let record = live.slots[vector.slot].record, !live.replacements.isEmpty {
-            minor = 5
+            minor = max(minor, 5)
             for update in targets.indices {
                 if let array = live.replacements[update] {
                     replacements[update] = try replacement(array, record: record, tree: tree)
@@ -395,6 +395,7 @@ struct SnapshotPlan: Sendable {
 
     mutating func append(_ op: UInt8, _ args: [UInt64] = [], source: Source? = nil,
                          inverted: Bool = false, components: [Component] = []) throws {
+        if op == 40 || op == 41 { minor = 6 }
         if op == 38 { minor = max(minor, 3) }
         if op >= 26 { minor = max(minor, 1) }
         var values = args
