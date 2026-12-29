@@ -688,8 +688,12 @@ struct ValueIndex: Sendable {
             return
         }
         guard let (tree, record) = records[name] else { return }
-        guard path.count < 32, !path.contains(name), !record.fields.isEmpty else {
-            throw tree.file.error(record.offset, "recursive, empty or excessively nested struct '\(name)'")
+        if let start = path.firstIndex(of: name) {
+            let cycle = (path[start...] + [name]).joined(separator: " -> ")
+            throw tree.file.error(record.offset, "struct '\(name)' contains itself through stored properties (\(cycle))")
+        }
+        guard path.count < 32, !record.fields.isEmpty else {
+            throw tree.file.error(record.offset, "empty or excessively nested struct '\(name)'")
         }
         var layout = Layout(memberwise: !record.hasInitializer, equatable: record.equatable)
         for id in record.fields {
