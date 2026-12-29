@@ -8,6 +8,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
     let directory = temp.appendingPathComponent("IntegerChecks")
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
     func path(_ file: String) -> URL { directory.appendingPathComponent(file) }
+    try verifyInlineArrays(directory, nativeOnly: nativeOnly)
     let source = """
         enum Reading: Equatable {
             case missing, value(Int32), enabled(Bool)
@@ -245,4 +246,70 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         }
     }
     print("Shift counts, bit operators and inclusive stride passed at both optimization levels")
+}
+
+// Keep the public boundary scalar. The array helper uses FTLS's private
+// calling convention, including a multi-lane result on both targets.
+private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
+    func path(_ file: String) -> String { directory.appendingPathComponent(file).path }
+    let source = """
+        struct Entry { let id: Int; var amount: Int; var busy: Bool }
+        func changed(_ input: [Entry], _ i: Int) -> [Entry] {
+            var a = input
+            a[i].amount *= 2
+            a[i].busy = true
+            return a
+        }
+        public func arrayProbe(_ n: Int) -> Int {
+            var entries: [Entry] = []
+            var ids: [Int] = []
+            for i in 0..<n {
+                entries.append(Entry(id: i, amount: i + 1, busy: false))
+                ids.append(i)
+            }
+            if entries.isEmpty { return ids.count }
+            let saved = ids
+            let old = entries
+            let i = n - 1
+            ids[i] = 42
+            entries[i] = Entry(id: ids[i], amount: n, busy: false)
+            let next = changed(entries, i)
+            if !next[i].busy || old[i].busy || entries[i].busy { return -1 }
+            return saved[i] + old[i].id + next[i].id + entries[i].amount + next[i].amount
+        }
+        public func indexed(_ i: Int) -> Int {
+            var a: [Int] = [7]
+            a[i] = 9
+            return a[i]
+        }
+        """
+    let main = "for i in 0...32 { print(arrayProbe(i)) }; print(indexed(0))"
+    try (source + "\n" + main).write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+    try linkNative(["swiftc", path("main.swift"), "-o", path("stock")])
+    let expected = try run([path("stock")])
+    for optimize in [false, true] {
+        let compiler = Compiler(configuration: .init(typeChecking: .fast, optimize: optimize))
+        if !nativeOnly {
+            try Data(compiler.compile(source)).write(to: directory.appendingPathComponent("arrays.wasm"))
+            let host = """
+                const {exports:f}=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])));
+                for(let i=0;i<=32;i++) console.log(f.arrayProbe(i));
+                console.log(f.indexed(0));
+                for (const [fn,i] of [[f.arrayProbe,33],[f.indexed,-1],[f.indexed,1]]) {
+                    require("assert").throws(()=>fn(i), WebAssembly.RuntimeError);
+                }
+                """
+            guard try run(["node", "-e", host, path("arrays.wasm")]) == expected else { throw Failure("Wasm array mismatch") }
+        }
+        if let platform = hostPlatform {
+            try Data(compiler.compile(source, to: .arm64(platform))).write(to: directory.appendingPathComponent("arrays.o"))
+            let api = """
+                @_silgen_name("arrayProbe") func arrayProbe(_ n: Int) -> Int
+                @_silgen_name("indexed") func indexed(_ i: Int) -> Int
+                """
+            try (api + "\n" + main).write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+            try linkNative(["swiftc", path("main.swift"), path("arrays.o"), "-o", path("arrays")])
+            guard try run([path("arrays")]) == expected else { throw Failure("ARM64 array mismatch") }
+        }
+    }
 }

@@ -467,3 +467,40 @@ func rejectInvalidTuples(_ source: String) {
         try fast.compile("struct S { let x: Int32? }\nfunc value() -> S { S() }")
     }
 }
+
+@Test func checkedInlineArrays() throws {
+    let values = Array(repeating: "1", count: 32).joined(separator: ",")
+    let record = "struct Row { let id: Int; var active: Bool }\n"
+    let source = record + """
+        func f(_ n: Int) -> Int {
+            var a: [Int] = [\(values)]
+            var b = a
+            b[n] += 1
+            var rows: [Row] = []
+            rows.append(Row(id: b[n], active: false))
+            rows[0].active = true
+            a[n] = rows[0].id
+            return a[n]
+        }
+        """
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        _ = try fast.compile(source, to: target)
+        for body in [
+            "let a: [Int] = []; a.append(1)", "var a: [Int] = []; a.append(true)",
+            "var a: [Int] = [\(values), 2]", "var a: [Int] = []; a[false] = 1",
+            "var a: [Row] = []; a[0].id = 5", "var a: [Row] = []; a[0].active = 5",
+            "let a: [Row] = []; a[0].active = true", "var a: [Row] = []; a[0] = 1",
+            "var a: [Row] = []; a[0].missing = false", "var a: [[Int]] = []"
+        ] {
+            #expect(throws: CompilerDiagnostic.self, "\(body)") {
+                try fast.compile(record + "func f() { \(body) }", to: target)
+            }
+        }
+        let fields = (0..<9).map { "var a\($0): Int" }
+        for n in [8, 9] {
+            let test = "struct Wide { \(fields.prefix(n).joined(separator: "; ")) }\nfunc f(_ a: [Wide]) -> Int { a.count }"
+            if n == 8 { _ = try fast.compile(test, to: target) }
+            else { #expect(throws: CompilerDiagnostic.self) { try fast.compile(test, to: target) } }
+        }
+    }
+}
