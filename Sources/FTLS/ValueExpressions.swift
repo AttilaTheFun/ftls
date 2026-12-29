@@ -316,6 +316,16 @@ extension ValueChecker {
             return scalar(.bool)
         }
         if value.type == .string, name == "startIndex" { return zero(.stringIndex) }
+        if value.type == .substring, name == "startIndex" || name == "endIndex" {
+            let result = allocate(.stringIndex)
+            body.code.append(.get(value.first + 2))
+            if name == "endIndex" {
+                stringCall(.utf8Count, value)
+                body.code.append(.binary(.add, .nativeInt))
+            }
+            pop(result)
+            return result
+        }
         if value.type == .substring, name == "first" || name == "last" {
             stringCall(name == "first" ? .firstCharacter : .lastCharacter, value)
             let result = allocate(.optional(.character))

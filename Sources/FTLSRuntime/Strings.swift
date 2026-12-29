@@ -25,6 +25,9 @@ public func containsText(_ text: String, _ part: String) -> Bool { text.contains
 @_silgen_name("ftls1_string_count")
 public func characterCount(_ text: String) -> Int { text.count }
 
+@_silgen_name("ftls1_string_utf8Count")
+public func utf8Count(_ text: String) -> Int { text.utf8.count }
+
 @_silgen_name("ftls1_string_isEmpty")
 public func emptyString(_ text: String) -> Bool { text.isEmpty }
 

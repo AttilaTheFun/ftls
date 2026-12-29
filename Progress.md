@@ -2811,3 +2811,10 @@ At `9087f9d6`, the first failure is still the internal AgentModel method.
 SwiftPM passed 168 tests and Reference passed 43. Both Bazel targets
 ran and passed. Node ran 4,097 labeled Wasm cases in each of Fast and
 Compatible.
+
+The split client also checks the original text on each side of a
+component's startIndex and endIndex, with both values of the omission
+flag. Empty and multibyte components exercise the stored byte origin
+and UTF-8 length. For closed and half-open Character ranges the client
+checks equal and ordered variable bounds. Reversed bounds trapped with
+SIGTRAP in child processes at both optimization levels.
