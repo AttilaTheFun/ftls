@@ -126,7 +126,7 @@ async function check() {
         }, source);
         assert.deepEqual(bulk, bits);
         console.log("One Float batch matched 513 Swift results. Capacity, fuel, edits and recovery passed.");
-        const chain = await page.evaluate(async ([source, dynamic]) => {
+        const chain = await page.evaluate(async ([source, dynamic, choice]) => {
             const {FTLSCompiler, compileModifiers, prepareModifiers} = await import("/compiler.js");
             const compiler = new FTLSCompiler();
             const amount = {label:"amount", type:"Float", hasDefault:true};
@@ -184,9 +184,41 @@ async function check() {
                 try { bad.evaluate(a); throw Error("accepted infinity"); }
                 catch (error) { if (!error.message.includes("Nonfinite")) throw error; }
                 snapshots.push(program.evaluate(a).operations);
-                return [rejected, first.operations, next.operations, ftls_ops1.buffer.byteLength, snapshots];
+                const select = {...inspector, entry:"weathered"};
+                const chosen = await prepareModifiers(compiler, choice, select, {fuel:3});
+                const edits = [a, b, {...b, weathering:0.5}, {...b, weight:1}, a];
+                const choices = edits.map(input => chosen.evaluate(input).operations);
+                // Reuse the same guest to exercise both ranges and the fuel limit.
+                const raw = (await WebAssembly.instantiate(chosen.wasm)).instance.exports;
+                const captures = [];
+                const headers = [b, a, b].map(x => {
+                    const header = raw.ftls_apply2(x.weight, x.weathering);
+                    const length = Number(header & 0xffffffffn) * 32;
+                    captures.push({header:String(header), bytes:Array.from(new Uint8Array(raw.ftls_ops1.buffer, 0, length))});
+                    return header;
+                });
+                if (headers[0] !== 0x200000003n || headers[1] !== 0x200000002n || headers[2] !== headers[0])
+                    throw Error("incorrect table selection");
+                trapped = false;
+                try { raw.ftls_apply2(1, 1); } catch (error) { trapped = error instanceof WebAssembly.RuntimeError; }
+                if (!trapped) throw Error("expected exhausted choice guest");
+                const empty = await prepareModifiers(compiler, choice.replace("node.oak().physical(mass: weight)", "node"), select);
+                if (empty.evaluate(a).operations.length !== 0) throw Error("unexpected operation on passthrough");
+                const withBody = body => choice.slice(0, choice.indexOf("{") + 1) + body + "}";
+                const full = withBody("let a = node" + ".wet()".repeat(24) +
+                    "; let b: Node = a" + ".wet()".repeat(24) +
+                    "; return weight > 1 ? b" + ".wet()".repeat(16) + " : b");
+                const fused = await prepareModifiers(compiler, full, select);
+                if (fused.evaluate(b).operations.length !== 64 || fused.evaluate(a).operations.length !== 48)
+                    throw Error("incorrect fused modifier count");
+                const invalidArm = await prepareModifiers(compiler,
+                    choice.replace("weight * 0.65", "weight / 0"), select);
+                invalidArm.evaluate(a);
+                try { invalidArm.evaluate(b); throw Error("accepted infinity in selected branch"); }
+                catch (error) { if (!error.message.includes("Nonfinite")) throw error; }
+                return [rejected, first.operations, next.operations, ftls_ops1.buffer.byteLength, snapshots, choices, captures, Array.from(new Uint8Array(chosen.wasm))];
             } finally { compiler.close(); }
-        }, ["Finish.swift", "FinishInputs.swift"].map(file => fs.readFileSync(file, "utf8")));
+        }, ["Finish.swift", "FinishInputs.swift", "FinishChoice.swift"].map(file => fs.readFileSync(file, "utf8")));
         assert.equal(chain[0], 3);
         assert.deepEqual(chain[1].map(op => [op.name, op.arguments]), [
             ["steel", {}], ["dirty", {}], ["wet", {}], ["physical", {mass:Math.fround(0.65)}],
@@ -198,6 +230,15 @@ async function check() {
         ]);
         assert.equal(chain[3], 65536);
         fs.writeFileSync("operations.json", JSON.stringify(chain[1]));
+        fs.writeFileSync("samples.json", JSON.stringify(chain[6]));
+        fs.writeFileSync("choice.wasm", Buffer.from(chain[7]));
+        const choices = chain[5];
+        assert.deepEqual(choices.map(ops => ops.map(op => op.name)), [
+            ["oak", "physical"], ["steel", "rusty", "physical"], ["steel", "rusty", "physical"],
+            ["oak", "physical"], ["oak", "physical"]
+        ]);
+        assert.deepEqual(choices[0], choices[4]);
+        fs.writeFileSync("choices.json", JSON.stringify(choices));
         const snapshots = chain[4];
         assert.deepEqual(snapshots[0], snapshots[2]);
         assert.equal(snapshots[1][2].arguments.mass, Math.fround(1.75 * Math.fround(0.65)));

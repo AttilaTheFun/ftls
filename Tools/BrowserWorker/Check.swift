@@ -37,7 +37,7 @@ func checkWorker() throws {
     let work = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: work, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: work) }
-    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "Finish.swift", "FinishInputs.swift", "verify-radius.cjs"] {
+    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "Finish.swift", "FinishInputs.swift", "FinishChoice.swift", "verify-radius.cjs"] {
         try files.copyItem(at: test.appendingPathComponent(file), to: work.appendingPathComponent(file))
     }
 
@@ -47,14 +47,17 @@ func checkWorker() throws {
                  "-static-stdlib", "-Xcc", "-D_WASI_EMULATED_SIGNAL",
                  "-module-cache-path", work.appendingPathComponent("modules").path,
                  "-I", ".", "-parse-as-library", stage ? "-Osize" : "-Onone"]
-    for module in ["FTLSCore", "FTLS"] {
-        let directory = root.appendingPathComponent("Sources/" + module)
-        let sources = try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-            .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
-        let options = ["-whole-module-optimization", "-emit-module", "-module-name", module,
-                       "-c", "-o", module + ".o"]
-        try run(swift + options + sources, in: work)
+    func buildCompiler(_ options: [String], in output: URL) throws {
+        for module in ["FTLSCore", "FTLS"] {
+            let directory = root.appendingPathComponent("Sources/" + module)
+            let sources = try files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
+            let flags = ["-whole-module-optimization", "-emit-module", "-module-name", module,
+                         "-c", "-o", module + ".o"]
+            try run(options + flags + sources, in: output)
+        }
     }
+    try buildCompiler(swift, in: work)
     let reactor = [
         "-enable-experimental-feature", "Extern",
         "-Xclang-linker", "-resource-dir=" + lib.appendingPathComponent("clang").path,
@@ -84,9 +87,18 @@ func checkWorker() throws {
                               "-c", "-o", output] + inputs, in: work)
             objects.append(output)
         }
-        try run(native + ["Finish.swift", "FinishInputs.swift", test.appendingPathComponent("ModifierReference.swift").path,
+        try run(native + ["Finish.swift", "FinishInputs.swift", "FinishChoice.swift", test.appendingPathComponent("ModifierReference.swift").path,
                           "-o", "modifier-reference"] + objects, in: work)
         try run(["./modifier-reference"], in: work)
+
+        // Keep the native FTLS objects separate from the production-style
+        // executable above and from the cross-compiled WASI modules.
+        let host = work.appendingPathComponent("host")
+        try files.createDirectory(at: host, withIntermediateDirectories: false)
+        try buildCompiler(native, in: host)
+        try run(native + [test.appendingPathComponent("NativeReference.swift").path,
+                          "FTLSCore.o", "FTLS.o", "-o", "native-reference"], in: host)
+        try run(["host/native-reference"], in: work)
     }
     if let destination {
         try files.createDirectory(at: destination, withIntermediateDirectories: false)

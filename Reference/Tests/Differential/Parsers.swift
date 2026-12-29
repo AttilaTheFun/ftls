@@ -928,3 +928,33 @@ func applicationSources() throws {
         #expect(a.bytes == b.bytes)
     }
 }
+
+@Test func modifierChoicesAgreeAcrossParsers() throws {
+    let schema = WasmModifierInterface(version: 2, module: "Scene", receiver: "Node", entry: "finish",
+        methods: [
+            .init("Scene", "steel"),
+            .init("Materials", "wet", [.init("amount", .float)]),
+            .init("Physics", "physical", [.init("mass", .float)]),
+        ], floatInputs: ["weight", "rain"])
+    for body in [
+        "if rain > 0.5 { node.wet(amount: rain) } else { node }",
+        "weight > 1 && rain >= 0.5 ? node.steel() : node.physical(mass: weight * 2)",
+        """
+        let base: Node = node.steel()
+        let value = base.physical(mass: weight)
+        if rain > 0 { return value.wet(amount: rain) } else { return value }
+        """,
+    ] {
+        let file = SourceFile(name: "Surface.swift", source: """
+            import Scene
+            import Materials
+            import Physics
+            func finish(_ node: Node, weight: Float, rain: Float) -> Node {
+                \(body)
+            }
+            """)
+        let native = try schema.compile(file)
+        let reference = try schema.compile(file, parser: SwiftSyntaxParser())
+        #expect(native == reference)
+    }
+}

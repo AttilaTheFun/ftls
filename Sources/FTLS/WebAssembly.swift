@@ -531,8 +531,8 @@ private extension Buffer {
 extension WebAssembly {
     // Restore literal arguments first, then evaluate any dynamic fields
     // against the same read-only snapshot in the generated function.
-    static func modifiers(version: UInt32, words: [UInt32], fuel: UInt32, inputs: Int,
-                          computed: [(word: Int, expression: Body)]) -> [UInt8] {
+    static func modifiers(version: UInt32, table: ModifierTable, fuel: UInt32, inputs: Int,
+                          choice: (condition: Body, alternate: ModifierTable)? = nil) -> [UInt8] {
         var module = Buffer()
         module.bytes = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]
         var types = Buffer(), functions = Buffer(), memory = Buffer()
@@ -564,15 +564,32 @@ extension WebAssembly {
         var body = Buffer(), code = Buffer()
         var slots = ScratchSlots(next: inputs)
         body.consumeFuel()
-        body.bytes += [0x41, 0, 0x41, 0] // destination, source
-        body.literal(.i32, UInt64(words.count * 4))
-        body.bytes += [0xfc, 8, 0, 0] // memory.init 0
-        for field in computed {
-            body.literal(.i32, UInt64(field.word * 4))
-            encode(field.expression, into: &body, slots: &slots, metered: true, definitionCount: 0, importCount: 0)
-            body.bytes += [0x38, 2, 0] // f32.store
+        func emit(_ selected: ModifierTable, offset: Int) {
+            body.literal(.i32, 0)
+            body.literal(.i32, UInt64(offset))
+            body.literal(.i32, UInt64(selected.words.count * 4))
+            body.bytes += [0xfc, 8, 0, 0] // memory.init 0
+            for field in selected.computed {
+                body.literal(.i32, UInt64(field.word * 4))
+                encode(field.expression, into: &body, slots: &slots, metered: true, definitionCount: 0, importCount: 0)
+                body.bytes += [0x38, 2, 0] // f32.store
+            }
+            body.literal(.i64, UInt64(version) << 32 | UInt64(selected.words.count / 8))
         }
-        body.literal(.i64, UInt64(version) << 32 | UInt64(words.count / 8))
+        // The predicate selects one passive data range. Only its fields
+        // are evaluated. Both alternatives use the existing output ABI.
+        var words = table.words
+        if let choice {
+            encode(choice.condition, into: &body, slots: &slots, metered: true, definitionCount: 0, importCount: 0)
+            body.bytes += [0x04, 0x7e] // if (result i64)
+            emit(table, offset: 0)
+            body.byte(0x05)
+            emit(choice.alternate, offset: words.count * 4)
+            body.byte(0x0b)
+            words += choice.alternate.words
+        } else {
+            emit(table, offset: 0)
+        }
         body.byte(0x0b)
         var function = Buffer()
         function.unsigned((slots.i32 == nil ? 0 : 1) + (slots.i64 == nil ? 0 : 1))

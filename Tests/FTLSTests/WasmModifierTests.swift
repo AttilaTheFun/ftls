@@ -80,3 +80,101 @@ private func chain(_ value: String) -> SourceFile {
     }
     #expect(throws: CompilerDiagnostic.self) { try surface.compile(input(labels, "weight")) }
 }
+
+@Test func chooseModifierTableFromSnapshot() throws {
+    let schema = WasmModifierInterface(version: 5, module: "Scene", receiver: "Model", entry: "finish",
+        methods: surface.methods, floatInputs: ["humidity"])
+    func compile(_ expression: String) throws -> [UInt8] {
+        try schema.compile(SourceFile(name: "Surface.swift", source: """
+            import Scene
+            import Materials
+            func finish(_ item: Model, humidity: Float) -> Model {
+                \(expression)
+            }
+            """))
+    }
+    let bytes = try compile("if humidity > 0.5 { item.wet() } else { item }")
+    #expect(try compile("humidity > 0.5 ? item.wet() : item") == bytes)
+    #expect(try compile("if humidity > 0.5 { return item.wet() } else { return item }") == bytes)
+    let half = String(repeating: ".wet()", count: 24)
+    let full = "let a = item\(half); let b: Model = a\(half); return humidity > 0.5 ? b" +
+        String(repeating: ".wet()", count: 16)
+    _ = try compile(full + " : b")
+    #expect(try compile("let a = item; return humidity > 0.5 ? a.wet() : a") == bytes)
+    for invalid in [
+        "if humidity { item.wet() } else { item }",
+        "if humidity > 0.5 { item.wet() }",
+        "if humidity > 0.5 { return item.wet() } else { item }",
+        "if humidity > 0.5 { item.wet() } else { return }",
+        "if humidity > 0.5 { item.wet() } else { item.wet(); item }",
+        "humidity > 0.5 ? item.wet() : other",
+        "humidity > 0.5 ? item.unknown() : item",
+        full + ".wet() : b",
+        "let a = item.wet(); return item",
+        "let a = item; a.wet()",
+        "let a = item; if humidity > 0.5 { a } else { a.wet() }",
+        "let a: Float = item; return a",
+        "let humidity = item; return humidity",
+        "var a = item; return a",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compile(invalid) }
+    }
+}
+
+@Test func decodeModifierMemory() throws {
+    typealias Failure = WasmModifierInterface.DecodeError
+    func decode(_ records: [UInt32], count: UInt32 = 1, version: UInt32 = 3) throws -> [WasmModifierInterface.Command] {
+        // Exercise unaligned input, including a shorter copied prefix.
+        let bytes = [UInt8(0)] + records.flatMap { word in
+            withUnsafeBytes(of: word.littleEndian) { Array($0) }
+        }
+        return try bytes.withUnsafeBytes {
+            try surface.decode(header: UInt64(version) << 32 | UInt64(count),
+                               memory: UnsafeRawBufferPointer(rebasing: $0.dropFirst()))
+        }
+    }
+    let mass: [UInt32] = [4, 1, Float(0.75).bitPattern, 0, 0, 0, 0, 0]
+    let pieces: [UInt32] = [5, 1, 0x8000_0000, 0, 0, 0, 0, 0]
+    let both = try decode(mass + pieces, count: 2)
+    #expect(both.map(\.method.name) == ["physical", "pieces"])
+    #expect(both[0]["mass"] == .float(0.75))
+    #expect(both[0]["friction"] == nil)
+    #expect(both[1]["count"] == .int(.min))
+    #expect(try decode(mass + pieces).count == 1)
+    #expect(try decode([], count: 0).isEmpty)
+    #expect(try decode(Array(repeating: mass, count: 64).flatMap { $0 }, count: 64).count == 64)
+    #expect(throws: Failure.wrongVersion(4)) { try decode(mass, version: 4) }
+    #expect(throws: Failure.invalidCount(.max)) { try decode([], count: .max) }
+    #expect(throws: Failure.truncated) { try decode(mass, count: 2) }
+    for slot in [UInt32(0), .max] {
+        #expect(throws: Failure.unknownMethod(operation: 1)) {
+            try decode(mass + [slot, 0, 0, 0, 0, 0, 0, 0], count: 2)
+        }
+    }
+    #expect(throws: Failure.invalidMask(operation: 0)) { try decode([4, 5, 0, 0, 0, 0, 0, 0]) }
+    #expect(throws: Failure.missingArgument(operation: 0, label: "mass")) {
+        try decode([4, 2, 0, 0, 0, 0, 0, 0])
+    }
+    #expect(throws: Failure.nonfinite(operation: 0, label: "mass")) {
+        try decode([4, 1, Float.nan.bitPattern, 0, 0, 0, 0, 0])
+    }
+}
+
+@Test func modifierArgumentCapacityAndOwnership() throws {
+    typealias Schema = WasmModifierInterface
+    func schema(_ count: Int) -> Schema {
+        let fields = (0..<count).map { Schema.Parameter("f\($0)", .int, hasDefault: true) }
+        return Schema(version: 1, module: "Scene", receiver: "Node", entry: "finish",
+                      methods: [.init("Scene", "apply", fields)])
+    }
+    let header: UInt64 = 1 << 32 | 1
+    var words = [UInt32(1), 32, 0, 0, 0, 0, 0, UInt32.max].map(\.littleEndian)
+    let decoded = try words.withUnsafeBytes { try schema(6).decode(header: header, memory: $0) }
+    words[7] = 0
+    #expect(decoded[0]["f5"] == .int(-1))
+    #expect(decoded[0]["f0"] == nil)
+    #expect(decoded[0]["f6"] == nil)
+    #expect(throws: Schema.DecodeError.invalidInterface) {
+        try words.withUnsafeBytes { try schema(7).decode(header: header, memory: $0) }
+    }
+}
