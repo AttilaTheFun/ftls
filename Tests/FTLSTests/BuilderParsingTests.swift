@@ -1,3 +1,4 @@
+import Foundation
 @testable import FTLSCore
 import Testing
 
@@ -31,4 +32,85 @@ import Testing
             #expect(tree.text(value) == String(index + 1))
         }
     }
+}
+
+private let translationProbe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct TranslationProbe: View {
+        @State private var count = 0
+        @State private var offset = CGSize.zero
+        var body: some View {
+            VStack {
+                Text("\(count)").offset(x: offset.width, y: offset.height)
+                Button("Next") { count += 1 }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { sample in
+                        let dx = sample.translation.width
+                        let dy = sample.translation.height
+                        offset = CGSize(width: dx, height: dy)
+                    }
+                    .onEnded { finished in
+                        if abs(finished.translation.width) >= 20 {
+                            count += 1
+                        }
+                        offset = .zero
+                    }
+            )
+        }
+    }
+    """#
+
+@Test func chainedMemberClosures() throws {
+    let parser = LiveViewParser(snapshot: true)
+    for separator in [" in", " /* sample */ in", "\n in"] {
+        let source = translationProbe.replacingOccurrences(of: "sample in", with: "sample" + separator)
+        let tree = try parser.parse(SourceFile(name: "Translation.swift", source: source))
+        let root = try #require(tree.liveView?.body)
+        let invocation = try #require(tree.children(root).first)
+        try #require(tree[invocation].kind == .invoke)
+        let ended = try #require(tree.children(invocation).last)
+        var node = ended
+        for (name, parameter, statements) in [("onEnded", "finished", 2), ("onChanged", "sample", 3)] {
+            try #require(tree[node].kind == .builder)
+            #expect(tree.text(node) == parameter)
+            let callee = try #require(tree.children(node).first)
+            #expect(tree[callee].kind == .member)
+            #expect(tree.text(callee) == name)
+            let body = try #require(tree.children(node).last)
+            try #require(tree[body].kind == .block)
+            #expect(tree.children(body).count == statements)
+            node = try #require(tree.children(callee).first)
+        }
+        #expect(tree.text(node) == "DragGesture")
+    }
+}
+
+@Test func rejectMalformedClosureParameters() throws {
+    let parser = LiveViewParser(snapshot: true)
+    for spelling in ["in", "sample, other in", "sample inout", "let in", "sample: Value in"] {
+        let source = translationProbe.replacingOccurrences(of: "sample in", with: spelling)
+        #expect(throws: CompilerDiagnostic.self) {
+            try parser.parse(SourceFile(name: "Translation.swift", source: source))
+        }
+    }
+}
+
+// A leading identifier can be the first statement of a parameterless
+// closure. The immediately following token must be the keyword 'in'.
+@Test func unnamedMemberClosureKeepsFirstStatement() throws {
+    let source = translationProbe.replacingOccurrences(of: "finished in", with: "input()")
+    let tree = try LiveViewParser(snapshot: true).parse(SourceFile(name: "Input.swift", source: source))
+    let root = try #require(tree.liveView?.body)
+    let invocation = try #require(tree.children(root).first)
+    let ended = try #require(tree.children(invocation).last)
+    #expect(tree.text(ended).isEmpty)
+    let block = try #require(tree.children(ended).last)
+    let first = try #require(tree.children(block).first)
+    #expect(tree[first].kind == .call)
+    #expect(tree.text(first) == "input")
 }

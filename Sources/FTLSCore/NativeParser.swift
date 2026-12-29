@@ -957,12 +957,18 @@ struct Parser: ~Copyable {
             } else if !beforeBlock, builderClosures, token.text == "{" {
                 let namedBuilder = (tree[e.id].kind == .call && tree.text(e.id) == "ForEach")
                     || (tree[e.id].kind == .reference && tree.text(e.id) == "GeometryReader")
-                if namedBuilder {
+                if namedBuilder || tree[e.id].kind == .member {
+                    // A member trailing closure may bind one value or start
+                    // immediately with a statement. Keep the complete block
+                    // for subsequent checking, including chained callbacks.
                     try advance()
-                    let parameter = try name()
-                    try require("in")
+                    var parameter = ""
+                    if try namedBuilder || (token.kind == .identifier && lexer.followedByIn()) {
+                        parameter = try name().text
+                        try require("in")
+                    }
                     let content = try block(opened: true)
-                    e.id = tree.append(.builder, at: whereAt, text: parameter.text, children: [e.id, content])
+                    e.id = tree.append(.builder, at: whereAt, text: parameter, children: [e.id, content])
                 } else {
                     let content = try block()
                     e.id = tree.append(.builder, at: whereAt, children: [e.id, content])

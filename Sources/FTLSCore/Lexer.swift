@@ -32,6 +32,12 @@ struct Lexer: ~Copyable {
         return probe.peek() == 58
     }
 
+    func followedByIn() throws -> Bool {
+        var probe = Lexer(file: file, bytes: bytes, position: position)
+        let next = try probe.next()
+        return next.kind == .identifier && next.text == "in"
+    }
+
     var closesSubscript: Bool { peek() == 93 }
 
     @inline(__always)

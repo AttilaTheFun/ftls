@@ -976,6 +976,38 @@ struct Probe: View {
                     b.setFloat64(address,0,true);
                 }
             }
+            async function testGestureDiagnostic() {
+                const probe = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct TranslationProbe: View {
+                        @State private var count = 0
+                        @State private var offset = CGSize.zero
+                        var body: some View {
+                            VStack {
+                                Text("\(count)").offset(x: offset.width, y: offset.height)
+                                Button("Next") { count += 1 }
+                            }
+                            .gesture(
+                                DragGesture(minimumDistance: 6)
+                                    .onChanged { sample in
+                                        let dx = sample.translation.width
+                                        let dy = sample.translation.height
+                                        offset = CGSize(width: dx, height: dy)
+                                    }
+                                    .onEnded { finished in
+                                        if abs(finished.translation.width) >= 20 {
+                                            count += 1
+                                        }
+                                        offset = .zero
+                                    }
+                            )
+                        }
+                    }`;
+                const result = await compiler.compile(probe,{sharedView:3});
+                check(!result.wasm && result.diagnostic.includes("unsupported modifier 'gesture'"));
+            }
             async function testStackedReader(probe) {
                 const source = probe.replace("struct LayoutProbe", "struct StackProbe")
                     .replace("var body: some View {", `private let cream = Color(red: 0.97, green: 0.95, blue: 0.90)
@@ -1552,6 +1584,7 @@ struct Probe: View {
                 await testComposition();
                 await testReplacements();
                 await testViewport();
+                await testGestureDiagnostic();
                 await testComputedLayout();
                 await testSizes();
                 await testShapes();
