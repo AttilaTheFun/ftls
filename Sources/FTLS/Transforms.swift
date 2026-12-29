@@ -190,6 +190,32 @@ extension ValueChecker {
             }) == true:
             stringCall(.allNumbers, source)
             return scalar(.bool)
+        case .string where method == "firstIndex" || method == "lastIndex",
+             .substring where method == "firstIndex" || method == "lastIndex":
+            // Respect the order of predicate evaluation. nextCharacter
+            // returns the end of the match, previousCharacter its start.
+            let backward = method == "lastIndex"
+            let result = zero(.optional(.stringIndex))
+            let offset: Value
+            if backward {
+                stringCall(.utf8Count, source)
+                offset = scalar(.nativeInt)
+            } else { offset = zero(.scalar(.nativeInt)) }
+            let character = allocate(.character)
+            scopes[scopes.count - 1][name] = Place(value: character, mutable: false)
+            body.code.append(.loop)
+            let start = backward ? offset : snapshot(offset)
+            stringCall(backward ? .previousCharacter : .nextCharacter, source, offset)
+            pop(offset)
+            pop(character)
+            body.code += [.get(offset.first), .literal(.nativeInt, 0), .binary(.ge, .nativeInt), .test]
+            let predicate = try require(expression, .bool)
+            _ = endOperands(mark, preserving: .void)
+            manage(character, copy: false)
+            body.code += [.get(predicate.first), .branch, .literal(.bool, 1), .set(result.first), .get(start.first)]
+            if source.type == .substring { body.code += [.get(source.first + 2), .binary(.add, .nativeInt)] }
+            body.code += [.set(result.first + 1), .breakLoop, .end, .repeatLoop]
+            return result
         case .string where method == "allSatisfy" || method == "contains" || method == "prefix",
              .substring where method == "prefix" || method == "allSatisfy" || method == "contains":
             let prefix = method == "prefix"

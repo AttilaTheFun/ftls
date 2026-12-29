@@ -16,6 +16,7 @@ enum StringOperation: String, CaseIterable {
     case dropWhitespace, splitSlice, splitWhitespace, replacing, prefix, subset
     case characterAt, nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
     case percentEncode, percentDecode, replaceOccurrences, limitedSplit, utf8Count
+    case components, previousCharacter, sliceBounds
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
@@ -26,7 +27,9 @@ enum StringOperation: String, CaseIterable {
         case .percentEncode, .percentDecode:
             return Signature(parameters: self == .percentEncode ? string + string : string,
                              result: .bool, moreResults: string, nullableResult: true)
-        case .nextCharacter: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .components: return Signature(parameters: string + string, result: .nativeUInt)
+        case .sliceBounds: return Signature(parameters: string + [.nativeInt, .nativeInt, .bool], result: .u64, moreResults: [.u64], swiftString: true)
+        case .nextCharacter, .previousCharacter: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .isASCII, .isLetter, .isNumber: return Signature(parameters: string, result: .bool)
         case .subset: return Signature(parameters: [.nativeUInt, .nativeUInt], result: .bool)
         case .splitSlice: return Signature(parameters: string + string, result: .bool, moreResults: [.u64, .u64, .nativeInt], swiftTuple: true)

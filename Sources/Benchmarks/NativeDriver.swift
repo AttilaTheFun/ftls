@@ -495,6 +495,20 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Compile the same mutations into the FTLS library and into the
     // stock Swift client. Each state transition appends a decimal digit.
     let order = """
+        import Foundation
+        public func traceOrderSearch(_ text: String) -> String {
+            let tail = text.dropFirst()
+            guard let first = tail.firstIndex(where: { !$0.isWhitespace }),
+                  let last = tail.lastIndex(where: { !$0.isWhitespace }) else { return "" }
+            let part = tail[first...last]
+            guard let marker = part.firstIndex(where: \\.isNumber) else { return String(part) }
+            return String(text[first..<marker]) + String(part[marker...].prefix(while: \\.isNumber))
+        }
+        public func traceOrderMeasure(_ text: String, _ key: String) -> Int {
+            let components = text.components(separatedBy: key)
+            guard let marker = text.range(of: key) else { return components.count }
+            return components.count + text[marker.upperBound...].utf8.count + text.utf8.count
+        }
         public func traceOrderBounds(_ text: String, _ skip: Bool) -> String {
             let parts = text.dropFirst().split(separator: "/", omittingEmptySubsequences: skip)
             guard parts.count > 1 else { return "" }
@@ -831,6 +845,17 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             return x.lowercased()
         }
         public func fallback(_ x: String) -> String { possible(x) ?? escaped() }
+        func ownedCandidate(_ x: String, _ hit: Bool) -> String? {
+            if hit { return x.lowercased() }
+            return nil
+        }
+        func ownedFallback(_ x: String) -> String {
+            if !x.isEmpty { return x.uppercased() }
+            return "empty"
+        }
+        public func ownedChoice(_ x: String, _ hit: Bool) -> String {
+            ownedCandidate(x, hit) ?? ownedFallback(x)
+        }
         """#
     let host = order.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
         import Foundation
@@ -843,6 +868,13 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         for input in ["éa//β/💬", "🍓me/e\u{301}🌊/λ", "x//", "xab/end", "z///", "x/β/中/"] {
             for skip in [true, false] {
                 precondition(traceOrderBounds(input, skip) == stockOrderBounds(input, skip))
+            }
+        }
+        for input in ["", "λ", "🌱  \n", "🔖  １２𝟠🧭10 ", "a2", "a e\u{301}🧭\t", "🔥 🍓6 more １", "a👨‍👧",
+                      String(repeating: "a ３", count: 128)] {
+            precondition(traceOrderSearch(input) == stockOrderSearch(input))
+            for key in ["", " ", "é", "👨", "３", "  "] {
+                precondition(traceOrderMeasure(input, key) == stockOrderMeasure(input, key))
             }
         }
         for input in ["😀pré=雪&fin", "👨‍👧é=答案&", "e\u{301}β=result&more", "😀missing"] {
@@ -935,6 +967,12 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(samePrefix("🇨🇦a1", "🇨🇦a2") && !samePrefix("🇨🇦a", "🇨🇦b"))
         precondition(stripped("/") == "/" && stripped("abc///") == "abc")
         precondition(fallback("") == escaped())
+        let longInput = String(repeating: "Keys-É", count: 64 + CommandLine.arguments.count)
+        for _ in 0..<64 {
+            precondition(ownedChoice(longInput, true) == longInput.lowercased())
+            precondition(ownedChoice(longInput, false) == longInput.uppercased())
+        }
+        precondition(ownedChoice("", false) == "empty")
         precondition(repaired([255, 97, 128]) == "�a�")
         for x in results {
             precondition(report(x, 4.0) == "items=" + x + ",4,4")
@@ -955,6 +993,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         try run([driver, "-module-name", "TextTools", "--ftls-runtime", "--fast", mode,
                  "--ftls-declarations", path("API.swift"), "-c", path("Text.swift"), "-o", path("Text.o")])
         try linkNative(["swiftc", mode, root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
+                 root.appendingPathComponent("Sources/FTLSRuntime/FoundationStrings.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/Arrays.swift").path,
                  root.appendingPathComponent("Sources/FTLSRuntime/PayloadCells.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])

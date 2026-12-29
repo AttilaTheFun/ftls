@@ -889,8 +889,9 @@ struct Parser: ~Copyable {
 
     func transformArgument(_ arg: NodeID, for method: String) -> (String, NodeID)? {
         let input: NodeID
-        if ["contains", "first", "firstIndex", "max"].contains(method) {
-            guard tree[arg].kind == .argument, tree.text(arg) == (method == "max" ? "by" : "where"),
+        if ["contains", "first", "firstIndex", "lastIndex", "prefix", "max"].contains(method) {
+            let label = method == "max" ? "by" : (method == "prefix" ? "while" : "where")
+            guard tree[arg].kind == .argument, tree.text(arg) == label,
                   let value = tree.children(arg).first else { return nil }
             input = value
         } else {
@@ -943,7 +944,7 @@ struct Parser: ~Copyable {
                 }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", [.member, .reference].contains(tree[e.id].kind),
-                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "prefix", "max", "mapValues", "compactMapValues"].contains(tree.text(e.id)) {
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "prefix", "max", "mapValues", "compactMapValues"].contains(tree.text(e.id)) {
                 tree.needsValues = true
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
