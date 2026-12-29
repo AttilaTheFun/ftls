@@ -6,9 +6,19 @@ struct SnapshotPlan: Sendable {
     enum Source: Sendable {
         case state(Int), field(Int), constant(UInt64), contains(slot: Int, key: UInt64), equalsTag(slot: Int, tag: UInt64)
     }
+    // The renderer uses up to seven i32 locals for cursors and bounds.
+    // Layout temporaries follow them and never occupy host memory.
+    static let rendererLocals = 7
+    struct Layout: Sendable {
+        let declarations: [UInt8]
+        let instructions: [UInt8]
+    }
+    var layout: Layout?
+
     struct Component: Sendable {
+        enum Source: Sendable { case memory(Int), computed(Int) }
         let argument: Int
-        let address: Int
+        let source: Source
     }
     struct Record: Sendable {
         let opcode: UInt8

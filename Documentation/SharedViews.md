@@ -66,7 +66,7 @@ and Bool fields there. The following inputs are supported.
 | String | Plain literal or forwarded input. `Text(title)` emits verbatim text |
 | Int | Literal, state, row field or forwarded input for interpolation |
 | Bool | Literal, state, row field or forwarded input for conditions |
-| CGFloat | Literal, viewport dimension or forwarded input for a frame |
+| CGFloat | Literal, viewport dimension, computed or forwarded input for a frame or offset |
 | CGFloat? | A dimension or nil, resolved with a frame fallback such as `width ?? size` |
 
 Numeric, Bool and nil defaults follow the ordinary stored-field rules.
@@ -75,6 +75,40 @@ redraw. Helper calls produce the same records as their expanded
 view trees. Repeated uses have distinct sibling positions and keep
 row keys. No new import, input ID, state descriptor, record type or
 minimum minor is required for composition.
+
+### Computed layout
+
+A screen may declare literal constants such as `private let gap: CGFloat = 8`.
+Use up to 64 stored dimensions and colors in total. A root GeometryReader
+or view helper can bind up to 32 immutable dimensions before its single
+result. Use distinct names. An inferred binding must have a dimension
+input or an explicit `CGFloat` conversion. Annotate a literal-only
+binding to keep its type unambiguous.
+
+```swift
+GeometryReader { geometry in
+    let side = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+    let cell = (side - gap * 5) / 4
+    Rectangle().fill(Color.white)
+        .frame(width: cell, height: cell)
+        .offset(x: gap + cell, y: -cell / 2)
+}
+```
+
+Frame dimensions, offsets and helper inputs support binary64 arithmetic
+with `+`, `-`, `*`, `/`, unary minus, two-argument `min` and `max`, and
+`abs`. Convert a named Int state or scalar helper input with
+`CGFloat(count)`. Per-row math and mutable bindings remain unsupported.
+The guest reads validated inputs once per redraw, then evaluates the
+expressions in Wasm locals. It allows 256 syntax nodes per calculation,
+1024 total locals including seven reserved for rendering, and 4096
+typed instructions for layout.
+
+Only a displayed record checks the resulting value. A nonfinite value,
+a magnitude over 65536, or a negative frame dimension traps the plan.
+Negative offsets are valid. Discard partial output on a trap and retain
+the last validated view. Layout never writes to either state bank.
+The existing viewport descriptors, frame and offset records still apply.
 
 ## Guest and host
 

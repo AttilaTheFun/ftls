@@ -304,6 +304,29 @@ struct WebAssembly: ~Copyable {
         var slots = ScratchSlots(next: body.locals.count + body.packedCount)
         Self.encode(body, into: &instructions, slots: &slots, metered: metered,
                     definitionCount: definitionCount, importCount: importCount)
+        var function = declarations(body, parameters: parameters, slots: slots)
+        function.bytes.append(contentsOf: instructions.bytes)
+        function.byte(0x0b)
+        return function
+    }
+
+    // Embed a bounded straight-line computation in the snapshot renderer.
+    // Inputs are read after validation and results stay in Wasm locals.
+    static func snapshotLayout(_ body: borrowing Body, inputs: [(address: Int, slot: Int)]) -> SnapshotPlan.Layout {
+        var instructions = Buffer()
+        for input in inputs {
+            instructions.literal(.i32, UInt64(input.address))
+            if body.locals[input.slot] == .f64 { instructions.bytes += [0x2b,3,0] }
+            else { instructions.bytes += [0x28,2,0] }
+            instructions.local(0x21, input.slot)
+        }
+        var slots = ScratchSlots(next: body.locals.count)
+        encode(body, into: &instructions, slots: &slots, metered: false, definitionCount: 0, importCount: 0)
+        let locals = declarations(body, parameters: 0, slots: slots)
+        return .init(declarations: locals.bytes, instructions: instructions.bytes)
+    }
+
+    private static func declarations(_ body: borrowing Body, parameters: Int, slots: ScratchSlots) -> Buffer {
         var function = Buffer()
         let locals = body.locals.dropFirst(parameters)
         var groups = (slots.i32 == nil ? 0 : 1) + (slots.i64 == nil ? 0 : 1) + (body.packedCount == 0 ? 0 : 1)
@@ -327,8 +350,6 @@ struct WebAssembly: ~Copyable {
             function.byte(0x7b) // v128
         }
         slots.declare(in: &function)
-        function.bytes.append(contentsOf: instructions.bytes)
-        function.byte(0x0b)
         return function
     }
 

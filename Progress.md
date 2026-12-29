@@ -3530,3 +3530,35 @@ All thirteen native and Worker probes matched byte for byte, including
 the eleven earlier guests. Game2048 still stops on the stored CGFloat
 at line 80. Helper actions, computed geometry and general arithmetic
 in view inputs remain unsupported. No timings.
+
+## Computed dimensions in shared views
+
+The snapshot compiler accepts stored CGFloat literals and immutable
+layout bindings in a root GeometryReader or view helper. It binds the
+available inputs, checks arithmetic with the ordinary value checker
+and embeds the existing Wasm instruction encoder's output in the
+renderer. Only the selected records check the final dimension bounds.
+Frames and offsets use the existing wire format. There are no new
+imports, state slots or host operations.
+
+On the same 432-line Game2048 source, the parser previously stopped at
+the stored CGFloat on line 80. It now reaches the drag closure on line
+136 and rejects its parameter. This is parser progress only. The full
+body still needs nested geometry, dynamic rows, gesture handling and
+game logic.
+
+Stock Swift 6.4.2 compiled LayoutProbe against Isomer for wasm32.
+Its board and tile expressions use the same calculations as Game2048.
+A separate stock Swift oracle supplied 262 proposals and expected
+results. Node checked the FTLS guest's frame sizes, signed offsets,
+taps and stable IDs across all proposals. Chromium checked the zero,
+portrait, landscape, fractional and maximum sizes, signed Int
+conversion, inactive branches, and refusal of invalid dimensions
+without changing either state bank.
+
+SwiftPM passed 197 compiler tests and 45 reference tests. Both Bazel
+tests passed with test caching disabled. ARM64 ABI and segment checks
+passed, as did the stock Swift integer comparison on ARM64 and Wasm
+at both optimization levels. Both Worker builds passed Chromium.
+All 14 native and Worker probes produced identical guest bytes,
+including the 2,454-byte layout guest. No timings.

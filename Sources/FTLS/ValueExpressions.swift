@@ -27,6 +27,7 @@ extension ValueChecker {
         case .reference: return local(name)?.value.type
         case .prefix, .argument: return hint(parts.first!)
         case .member:
+            if let value = boundProjections[id] { return value.type }
             guard let base = parts.first, let type = hint(base) else { return nil }
             if type == .scalar(.unicode), name == "value" { return .scalar(.u32) }
             return visibleField(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
@@ -206,6 +207,7 @@ extension ValueChecker {
     }
 
     private func memberExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
+        if let value = boundProjections[id] { return value }
         let name = tree.text(id)
         let parts = tree.children(id)
         let first = parts.first

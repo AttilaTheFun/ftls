@@ -439,8 +439,27 @@ private extension WasmBuffer {
         }
         for component in record.components {
             local(0x20, 0)
-            loadCell(component.address)
-            bytes += [0x37,0,UInt8(12 + 8 * component.argument)] // unaligned i64.store
+            switch component.source {
+            case .memory(let address):
+                loadCell(address)
+                bytes += [0x37,0,UInt8(12 + 8 * component.argument)]
+            case .computed(let slot):
+                // Check only displayed values. Intermediate offsets may be
+                // negative and an inactive arm must not invalidate a frame.
+                local(0x20, slot)
+                if record.opcode == 38 { byte(0x99) } // f64.abs
+                literal(.f64, Double(65_536).bitPattern)
+                bytes += [0x65,0x45] // !(abs(x) <= limit), also rejects NaN
+                trapIf()
+                if record.opcode == 23 {
+                    local(0x20, slot)
+                    literal(.f64, 0)
+                    byte(0x63) // f64.lt
+                    trapIf()
+                }
+                local(0x20, slot)
+                bytes += [0x39,0,UInt8(12 + 8 * component.argument)]
+            }
         }
         for (index, delta) in [record.bytes.count, 1].enumerated() {
             local(0x20, index)
@@ -451,10 +470,11 @@ private extension WasmBuffer {
     }
 
     mutating func render(_ plan: SnapshotPlan, fuel: UInt32, validator: Int?) {
-        bytes = [1,plan.setSlot != nil ? 7 : (plan.vector == nil ? 2 : 5),0x7f]
+        bytes = plan.layout?.declarations ?? [1,plan.setSlot != nil ? 7 : (plan.vector == nil ? 2 : 5),0x7f]
         startSnapshot(fuel)
         if let validator { local(0x10, validator) }
         if let vector = plan.vector { validateRows(plan, slot: vector.slot, key: vector.key) }
+        if let layout = plan.layout { bytes += layout.instructions }
         literal(.i32, 16_400)
         local(0x21, 0)
         var conditions: [(SnapshotPlan.Source, Bool)] = []

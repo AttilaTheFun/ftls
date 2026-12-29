@@ -169,22 +169,27 @@ extension Parser {
         reserved.formUnion([tags?.name, record?.name, app].compactMap { $0 })
         reserved.formUnion(properties.map(\.name))
         var colors: [(name: String, value: NodeID)] = []
+        var dimensions: [(name: String, value: NodeID)] = []
         while snapshot, try take("private") {
             if token.text != "let" {
                 try viewHelper(&helpers, reserved: reserved, child: false)
                 continue
             }
             try require("let")
-            let color = try name()
-            guard helpers[color.text] == nil, color.text != "body", !properties.contains(where: { $0.name == color.text }),
-                  !colors.contains(where: { $0.name == color.text }) else {
-                throw tree.file.error(color.offset, "duplicate view property")
+            let field = try name()
+            guard helpers[field.text] == nil, reserved.insert(field.text).inserted else {
+                throw tree.file.error(field.offset, "duplicate view property")
             }
-            guard colors.count < 64 else { throw error("too many stored colors") }
-            if try take(":") { try require("Color") }
+            guard colors.count + dimensions.count < 64 else { throw error("too many stored view properties") }
+            var numeric = false
+            if try take(":") {
+                numeric = try take("CGFloat")
+                if !numeric { try require("Color") }
+            }
             try require("=")
-            reserved.insert(color.text)
-            colors.append((color.text, try expression().id))
+            let value = try expression().id
+            if numeric { dimensions.append((field.text, value)) }
+            else { colors.append((field.text, value)) }
             try separator()
         }
         try expect("var", "body", ":", "some", "View")
@@ -214,6 +219,7 @@ extension Parser {
                                      shared: shared, snapshot: snapshot, colorScheme: colorScheme,
                                      modifiers: modifiers, colors: colors, slots: properties)
         live.helpers = helpers
+        live.dimensions = dimensions
         var stack = [body]
         while let node = stack.popLast() {
             let parts = tree.children(node)

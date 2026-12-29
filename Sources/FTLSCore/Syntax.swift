@@ -240,6 +240,7 @@ public struct FileTree: Sendable {
         public internal(set) var helpers: [String: Helper] = [:]
         public let modifiers: [String: (method: Modifier, option: Int)]
         public internal(set) var updates: [Range<Int>] = []
+        public internal(set) var dimensions: [(name: String, value: NodeID)] = []
         public let colors: [(name: String, value: NodeID)]
         public let slots: [Slot]
         public var state: String { slots[0].name }

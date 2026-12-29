@@ -976,6 +976,87 @@ struct Probe: View {
                     b.setFloat64(address,0,true);
                 }
             }
+            async function testComputedLayout() {
+                const probe = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct LayoutProbe: View {
+                        @State private var taps = 0
+                        private let gap: CGFloat = 8
+                        private let shift: CGFloat = -1.25
+
+                        var body: some View {
+                            GeometryReader { geometry in
+                                let boardSize = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+                                let tileSize = (boardSize - gap * 5) / 4
+                                VStack {
+                                    board(boardSize: boardSize, tileSize: tileSize)
+                                    Button("Next") { taps += 1 }
+                                    Text("\(taps)")
+                                }
+                            }
+                        }
+
+                        private func board(boardSize: CGFloat, tileSize: CGFloat) -> some View {
+                            ZStack {
+                                Rectangle().fill(Color(red: 1, green: 0, blue: 0))
+                                    .frame(width: tileSize, height: tileSize)
+                                    .offset(x: gap + tileSize, y: shift - abs(tileSize / 2))
+                            }
+                            .frame(width: boardSize, height: boardSize)
+                        }
+                    }`;
+                const {records,g,b,put,half} = await snapshot(probe);
+                check(half(4) === 4);
+                const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                let ids;
+                // Reference values from stock Swift, including both clamp directions.
+                for (const [w,h,board,tile,x,y] of [[0,0,200,40,48,-21.25],
+                    [390,844,358,79.5,87.5,-41],[844,390,270,57.5,65.5,-30],
+                    [320.5,599.125,288.5,62.125,70.125,-32.3125],
+                    [65536,65536,65416,16344,16352,-8173.25]]) {
+                    b.setFloat64(8704,w,true);
+                    b.setFloat64(8712,h,true);
+                    const frame = records();
+                    const current = frame.map(r=>r.id).join();
+                    if (ids) check(current === ids);
+                    ids = current;
+                    const sizes = frame.filter(r=>r.op===23);
+                    check(sizes.length===3);
+                    for (const [i,width,height] of [[0,tile,tile],[1,board,board],[2,w,h]]) {
+                        check(sizes[i].args[1] === bits(width) && sizes[i].args[3] === bits(height));
+                    }
+                    check(frame.find(r=>r.op===38).args.join() === [bits(x),bits(y)].join());
+                    check(g.ftls_action3_0() === 1);
+                    put(8192,b.getUint32(8448,true));
+                }
+                const converted = await snapshot(probe.replace("gap + tileSize","CGFloat(taps) * gap"));
+                for (const taps of [-3,0,2]) {
+                    converted.put(8192,taps >>> 0);
+                    converted.put(8448,taps >>> 0);
+                    check(converted.records().find(r=>r.op===38).args[0] === bits(taps * 8));
+                }
+                // Only the selected arm may reject a computed dimension.
+                const branch = await snapshot(probe.replace("@State private var taps",
+                    "@State private var show = false\n@State private var taps")
+                    .replace('Text("\\(taps)")',
+                        'if show { Text("Invalid").frame(width: tileSize - boardSize) }'));
+                branch.records();
+                branch.put(8192,1);
+                branch.put(8448,1);
+                for (const [from,to] of [["width: tileSize","width: -tileSize"],
+                    ["width: tileSize","width: boardSize * 1000"],
+                    ["height: tileSize","height: tileSize / (gap - gap)"],
+                    ["x: gap + tileSize","x: (gap - gap) / (gap - gap)"],
+                    ["y: shift - abs(tileSize / 2)","y: -boardSize * 1000"], [null,null]]) {
+                    const v = from ? await snapshot(probe.replace(from,to)) : branch;
+                    const state = new Uint8Array(v.b.buffer,0,16384).slice();
+                    let trapped = false;
+                    try { v.g.ftls_plan3(); } catch(e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                    check(trapped && state.every((x,i)=>v.b.getUint8(i)===x));
+                }
+            }
             async function testReplacements() {
                 const source = String.raw`import SwiftUI
                     import Isomer
@@ -1430,6 +1511,7 @@ struct Probe: View {
                 await testComposition();
                 await testReplacements();
                 await testViewport();
+                await testComputedLayout();
                 await testSizes();
                 await testShapes();
                 await testRows();
