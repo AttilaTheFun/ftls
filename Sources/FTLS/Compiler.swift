@@ -35,8 +35,14 @@ public struct Configuration: Sendable {
     /// by the next row. Results occupy a separate array after all inputs.
     public var wasmFloatBatch: WasmEntryPoint?
 
+    /// In standalone Wasm modules, each host call starts with
+    /// wasmFuel units. Internal calls, including recursion, share that budget.
+    public var wasmFuelPerCall: Bool
+
     public init(typeChecking: TypeChecking = .explicit, optimize: Bool = true, inferenceLimit: Int = 256,
-                wasmFuel: UInt32? = nil, wasmFloatBatch: WasmEntryPoint? = nil) {
+                wasmFuel: UInt32? = nil, wasmFloatBatch: WasmEntryPoint? = nil,
+                wasmFuelPerCall: Bool = false) {
+        self.wasmFuelPerCall = wasmFuelPerCall
         self.wasmFloatBatch = wasmFloatBatch
         self.wasmFuel = wasmFuel
         self.inferenceLimit = inferenceLimit

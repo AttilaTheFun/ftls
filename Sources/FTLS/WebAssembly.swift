@@ -180,6 +180,8 @@ struct WebAssembly: ~Copyable {
     private let importCount: Int
     private let metered: Bool
     private let batch: FloatBatch?
+    private let invocationFuel: UInt32?
+    private var arities: [Int] = []
 
     var header: [UInt8] { module.bytes }
 
@@ -190,6 +192,7 @@ struct WebAssembly: ~Copyable {
         importCount = index.values?.imports.count ?? 0
         guard index.target == .wasm, includeHeader else {
             batch = nil
+            invocationFuel = nil
             return
         }
         // validateBatch has verified the export, its arity and absence of imports.
@@ -197,7 +200,11 @@ struct WebAssembly: ~Copyable {
             let slot = index.declarations.firstIndex { $0.symbol == entry.name }!
             return FloatBatch(slot: slot, arity: entry.parameters.count)
         }
-        let count = definitionCount + (batch == nil ? 0 : 1)
+        // Only host calls enter a refill wrapper. Guest calls, including
+        // recursive calls, still target the original metered definitions.
+        invocationFuel = configuration.wasmFuelPerCall ? fuel : nil
+        if invocationFuel != nil { arities = index.declarations.map { $0.signature.parameters.count } }
+        let count = definitionCount + arities.count + (batch == nil ? 0 : 1)
         code.unsigned(count)
         if let cachedHeader {
             module.bytes = cachedHeader
@@ -216,14 +223,19 @@ struct WebAssembly: ~Copyable {
             imports.unsigned(types.register(item.signature, in: &signatures))
         }
         functions.unsigned(count)
-        exports.unsigned(count + (batch == nil ? 0 : 1))
+        exports.unsigned(definitionCount + (batch == nil ? 0 : 2))
         for (slot, decl) in index.declarations.enumerated() {
             functions.unsigned(types.register(decl.signature, in: &signatures))
             let name = decl.symbol.utf8
             exports.unsigned(name.count)
             exports.bytes.append(contentsOf: name)
             exports.byte(0)
-            exports.unsigned(slot + importCount)
+            exports.unsigned(slot + importCount + arities.count)
+        }
+        if invocationFuel != nil {
+            for decl in index.declarations {
+                functions.unsigned(types.register(decl.signature, in: &signatures))
+            }
         }
         if batch != nil {
             let signature = Signature(parameters: [.i32], result: .i32)
@@ -406,6 +418,22 @@ struct WebAssembly: ~Copyable {
 
     consuming func finish() -> [UInt8] {
         // The adapter belongs to the final module, never a cached file or worker chunk.
+        if let invocationFuel {
+            for (slot, arity) in arities.enumerated() {
+                var wrapper = Buffer()
+                wrapper.byte(0) // no locals
+                wrapper.literal(.i32, UInt64(invocationFuel))
+                wrapper.bytes += [0x24, 0] // global.set 0
+                for i in 0..<arity {
+                    wrapper.byte(0x20) // local.get
+                    wrapper.unsigned(i)
+                }
+                wrapper.byte(0x10) // call
+                wrapper.unsigned(slot)
+                wrapper.byte(0x0b)
+                code.chunk(wrapper)
+            }
+        }
         if let batch { code.chunk(batch.body(metered: metered)) }
         module.section(10, code)
         return module.bytes

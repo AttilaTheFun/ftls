@@ -100,3 +100,35 @@ private let sample = WasmEntryPoint("sampleV1", parameters: [.float, .float], re
         }
     }
 }
+
+@Test func perCallFuelAcrossEditsAndChunks() async throws {
+    let entry = SourceFile(name: "B", source: "func sampleV1(_ x: Float, _ y: Float) -> Float { sum(x, y) }")
+    let compiler = Compiler(configuration: .init(wasmFuel: 2, wasmFuelPerCall: true), plugins: [sample])
+    var session = compiler.makeSession()
+    for op in ["+", "-", "*"] {
+        let helper = SourceFile(name: "A", source: "func sum(_ x: Float, _ y: Float) -> Float { x \(op) y }")
+        session.update(helper)
+        if op == "+" { session.update(entry) }
+        let files = [helper, entry]
+        let fresh = try compiler.compile(sources: files)
+        let concurrent = try await compiler.compileConcurrently(sources: files)
+        let cached = try session.compile()
+        #expect(cached.metrics.functions == 2)
+        #expect(cached.metrics.functionsReused == (op == "+" ? 0 : 1))
+        #expect(fresh.bytes == concurrent.bytes)
+        #expect(fresh.bytes == cached.bytes)
+        let cumulative = try Compiler(configuration: .init(wasmFuel: 2)).compile(sources: files)
+        #expect(cumulative.bytes != fresh.bytes)
+    }
+}
+
+@Test func perCallFuelRequiresStandaloneMeteredWasm() throws {
+    let source = "func sampleV1(_ x: Float, _ y: Float) -> Float { x + y }"
+    for configuration in [Configuration(wasmFuelPerCall: true),
+                          Configuration(wasmFuel: 2, wasmFloatBatch: sample, wasmFuelPerCall: true)] {
+        #expect(throws: CompilerDiagnostic.self) { try Compiler(configuration: configuration).compile(source) }
+    }
+    let compiler = Compiler(configuration: .init(wasmFuel: 2, wasmFuelPerCall: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile("import Foundation\nfunc sine(_ x: Float) -> Float { sin(x) }") }
+}

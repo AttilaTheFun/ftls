@@ -15,9 +15,16 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
     do {
         var configuration = Configuration(wasmFuel: fuel)
         var plugins: [any CompilerPlugin] = []
-        if contractSize > 0 {
+        // Three leading NUL bytes request standalone per-call metering.
+        // Scalar signatures cannot contain NUL. Batch and modifier contracts
+        // have one and two leading empty fields respectively.
+        let perCall = contractSize >= 3 && source[Int(count)] == 0 &&
+            source[Int(count) + 1] == 0 && source[Int(count) + 2] == 0
+        configuration.wasmFuelPerCall = perCall
+        let prefix = perCall ? 3 : 0
+        if Int(contractSize) > prefix {
             // Host contract follows the exact source bytes in the same allocation.
-            let contract = UnsafeBufferPointer(start: source + Int(count), count: Int(contractSize))
+            let contract = UnsafeBufferPointer(start: source + Int(count) + prefix, count: Int(contractSize) - prefix)
             var fields = String(decoding: contract, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
             if fields.count >= 2, fields[0].isEmpty, fields[1].isEmpty {
                 let surface = try modifiers(fields.dropFirst(2))

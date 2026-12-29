@@ -3088,3 +3088,36 @@ whole and split builds. The throw sites were compiled by stock Swift.
 SwiftPM passed 172 tests plus 45 reference tests. Both Bazel test
 targets passed uncached and Node ran 4,097 cases in each profile.
 This check does not change the headless application's file counts.
+
+### Reusing a standalone Wasm instance in Shaker
+
+The browser Worker accepts `fuelPerCall: true`. The Swift API exposes
+`Configuration(wasmFuel: 512, wasmFuelPerCall: true)`. Only exports
+enter the refill wrappers. Internal calls and loops share the remaining
+budget. A subsequent host call can recover after a trap. The mode
+rejects imports and leaves cumulative metering as the default. The
+compiler reactor now declares a 128 MiB maximum for its linear memory.
+The host must still cap input sizes, calls, returned data and elapsed
+time, and discard a failed Worker.
+
+At Shaker `d683b8d`, Chromium compiled the unchanged Slalom source to
+6,313 bytes with refill wrappers and 6,107 bytes with the usual meter.
+The two versions agreed over 1,200 frames and 187,200 draw results
+including end markers. Both reached 20 gates. The first version used one
+instance and the second a new instance per frame. The reused instance
+trapped on a loop with no progress and then handled a valid call.
+The guest had zero imports. This was a correctness comparison.
+
+The public parent `8dda9905` ran the generated Shaker Counter template
+at `ee9aee5` through the trusted live view adapter. Its 853-byte module
+updated state from 0 to 1. Of ten templates built with the original
+sample rules, six stopped at an unsupported import, two at a non-Int
+state initializer, and Game2048 at preferredColorScheme. The trusted
+adapter imports view operations. Shared projects need a separate bounded,
+import-free interface.
+
+SwiftPM passed 174 compiler tests and 45 reference tests. Both uncached
+Bazel tests passed. Node checked 4,097 cases per profile. Chromium
+checked cumulative and per-call fuel, recursion, loops, record returns,
+invalid edits, recovery, live controls, batches and modifiers. The
+linked compiler memory section carries a maximum of 2,048 Wasm pages.
