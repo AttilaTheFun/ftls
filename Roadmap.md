@@ -37,6 +37,9 @@ new language frontends.
    Both parsers retain top-level `@MainActor` locations. Resolve the
    actor identity and propagate isolation to members before checking
    cross-actor calls and emitting executor hops.
+   The initial `@main` check finds direct static candidates across
+   files. Resolve imported conformances and their default implementations,
+   validate access and effects, then emit the target's startup code.
    Use the [profile comparison](Documentation/Applications.md#profile-comparison-on-application-sources)
    to prioritize state storage and property wrappers for Storybook, async
    functions for VisorClient and typed JSON projections into String arrays
