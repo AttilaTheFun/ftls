@@ -250,6 +250,11 @@ extension ValueChecker {
                         if s != .i64 { body.code.append(.convert(.i64, s)) }
                         return scalar(s)
                     }
+                    if index.target == .wasm, from.floating, s.integer, s.bits >= 32 {
+                        push(value)
+                        body.code.append(.convert(from, s))
+                        return scalar(s)
+                    }
                     if s.integer {
                         guard from.integer else { throw error(id, "expected integer argument") }
                         return checkedConversion(value, from: from, to: s)

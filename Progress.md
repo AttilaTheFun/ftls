@@ -3121,3 +3121,19 @@ Bazel tests passed. Node checked 4,097 cases per profile. Chromium
 checked cumulative and per-call fuel, recursion, loops, record returns,
 invalid edits, recovery, live controls, batches and modifiers. The
 linked compiler memory section carries a maximum of 2,048 Wasm pages.
+
+### Checked Wasm conversions for Slalom arithmetic
+
+The expression `Float(Int32(x / period))` previously failed at the inner
+conversion with "expected integer argument". For Wasm, Float and Double
+now convert directly to signed and unsigned 32-bit and 64-bit integers.
+Conversion truncates toward zero and traps for nonfinite values and
+out-of-range results. Narrower destination types remain unsupported here.
+The ARM64 path is unchanged.
+
+Chromium checked all eight fixed-width combinations, signed lower limits,
+fractional inputs, out-of-range values, NaN, infinities and recovery.
+Node matched 2,049 signed inputs for the quotient expression. Unmodified
+Slalom still matched the fresh-instance baseline for 1,200 frames.
+SwiftPM passed 175 compiler and 45 reference tests. Both uncached Bazel
+tests, 4,097 Node cases per profile and native ABI checks passed.

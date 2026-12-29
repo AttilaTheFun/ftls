@@ -66,6 +66,28 @@ async function check() {
                 ]);
                 const {instance} = await WebAssembly.instantiate(plain.wasm);
                 if (instance.exports.square(9) !== 81 || !bad.diagnostic) throw Error("request routing failed");
+                const casts = ["func wrap(_ x: Float, _ p: Float) -> Float { Float(Int32(x / p)) }"];
+                for (const type of ["Float", "Double"]) {
+                    for (const dest of ["Int32", "UInt32", "Int64", "UInt64"]) {
+                        casts.push("func as" + type + dest + "(_ x: " + type + ") -> " + dest + " { " + dest + "(x) }");
+                    }
+                }
+                const conversions = await compiler.compile(casts.join("\n"), {fuel:1, fuelPerCall:true});
+                if (conversions.diagnostic) throw Error(conversions.diagnostic);
+                const numbers = (await WebAssembly.instantiate(conversions.wasm)).instance.exports;
+                if (numbers.wrap(-13, 6) !== -2) throw Error("wrong rounding");
+                for (const type of ["Float", "Double"]) {
+                    for (const dest of ["Int32", "UInt32", "Int64", "UInt64"]) {
+                        const convert = numbers["as" + type + dest];
+                        const signed = dest.startsWith("Int"), wide = dest.endsWith("64");
+                        const bound = 2 ** ((wide ? 64 : 32) - (signed ? 1 : 0));
+                        for (const bad of [NaN, Infinity, -Infinity, bound, signed ? -2 * bound : -1])
+                            traps(() => convert(bad));
+                        if (Number(convert(-0.75)) !== 0 || Number(convert(12.9)) !== 12 ||
+                            (signed && Number(convert(-bound)) !== -bound))
+                            throw Error("bad conversion " + type + dest);
+                    }
+                }
                 const frame = {
                     entry: {name:"step", parameters:["Int32"], result:"Int32"},
                     fuel: 3, fuelPerCall: true,

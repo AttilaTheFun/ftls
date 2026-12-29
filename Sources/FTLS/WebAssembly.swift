@@ -360,6 +360,12 @@ struct WebAssembly: ~Copyable {
                     if from.bits == 64 && to.bits < 64 { instructions.byte(0xa7) }
                     if from.bits < 64 && to.bits == 64 { instructions.byte(from.signed ? 0xac : 0xad) }
                     instructions.narrow(to)
+                } else if from.floating && to.integer {
+                    // Wasm truncates toward zero, then traps on overflow or NaN.
+                    var opcode: UInt8 = to.bits == 64 ? 0xae : 0xa8
+                    if from == .f64 { opcode += 2 }
+                    if !to.signed { opcode += 1 }
+                    instructions.byte(opcode)
                 } else if from.floating {
                     instructions.byte(to == .f32 ? 0xb6 : 0xbb)
                 } else {
