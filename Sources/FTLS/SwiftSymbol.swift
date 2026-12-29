@@ -63,6 +63,7 @@ public enum SwiftSymbol {
             guard let item = words.encode(type) else { return nil }
             return stem + "SayAA" + item + "VGvg"
         case .sliceInit: return context + "yAESgSscfC"
+        case .optionalTextTransform: return stem + "ySSSgSSFZ"
         case .textTransform: return stem + "yS2SFZ"
         case .nestedText(let type), .listGetter(let type):
             guard type.hasPrefix(owner + "."), let leaf = words.encode(String(type.dropFirst(owner.count + 1))) else { return nil }
@@ -132,6 +133,8 @@ public enum SwiftSymbol {
             guard valid(type), let item = words.encode(type) else { return nil }
             return stem + "ySbAA" + item + "OF"
         case .recordText, .indirectText, .directText: return stem + "SSvg"
+        case .optionalText: return stem + "SSSgvg"
+        case .selfValue: return stem + "ACvg"
         case .optionalSelf: return stem + "ACSgvg"
         case .parse("_"): return context + "yACSgSScfC"
         case .parse(let label):

@@ -168,7 +168,8 @@ struct ObjectFile {
                 }
             }
             for record in records {
-                for member in record.members ?? [] where member.isCollectionOrRecordGetter || member.form == .recordDouble || member.form == .recordInt || member.form == .recordBool || member.form == .recordText || member.form == .textGetter || member.form == .indirectText || member.form == .directText || member.form == .optionalSelf {
+                for member in record.members ?? [] where member.isCollectionOrRecordGetter || member.form == .recordDouble || member.form == .recordInt || member.form == .recordBool || member.form == .recordText || member.form == .textGetter || member.form == .indirectText || member.form == .directText ||
+                    member.form == .optionalSelf || member.form == .selfValue || member.form == .optionalText {
                     if let getter = SwiftSymbol.recordMember(module: api.name, owner: record.name, member: member) {
                         metadata.computedProperty(getter, strings: &table.strings)
                     }
