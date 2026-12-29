@@ -3801,3 +3801,31 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 25 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Complementary filters over keyed rows
+
+The reduced board first stopped at 30:54 on the first filtered loop.
+The shared view adapter now checks an adjacent pair of complementary
+Bool filters and lowers their identical body once. Both Wasm scans
+use the same row and descendant IDs. Full-bank validation precedes
+filtering. Each scan costs fuel for every visit, while each row counts
+once against the output limit. No new reader operations are required.
+
+Stock Swift 6.4.2 compiled the partition, combined grid and two-pair
+fixtures against Isomer for Wasm. Node checked 7,500 frames with the
+grid and moving tile. The 32-row overlap test checked loser-first
+order, 96 stable IDs, reversed input, both empty partitions, duplicate
+rejection and recovery. The two-pair test checks separate namespaces
+and rejects invalid Bool fields before output changes.
+
+The combined board uses supplied state. The full game still stops at
+242:30 on `resetGame()`. No action methods, drag dispatch or animation
+were added.
+
+The initial debug Worker hit Chromium's call stack limit in the existing composition test. I moved row lowering and modifier dispatch out of the recursive view emitter in a separate commit, keeping the same depth limits and Worker memory settings.
+
+SwiftPM passed 213 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 28 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.

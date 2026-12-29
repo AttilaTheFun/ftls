@@ -29,7 +29,7 @@ or field, optionally negated, or tests an optional or set as described
 under minor 6.
 The guest computes current interpolated Int values and selects
 conditional string literals. Frame dimensions can read the viewport.
-Color channels must be constants. The first emitter checks the
+Colors select among validated constant channels. The first emitter checks the
 total size of both arms against the output limits. It assigns IDs by
 lexical sibling position within each parent and gives each conditional
 arm a separate range. Structural edits can change these IDs. State
@@ -343,8 +343,29 @@ initial state. In a stack, use `ForEach(items) { item in ... }`.
 Use Int fields in Text and in [computed layout](#computed-layout).
 Select a branch using a Bool field.
 Optional enum fields support exhaustive layout switches as described
-above. Nested loops, modifiers on the loop itself, filtering, per-row
-actions and other enum expressions remain unsupported.
+above. Nested loops, modifiers on the loop itself, per-row actions and
+other enum expressions remain unsupported.
+
+An adjacent pair of filtered loops can divide the same array by a
+Bool field and its negation. Use the same element name and identical
+body syntax in both loops. Either predicate can come first.
+
+```swift
+ForEach(rows.filter { $0.active }) { row in Text("\(row.id)") }
+ForEach(rows.filter { !$0.active }) { row in Text("\(row.id)") }
+```
+
+The guest validates every key and field before either scan, including
+duplicates across the two groups. Each pass visits the original bank
+in order. Only matching rows execute the layout and emit records.
+Both passes use one compiled body and one ID prefix per node, so a
+key and all its descendants keep their IDs when the field changes.
+Another pair gets distinct prefixes. A lone filter, other predicates,
+intervening views and differing bodies are refused.
+
+Charge one unit of fuel per visited row per scan, even for a skipped
+row. Count a pair as one loop for the output budget because each
+validated row appears exactly once.
 
 The compiler also accepts a nonempty half-open range of 1–32 literal
 signed Int keys, independent of the record array. It expands the body

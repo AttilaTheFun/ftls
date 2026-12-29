@@ -483,8 +483,21 @@ private extension WasmBuffer {
         for (index, record) in plan.records.enumerated() {
             if loops.first?.lowerBound == index {
                 key = plan.vector?.key
+                let partition = plan.partitions[index]
+                if partition != nil {
+                    // Validation is complete. Reuse the duplicate-check cursor
+                    // as a pass bit. Both scans share the row code and IDs.
+                    literal(.i32, 0)
+                    local(0x21, 4)
+                    bytes += [0x03,0x40] // loop
+                }
                 beginScan(2, until: 3)
                 consumeFuel()
+                if let partition {
+                    readSource(.field(partition.field), inverted: partition.inverted)
+                    local(0x20, 4)
+                    bytes += [0x73,0x04,0x40] // if predicate xor pass
+                }
                 if let row = plan.layout?.rows[index] {
                     for input in row.fields {
                         if let set = input.set {
@@ -512,8 +525,16 @@ private extension WasmBuffer {
             } else if record.opcode == 20 {
                 conditions.removeLast()
             }
-            if loops.first?.upperBound == index + 1 {
+            if let loop = loops.first, loop.upperBound == index + 1 {
+                let partitioned = plan.partitions[loop.lowerBound] != nil
+                if partitioned { byte(0x0b) }
                 endScan(2)
+                if partitioned {
+                    local(0x20, 4)
+                    byte(0x45) // i32.eqz
+                    local(0x22, 4)
+                    bytes += [0x0d,0,0x0b] // repeat only after the first pass
+                }
                 loops = loops.dropFirst()
                 key = nil
             }
