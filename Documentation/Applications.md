@@ -1,6 +1,8 @@
 # Application compatibility
 
 See [headless results](HeadlessResults.md) for measured coverage and timings.
+The [Visor target inventory](VisorTargets.md) lists application and library
+dependencies and counts the configured headless inputs.
 In Isomer examples keep Bazel's generated symlinks outside the checkout.
 Use `--symlink_prefix=/` from the first build and substitute the path
 from `bazel info bazel-bin` for bazel-bin in the examples.
