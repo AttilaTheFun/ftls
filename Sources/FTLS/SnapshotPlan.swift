@@ -4,11 +4,16 @@ import FTLSCore
 /// runtime counter, source offset or displayed value participates in an ID.
 struct SnapshotPlan: Sendable {
     enum Source: Sendable { case state(Int), field(Int) }
+    struct Component: Sendable {
+        let argument: Int
+        let address: Int
+    }
     struct Record: Sendable {
         let opcode: UInt8
         let bytes: [UInt8]
         let source: Source?
         let inverted: Bool
+        let components: [Component]
     }
 
     private struct Scope: Sendable {
@@ -26,6 +31,7 @@ struct SnapshotPlan: Sendable {
     private(set) var loops: [Range<Int>] = []
     private(set) var maximumRows = 32
     private(set) var fieldLimits: [UInt64] = []
+    let sizes: Set<Int>
     let vector: (slot: Int, key: Int)?
     var text: [UInt8] = []
     private(set) var minor: UInt8 = 0
@@ -37,10 +43,15 @@ struct SnapshotPlan: Sendable {
     let file: SourceFile
 
     init(_ view: FileTree.LiveView, file: SourceFile) {
+        sizes = Set(view.slots.indices.filter { index in
+            if case .size = view.slots[index].kind { return true }
+            return false
+        })
         vector = view.slots.enumerated().compactMap { index, slot in
             slot.record.map { (index, $0.key) }
         }.first
         if vector != nil { minor = 2 }
+        if !sizes.isEmpty { minor = 3 }
         targets = view.targets
         updates = view.updates
         self.file = file
@@ -132,17 +143,25 @@ struct SnapshotPlan: Sendable {
         schema += live.name.utf8
         for slot in live.slots {
             guard validName(slot.name) else { throw file.error(0, "invalid snapshot property name") }
-            if let record = slot.record {
-                schema += [7, UInt8(slot.name.utf8.count), 0, 0] + Array(repeating: 0, count: 8)
-                schema += slot.name.utf8
-                try describe(record)
-                continue
+            let type: UInt8, value: UInt64
+            switch slot.kind {
+            case .int:
+                type = 1
+                value = try tree.literal(slot.initial, .int, negative: false, target: .wasm).1
+            case .bool:
+                type = 2
+                value = tree.text(slot.initial) == "true" ? 1 : 0
+            case .records:
+                type = 7
+                value = 0
+            case .size:
+                type = 10
+                value = 0
             }
-            schema += [slot.isBool ? 2 : 1, UInt8(slot.name.utf8.count), 0, 0]
-            let value: UInt64 = slot.isBool ? (tree.text(slot.initial) == "true" ? 1 : 0)
-                : try tree.literal(slot.initial, .int, negative: false, target: .wasm).1
+            schema += [type, UInt8(slot.name.utf8.count), 0, 0]
             withUnsafeBytes(of: value.littleEndian) { schema.append(contentsOf: $0) }
             schema += slot.name.utf8
+            if let record = slot.record { try describe(record) }
         }
         for (index, id) in actions.enumerated() {
             let mask = updates[index].reduce(UInt32(0)) { $0 | (1 << targets[$1]) }
@@ -179,7 +198,9 @@ struct SnapshotPlan: Sendable {
         }
     }
 
-    mutating func append(_ op: UInt8, _ args: [UInt64] = [], source: Source? = nil, inverted: Bool = false) throws {
+    mutating func append(_ op: UInt8, _ args: [UInt64] = [], source: Source? = nil,
+                         inverted: Bool = false, components: [Component] = []) throws {
+        if op == 38 { minor = max(minor, 3) }
         if op >= 26 { minor = max(minor, 1) }
         var values = args
         switch op {
@@ -219,6 +240,7 @@ struct SnapshotPlan: Sendable {
         for value in values { withUnsafeBytes(of: value.littleEndian) { bytes.append(contentsOf: $0) } }
         bytes += text
         text = []
-        records.append(Record(opcode: op, bytes: bytes, source: source, inverted: inverted))
+        records.append(Record(opcode: op, bytes: bytes, source: source, inverted: inverted,
+                              components: components))
     }
 }

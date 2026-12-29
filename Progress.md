@@ -3332,3 +3332,32 @@ failure is the dragOffset initializer `CGSize.zero` on line 69.
 Counter remains the only complete template of the ten. The new array
 is read-only. Filtering, tile mutation, gestures and animations remain
 open. No performance runs were made.
+
+### CGSize state and signed offsets in FTV3.3
+
+A shared screen can read width and height from a CGSize initialized
+to zero. Both remain binary64 values in Wasm. The guest emits resolved
+offsets and checks size values, candidate equality and unused height
+cells before drawing or acting. Actions in minor 3 defer every scalar
+store until all replacements have been computed. The
+[contract](Documentation/SharedViews.md) specifies rejection of all
+NaNs and infinities, with independent input vectors and rollback rules.
+
+DragProbe compiled to a 2,064-byte guest. A size of (−12.75, 6.125)
+produced offsets (−12.75, 6.125) and (6.125, −2.5) in a 358-byte
+snapshot. The button proposed writes to slots 0 and 2 only. Chromium
+checked both signed limits, signed zero, a failed second mutation and
+dirty padding through slot 31. Invalid inputs trapped without changing
+a byte of memory. A separate test combined a size with 32 keyed rows.
+Official Swift compiled both screens to Wasm objects against Isomer.
+
+Native and Worker output matched on seven examples, including the
+unchanged bytes of six older guests. SwiftPM passed 186 compiler and
+45 reference tests. Both uncached Bazel tests, Linux ARM64 ABI and
+segment checks, Chromium and 4,097 Node cases each in Fast and
+Compatible passed.
+
+Game2048 now accepts the dragOffset declaration. Its next unsupported
+declaration is dragHorizontal, an optional Bool on line 71. Sizes
+remain read-only. Viewport inputs and collection writes are next.
+No performance runs were made.

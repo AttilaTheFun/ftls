@@ -67,8 +67,10 @@ new language frontends.
    and scrolling modifiers through simple View extension methods.
    Minor 2 renders one host-supplied record array. Its ForEach
    subtrees keep their identity across edits to row order and values.
-   Game2048 still needs collection writes and filtering, geometry
-   inputs, more optional types and sets.
+   Minor 3 preserves both binary64 components of a CGSize property
+   and resolves signed offsets in the guest. Next add viewport geometry
+   inputs, then staged collection writes. Game2048 also needs filtering,
+   more optional types and sets.
    LivingTypography needs custom document and motion state.
    Check the same source with official Swift. Preserve the trusted
    preview interface. Keep shared guests free of imports. Validate the

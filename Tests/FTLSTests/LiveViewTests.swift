@@ -367,3 +367,57 @@ private let board = #"""
         }
     }
 }
+
+private let dragProbe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct DragProbe: View {
+        @State private var taps = 0
+        @State private var dragOffset = CGSize.zero
+        @State private var visible = true
+        var body: some View {
+            VStack {
+                if visible {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.white)
+                        .offset(x: dragOffset.width, y: dragOffset.height)
+                }
+                Text("Taps \(taps)").offset(x: dragOffset.height, y: -2.5)
+                Button("Next") { taps += 1; visible = !visible }
+            }
+        }
+    }
+    """#
+
+@Test func snapshotSizeState() throws {
+    let compiler = Compiler.snapshotView()
+    let expected = try compiler.compile(dragProbe)
+    for spelling in ["dragOffset: CGSize = .zero", "dragOffset: CGSize = CGSize.zero"] {
+        let annotated = dragProbe.replacingOccurrences(of: "dragOffset = CGSize.zero", with: spelling)
+        #expect(try compiler.compile(annotated) == expected)
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(dragProbe) }
+    _ = try compiler.compile(board.replacingOccurrences(of: "var body:", with:
+        "@State private var distance = CGSize.zero\nvar body:")
+        .replacingOccurrences(of: "Text(\"Merging\")", with:
+            "Text(\"Merging\").offset(x: distance.width, y: distance.height)"))
+    for (from, to) in [
+        ("dragOffset = CGSize.zero", "dragOffset = .zero"),
+        ("dragOffset = CGSize.zero", "dragOffset: Int = CGSize.zero"),
+        ("CGSize.zero", "CGSize.zero()"), ("CGSize.zero", "CGSize.init()"),
+        ("CGSize.zero", "CGSize.infinity"), ("CGSize.zero", "CGPoint.zero"),
+        ("dragOffset.width", "taps.width"), ("dragOffset.width", "dragOffset.x"),
+        ("dragOffset.width", "dragOffset"), ("dragOffset.width", "other.width"),
+        ("if visible", "if dragOffset"), (#"\(taps)"#, #"\(dragOffset)"#),
+        ("x: dragOffset.width, y:", "y: dragOffset.height, x:"), (", y: -2.5", ""),
+        ("-2.5", "-65537"), ("-2.5", "65536.5"), ("-2.5", "1e999"),
+        ("-2.5", ".nan"), ("-2.5", ".infinity"), ("-2.5", "-.infinity"),
+        ("visible = !visible", "dragOffset = .zero"), ("taps += 1", "dragOffset.width = 2")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(dragProbe.replacingOccurrences(of: from, with: to))
+        }
+    }
+}

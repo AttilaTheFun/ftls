@@ -443,7 +443,7 @@ struct ViewBody {
                             guard case .int = type else { throw error(value, "expected an Int record field") }
                             try snapshot?.append(8, [0], source: .field(field))
                         } else if tree[value].kind == .reference, let live = tree.liveView,
-                           let slot = live.slots.firstIndex(where: { $0.name == tree.text(value) && !$0.isBool && $0.record == nil }) {
+                           let slot = live.slots.firstIndex(where: { $0.name == tree.text(value) && $0.isInt }) {
                             if live.shared { try call(.keyInt, UInt64(slot)) }
                             else { try call(.keyInt) }
                         } else if tree[value].kind == .conditional {
@@ -749,6 +749,25 @@ private extension ViewBody {
         case "background" where args.count == 1:
             let channels = try snapshotColor(args[0])
             try snapshot?.append(30, channels)
+        case "offset":
+            guard args.count == 2 else { throw error(id, "expected offset(x:y:)") }
+            var values: [UInt64] = []
+            var components: [SnapshotPlan.Component] = []
+            for (index, arg) in args.enumerated() {
+                let (label, value) = argument(arg)
+                guard label == (index == 0 ? "x" : "y") else { throw error(arg, "expected offset(x:y:)") }
+                if tree[value].kind == .member, let base = tree.children(value).first,
+                   tree[base].kind == .reference, let live = tree.liveView,
+                   let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
+                   case .size = live.slots[slot].kind, ["width", "height"].contains(tree.text(value)) {
+                    let bank = tree.text(value) == "width" ? 8192 : 11_264
+                    components.append(.init(argument: index, address: bank + 8 * slot))
+                    values.append(0)
+                } else {
+                    values.append(try dimension(value, signed: true))
+                }
+            }
+            try snapshot?.append(38, values, components: components)
         case "padding" where !args.isEmpty:
             guard args.count <= 2, args.allSatisfy({ argument($0).0 == "_" }) else { throw error(id, "invalid padding") }
             var mask: UInt64 = 15
