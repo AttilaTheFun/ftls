@@ -3863,3 +3863,35 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 28 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Captured array predicates in standalone Swift
+
+ARM64 and Wasm now support `firstIndex(where:)`, `filter` and
+`removeAll(where:)` on the bounded arrays above. A local predicate
+can read a changed ID and record its visits. The compiler rejects
+escaping functions, writes to the array under iteration and overlapping
+reads during removal. Two former mutable capture refusals now compile.
+A stock comparison checks that a shadowing variable wins and updates
+are visible.
+
+The comparisons exercise the search and removal patterns at
+AgentServerConnection.swift lines 329, 941 and 1458 and the filter
+and coordinate search at Game2048.swift lines 263 and 278. The
+standalone probes use integer IDs and plain records. Neither complete
+file advances past its first diagnostic in the table above. No
+additional Visor body or module is counted.
+
+Stock Swift 6.4.2 on Linux ARM64 and WASI and FTLS on both targets
+with optimization off and on matched all 2,378 outputs. The checks
+cover 396 predicate cases over lengths 0 through 32, 1,980 coordinate
+queries and two assignment cases. The test changes the captured ID
+before calling the predicate, checks visit order, counts calls and
+records a digest of the surviving IDs in order. Cases cover early exit, empty arrays,
+alternating matches, all matches and no matches. The assignment cases
+cover `a[s.i] = s.bump()` and `a[i] += f()` where `f` reads `a`.
+
+SwiftPM passed 216 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 28 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.

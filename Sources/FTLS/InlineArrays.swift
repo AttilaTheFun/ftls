@@ -35,15 +35,25 @@ extension ValueChecker {
         body.code += [.get(offset.first), .get(array.first), .binary(.ge, index.integer), .branch, .unreachable, .end]
     }
 
-    func inlineRead(_ array: Value, _ element: ValueType, _ offset: Value) -> Value {
+    func inlineRead(_ array: Value, _ element: ValueType, _ offset: Value, literal: Int? = nil) -> Value {
         checkIndex(array, offset)
+        // Constant subscripts still check the live count. Keep small local
+        // helpers within the same IR budget without a 32-way selection.
+        if let literal, (0..<ValueIndex.arrayCapacity).contains(literal) {
+            let width = index.lanes(element).count
+            return snapshot(Value(type: element, first: array.first + 1 + literal * width, count: width))
+        }
         let result = allocate(element)
         selectElement(array, element, offset.first) { copy($0, to: result.first) }
         return result
     }
 
     private func checkMutation(_ place: Place, at id: NodeID) throws {
-        guard place.mutable, !inDefault, localName == nil else {
+        if predicateInputs.contains(place.value.first) {
+            throw error(id, "predicate cannot mutate its input array")
+        }
+        if localName != nil { throw error(id, "local helpers cannot mutate arrays") }
+        guard place.mutable, !inDefault else {
             throw error(id, "expected a mutable array binding")
         }
         try checkRead(place.value, at: id)
@@ -51,10 +61,54 @@ extension ValueChecker {
 
     func appendInline(_ target: Place, _ element: ValueType, _ arg: NodeID, at id: NodeID) throws {
         try checkMutation(target, at: id)
-        let value = try require(arg, element)
-        let count = target.value.first
-        selectElement(target.value, element, count) { copy(value, to: $0.first) }
+        try appendValue(require(arg, element), to: target.value)
+    }
+
+    private func appendValue(_ value: Value, to array: Value) {
+        let count = array.first
+        selectElement(array, value.type, count) { copy(value, to: $0.first) }
         body.code += [.get(count), .literal(index.integer, 1), .binary(.add, index.integer), .set(count)]
+    }
+
+    // Evaluate once per visited element, in source order. The predicate
+    // reads live captures. Only an accepted element enters the new array.
+    func inlinePredicate(_ id: NodeID, _ method: String, _ source: Value, _ element: ValueType,
+                         base: NodeID, evaluate: (Value) throws -> Value) throws -> Value {
+        let input = place(base)
+        let previous = removingFrom
+        if method == "removeAll" {
+            guard discardedExpression == id, let input else {
+                throw error(id, "removeAll requires a mutable array and a discarded result")
+            }
+            try checkMutation(input, at: id)
+            removingFrom = input.value.first
+        }
+        if let input { predicateInputs.append(input.value.first) }
+        defer {
+            if input != nil { predicateInputs.removeLast() }
+            removingFrom = previous
+        }
+
+        let integer = ValueType.scalar(index.integer)
+        let result = zero(method == "firstIndex" ? .optional(integer) : source.type)
+        let offset = zero(integer)
+        body.code += [.loop, .get(offset.first), .get(source.first), .binary(.lt, index.integer), .test]
+        let item = inlineRead(source, element, offset)
+        push(try evaluate(item))
+        if method == "removeAll" { body.code.append(.not) }
+        body.code.append(.branch)
+        if method == "firstIndex" {
+            body.code += [.literal(.bool, 1), .set(result.first), .get(offset.first), .set(result.first + 1), .breakLoop]
+        } else {
+            appendValue(item, to: result)
+        }
+        body.code += [.end, .get(offset.first), .literal(index.integer, 1),
+                      .binary(.wrapAdd, index.integer), .set(offset.first), .repeatLoop]
+        if method == "removeAll", let input {
+            copy(result, to: input.value.first)
+            return .void
+        }
+        return result
     }
 
     func inlineAssignment(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws -> Bool {

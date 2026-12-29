@@ -504,3 +504,50 @@ func rejectInvalidTuples(_ source: String) {
         }
     }
 }
+
+@Test func standaloneArrayPredicates() throws {
+    let source = """
+        struct Row { let id: Int; let shown: Bool }
+        func update(_ id: Int) -> Int {
+            var rows: [Row] = [Row(id: 3, shown: true)]
+            var query = 0
+            func matches(_ row: Row) -> Bool { row.id == query }
+            query = id
+            let next = Row(id: id, shown: false)
+            if let i = rows.firstIndex(where: matches) { rows[i] = next }
+            else { rows.append(next) }
+            let original = rows
+            rows.removeAll(where: { $0.id == id && !$0.shown })
+            let shown = original.filter { row in row.shown }
+            rows.removeAll { _ in false }
+            return shown.count + rows.count
+        }
+        """
+    let refusals = [
+        ("func f(_ fn: @escaping (Int) -> Bool) {}", "escaping closures"),
+        ("func f() -> (Int) -> Bool { return { $0 > 0 } }", "escaping closures"),
+        ("func f() { let p = { x in x == 0 } }", "escaping closures"),
+        ("func f() { func p(_ x: Int) -> Bool { x > 0 }; let q = p }", "escaping local functions"),
+        ("func f() { var a: [Int] = [1]; a.removeAll { a.append($0) } }", "predicate cannot mutate"),
+        ("func f() { var a: [Int] = [1]; let b = a.filter { a.append($0) } }", "predicate cannot mutate"),
+        ("func f() { var a: [Int] = [1]; let i = a.firstIndex(where: { x in a[0] = x; return true }) }", "array mutation"),
+        ("func f() { var a: [Int] = [1]; a.removeAll { $0 == a[0] } }", "overlapping access"),
+        ("func f() { var a: [Int] = [1]; func p(_ x: Int) -> Bool { x == a[0] }; a.removeAll(where: p) }", "overlapping access"),
+        ("func f() { var a: [Int] = [1]; func p(_ x: Int) -> Bool { a[0] = x; return true }; a.removeAll(where: p) }",
+         "local helpers cannot mutate arrays"),
+        ("func f() { let a: [Int] = [1]; a.removeAll { $0 == 1 } }", "mutable array"),
+        ("func f() { var a: [Int] = []; let b = a.filter { $0 + 1 } }", "expected Bool"),
+        ("func f() { var a: [Int] = []; func p(_ x: Int) -> Int { x }; let b = a.filter(p) }", "local predicate")
+    ]
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        _ = try fast.compile(source, to: target)
+        for (input, reason) in refusals {
+            do {
+                _ = try fast.compile(input, to: target)
+                Issue.record("accepted \(input)")
+            } catch let diagnostic as CompilerDiagnostic {
+                #expect(diagnostic.message.contains(reason), "\(input) \(diagnostic.message)")
+            }
+        }
+    }
+}

@@ -282,8 +282,93 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
             a[i] = 9
             return a[i]
         }
+
+        struct Row {
+            let id: Int
+            let row: Int
+            let col: Int
+            let merging: Bool
+        }
+
+        struct Cursor {
+            var i: Int
+            mutating func bump() -> Int {
+                i += 1
+                return i + 10
+            }
+        }
+
+        func shadow(_ x: Int) -> Int {
+            var x = 2
+            func g() -> Int { return x }
+            x += 1
+            return g()
+        }
+
+        public func evaluation(_ i: Int) -> Int {
+            if shadow(i) != 3 { return -1 }
+            var s = Cursor(i: i)
+            var a: [Int] = [3, 5, 7]
+            func f() -> Int { a[0] + a[1] }
+            a[s.i] = s.bump()
+            a[i] += f()
+            return a[0] * 10000 + a[1] * 100 + a[2]
+        }
+
+        public func visited(_ n: Int, _ mode: Int, _ op: Int) -> Int {
+            var rows: [Row] = []
+            for i in 0..<n {
+                rows.append(Row(id: i, row: i / 4, col: i % 4, merging: i % 2 == 0))
+            }
+            var visits = 0
+            var id = -1
+            func matches(_ item: Row) -> Bool {
+                visits = item.id == visits ? visits : -1000
+                visits += 1
+                return mode == 0 || mode == 1 && item.merging || mode == 2 && item.id == id
+            }
+            id = n / 2
+            if op == 0 {
+                let found = rows.firstIndex(where: { matches($0) })
+                return (found ?? -1) * 100 + visits
+            }
+            if op == 1 {
+                rows = rows.filter(matches)
+            } else {
+                rows.removeAll { item in matches(item) }
+            }
+            var result = visits * 100 + rows.count
+            for i in 0..<rows.count { result = (result * 37 + rows[i].id) % 10000019 }
+            return result
+        }
+
+        public func locate(_ n: Int, _ row: Int, _ col: Int) -> Int {
+            var tiles: [Row] = []
+            for i in 0..<n {
+                tiles.append(Row(id: i, row: i / 4, col: i % 4, merging: i % 2 == 0))
+            }
+            var updated = tiles.filter { !$0.merging }
+            if let index = updated.firstIndex(where: { $0.row == row && $0.col == col }) {
+                let id = updated[index].id
+                updated.removeAll(where: { $0.id == id && !$0.merging })
+                return 1000 * id + 100 * updated.count + index
+            }
+            return -1
+        }
         """
-    let main = "for i in 0...32 { print(arrayProbe(i)) }; print(indexed(0))"
+    let main = """
+        for i in 0...32 { print(arrayProbe(i)) }
+        print(indexed(0))
+        for i in 0...1 { print(evaluation(i)) }
+        for n in 0...32 {
+            for mode in 0...3 {
+                for op in 0...2 { print(visited(n, mode, op)) }
+            }
+            for row in -1...8 {
+                for col in -1...4 { print(locate(n, row, col)) }
+            }
+        }
+        """
     try (source + "\n" + main).write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
     try linkNative(["swiftc", path("main.swift"), "-o", path("stock")])
     let expected = try run([path("stock")])
@@ -295,6 +380,11 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
                 const {exports:f}=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])));
                 for(let i=0;i<=32;i++) console.log(f.arrayProbe(i));
                 console.log(f.indexed(0));
+                for(let i=0;i<=1;i++) console.log(f.evaluation(i));
+                for(let n=0;n<=32;n++){
+                    for(let m=0;m<=3;m++) for(let op=0;op<=2;op++) console.log(f.visited(n,m,op));
+                    for(let r=-1;r<=8;r++) for(let c=-1;c<=4;c++) console.log(f.locate(n,r,c));
+                }
                 for (const [fn,i] of [[f.arrayProbe,33],[f.indexed,-1],[f.indexed,1]]) {
                     require("assert").throws(()=>fn(i), WebAssembly.RuntimeError);
                 }
@@ -306,6 +396,9 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
             let api = """
                 @_silgen_name("arrayProbe") func arrayProbe(_ n: Int) -> Int
                 @_silgen_name("indexed") func indexed(_ i: Int) -> Int
+                @_silgen_name("evaluation") func evaluation(_ i: Int) -> Int
+                @_silgen_name("visited") func visited(_ n: Int, _ mode: Int, _ op: Int) -> Int
+                @_silgen_name("locate") func locate(_ n: Int, _ row: Int, _ col: Int) -> Int
                 """
             try (api + "\n" + main).write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
             try linkNative(["swiftc", path("main.swift"), path("arrays.o"), "-o", path("arrays")])

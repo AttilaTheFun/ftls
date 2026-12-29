@@ -22,14 +22,20 @@ private let compiler = Compiler(configuration: .init(typeChecking: .fast))
     "func f(_ x: Bool) -> Int { let n: Int; if x { n = 1 }; return n }",
     "func f(_ x: Bool) -> Int { let n: Int; if x { n = 1 }; n = 2; return n }",
     "func f(_ x: Bool) { let n: Int; while x { n = 1 } }",
-    "func f() -> Int { var n = 1; func g() -> Int { return n }; return g() }",
-    "func f(_ x: Int) -> Int { var x = 2; func g() -> Int { return x }; return g() }",
     "func f() -> Int { let x: Int; func g() -> Int { x = 2; return x }; return x }",
     "func f() -> Int { func g() -> Int { return g() }; return g() }",
     "func f() -> Int { func g(_ n: Int) -> Int { return n }; return g() }",
 ])
 func unsupportedRotationSyntax(_ source: String) {
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source) }
+}
+
+@Test(arguments: [
+    "func f() -> Int { var n = 1; func g() -> Int { return n }; return g() }",
+    "func f(_ x: Int) -> Int { var x = 2; func g() -> Int { return x }; return g() }",
+])
+func mutableScalarCaptures(_ source: String) throws {
+    _ = try compiler.compile(source)
 }
 
 @Test func nestedScopeAndTuples() throws {
