@@ -4,10 +4,10 @@ The [first headless comparison](Documentation/HeadlessResults.md) measured
 partial Storybook and Visor builds. Both improved isolated edit compilation.
 Neither improved whole-application build times. The first priority is to
 compile more of the Swift applications and measure the effect on edits.
-Keep Playground on the Swift path so it can ship independently of the
+Keep Shaker on the Swift path so it can ship independently of the
 new language frontends.
 
-## Swift applications and Playground
+## Swift applications and Shaker
 
 1. Repeat the [expanded correctness runs](Documentation/HeadlessResults.md#expanded-headless-verification)
    on a quiet machine with the [alternating runner](Documentation/Applications.md#paired-application-measurements).
@@ -53,13 +53,15 @@ new language frontends.
    with real headless toggle interactions, including the disabled switch,
    text updates and state persistence across rerenders.
    Continue into Isomer libraries, graphical applications and Wasm.
-5. Build on the [browser Worker](Tools/BrowserWorker/README.md) for the
-   Playground app in the Shaker repository. Keep the official compiler
-   available and make FTLS opt-in. The original Counter now runs through
-   a versioned Wasm view adapter with one host-owned Int. Expand the
+5. Expand the [browser Worker](Tools/BrowserWorker/README.md) in
+   [Shaker](https://github.com/AttilaTheFun/shaker). The official
+   compiler remains the default. In a locally staged build, select
+   `?compiler=ftls` to run the original [Counter](Progress.md#counter-in-a-browser-worker)
+   through a versioned Wasm view adapter with one host-owned Int. Expand the
    verified subset to multiple properties, conditional view identity
    and state migration. Check the same source with official Swift.
-   Compare compressed downloads, startup, memory and edit-to-render time.
+   Track compressed download sizes and compare startup, peak memory
+   and edit-to-render time.
    Use the [Float batch adapter](Tools/BrowserWorker/README.md#batch-an-ordinary-swift-function)
    for geometry. The [literal modifier interface](Tools/BrowserWorker/README.md#specialize-a-chain-of-value-returning-methods)
    specializes ordinary Swift calls into a versioned command table.
@@ -130,7 +132,7 @@ Objective-C interoperability.
     rebuild the right dependents and produce the same behavior as a clean
     build. Report compiler and linker time separately, including which
     sources each toolchain compiled. Once C can run in the browser, add
-    a C example to Playground using the same in-memory Wasm compiler.
+    a C example to Shaker using the same in-memory Wasm compiler.
 
 ## Self-hosting and verification
 

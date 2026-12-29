@@ -2444,6 +2444,26 @@ matched the 123 pinned VisorProtocol sources. Node passed the Unicode
 sweep in Fast and Compatible. Debug and optimized Chromium checks
 passed the scalar and screen tests including checked overflow.
 
+On the [Shaker 0.65.0 test site](https://github.com/AttilaTheFun/shaker/pull/157)
+at 4087347, Chromium compiled and ran the original Counter with both
+compilers. The site staged FTLS 87b01e8 from local sources. The
+prelinked host and the stock tools from Shaker 0.63.1 used the same
+Shaker 0.65.0 SDK with Isomer 0.82.1. The default path requested no
+FTLS files. With `?compiler=ftls`, the first compile
+loaded the compiler and the first run loaded the host. Removing the
+option after a missing adapter restored the stock Worker on reload.
+
+| Unique first-build assets | Gzip bytes |
+| --- | ---: |
+| FTLS compiler and scripts | 2,959,219 |
+| Prelinked SwiftUI host | 6,829,748 |
+| **FTLS total** | 9,788,967 |
+| **Stock total** including compiler, linker, SDK bundle, manifest and scripts | 85,791,948 |
+
+The check counted each requested compiler file once, using the existing
+gzip files and `gzip -6 -n` for the rest. It excluded shared page assets,
+headers and repeat requests. Startup and edit latency remain unmeasured.
+
 ### Mixed VisorServices implementations
 
 At ef7a80b, the unmodified Visor e9b66cf sources built into the Linux
@@ -2500,6 +2520,13 @@ thresholds, a return to the first inputs, a shorter result in reused
 memory, a 64-operation path, fuel exhaustion and a nonfinite argument
 in one branch. The two parsers agreed on Wasm bytes for an if expression,
 a ternary and a chain split across bindings.
+
+Shaker independently ran the Worker bundle from 57c119c in Studio
+with Chromium and WebGPU. With the function named `finish` and weight
+set to 2.65 kg, weathering 0.76 selected rusty steel at 1.72 kg. A
+stray brace produced a diagnostic. Moving weathering back to 0.23
+restored oak at 2.65 kg while the diagnostic stayed visible. The last
+working function handled the change without recompilation.
 
 The [Swift decoder](Tools/BrowserWorker/README.md#decoding-in-a-swift-host)
 checked three buffers from a single Chromium instance. Native FTLS on
