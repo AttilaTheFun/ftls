@@ -85,7 +85,8 @@ new language frontends.
    sizes, directions and moving IDs drive conditional tile geometry.
    Child views can switch on an Int input to choose a color. Text
    supports conditional foregrounds, font sizes, weights and rounded
-   design. Next handle ranges and keyed partitions.
+   design. Literal ranges lay out fixed grids. Next preserve IDs and
+   draw order across complementary filters on keyed records.
    Compare compiling Isomer's own views with extending
    the snapshot protocol before adding the proposed 3.7 input,
    lifecycle and animation operations.
