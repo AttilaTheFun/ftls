@@ -1106,8 +1106,68 @@ struct Probe: View {
                 check(large.g.ftls_action3_1() === 3 && large.cell(8456) === 1n);
                 check(memory.subarray(12800+64,14848).every(x=>x===0));
             }
+            async function testOptionalBool() {
+                const source = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct AxisProbe: View {
+                        @State private var axis: Bool? = nil
+                        @State private var count = 0
+                        var body: some View {
+                            VStack {
+                                if axis == nil { Text("Unlocked") }
+                                if axis != nil { Text("Locked") }
+                                if axis ?? false { Text("Horizontal") }
+                                if axis ?? true { Text("Default horizontal") }
+                                Text("Taps \(count)")
+                                Button("Horizontal") { axis = true; count += 1 }
+                                Button("Vertical") { count += 1; axis = false }
+                                Button("Release") { axis = nil }
+                            }
+                        }
+                    }`;
+                const {g,b,word,half,cell,put,records} = await snapshot(source);
+                check(half(4) === 6 && half(25) === 0x0405 && cell(29) === 0n);
+                check(word(62) === 3 && word(78) === 3 && word(94) === 1);
+                const conditions = ["1,0,0,1","0,1,0,0","0,1,1,1"];
+                const bytes = new Uint8Array(b.buffer);
+                function render(tag,count) {
+                    const frame = records();
+                    check(half(16388) === 6 && cell(8192) === BigInt(tag));
+                    check(frame.filter(r=>r.op===18).map(r=>r.args[0]).join() === conditions[tag]);
+                    check(frame.find(r=>r.op===8).args[0] === BigInt(count));
+                    return frame.filter(r=>r.op===12).map(r=>r.id).join();
+                }
+                const buttons = render(0,0);
+                for (const [action,mask,tag,count] of [[0,3,2,1],[1,3,1,2],[2,1,0,2],[2,1,0,2]]) {
+                    const before = bytes.slice(8192,8448);
+                    check(g["ftls_action3_"+action]() === mask);
+                    check(before.every((x,i)=>x===bytes[8192+i]));
+                    check(cell(8448) === BigInt(tag) && cell(8456) === BigInt(count));
+                    bytes.copyWithin(8192,8448,8704);
+                    check(render(tag,count) === buttons);
+                }
+                for (const [current,candidate] of [[3,3],[1n<<32n,1n<<32n],[1,2],[0,3]]) {
+                    put(8192,current);
+                    put(8448,candidate);
+                    for (const fn of [g.ftls_plan3,g.ftls_action3_0]) {
+                        const prior = bytes.slice();
+                        let trapped = false;
+                        try { fn(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                        check(trapped && prior.every((x,i)=>x===bytes[i]));
+                    }
+                }
+                const late = await snapshot(source,2);
+                for (const fn of [late.g.ftls_action3_0,late.g.ftls_action3_1]) {
+                    let trapped = false;
+                    try { fn(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                    check(trapped && late.cell(8448)===0n && late.cell(8456)===0n);
+                }
+            }
             try {
                 await testBranches();
+                await testOptionalBool();
                 await testReplacements();
                 await testViewport();
                 await testSizes();

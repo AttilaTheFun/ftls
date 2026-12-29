@@ -566,3 +566,50 @@ private let standings = #"""
     #expect(try compiler.compile(sample) == compiler.compile(explicit))
     try refused(sample.replacingOccurrences(of: ".up", with: ".invalid"), "enum case", at: "invalid")
 }
+
+private let axisProbe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct AxisProbe: View {
+        @State private var axis: Bool? = nil
+        @State private var count = 0
+        var body: some View {
+            VStack {
+                if axis == nil { Text("Unlocked") }
+                if axis != nil { Text("Locked") }
+                if axis ?? false { Text("Horizontal") }
+                if axis ?? true { Text("Default horizontal") }
+                Text("Taps \(count)")
+                Button("Horizontal") { axis = true; count += 1 }
+                Button("Vertical") { count += 1; axis = false }
+                Button("Release") { axis = nil }
+            }
+        }
+    }
+    """#
+
+@Test func snapshotOptionalBool() throws {
+    let compiler = Compiler.snapshotView()
+    let empty = try compiler.compile(axisProbe)
+    let locked = try compiler.compile(axisProbe.replacingOccurrences(of: "Bool? = nil", with: "Bool? = false"))
+    let horizontal = try compiler.compile(axisProbe.replacingOccurrences(of: "Bool? = nil", with: "Bool? = true"))
+    #expect(empty != locked && empty != horizontal && horizontal != locked)
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(axisProbe) }
+    _ = try compiler.compile(axisProbe.replacingOccurrences(of: "axis == nil", with: "!(axis != nil)"))
+    for (from,to) in [
+        ("Bool? = nil","Bool? = 0"), ("Bool? = nil","Bool = nil"),
+        ("Bool? = nil","Bool?? = nil"), ("Bool? = nil","Int? = nil"),
+        ("axis == nil","axis"), ("axis != nil","count != nil"),
+        ("axis ?? true","axis ?? count"), ("axis ?? false","axis ?? nil"),
+        ("axis ?? true","axis ?? 0"), ("axis ?? true","axis && true"),
+        ("axis = true","axis = 1"), ("axis = true","axis = !axis"),
+        ("axis = nil","axis += 1"), ("axis = nil","axis = false; axis = nil"),
+        (#"\(count)"#, #"\(axis)"#)
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(axisProbe.replacingOccurrences(of: from, with: to))
+        }
+    }
+}

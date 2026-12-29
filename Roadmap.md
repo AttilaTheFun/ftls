@@ -71,8 +71,14 @@ new language frontends.
    and resolves signed offsets in the guest. Minor 4 gives a root
    GeometryReader the preview's content size, including zero on the
    first layout. Minor 5 adds staged replacement or reset of a whole
-   record array. Game2048 still needs individual row changes, filtering,
-   more optional types and sets.
+   record array. Minor 6 starts with optional Bool. Complete the agreed
+   state and rendering contract with optional enum and set slots,
+   writable sizes, dynamic rows and keyed partitions. Implement ordinary
+   Swift helpers in the shared checker and backends. Compare compiling
+   Isomer's own views with extending the snapshot protocol before adding
+   the proposed 3.7 input, lifecycle and animation operations.
+   Require deterministic move replay and a working host before calling
+   Game2048 playable.
    LivingTypography needs custom document and motion state.
    Check the same source with official Swift. Preserve the trusted
    preview interface. Keep shared guests free of imports. Validate the

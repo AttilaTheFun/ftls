@@ -438,6 +438,11 @@ logical points, initially zero, at 8704 and 8712. Measure the outer
 preview independently and coalesce resizes. The plan reuses the same
 state on resize. Check the private validator signature in the
 [function type table](../../Documentation/SharedViews.md#guest-function-types-by-minor-version).
+A Bool? slot requires 3.6. Check the whole u64 cell in both banks
+and the initial descriptor. Zero means nil, one means false and two
+means true. Preserve these values by name and type when slots move.
+Reject a switch to a plain Bool. The other 3.6 assignments are reserved
+for later implementations. Reject any unsupported use before install.
 Every frame uses the schema’s minor version.
 Keep using `sharedView:true` for FTV2. The two guest formats have
 different exports.

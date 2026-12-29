@@ -2,7 +2,7 @@
 // Helper functions use the normal Swift expression checker and scalar ABI.
 extension WebAssembly {
     static func snapshot(_ plan: SnapshotPlan, values: ValueIndex, configuration: Configuration) throws -> [UInt8] {
-        let mutations = plan.targets.count - plan.replacements.count
+        let mutations = plan.targets.count - plan.replacements.count - plan.optionalWrites.count
         guard values.imports.isEmpty, values.functions.count == mutations + 1,
               configuration.wasmFloatBatch == nil else {
             throw plan.file.error(0, "expected a standalone snapshot")
@@ -63,7 +63,10 @@ extension WebAssembly {
                 let target = plan.targets[update]
                 mask |= 1 << target
                 action.literal(.i32, UInt64(8448 + 8 * target))
-                if let rows = plan.replacements[update] {
+                if let tag = plan.optionalWrites[update] {
+                    action.consumeFuel()
+                    action.literal(.i32, tag)
+                } else if let rows = plan.replacements[update] {
                     action.consumeFuel()
                     action.literal(.i32, UInt64(rows.count / 8))
                 } else {
@@ -117,6 +120,10 @@ private extension WasmBuffer {
     mutating func readSource(_ source: SnapshotPlan.Source, inverted: Bool = false) {
         switch source {
         case .state(let slot): readState(slot, inverted: inverted)
+        case .equalsTag(let slot, let tag):
+            readState(slot)
+            literal(.i32, tag)
+            byte(inverted ? 0x47 : 0x46) // i32.ne / i32.eq
         case .field(let field):
             local(0x20, 2)
             bytes += [0x28,2,UInt8(field * 8)]
@@ -148,6 +155,17 @@ private extension WasmBuffer {
     // both infinities fail the same bound before any state is written.
     mutating func validateInputs(_ plan: SnapshotPlan) {
         byte(0) // no locals
+        for slot in plan.optionalSlots {
+            let current = 8192 + slot * 8
+            loadCell(current)
+            literal(.i64, 2)
+            byte(0x56) // i64.gt_u, including any nonzero high half
+            trapIf()
+            loadCell(current)
+            loadCell(current + 256)
+            byte(0x52) // i64.ne
+            trapIf()
+        }
         if plan.viewport {
             // Ordered comparisons reject NaN. Both signs of zero are valid.
             for address in [8704, 8712] {
