@@ -14,6 +14,25 @@ extension ValueChecker {
         return resolve(tree.text(id))
     }
 
+    // A qualified function value selects static methods on that exact
+    // type. Unqualified names may also resolve to a module function.
+    private func namedTransforms(_ reference: NodeID) -> [Int]? {
+        let name = tree.text(reference)
+        guard let slots = index.overloads[name] else { return nil }
+        if tree[reference].kind == .reference, local(name) == nil, localFunctions[name] == nil {
+            return slots.filter {
+                let fn = index.functions[$0]
+                return fn.receiver == nil && (fn.owner == info.owner || fn.owner == nil)
+            }
+        }
+        guard tree[reference].kind == .member, name != "init",
+              let qualifier = tree.children(reference).first, let owner = staticBase(qualifier) else { return nil }
+        return slots.filter {
+            let fn = index.functions[$0]
+            return fn.owner == owner && fn.function.kind == .typeMethod
+        }
+    }
+
     func getter(_ name: String, owner: ValueType, static isStatic: Bool) -> Int? {
         index.overloads[name]?.first {
             let f = index.functions[$0]
@@ -376,24 +395,6 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
-            if name == "flatMap", args.count == 1, args[0].label == "_", tree[args[0].value].kind == .reference,
-               local(tree.text(args[0].value)) == nil, localFunctions[tree.text(args[0].value)] == nil,
-               let slots = index.overloads[tree.text(args[0].value)] {
-                let input = try expr(base)
-                guard case .optional(let payload) = input.type else { throw error(id, "expected an Optional") }
-                let matches = slots.filter { slot in
-                    let fn = index.functions[slot]
-                    return visible(fn) && fn.receiver == nil && (fn.owner == info.owner || fn.owner == nil) &&
-                        fn.parameters.count == 1 && fn.parameters[0].type == payload && !fn.function.isThrowing &&
-                        fn.result.payload != fn.result
-                }
-                guard matches.count == 1, let slot = matches.first else { throw error(id, "expected a unique flatMap function") }
-                body.code += [.get(input.first), .branch]
-                let mark = temporaries.count
-                let item = Value(type: payload, first: input.first + 1, count: input.count - 1)
-                let result = try emitCall(slot, nil, [item], at: id)
-                return try finishOptional(result, mark: mark, at: id)
-            }
             if (name == "map" || name == "mapValues"), args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .member, let qualifier = tree.children(args[0].value).first,
                let owner = staticBase(qualifier), case .record(let item) = owner,
@@ -429,6 +430,23 @@ extension ValueChecker {
                 body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                               .set(i.first), .repeatLoop]
                 return try acceptOwned(output, at: id)
+            }
+            if name == "flatMap" || name == "map", args.count == 1, args[0].label == "_",
+               let slots = namedTransforms(args[0].value) {
+                let input = try expr(base)
+                guard case .optional(let payload) = input.type else { throw error(id, "expected an Optional") }
+                let matches = slots.filter { slot in
+                    let fn = index.functions[slot]
+                    return visible(fn) && !fn.function.isThrowing && fn.parameters.count == 1 &&
+                        fn.parameters[0].type == payload && fn.result != .void &&
+                        (fn.result.payload != fn.result) == (name == "flatMap")
+                }
+                guard matches.count == 1, let slot = matches.first else { throw error(id, "expected a unique \(name) function") }
+                body.code += [.get(input.first), .branch]
+                let mark = temporaries.count
+                let item = Value(type: payload, first: input.first + 1, count: input.count - 1)
+                let result = try emitCall(slot, nil, [item], at: id)
+                return try finishOptional(result, mark: mark, at: id)
             }
             if name == "compactMap", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .functionReference,

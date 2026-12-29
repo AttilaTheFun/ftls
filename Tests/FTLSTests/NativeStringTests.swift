@@ -55,6 +55,43 @@ func splitKeepsSubstringElements(_ mode: Configuration.TypeChecking) throws {
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
 }
 
+@Test(arguments: [Configuration.TypeChecking.fast, .compatible])
+func internalRecordMethodsAcrossFiles(_ mode: Configuration.TypeChecking) throws {
+    let compiler = Compiler(configuration: .init(typeChecking: mode), module: NativeModule("Tokens", runtime: true))
+    let record = """
+        public struct Token: Hashable {
+            public let text: String
+            public init(text: String) { self.text = text }
+            static func unpack(_ part: Substring) -> String { String(part.dropFirst()) }
+            func search(_ alternate: String) -> String {
+                let parts = text.split(separator: "/", omittingEmptySubsequences: true)
+                let match = parts.first(where: { $0.hasPrefix("+") }) ?? parts.first(where: { $0.hasPrefix("-") })
+                return match.map(Self.unpack) ?? alternate
+            }
+        }
+        """
+    let client = """
+        public func read(_ s: String) -> String {
+            let token = Token(text: s)
+            return token.search("missing")
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Token.swift", source: record))
+    session.update(SourceFile(name: "Use.swift", source: client))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("read"))
+    #expect(!declarations.contains("unpack") && !declarations.contains("search"))
+    for access in ["private", "fileprivate"] {
+        let restricted = record.replacingOccurrences(of: "func search", with: access + " func search")
+        session.update(SourceFile(name: "Token.swift", source: restricted))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+}
+
 @Test func enumRawValueInvalidation() throws {
     let original = """
         public enum Status: String, CaseIterable {

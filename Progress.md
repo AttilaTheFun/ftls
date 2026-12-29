@@ -2681,6 +2681,10 @@ next ten changes.
 | `7518ea56` | `2e1a57e` | Refused | Same first error in AgentProxyEntryCheck.swift |
 | `9087f9d6` | `9ebc821` | Refused | Expected a literal field default or explicit type in ServerControls.swift line 31 |
 
+Visor main `b52285e7` has the same protocol sources as `9087f9d6`.
+A probe with `c66384e` stopped on the internal instance method in
+AgentModel.swift line 33, diagnosed as an unsupported public initializer.
+
 ### Labeled enum payloads
 
 The native parser and SwiftSyntax adapter now preserve a single associated
@@ -2935,3 +2939,22 @@ the preserved inputs caught the earlier BundlePair.o and Inbox.o
 failures. The earlier whole-module object and all three rebuilt objects
 passed. SwiftPM passed 169 tests, Reference passed 43, both Bazel
 targets passed and Node checked 4,097 inputs twice.
+
+### Internal record calls and optional search results
+
+Linux ARM64 now compiles internal instance methods on supported public
+records, including calls from another file. The methods remain outside
+the public interface. Optional map and flatMap can call a static method
+qualified by its owner. If the right side of `??` has no type hint, its
+checked result can determine whether to keep the optional tag. The right
+side runs only on the nil path.
+
+A stock Swift client called an internal method through a public function
+in another file. It exercised first match, second match and both missing
+with a single object and separate objects. Both links passed. In-memory
+tests verified the emitted API and rejection of private and fileprivate
+calls across files under Fast and Compatible. SwiftPM passed 170 tests,
+Reference passed 43, both Bazel targets passed and Node checked 4,097
+inputs per mode.
+The full module at Visor `b52285e7` now reaches the String range search
+in AgentCatalog.swift line 88.

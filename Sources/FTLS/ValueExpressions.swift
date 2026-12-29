@@ -433,24 +433,21 @@ extension ValueChecker {
         let context = expected?.payload ?? hint(rhs)?.payload
         let left = try expr(lhs, expected: context.map(ValueType.optional))
         guard case .optional(let payload) = left.type else { throw error(id, "expected an optional") }
-        if expected == left.type || (expected == nil && hint(rhs) == left.type) {
-            // A failable fallback can itself be nil. Keep the existing
-            // discriminator and evaluate that fallback only on the nil path.
-            let result = allocate(left.type)
-            body.code += [.get(left.first), .branch]
-            initializeResult(result, from: left)
-            body.code.append(.alternate)
-            initializeResult(result, from: try require(rhs, left.type))
-            body.code.append(.end)
-            return index.managed(left.type) ? try acceptOwned(result, at: id) : result
-        }
-        let result = allocate(payload)
-        body.code += [.get(left.first), .branch]
-        initializeResult(result, from: Value(type: payload, first: left.first + 1, count: left.count - 1))
+        // Emit the nil path first. A search or other transform may have
+        // no type hint, so use the checked fallback to select T or T?.
+        body.code += [.get(left.first), .not, .branch]
+        let mark = temporaries.count
+        let optional = expected == left.type || (expected == nil && (hint(rhs) == left.type || tree.text(rhs) == "nil"))
+        let fallback = try expr(rhs, expected: optional ? left.type : payload)
+        let keepTag = optional || (expected == nil && fallback.type == left.type)
+        let result = allocate(keepTag ? left.type : payload)
+        initializeResult(result, from: try coerce(fallback, to: result.type, at: rhs))
+        _ = endOperands(mark, preserving: .void)
         body.code.append(.alternate)
-        initializeResult(result, from: try require(rhs, payload))
+        let present = Value(type: payload, first: left.first + 1, count: left.count - 1)
+        initializeResult(result, from: keepTag ? left : present)
         body.code.append(.end)
-        return index.managed(payload) ? try acceptOwned(result, at: id) : result
+        return index.managed(result.type) ? try acceptOwned(result, at: id) : result
     }
 
     private func binaryExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
