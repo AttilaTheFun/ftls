@@ -505,6 +505,43 @@ func rejectInvalidTuples(_ source: String) {
     }
 }
 
+@Test func standaloneRowSearches() throws {
+    let input = """
+        struct Row { let id: Int; var value: Int; let active: Bool }
+        func lookup(_ key: Int) -> Int {
+            var rows: [Row] = [Row(id: 1, value: 5, active: true)]
+            func matches(_ item: Row) -> Bool { item.id == key }
+            let saved = rows.first(where: matches)
+            rows[0].value = 42
+            if rows.contains(where: { $0.active && $0.id == key }) {
+                return saved?.value ?? 0
+            }
+            return rows.first { item in item.id == key }?.value ?? -1
+        }
+        func scalar(_ key: Int) -> Int {
+            let values: [Int] = [1, 2]
+            return values.first { $0 > key } ?? 0
+        }
+        """
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        _ = try fast.compile(input, to: target)
+        for bad in [
+            "a.first { $0 + 1 }", "a.contains(where: { $0 })", "a.first({ $0 > 0 })",
+            "a.contains { a.append($0) }", "a.first { a.append($0) }",
+            "a.first(where: wrong)", "a.contains(where: wrong)", "a.first { $0 > 0 }?.missing"
+        ] {
+            let source = """
+                func f() {
+                    var a: [Int] = [1]
+                    func wrong(_ value: Int) -> Int { value }
+                    let result = \(bad)
+                }
+                """
+            #expect(throws: CompilerDiagnostic.self, "\(bad)") { try fast.compile(source, to: target) }
+        }
+    }
+}
+
 @Test func standaloneArrayPredicates() throws {
     let source = """
         struct Row { let id: Int; let shown: Bool }

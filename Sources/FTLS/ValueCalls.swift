@@ -336,8 +336,8 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
-            if index.standalone, ["firstIndex", "filter", "removeAll"].contains(name),
-               args.count == 1, args[0].label == (name == "filter" ? "_" : "where"),
+            if index.standalone, let predicate = ArrayPredicate(rawValue: name),
+               args.count == 1, args[0].label == (predicate == .filter ? "_" : "where"),
                tree[args[0].value].kind == .reference, local(tree.text(args[0].value)) == nil,
                let helper = localFunctions[tree.text(args[0].value)] {
                 let source = try expr(base)
@@ -345,7 +345,7 @@ extension ValueChecker {
                       helper.parameters.map(\.type) == [element], helper.result.type == .bool else {
                     throw error(id, "expected a local predicate from array element to Bool")
                 }
-                return try inlinePredicate(id, name, source, element, base: base) { item in
+                return try inlinePredicate(id, predicate, source, element, base: base) { item in
                     try callLocal(helper, [item], at: id)
                 }
             }

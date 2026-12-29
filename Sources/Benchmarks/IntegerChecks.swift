@@ -332,6 +332,14 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
                 let found = rows.firstIndex(where: { matches($0) })
                 return (found ?? -1) * 100 + visits
             }
+            if op == 3 {
+                let first = rows.first(where: matches)
+                return (first?.id ?? -1) * 100 + visits
+            }
+            if op == 4 {
+                let found = rows.contains(where: matches)
+                return (found ? 100 : 0) + visits
+            }
             if op == 1 {
                 rows = rows.filter(matches)
             } else {
@@ -340,6 +348,16 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
             var result = visits * 100 + rows.count
             for i in 0..<rows.count { result = (result * 37 + rows[i].id) % 10000019 }
             return result
+        }
+
+        public func lookup(_ n: Int, _ row: Int, _ col: Int) -> Int {
+            var tiles: [Row] = []
+            for i in 0..<n {
+                tiles.append(Row(id: i, row: i / 8, col: i / 2 % 4, merging: i % 3 == 0))
+            }
+            let id = tiles.first { !$0.merging && $0.row == row && $0.col == col }?.id ?? -1
+            let found = tiles.contains(where: { $0.id >= 16 })
+            return id * 2 + (found ? 1 : 0)
         }
 
         public func locate(_ n: Int, _ row: Int, _ col: Int) -> Int {
@@ -362,10 +380,13 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
         for i in 0...1 { print(evaluation(i)) }
         for n in 0...32 {
             for mode in 0...3 {
-                for op in 0...2 { print(visited(n, mode, op)) }
+                for op in 0...4 { print(visited(n, mode, op)) }
             }
             for row in -1...8 {
-                for col in -1...4 { print(locate(n, row, col)) }
+                for col in -1...4 {
+                    print(locate(n, row, col))
+                    print(lookup(n, row, col))
+                }
             }
         }
         """
@@ -382,8 +403,11 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
                 console.log(f.indexed(0));
                 for(let i=0;i<=1;i++) console.log(f.evaluation(i));
                 for(let n=0;n<=32;n++){
-                    for(let m=0;m<=3;m++) for(let op=0;op<=2;op++) console.log(f.visited(n,m,op));
-                    for(let r=-1;r<=8;r++) for(let c=-1;c<=4;c++) console.log(f.locate(n,r,c));
+                    for(let m=0;m<=3;m++) for(let op=0;op<=4;op++) console.log(f.visited(n,m,op));
+                    for(let r=-1;r<=8;r++) for(let c=-1;c<=4;c++) {
+                        console.log(f.locate(n,r,c));
+                        console.log(f.lookup(n,r,c));
+                    }
                 }
                 for (const [fn,i] of [[f.arrayProbe,33],[f.indexed,-1],[f.indexed,1]]) {
                     require("assert").throws(()=>fn(i), WebAssembly.RuntimeError);
@@ -398,6 +422,7 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
                 @_silgen_name("indexed") func indexed(_ i: Int) -> Int
                 @_silgen_name("evaluation") func evaluation(_ i: Int) -> Int
                 @_silgen_name("visited") func visited(_ n: Int, _ mode: Int, _ op: Int) -> Int
+                @_silgen_name("lookup") func lookup(_ n: Int, _ row: Int, _ col: Int) -> Int
                 @_silgen_name("locate") func locate(_ n: Int, _ row: Int, _ col: Int) -> Int
                 """
             try (api + "\n" + main).write(toFile: path("main.swift"), atomically: true, encoding: .utf8)

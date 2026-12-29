@@ -70,13 +70,17 @@ extension ValueChecker {
         body.code += [.get(count), .literal(index.integer, 1), .binary(.add, index.integer), .set(count)]
     }
 
+    enum ArrayPredicate: String {
+        case first, firstIndex, contains, filter, removeAll
+    }
+
     // Evaluate once per visited element, in source order. The predicate
     // reads live captures. Only an accepted element enters the new array.
-    func inlinePredicate(_ id: NodeID, _ method: String, _ source: Value, _ element: ValueType,
+    func inlinePredicate(_ id: NodeID, _ method: ArrayPredicate, _ source: Value, _ element: ValueType,
                          base: NodeID, evaluate: (Value) throws -> Value) throws -> Value {
         let input = place(base)
         let previous = removingFrom
-        if method == "removeAll" {
+        if method == .removeAll {
             guard discardedExpression == id, let input else {
                 throw error(id, "removeAll requires a mutable array and a discarded result")
             }
@@ -90,21 +94,30 @@ extension ValueChecker {
         }
 
         let integer = ValueType.scalar(index.integer)
-        let result = zero(method == "firstIndex" ? .optional(integer) : source.type)
+        let result: Value = switch method {
+        case .first: zero(.optional(element))
+        case .firstIndex: zero(.optional(integer))
+        case .contains: zero(.bool)
+        case .filter, .removeAll: zero(source.type)
+        }
         let offset = zero(integer)
         body.code += [.loop, .get(offset.first), .get(source.first), .binary(.lt, index.integer), .test]
         let item = inlineRead(source, element, offset)
         push(try evaluate(item))
-        if method == "removeAll" { body.code.append(.not) }
+        if method == .removeAll { body.code.append(.not) }
         body.code.append(.branch)
-        if method == "firstIndex" {
-            body.code += [.literal(.bool, 1), .set(result.first), .get(offset.first), .set(result.first + 1), .breakLoop]
-        } else {
+        switch method {
+        case .first, .firstIndex, .contains:
+            body.code += [.literal(.bool, 1), .set(result.first)]
+            if method == .first { copy(item, to: result.first + 1) }
+            if method == .firstIndex { copy(offset, to: result.first + 1) }
+            body.code.append(.breakLoop)
+        case .filter, .removeAll:
             appendValue(item, to: result)
         }
         body.code += [.end, .get(offset.first), .literal(index.integer, 1),
                       .binary(.wrapAdd, index.integer), .set(offset.first), .repeatLoop]
-        if method == "removeAll", let input {
+        if method == .removeAll, let input {
             copy(result, to: input.value.first)
             return .void
         }

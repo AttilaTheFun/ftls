@@ -122,7 +122,12 @@ Supported operations include `count`, `isEmpty`, `append`, indexed
 reads, element replacement and direct writes to mutable element fields.
 Bindings, parameters and return values have independent value semantics.
 
-`firstIndex(where:)` stops at the first match. `filter` and
+The three searches stop at the first match. `first(where:)` returns
+an independent optional element, `firstIndex(where:)` an optional Int
+and `contains(where:)` a Bool. Missing matches yield nil or false.
+An optional record supports a projection such as
+`rows.first { !$0.merging && $0.id == key }?.value ?? 0`.
+`filter` and
 `removeAll(where:)` visit elements from the start and preserve the
 order of survivors. Each predicate takes one element and returns
 Bool. It may be a single expression with a named, shorthand or ignored
