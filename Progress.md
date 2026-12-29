@@ -3061,3 +3061,30 @@ Both builds passed the same 95 uncached tests across client protocol
 at `b52285e7`, 126 individual FTLS protocol objects linked against the
 same Swift client as the single object. The interface and all 2,057
 lines still matched. These checks cover this Linux configuration only.
+
+### Error witnesses for VisorServices
+
+FTLS now emits Linux ARM64 protocol witnesses for the default Swift
+Error accessors on supported public records. A record with one String
+field can also conform to CustomStringConvertible using that field
+or a public computed description in the same source. Single unlabeled
+String initializers use the Swift scalar parameter mangling. These
+features use interface format 77. Custom Error accessors are rejected.
+
+At Visor `9087f9d6`, VisorDictationRefused initially stopped at the
+Error inheritance clause. Its unchanged source now produces an object
+and an interface that Swift imports. A stock client threw and caught
+1,000 errors, checked generic and erased descriptions and casts, and
+bridged to NSError. The same client object linked against either
+provider gave identical output. Recompiling against the FTLS interface
+also matched. After rebasing, both interfaces and both providers
+were crossed at -Onone and -O. All eight clients produced identical
+1,000-line results within each optimization level. All linked with
+BFD and separate code pages and passed the load segment check.
+
+The native and SwiftSyntax parsers produced identical object bytes.
+The linked ABI suite exercised stored and computed descriptions in
+whole and split builds. The throw sites were compiled by stock Swift.
+SwiftPM passed 172 tests plus 45 reference tests. Both Bazel test
+targets passed uncached and Node ran 4,097 cases in each profile.
+This check does not change the headless application's file counts.

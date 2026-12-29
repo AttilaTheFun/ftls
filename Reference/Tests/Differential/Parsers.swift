@@ -306,6 +306,23 @@ func rejection(_ source: String) {
     #expect(a == b)
 }
 
+@Test func errorConformances() throws {
+    let file = SourceFile(name: "Refusal.swift", source: """
+        public struct Refusal: Error, Sendable, CustomStringConvertible {
+            public let reason: String
+            public init(_ reason: String) { self.reason = reason }
+            public var description: String { reason }
+        }
+        """)
+    let module = NativeModule("Failures", runtime: true)
+    let config = Configuration(typeChecking: .compatible)
+    let native = Compiler(configuration: config, module: module)
+    let reference = Compiler(configuration: config, parser: SwiftSyntaxParser(), module: module)
+    let actual = try native.compile(sources: [file], to: .arm64(.linux))
+    let expected = try reference.compile(sources: [file], to: .arm64(.linux))
+    #expect(actual.bytes == expected.bytes)
+}
+
 @Test func shiftsAndUnitStride() throws {
     let text = """
         func fold(_ x: UInt8, _ n: Int) -> UInt8 {

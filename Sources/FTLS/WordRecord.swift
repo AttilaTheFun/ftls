@@ -791,6 +791,8 @@ struct WordRecord: Codable, Equatable, Sendable {
     func isDouble(_ i: Int) -> Bool { (realMask ?? 0) & (1 << i) != 0 }
 
     var identity: Identity?
+    var errorConformance: Bool?
+    var customDescription: Bool?
 
     enum Identity: String, Codable, Sendable { case stored, computed }
 
@@ -1129,7 +1131,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                 guard spare || (hasPayload && projections.allSatisfy({ !$0.initializer || $0.infallible == true })) else { return false }
             }
         }
-        if !hasCoders && (!equatable || rawString != nil) { return false }
+        if errorConformance == false || customDescription == false { return false }
+        if errorConformance == true && !Set(fields).isDisjoint(with: ["_domain", "_code", "_userInfo"]) { return false }
+        if customDescription == true && !singleString { return false }
+        if !hasCoders && ((!equatable && errorConformance == nil && customDescription == nil) || rawString != nil) { return false }
         if let wrapper {
             guard rawString == nil, isIdentifier(wrapper.type), wrapper.type != name, wrapper.type != "_",
                   fields.indices.contains(wrapper.index), isString(wrapper.index),
@@ -1141,7 +1146,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                   nullableStrings == 0, mutable == 0, identity == nil, nested == nil, list == nil,
                   managed?.defaults == 0 else { return false }
         }
-        if initializerLabels != nil && ((!directPair && !directStringTag && !directTagList) || labels.count != parameters.count ||
+        if initializerLabels != nil && !(singleString && labels == ["_"] && parameters == [0]) &&
+            ((!directPair && !directStringTag && !directTagList) || labels.count != parameters.count ||
             !labels.allSatisfy(isIdentifier) || labels.allSatisfy({ $0 == "_" })) { return false }
         if let defaultCase, nested?.cases.contains(defaultCase) != true { return false }
         if extended && !directPair && !directTagList {
@@ -1321,11 +1327,19 @@ struct WordRecord: Codable, Equatable, Sendable {
         let bases = tree.children(inheritance).map(tree.text)
         let raw = bases.contains("RawRepresentable")
         let codable = bases.contains("Codable")
-        guard raw == tree.singleStringCoders.contains(name), codable || record.equatable,
-              bases.allSatisfy({ ["Codable", "Sendable", "Hashable", "Equatable", "Identifiable", "RawRepresentable"].contains($0) }) else {
+        let error = bases.contains("Error")
+        let description = bases.contains("CustomStringConvertible")
+        guard raw == tree.singleStringCoders.contains(name), codable || record.equatable || error || description,
+              bases.allSatisfy({ ["Codable", "Sendable", "Hashable", "Equatable", "Identifiable", "RawRepresentable",
+                                  "Error", "CustomStringConvertible"].contains($0) }) else {
             return nil
         }
         let fields = record.fields.map(tree.text)
+        if description && !fields.contains("description") {
+            guard tree.functions.contains(where: {
+                $0.owner == name && $0.name == "description" && $0.kind == .getter && $0.isPublic && $0.result == "String"
+            }) else { return nil }
+        }
         var identity: Identity?
         if bases.contains("Identifiable") {
             if fields.contains("id") {
@@ -1648,7 +1662,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                         embedded: embedded, additionalEmbedded: otherChildren.isEmpty ? nil : otherChildren, list: arrays.first,
                         additionalLists: arrays.count > 1 ? Array(arrays.dropFirst()) : nil,
                         wrapper: wrapper, initializerLabels: labels == parameters.map({ fields[$0] }) ? nil : labels,
-                        identity: identity)
+                        identity: identity, errorConformance: error ? true : nil, customDescription: description ? true : nil)
         return type.valid(module: module) ? type : nil
     }
 
@@ -1660,6 +1674,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         else if equatable { protocols.append("Swift.Equatable") }
         if sendable { protocols.append("Swift.Sendable") }
         if identity != nil { protocols.append("Swift.Identifiable") }
+        if errorConformance == true { protocols.append("Swift.Error") }
+        if customDescription == true { protocols.append("Swift.CustomStringConvertible") }
         var source = parentName.map { "extension " + quoted($0) + " {\n" } ?? ""
         source += "@frozen public struct " + quoted(leafName) + " : " + protocols.joined(separator: ", ") + " {\n"
         if rawString == true { source += "  public typealias RawValue = Swift.String\n" }

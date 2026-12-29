@@ -890,6 +890,43 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func nativeErrorWitnesses() throws {
+    let source = """
+        public struct Refusal: Error, Sendable, CustomStringConvertible {
+            public let reason: String
+            public init(_ reason: String) { self.reason = reason }
+            public var description: String { reason }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Failures", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Refusal.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 77)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try decoded.swiftDeclarations()
+    #expect(declarations.contains("Swift.Error"))
+    #expect(declarations.contains("Swift.CustomStringConvertible"))
+    #expect(declarations.contains("public init(_ value0: Swift.String)"))
+    #expect(!declarations.contains("Swift.Equatable"))
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    object["version"] = 76
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    for invalid in [
+        source.replacingOccurrences(of: "var description", with: "var message"),
+        source.replacingOccurrences(of: "public var description", with: "private var description"),
+        source + "\nextension Refusal { public var _code: Int { 3 } }",
+        source + "\nextension Refusal { public var _domain: String { reason } }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
 @Test func validateSingleStringWitnesses() throws {
     let compiler = Compiler(configuration: .init(typeChecking: .compatible),
                             module: NativeModule("TokenWire", runtime: true))
