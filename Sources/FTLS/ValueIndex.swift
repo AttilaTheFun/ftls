@@ -19,6 +19,7 @@ enum ValueType: Hashable, Sendable {
 
     static let void = Self.scalar(.void)
     static let date = Self.record("FoundationEssentials.Date")
+    static let splitParts = Self.record("$SplitParts")
     static let substring = Self.record("$Substring")
     static let allowedCharacters = Self.record("$AlphanumericSet")
     static let characterArray = Self.record("$Characters")
@@ -170,6 +171,10 @@ struct ValueIndex: Sendable {
             let origin = Field(name: "$origin", type: .scalar(.nativeInt), first: 2, mutable: false)
             layouts[.substring] = Layout(fields: [storage, origin], managed: true, lanes: [.u64, .u64, .nativeInt],
                                          memberwise: false, equatable: true)
+            layouts[.splitParts] = Layout(fields: [
+                Field(name: "$parts", type: .array(.string), first: 0, mutable: false),
+                Field(name: "$offsets", type: .array(.int), first: 1, mutable: false)
+            ], managed: true, lanes: [.nativeUInt, .nativeUInt], memberwise: false, equatable: false)
             layouts[.stringRange] = Layout(fields: [
                 Field(name: "lowerBound", type: .stringIndex, first: 0, mutable: false),
                 Field(name: "upperBound", type: .stringIndex, first: 1, mutable: false)

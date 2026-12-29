@@ -38,6 +38,23 @@ func rejectUnsafeStringCases(_ text: String) {
     }
 }
 
+@Test(arguments: [Configuration.TypeChecking.fast, .compatible])
+func splitKeepsSubstringElements(_ mode: Configuration.TypeChecking) throws {
+    let compiler = Compiler(configuration: .init(typeChecking: mode), module: NativeModule("Fields", runtime: true))
+    let source = """
+        public func field(_ s: String, _ skip: Bool) -> String {
+            let fields = s.dropFirst().split(separator: "/", omittingEmptySubsequences: skip)
+            guard let found = fields.first(where: { !$0.isEmpty }),
+                  let start = found.firstIndex(of: "=") else { return "" }
+            return String(s[start...])
+        }
+        """
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    // A slice requires an explicit conversion to return an owned String.
+    let invalid = source.replacingOccurrences(of: "String(s[start...])", with: "fields[0]")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+}
+
 @Test func enumRawValueInvalidation() throws {
     let original = """
         public enum Status: String, CaseIterable {

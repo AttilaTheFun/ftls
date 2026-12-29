@@ -2786,3 +2786,28 @@ arrays, mutation, copies, generic equality and concrete comparisons. The
 two builds agreed on size 105, stride 112 and field offsets 40 and 88.
 VisorProtocol at `7518ea56` now reaches the split result passed to
 `isRegistry` in ContainerImageAddress.
+
+### Substring indices through nested splits
+
+For a literal scalar separator and an explicit `omittingEmptySubsequences`
+flag, FTLS keeps the UTF-8 origin of each component alongside its storage.
+A second split includes the parent slice's origin. Indexed reads, iteration
+and predicate searches can carry an index back to the original text.
+A named nonthrowing predicate can check every component after the first
+without copying the suffix. This is an internal representation for these
+operations. Exporting an arbitrary array of Substring still needs ABI work.
+
+A Linux ARM64 Swift client imported the FTLS build of the unchanged
+ContainerImageAddress file at Visor `7518ea56`. Its output matched the
+stock build byte for byte for 2,223 inputs, including 90 accepted addresses.
+Both links warned about an RWX segment. The linked String tests compared
+nested splits and iteration with stock Swift in both optimization modes,
+including empty components, emoji, combining marks and long fields.
+The raw enum client also passed its multi-line label parser checks.
+
+The full module at `7518ea56` reaches `user.utf8.count` in ContainerImageSetting.
+At `9087f9d6`, the first failure is still the internal AgentModel method.
+
+SwiftPM passed 168 tests and Reference passed 43. Both Bazel targets
+ran and passed. Node ran 4,097 labeled Wasm cases in each of Fast and
+Compatible.

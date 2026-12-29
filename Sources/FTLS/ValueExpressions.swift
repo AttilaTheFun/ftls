@@ -50,6 +50,7 @@ extension ValueChecker {
                 if keyed && item == "String" { return .optional(.string) }
                 return keyed ? .optional(.record(item)) : .record(item)
             }
+            if type == .splitParts { return .substring }
             if case .array(let element) = type { return element.type }
             if case .vector(_, let s) = type { return .scalar(s) }
             let slots = index.overloads["subscript"]?.filter { index.functions[$0].owner == type }
@@ -282,8 +283,9 @@ extension ValueChecker {
         if name == "rawValue", index.stringRawValues[value.type] != nil {
             return try rawValue(value, at: id)
         }
-        if case .array(let element) = value.type, name == "first" || name == "last" {
-            arrayCall(element, .count, value)
+        let array = value.type == .splitParts ? splitStrings(value) : value
+        if case .array(let element) = array.type, name == "first" || name == "last" {
+            arrayCall(element, .count, array)
             let count = scalar(.nativeInt)
             body.code += [.get(count.first), .literal(.nativeInt, 0), .binary(.ne, .nativeInt), .branch]
             let mark = temporaries.count
@@ -292,6 +294,10 @@ extension ValueChecker {
             else {
                 body.code += [.get(count.first), .literal(.nativeInt, 1), .binary(.sub, .nativeInt)]
                 position = scalar(.nativeInt)
+            }
+            if value.type == .splitParts {
+                let item = try acceptOwned(splitItem(value, position), at: id)
+                return try finishOptional(item, mark: mark, at: id)
             }
             arrayCall(element, .get, value, position)
             let item = try arrayItem(element, at: id)
@@ -303,8 +309,8 @@ extension ValueChecker {
             body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
             return scalar(.bool)
         }
-        if case .array(let element) = value.type, name == "count" || name == "isEmpty" {
-            arrayCall(element, .count, value)
+        if case .array(let element) = array.type, name == "count" || name == "isEmpty" {
+            arrayCall(element, .count, array)
             if name == "count" { return scalar(.nativeInt) }
             body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
             return scalar(.bool)
@@ -669,6 +675,12 @@ extension ValueChecker {
             push(lhs)
             push(rhs)
             body.code.append(.binary(op, .f64))
+            return scalar(.bool)
+        }
+        if op == .eq || op == .ne,
+           (lhs.type == .string && rhs.type == .substring) || (lhs.type == .substring && rhs.type == .string) {
+            stringCall(.equal, lhs, rhs)
+            if op == .ne { body.code.append(.not) }
             return scalar(.bool)
         }
         if lhs.type == rhs.type && (op == .eq || op == .ne) {

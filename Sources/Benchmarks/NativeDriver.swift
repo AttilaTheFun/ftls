@@ -495,6 +495,29 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Compile the same mutations into the FTLS library and into the
     // stock Swift client. Each state transition appends a decimal digit.
     let order = """
+        public func traceOrderSplit(_ text: String) -> String {
+            let parts = text.dropFirst().split(separator: "🎨", omittingEmptySubsequences: false)
+            guard parts.count >= 2 else { return "" }
+            let fields = parts[1].split(separator: "/", omittingEmptySubsequences: true)
+            guard let part = fields.last, let marker = part.range(of: "=") else { return "" }
+            return String(text[marker.upperBound...])
+        }
+        public func traceOrderLoop(_ text: String) -> String {
+            let parts = text.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+            for field in parts {
+                if let marker = field.firstIndex(of: "=") { return String(text[..<marker]) }
+            }
+            return ""
+        }
+        func traceOrderValid(_ field: Substring) -> Bool {
+            !field.isEmpty && field != "?"
+        }
+        public func traceOrderTail(_ text: String) -> String {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.dropFirst().allSatisfy(traceOrderValid),
+                  let i = parts.firstIndex(where: { !$0.isEmpty }) else { return "-" }
+            return parts[(i + 1)...].joined(separator: "/")
+        }
         public func traceOrderSlice(_ text: String) -> String {
             var value = Substring(text)
             guard let marker = value.range(of: "=") else { return "" }
@@ -810,6 +833,12 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             let suffix = input.dropFirst()
             let valid = suffix.allSatisfy { ("a"..."z").contains($0) || ("0"..<"9").contains($0) || $0 == "-" }
             precondition(tokenSuffix(input) == (valid && suffix.contains { $0.isLetter }))
+        }
+        for input in ["", "a🎨", "👪🎨//", "x🎨/e\u{301}=🍓/🎨tail", "😀🎨a//λ=foo🎨end", "/a/b", "a/?",
+                      "x🎨/" + String(repeating: "abc😀", count: 128) + "=long/"] {
+            precondition(traceOrderLoop(input) == stockOrderLoop(input))
+            precondition(traceOrderSplit(input) == stockOrderSplit(input))
+            precondition(traceOrderTail(input) == stockOrderTail(input))
         }
         precondition(stockOrder() == 123442 && traceOrder() == stockOrder())
         @inline(never) func output(_ i: Int) -> String {

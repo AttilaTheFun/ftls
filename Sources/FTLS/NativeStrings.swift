@@ -12,7 +12,7 @@ enum StringOperation: String, CaseIterable {
     case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
-    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitOmitting, dropping, lastRange, joinSuffix, arrayContains
+    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitParts, dropping, lastRange, joinSuffix, arrayContains
     case dropWhitespace, splitSlice, splitWhitespace, replacing, prefix, subset
     case characterAt, nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
     case percentEncode, percentDecode, replaceOccurrences, limitedSplit
@@ -32,7 +32,9 @@ enum StringOperation: String, CaseIterable {
         case .splitSlice: return Signature(parameters: string + string, result: .bool, moreResults: [.u64, .u64, .nativeInt], swiftTuple: true)
         case .splitWhitespace: return Signature(parameters: string, result: .nativeUInt)
         case .replaceOccurrences, .replacing: return Signature(parameters: string + string + string, result: .u64, moreResults: [.u64], swiftString: true)
-        case .splitOmitting: return Signature(parameters: string + string + [.bool], result: .nativeUInt)
+        case .splitParts:
+            return Signature(parameters: string + string + [.bool, .nativeInt], result: .nativeUInt,
+                             moreResults: [.nativeUInt], swiftTuple: true)
         case .dropWhitespace: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .dropping: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .joinSuffix: return Signature(parameters: [.nativeUInt, .nativeInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
@@ -290,6 +292,21 @@ extension ValueChecker {
             _ = endOperands(mark, preserving: .void)
         }
         return try acceptOwned(result, at: id)
+    }
+
+    func splitStrings(_ parts: Value) -> Value {
+        Value(type: .array(.string), first: parts.first, count: 1)
+    }
+
+    // The caller owns the +1 string returned by the array subscript.
+    func splitItem(_ parts: Value, _ position: Value) -> Value {
+        let result = allocate(.substring)
+        arrayCall(.string, .get, splitStrings(parts), position)
+        pop(Value(type: .string, first: result.first, count: 2))
+        let offsets = Value(type: .array(.int), first: parts.first + 1, count: 1)
+        arrayCall(.int, .get, offsets, position)
+        body.code.append(.set(result.first + 2))
+        return result
     }
 
     func stringCall(_ operation: StringOperation, _ values: Value...) {
