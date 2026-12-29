@@ -126,9 +126,16 @@ values. Pass reader dimensions and caller locals explicitly. Use
 Frame dimensions, offsets and helper inputs support binary64 arithmetic
 with `+`, `-`, `*`, `/`, unary minus, two-argument `min` and `max`, and
 `abs`. Convert a named Int state or scalar helper input with
-`CGFloat(count)`. Per-row math and mutable bindings remain unsupported.
-The guest reads validated inputs once per redraw, then evaluates the
-expressions in Wasm locals. It allows 256 syntax nodes per calculation,
+`CGFloat(count)`. A ForEach body can pass Int fields to a scalar
+method, as in `origin(tile.col, cell)`, or convert them directly with
+`CGFloat(tile.row)`. Bool and optional fields are invalid dimensions.
+Mutable bindings remain unsupported.
+
+The guest reads validated state and viewport inputs once per redraw.
+Each loop that uses row fields in layout reads the required fields
+once per row and evaluates that loop's calculations in Wasm locals.
+An empty collection skips these calculations. All loops and outer
+dimensions share the same limits of 256 syntax nodes per calculation,
 1024 total locals including seven reserved for rendering, and 4096
 typed instructions for layout.
 
@@ -294,7 +301,8 @@ with a single list of payload-free cases. Declare an immutable Int id,
 Int or Bool fields, Bool fields initialized to false and optional enum
 fields initialized to nil. Use an explicitly typed empty array as the
 initial state. In a stack, use `ForEach(items) { item in ... }`.
-Interpolate an Int field in Text or select a branch using a Bool field.
+Use Int fields in Text and in [computed layout](#computed-layout).
+Select a branch using a Bool field.
 Nested loops, modifiers on the loop itself, filtering, per-row actions
 and enum expressions remain unsupported.
 
