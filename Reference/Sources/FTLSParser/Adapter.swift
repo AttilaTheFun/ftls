@@ -227,9 +227,9 @@ private struct Adapter: ~Copyable {
                     var payload: [NodeID] = []
                     if let clause = element.parameterClause {
                         guard !strings, !inherited.contains("CaseIterable"), clause.parameters.count == 1,
-                              let param = clause.parameters.first, param.firstName == nil, param.secondName == nil,
+                              let param = clause.parameters.first, param.secondName == nil,
                               param.defaultValue == nil, param.modifiers.isEmpty else {
-                            throw error(clause, "expected one unlabeled associated value")
+                            throw error(clause, "expected one associated value")
                         }
                         payload.append(typeNode(param.type))
                     }
@@ -242,7 +242,11 @@ private struct Adapter: ~Copyable {
                         let text = literal.trimmedDescription
                         raw.append(String(decoding: text.utf8.dropFirst().dropLast(), as: UTF8.self))
                     } else if strings { raw.append(element.name.text) }
-                    cases.append(tree.append(.reference, at: element.name.offset, text: element.name.text, children: payload))
+                    let node = tree.append(.reference, at: element.name.offset, text: element.name.text, children: payload)
+                    if let label = element.parameterClause?.parameters.first?.firstName?.text, label != "_" {
+                        tree.associatedLabels[node] = label
+                    }
+                    cases.append(node)
                 }
             } else if let child = item.decl.as(StructDeclSyntax.self) {
                 try structure(child, parent: name)
@@ -526,6 +530,11 @@ private struct Adapter: ~Copyable {
         guard let tag = parts.popFirst(), case .identifier = tag.tokenKind else { throw error(pattern, "expected a case name") }
         if parts.isEmpty && !outer { return tree.append(.member, at: base + tag.offset, text: tag.text) }
         guard parts.popFirst()?.text == "(" else { throw error(pattern, "expected a case binding") }
+        var label: String?
+        if parts.dropFirst().first?.text == ":", let token = parts.popFirst() {
+            if token.text != "_" { label = token.text }
+            parts = parts.dropFirst()
+        }
         if !outer && parts.first?.text != "_", parts.popFirst()?.text != "let" { throw error(pattern, "expected let") }
         guard parts.count == 2, let name = parts.first, parts.last?.text == ")" else {
             throw error(pattern, "expected one associated value")
@@ -534,7 +543,9 @@ private struct Adapter: ~Copyable {
             guard case .identifier = name.tokenKind else { throw error(name, "expected a binding") }
         }
         let variable = tree.append(.reference, at: base + name.offset, text: name.text)
-        return tree.append(.casePattern, at: base + tag.offset, text: tag.text, children: [variable])
+        let node = tree.append(.casePattern, at: base + tag.offset, text: tag.text, children: [variable])
+        if let label { tree.associatedLabels[node] = label }
+        return node
     }
 
     mutating func conditionElement(_ item: ConditionElementSyntax) throws -> NodeID {

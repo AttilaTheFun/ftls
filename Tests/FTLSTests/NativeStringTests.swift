@@ -1055,3 +1055,47 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
     }
 }
+
+@Test func labeledPayloadConversion() throws {
+    let source = """
+        public enum Input: Equatable { case missing, count(Int), text(String) }
+        public enum Output: Equatable {
+            case success(items: Int)
+            case failure(String)
+            public init?(source: Input) {
+                switch source {
+                case .missing: return nil
+                case .count(let n): self = .success(items: n)
+                case .text(let reason): self = .failure(reason)
+                }
+            }
+        }
+        """
+    var session = Compiler(configuration: .init(typeChecking: .compatible),
+                           module: NativeModule("Status", runtime: true)).makeSession()
+    session.update(SourceFile(name: "Status.swift", source: source))
+    let artifact = try session.compile(to: .arm64(.linux))
+    let object = String(decoding: artifact.bytes, as: UTF8.self)
+    #expect(object.contains("$s6Status6OutputO7successyACSi_tcACmFWC"))
+    #expect(object.contains("$s6Status6OutputO6sourceACSgAA5InputO_tcfC"))
+    #expect(object.contains("Si5items_t"))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 73)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let text = try decoded.swiftDeclarations()
+    #expect(text.contains("case `success`(`items`: Swift.Int)"))
+    #expect(text.contains("public init?(`source`: `Input`)"))
+    let json = String(decoding: data, as: UTF8.self)
+    for (before, after) in [
+        ("[\"items\",null]", "[\"items\"]"),
+        ("\"items\"", "\"invalid label\""),
+        ("\"element\":\"Input\"", "\"element\":\"Missing\""),
+    ] {
+        let changed = json.replacingOccurrences(of: before, with: after)
+        #expect(changed != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+}

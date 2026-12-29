@@ -26,6 +26,12 @@ struct Lexer: ~Copyable {
         return peek(distance) == 123
     }
 
+    func followedByColon() throws -> Bool {
+        var probe = Lexer(file: file, bytes: bytes, position: position)
+        _ = try probe.trivia()
+        return probe.peek() == 58
+    }
+
     var closesSubscript: Bool { peek() == 93 }
 
     @inline(__always)

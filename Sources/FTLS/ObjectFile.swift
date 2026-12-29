@@ -231,8 +231,18 @@ struct ObjectFile {
                 if let (owner, member) = decl.unionEntry, let index = index.values,
                    let symbol = member.symbol(module: api.name, owner: owner) {
                     let result = member.form == .getter ? member.element ?? owner : owner
+                    var input: (UnionLayout, [Field?], String)?
+                    if member.form == .payloadInitializer {
+                        guard let type = member.element, let layout = index.nativeUnions[type]?.layout,
+                              let fields = index.payloads[.record(type)],
+                              let prefix = SwiftSymbol.enumContext(module: api.name, name: type) else {
+                            throw SourceFile(name: api.name, source: "").error(0, "unsupported payload initializer argument")
+                        }
+                        input = (layout, fields, prefix + "Ma")
+                    }
                     try metadata.unionEntry(member, symbol: symbol, slot: slot - definitions.lowerBound,
                                             layout: index.nativeUnions[result]!.layout, fields: index.payloads[.record(result)]!,
+                                            input: input,
                                             text: &table.text, strings: &table.strings)
                 }
                 guard let entry = decl.enumEntry else { continue }

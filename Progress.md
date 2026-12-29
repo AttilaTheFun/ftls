@@ -2676,3 +2676,31 @@ next ten changes.
 | Visor commit | FTLS revision | First result | Reason |
 | --- | --- | --- | --- |
 | `e9b66cf2` (baseline) | `3c08ff2` | Compiled | Object emitted and Swift imported the interface |
+| `810c955a` | `2e1a57e` | Refused | Expected `)` at the label in `answers(tools: Int)` |
+| `188f6fce` | `2e1a57e` | Refused | Same first error in AgentProxyEntryCheck.swift |
+| `7518ea56` | `2e1a57e` | Refused | Same first error in AgentProxyEntryCheck.swift |
+
+### Labeled enum payloads
+
+The native parser and SwiftSyntax adapter now preserve a single associated
+value label per case. Constructors require the label. Patterns may omit
+it. ARM64 Linux exports the label in the Swift interface and reflection
+metadata. Interface version 73 also covers the two-case Int/String layout
+and failable conversions between distinct supported payload enums.
+
+After these changes, `810c955a` and `188f6fce` each compiled 124 unchanged
+VisorProtocol sources with 380 declarations in the manifest. Swift imported
+both generated interfaces. On `188f6fce`, a Swift client linked against the
+FTLS object and runtime checked 500 rounds of AgentProxyEntryCheck including
+missing fields, nil, heap strings, singular and plural text and Mirror's
+`tools` label. All 1,500 output lines matched the stock build. This check
+covers the module and client. The headless app still needs a linked rerun.
+
+At `7518ea56` the first remaining error is the Hashable conformance on
+ContainerImageAddress. Stock Swift type-checked all 126 files.
+
+SwiftPM passed 165 tests and Reference passed 43. Both Bazel test targets
+passed, including a cached toolchain result. A second Linux client checked
+reordered payloads and reflection. Node ran 4,097 cases per profile in
+Fast and Compatible. The system linker warned about an RWX load segment
+for both stock and mixed VisorProtocol clients.

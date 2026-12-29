@@ -108,6 +108,8 @@ struct ValueIndex: Sendable {
     private(set) var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
+    // Labels belong to tags, even when payloads share a storage lane.
+    private(set) var payloadLabels: [ValueType: [String?]] = [:]
     private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
     private(set) var nativeUnions: [String: (layout: UnionLayout, accessor: Int)] = [:]
     private(set) var enumAccessors: [String: Int] = [:]
@@ -311,6 +313,8 @@ struct ValueIndex: Sendable {
                         throw tree.file.error(offset, "unexpected raw or iterable payload enum")
                     }
                     payloadDefinitions[name] = (tree, id)
+                    let labels = tree.children(id).map { tree.associatedLabels[$0] }
+                    if labels.contains(where: { $0 != nil }) { payloadLabels[type] = labels }
                 } else {
                     layouts[type] = Layout(lanes: [.i32], memberwise: false, equatable: true)
                 }
@@ -379,7 +383,8 @@ struct ValueIndex: Sendable {
                     guard tree.publicNominals.contains(name), !name.contains(".") || isNestedFieldType(name),
                           let fields = payloads[.record(name)],
                           let layout = UnionLayout(name: name, cases: tree.children(id).map(tree.text),
-                                                   fields: fields, sendable: tree.inheritances.contains(where: {
+                                                   fields: fields, labels: payloadLabels[.record(name)],
+                                                   sendable: tree.inheritances.contains(where: {
                                                        tree.text($0) == name && tree.children($0).map(tree.text).contains("Sendable")
                                                    })),
                           let prefix = SwiftSymbol.enumContext(module: module.name, name: name) else { continue }

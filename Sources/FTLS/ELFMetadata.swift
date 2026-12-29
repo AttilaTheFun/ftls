@@ -463,6 +463,7 @@ struct ELFMetadata {
             for (tag, index) in order.enumerated() {
                 let item = type.cases[index]
                 let kind = type.union?.kinds[index] ?? .empty
+                let label = type.union?.labels?[index]
                 // Resilient Swift consumers load each case's tag from a
                 // protected UInt32. The payload-free order is declaration order.
                 if type.exported {
@@ -478,6 +479,9 @@ struct ELFMetadata {
                         else { throw SourceFile(name: module, source: "").error(0, "unsupported payload type symbol") }
                         payload = encoded
                     }
+                    // Case symbols encode a one-element tuple. Reflection
+                    // also needs the label in the symbolic type reference.
+                    if label != nil { payload += "_t" }
                     let suffix = kind == .empty ? (nested == nil ? "yA2CmFWC" : "yA2EmFWC")
                         : "y" + nominal + payload + "c" + nominal + "mFWC"
                     globals.words(strings.string(name + suffix), (Section.descriptors.index << 16) | 0x311)
@@ -490,14 +494,15 @@ struct ELFMetadata {
                 else {
                     parts[refs].data.align(2)
                     let ref = parts[refs].data.count
+                    let tuple = label.map { String($0.utf8.count) + $0 + "_t" } ?? ""
                     if kind == .list || kind == .map {
                         parts[refs].data.data += Array((kind == .list ? "Say" : "SDySS").utf8) + [1]
                         parts[refs].pointer(to: Section.descriptors.symbol, offset: descriptor)
-                        _ = parts[refs].data.string("G")
+                        _ = parts[refs].data.string("G" + tuple)
                     } else if let other = type.union?.nestedType, kind == .nested,
                               let context = SwiftSymbol.enumContext(module: module, name: other) {
                         _ = parts[refs].data.string(String(context.dropFirst(2)))
-                    } else { _ = parts[refs].data.string(kind.mangling) }
+                    } else { _ = parts[refs].data.string(kind.mangling + tuple) }
                     parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
                 }
                 parts[fields].pointer(to: Section.descriptors.symbol, offset: fieldName)
@@ -869,6 +874,7 @@ extension ELFMetadata {
 
     mutating func unionEntry(_ entry: UnionEntry?, symbol: String, slot: Int, layout: UnionLayout,
                              fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false, infallible: Bool = false,
+                             input: (layout: UnionLayout, fields: [Field?], accessor: String)? = nil,
                              accessor: String = "", text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
         if entry?.form == .storedList {
@@ -891,10 +897,11 @@ extension ELFMetadata {
         let saved = consumes ? lanes + 1 : spill + 10
         let packedInput = entry?.form == .getter && entry?.element != nil
         let scratch = packedInput ? 14 : !consumes && (record?.embedded != nil || record?.hasPayload == true) ? lanes : 0
-        let frame = (saved + scratch + (consumes ? 6 : 2)) & ~1
+        let ownsArgument = consumes || input != nil
+        let frame = (saved + scratch + (ownsArgument ? 6 : 2)) & ~1
         guard frame <= 510 else { throw error }
         text.words(0xd10003ff | (frame << 13), 0xf90003fe | ((frame - 1) << 10))
-        if consumes {
+        if ownsArgument {
             for (i, reg) in [0, 1, 2, 8].enumerated() {
                 text.words(0xf90003e0 | ((saved + i) << 10) | reg)
             }
@@ -935,6 +942,10 @@ extension ELFMetadata {
         } else if entry?.form == .initializer {
             text.words(0xf90003e1 | (saved << 10))
         } else if consumes || (entry != nil && entry?.form != .parse) {
+            // A converting initializer borrows a different payload enum.
+            // Its tag order and private lanes are independent of the result.
+            let fields = input?.fields ?? fields
+            let ordered = input?.layout.order ?? ordered
             let parameters = entry?.form == .key ? 2 : entry?.form == .index ? 1 : 0
             mov(9, parameters)
             mov(10, parameters + 1)
@@ -971,7 +982,9 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (release << 32) | 283, 0)
             text.words(0x94000000)
         }
-        if let record, consumes {
+        if ownsArgument {
+            let accessor = input?.accessor ?? accessor
+            let layout = input?.layout ?? layout
             // The private body borrows its argument. Destroy the Swift
             // initializer's owned copy on both success and failure.
             for target in [accessor, "ftls1_payload_destroy"] {
@@ -985,6 +998,8 @@ extension ELFMetadata {
                 textRelocations.quads(text.count, (helper << 32) | 283, 0)
                 text.words(0x94000000)
             }
+        }
+        if let record, consumes {
             if record.directTagList {
                 // Optional.none uses a null array pointer. The private
                 // initializer returns presence, tag and array via x8.

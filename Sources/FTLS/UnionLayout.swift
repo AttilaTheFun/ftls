@@ -37,13 +37,15 @@ struct UnionLayout: Codable, Equatable, Sendable {
     let name: String
     let cases: [String]
     let kinds: [Kind]
+    let labels: [String?]?
     let sendable: Bool
     var nestedType: String?
     var entries: [UnionEntry]?
 
-    init?(name: String, cases: [String], fields: [Field?], sendable: Bool) {
+    init?(name: String, cases: [String], fields: [Field?], labels: [String?]? = nil, sendable: Bool) {
         self.name = name
         self.cases = cases
+        self.labels = labels
         self.sendable = sendable
         var result: [Kind] = []
         for field in fields {
@@ -68,16 +70,27 @@ struct UnionLayout: Codable, Equatable, Sendable {
     var optionalTexts: Bool { kinds.allSatisfy { $0 == .optionalText } }
 
     var valid: Bool {
+        if let labels {
+            guard nestedType == nil, labels.count == kinds.count, labels.contains(where: { $0 != nil }) else { return false }
+            for (label, kind) in zip(labels, kinds) {
+                if let label, kind == .empty || label == "_" || !isIdentifier(label) { return false }
+            }
+        }
         if let nestedType {
             let parts = name.split(separator: ".", omittingEmptySubsequences: false)
             return parts.count == 2 && parts.allSatisfy { isIdentifier(String($0)) } && isIdentifier(nestedType) &&
                 cases.count == 3 && Set(cases).count == 3 && cases.allSatisfy(isIdentifier) && kinds == [.integer, .empty, .nested]
         }
-        return !kinds.contains(.nested) && isIdentifier(name) && name != "_" && (3...16).contains(cases.count) &&
-        kinds.count == cases.count && cases.allSatisfy { isIdentifier($0) && $0 != "_" } &&
-        Set(cases).count == cases.count && (optionalTexts || (!kinds.contains(.optionalText) && kinds.filter { $0 == .empty }.count == 1 &&
-        kinds.contains(.text) && (kinds.contains(.real) || kinds.contains(.integer))))
+        guard !kinds.contains(.nested), isIdentifier(name), name != "_",
+              kinds.count == cases.count, cases.allSatisfy({ isIdentifier($0) && $0 != "_" }),
+              Set(cases).count == cases.count else { return false }
+        if twoPayloads { return true }
+        guard (3...16).contains(cases.count) else { return false }
+        return optionalTexts || (!kinds.contains(.optionalText) && kinds.filter { $0 == .empty }.count == 1 &&
+            kinds.contains(.text) && (kinds.contains(.real) || kinds.contains(.integer)))
     }
+
+    var twoPayloads: Bool { kinds == [.integer, .text] || kinds == [.text, .integer] }
 
     var order: [Int] {
         kinds.indices.filter { kinds[$0] != .empty } + kinds.indices.filter { kinds[$0] == .empty }
@@ -102,9 +115,13 @@ struct UnionLayout: Codable, Equatable, Sendable {
         var s = "@frozen public enum `\(name)` : Swift.Equatable"
         if sendable { s += ", Swift.Sendable" }
         s += " {\n"
-        for (item, kind) in zip(cases, kinds) {
+        for i in cases.indices {
+            let item = cases[i], kind = kinds[i]
             s += "  case `\(item)`"
-            if kind != .empty { s += "(\(kind.spelling(name)))" }
+            if kind != .empty {
+                let label = labels?[i].map { "`\($0)`: " } ?? ""
+                s += "(\(label)\(kind.spelling(name)))"
+            }
             s += "\n"
         }
         s += "  public static func == (lhs: `\(name)`, rhs: `\(name)`) -> Swift.Bool\n"

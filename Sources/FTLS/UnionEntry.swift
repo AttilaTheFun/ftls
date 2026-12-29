@@ -1,7 +1,7 @@
 import FTLSCore
 
 struct UnionEntry: Sendable, Codable, Equatable {
-    enum Form: String, Sendable, Codable { case getter, method, index, key, parse, initializer, storedList }
+    enum Form: String, Sendable, Codable { case getter, method, index, key, parse, initializer, payloadInitializer, storedList }
     enum Result: String, Sendable, Codable {
         case value, optional, string, flag, maybeString, maybeDouble, maybeInt, maybeWide, maybeBool, maybeList, maybeMap
 
@@ -43,6 +43,15 @@ struct UnionEntry: Sendable, Codable, Equatable {
     var element: String?
 
     init?(_ info: Callable, owner: String) {
+        if info.function.kind == .initializer, info.result == .optional(.record(owner)),
+           info.parameters.count == 1, let argument = info.parameters.first, argument.defaultValue == nil,
+           argument.label != "_", case .record(let type) = argument.type, type != owner {
+            name = argument.label
+            element = type
+            form = .payloadInitializer
+            result = .optional
+            return
+        }
         name = info.function.name
         guard info.parameters.allSatisfy({ $0.defaultValue == nil && $0.label == "_" }) else { return nil }
         switch info.function.kind {
@@ -89,6 +98,11 @@ struct UnionEntry: Sendable, Codable, Equatable {
     func symbol(module: String, owner: String) -> String? {
         guard isIdentifier(name), name != "_", let prefix = SwiftSymbol.enumContext(module: module, name: owner) else { return nil }
         switch form {
+        case .payloadInitializer:
+            guard result == .optional, let element, element != owner, isIdentifier(element),
+                  let base = SwiftSymbol.enumProperty(module: module, name: owner, property: name),
+                  let type = SwiftSymbol.enumPayload(module: module, owner: owner, member: name, type: element) else { return nil }
+            return base + "ACSg" + type + "_tcfC"
         case .initializer: return result == .optional ? prefix + "yACSgSScfC" : nil
         case .storedList:
             guard result == .value, let element, isIdentifier(element) else { return nil }
@@ -114,6 +128,7 @@ struct UnionEntry: Sendable, Codable, Equatable {
     func declaration(owner: String) -> String {
         let type = form == .getter ? element ?? result.spelling(owner) : result.spelling(owner)
         switch form {
+        case .payloadInitializer: return "  public init?(`\(name)`: `\(element ?? "")`)\n"
         case .initializer: return "  public init?(_ text: Swift.String)\n"
         case .storedList: return "  public static let `\(name)`: [`\(element ?? "")`]\n"
         case .getter: return "  public var `\(name)`: \(type) { get }\n"

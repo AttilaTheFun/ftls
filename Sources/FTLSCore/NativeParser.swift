@@ -154,14 +154,18 @@ struct Parser: ~Copyable {
                 repeat {
                     let item = try name()
                     var payload: [NodeID] = []
+                    var label: String?
                     if try take("(") {
                         guard !hasStrings, !iterable else {
                             throw error("associated values cannot use raw types or synthesized CaseIterable")
                         }
+                        label = try associatedLabel()
                         payload.append(try typeNode())
                         try require(")")
                     }
-                    cases.append(tree.append(.reference, at: item.offset, text: item.text, children: payload))
+                    let node = tree.append(.reference, at: item.offset, text: item.text, children: payload)
+                    if let label { tree.associatedLabels[node] = label }
+                    cases.append(node)
                     if try take("=") {
                         guard hasStrings, token.kind == .string, !token.text.utf8.contains(92) else {
                             throw error("expected an unescaped String raw value")
@@ -556,6 +560,14 @@ struct Parser: ~Copyable {
         return try expression().id
     }
 
+    private mutating func associatedLabel() throws -> String? {
+        guard token.kind == .identifier, try lexer.followedByColon() else { return nil }
+        let label = token.text
+        try advance()
+        try require(":")
+        return label == "_" ? nil : label
+    }
+
     mutating func enumPattern() throws -> NodeID {
         let outerLet = try take("let")
         try require(".")
@@ -564,12 +576,15 @@ struct Parser: ~Copyable {
             guard !outerLet else { throw error("expected an associated value binding") }
             return tree.append(.member, at: tag.offset, text: tag.text)
         }
+        let label = try associatedLabel()
         if !outerLet && token.text != "_" { try require("let") }
         let variable = token
         if try !take("_") { _ = try name() }
         try require(")")
         let binding = tree.append(.reference, at: variable.offset, text: variable.text)
-        return tree.append(.casePattern, at: tag.offset, text: tag.text, children: [binding])
+        let pattern = tree.append(.casePattern, at: tag.offset, text: tag.text, children: [binding])
+        if let label { tree.associatedLabels[pattern] = label }
+        return pattern
     }
 
     mutating func conditionElement(beforeBody: Bool = false) throws -> NodeID {
