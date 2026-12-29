@@ -1568,20 +1568,6 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.tail = tail
             }
         }
-        public struct BundlePair: Codable, Hashable {
-            public var name: String
-            public var first: BundlePart
-            public var second: BundlePart
-            public var limit: Int
-            public var note: String?
-            public init(name: String, first: BundlePart, second: BundlePart, limit: Int = 17, note: String? = nil) {
-                self.name = name
-                self.first = first
-                self.second = second
-                self.limit = limit
-                self.note = note
-            }
-        }
         public struct Archive: Codable {
             public var name: String
             public var rows: [Wide]
@@ -2268,7 +2254,23 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["Choices", "Selection", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    try write("BundlePair.swift", """
+        public struct BundlePair: Codable, Hashable {
+            public var name: String
+            public var first: BundlePart
+            public var second: BundlePart
+            public var limit: Int
+            public var note: String?
+            public init(name: String, first: BundlePart, second: BundlePart, limit: Int = 17, note: String? = nil) {
+                self.name = name
+                self.first = first
+                self.second = second
+                self.limit = limit
+                self.note = note
+            }
+        }
+        """)
+    let names = ["BundlePair", "Choices", "Selection", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2948,7 +2950,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         print("ok")
         """#)
     let runtime = ["Arrays", "Strings", "FoundationStrings", "Records", "IntegerValues", "EnumPayloads", "EnumCollections"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
-    for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects)] {
+    // A single static link can resolve a direct metadata reference even
+    // when the two records live in separate object files. Put BundlePair
+    // in its own shared library and export BundlePart from the executable.
+    let pair = path("BundlePair.o")
+    try linkNative(["swiftc", "-emit-library", pair, "-o", path("libPair.so")])
+    let shared = objects.filter { $0 != pair } + [
+        "-L", dir.path, "-lPair", "-Xlinker", "-rpath", "-Xlinker", dir.path, "-Xlinker", "--export-dynamic",
+    ]
+    for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects), ("-O", shared)] {
         try linkNative(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
         guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
             throw Failure("public raw enum ABI failed")

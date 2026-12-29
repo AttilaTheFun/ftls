@@ -2882,3 +2882,25 @@ and test products and the freestanding FTLS image. Independent readelf
 checks agreed. The payload, String, whole and split record ABI checks
 passed. See [Linux host links](Documentation/Linking.md#linux-host-links)
 for applications using a separate final link.
+
+### Embedded record metadata across shared libraries
+
+The first PlacedMessage trial on the application branch exposed an
+ARM64 relocation failure. We reproduced it here with the existing
+BundlePair fixture by moving the pair into its own Swift file and
+linking just that object into a shared library. GNU ld.bfd rejected
+two R_AARCH64_PREL32 references to BundlePart metadata supplied by
+the executable. The single-image links had resolved both locally.
+
+Embedded records now use a relative reference to an image-local cell.
+The dynamic linker resolves one absolute pointer per referenced type.
+The runtime checks a marker in the last word of the field entry and
+still accepts older direct references. Rebuild the runtime alongside
+newly generated objects. Other field categories such as arrays of
+records have separate metadata paths.
+
+The standard Linux ARM64 check keeps both single-image clients and
+adds the shared-library client. It copies, mutates, compares, hashes
+and round-trips the pair through JSON. The executable loads libPair.so,
+exports BundlePart metadata and passes the same assertions. Neither
+image has text relocations or a writable executable load segment.

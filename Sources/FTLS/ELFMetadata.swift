@@ -2376,6 +2376,8 @@ extension ELFMetadata {
             if record.isInt64(entry.index) { flags |= 192 }
             let start = cursor
             cursor += entry.key?.utf8.count ?? 0
+            let group = record.group(entry.index)
+            let child = record.embeddedField(entry.index)
             if record.isDate(entry.index) {
                 // Indirect metadata reference for the external Foundation type.
                 // Use its coding witness so encoder date strategies still apply.
@@ -2383,18 +2385,15 @@ extension ELFMetadata {
                 parts[ro].data.words(flags | 32, start, cursor)
                 parts[ro].pointer(to: Section.metadata.symbol, offset: slot)
                 parts[ro].data.words(0)
-            } else if let group = record.group(entry.index),
-                      let type = SwiftSymbol.recordContext(module: module, name: group.type) {
-                parts[ro].data.words(flags | 0x60, start, cursor)
-                let symbol = external(type + "N", strings: &strings)
-                parts[ro].pointer(to: symbol)
-                parts[ro].data.words(0)
-            } else if let child = record.embeddedField(entry.index),
-               let type = SwiftSymbol.recordContext(module: module, name: child.type) {
-                parts[ro].data.words(flags | (child.required == true ? 0x60 : 0x61), start, cursor)
-                let symbol = external(type + "N", strings: &strings)
-                parts[ro].pointer(to: symbol)
-                parts[ro].data.words(0)
+            } else if let name = group?.type ?? child?.type,
+                      let type = SwiftSymbol.recordContext(module: module, name: name) {
+                let required = group != nil || child?.required == true
+                parts[ro].data.words(flags | (required ? 0x60 : 0x61), start, cursor)
+                // A split object may be linked independently of the defining
+                // record. Keep the relative reference local to this image.
+                let slot = cell(type + "N", strings: &strings)
+                parts[ro].pointer(to: Section.metadata.symbol, offset: slot)
+                parts[ro].data.words(1)
             } else if let wrapper = record.wrapper, wrapper.index == entry.index,
                let type = SwiftSymbol.recordContext(module: module, name: wrapper.type) {
                 parts[ro].data.words(flags, start, cursor)
