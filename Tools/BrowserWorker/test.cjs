@@ -976,8 +976,139 @@ struct Probe: View {
                     b.setFloat64(address,0,true);
                 }
             }
+            async function testReplacements() {
+                const source = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct ResultRow: Identifiable {
+                        let id: Int
+                        var points: Int
+                        var leader = false
+                    }
+
+                    struct Standings: View {
+                        @State private var round = 0
+                        @State private var results: [ResultRow] = []
+                        var body: some View {
+                            VStack {
+                                Text("Round \(round)")
+                                ForEach(results) { result in
+                                    HStack {
+                                        Text("Player \(result.id)")
+                                        if result.leader { Text("Leader") }
+                                        Text("\(result.points) pts")
+                                    }
+                                }
+                                Button("Start") {
+                                    results = [
+                                        ResultRow(id: 7, points: 21, leader: true),
+                                        ResultRow(id: 3, points: 15),
+                                        ResultRow(id: 9, points: 12)
+                                    ]
+                                    round = 1
+                                }
+                                Button("Final") {
+                                    round += 1
+                                    results = [
+                                        ResultRow(id: 9, points: 34, leader: true),
+                                        ResultRow(id: 7, points: 31)
+                                    ]
+                                }
+                                Button("Reset") { results = []; round = 0 }
+                            }
+                        }
+                    }`;
+                const {g,b,half,word,cell,records} = await snapshot(source,512);
+                check(half(4) === 5 && half(8) === 2 && b.getUint8(10) === 3);
+                for (let p=half(6)-48;p<half(6);p+=16) check(word(p+4) === 3);
+                const sites = new Map();
+                function apply(action,round,rows) {
+                    const bytes = new Uint8Array(b.buffer);
+                    const before = bytes.slice();
+                    check(g["ftls_action3_"+action]() === 3);
+                    check(bytes.every((x,i)=>x === before[i] || (8448<=i && i<8464) || (12800<=i && i<14848)));
+                    check(cell(8448) === BigInt(round) && cell(8456) === BigInt(rows.length));
+                    for (let i=0;i<32;i++) for (let j=0;j<8;j++) {
+                        check(cell(12800+64*i+8*j) === BigInt(rows[i]?.[j] ?? 0));
+                    }
+                    bytes.copyWithin(8192,8448,8704);
+                    bytes.copyWithin(9216,12800,14848);
+                    const frame = records();
+                    check(half(16388) === 5);
+                    const values = frame.filter(r=>r.op===8).map(r=>Number(r.args[0]));
+                    check(values.join() === [round,...rows.flatMap(([id,points])=>[id,points])].join());
+                    const stacks = frame.filter(r=>r.op===3 && r.args[0]===1n);
+                    check(stacks.length === rows.length && new Set(stacks.map(r=>r.id)).size === rows.length);
+                    for (const [i,[key]] of rows.entries()) {
+                        if (sites.has(key)) check(sites.get(key) === stacks[i].id);
+                        sites.set(key,stacks[i].id);
+                    }
+                }
+                const original = records().map(r=>r.id).join();
+                apply(0,1,[[7,21,1],[3,15],[9,12]]);
+                apply(1,2,[[9,34,1],[7,31]]);
+                // An overflow after the array literal or a fuel failure on
+                // the second update must leave even the scratch rows alone.
+                function refuse(v,index) {
+                    const bytes = new Uint8Array(v.b.buffer);
+                    const before = bytes.slice();
+                    let trapped = false;
+                    try { v.g["ftls_action3_"+index](); } catch(e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                    check(trapped && bytes.every((x,i)=>x===before[i]));
+                }
+                const overflow = await snapshot(source.replace("round = 1","round += 1"));
+                overflow.put(8192,2147483647);
+                overflow.put(8448,2147483647);
+                refuse(overflow,0);
+                const low = await snapshot(source,2);
+                refuse(low,0);
+                refuse(low,1);
+                apply(2,0,[]);
+                check(records().map(r=>r.id).join() === original);
+                apply(2,0,[]); // An identical replacement still selects both slots.
+
+                // A guest may return a mask missing the array bit even
+                // when it changed only the rows and left the count equal.
+                // Standings ends its three actions with i32.const 3, end.
+                const {wasm} = await compiler.compile(source,{sharedView:3,fuel:512});
+                const malformed = new Uint8Array(wasm);
+                const ends = [];
+                malformed.forEach((op,i)=>{
+                    if (op===0x41 && malformed[i+1]===3 && malformed[i+2]===0x0b) ends.push(i+1);
+                });
+                check(ends.length === 3);
+                malformed[ends[0]] = 1;
+                const draft = new WebAssembly.Instance(await WebAssembly.compile(malformed)).exports;
+                const bytes = new Uint8Array(draft.memory.buffer);
+                const data = new DataView(draft.memory.buffer);
+                for (const p of [8200,8456]) data.setUint32(p,3,true);
+                for (const p of [9216,12800]) {
+                    for (let i=0;i<3;i++) data.setUint32(p+64*i,i,true);
+                }
+                const prior = bytes.slice();
+                const mask = draft.ftls_action3_0();
+                check(mask === 1 && data.getUint32(8456,true) === 3);
+                const mayPublish = (mask & 2) !== 0 ||
+                    bytes.subarray(12800,14848).every((x,i)=>x===prior[12800+i]);
+                check(!mayPublish && bytes.subarray(9216,11264).every((x,i)=>x===prior[9216+i]));
+
+                // Fill all 32 rows before shrinking to one.
+                const full = Array.from({length:32},(_,i)=>'ResultRow(id: '+i+', points: '+i+')');
+                const one = source.replace(/ResultRow\(id: 9, points: 34, leader: true\),\s*/, "");
+                const large = await snapshot(one.replace("results = []","results = ["+full.join(",")+"]"),512);
+                check(large.g.ftls_action3_2() === 3 && large.cell(8456) === 32n);
+                check(large.cell(12800+31*64) === 31n);
+                const memory = new Uint8Array(large.b.buffer);
+                memory.copyWithin(8192,8448,8704);
+                memory.copyWithin(9216,12800,14848);
+                large.records();
+                check(large.g.ftls_action3_1() === 3 && large.cell(8456) === 1n);
+                check(memory.subarray(12800+64,14848).every(x=>x===0));
+            }
             try {
                 await testBranches();
+                await testReplacements();
                 await testViewport();
                 await testSizes();
                 await testShapes();

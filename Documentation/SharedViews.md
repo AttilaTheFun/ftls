@@ -1,4 +1,4 @@
-# FTV3 shared screen contract, revisions 3.0 through 3.4
+# FTV3 shared screen contract, revisions 3.0 through 3.5
 
 The FTLS compiler and Shaker verifier share these wire assignments.
 An assignment reserves a number. Enable an operation only after both ends
@@ -7,7 +7,8 @@ Keep `sharedView:true` on FTV2. The separate Worker request is
 `sharedView:3`. There is no automatic downgrade.
 
 Use the same minor version in FTS3 and every resulting FTV3 frame.
-Use the highest minor version required by the screen. A root
+Use the highest minor version required by the screen. Collection
+writes require minor 5. A root
 GeometryReader requires minor 4, size state or offsets require minor 3,
 and record vectors require minor 2. Use minor 1 for a 3.1 operation
 and minor 0 for all other plans.
@@ -36,8 +37,8 @@ its own prior value and literals. Writing a slot twice is rejected.
 A screen may have up to 128 assignments across all its buttons. Plan
 and action calls refill their fuel budget on entry. Nil selects a
 default budget of 1,000,000. A call needs one unit plus one per
-assignment and the row costs below. Cross-slot expressions, collection
-mutation and animation events remain future extensions.
+assignment and the row costs below. Cross-slot expressions, individual
+row changes and animation events remain future extensions.
 
 ## Guest and host
 
@@ -82,7 +83,9 @@ copy. The host owns state, input values, the installed tree and the
 generation number. Before every call supply current state, initialize
 candidate state from current state and populate inputs. Zero unused cells.
 A plan may write only to its returned span. An action may write only to
-cells in its returned mask. Schema and unused cells must remain unchanged. Discard the
+cells in its returned mask and the associated candidate row span
+for a selected vector in 3.5. Keep the schema and all bytes outside
+these authorized spans unchanged. Discard the
 instance on any failure. A fresh instance hydrated from host state must
 produce the same result for the same inputs. Never rely on guest globals
 to retain application state.
@@ -94,7 +97,7 @@ The first 16 bytes are the following fields in order.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTS3 |
-| 4 | u16 | Minor version, 0 through 4 |
+| 4 | u16 | Minor version, 0 through 5 |
 | 6 | u16 | Total schema bytes, 17...8192 |
 | 8 | u8 | State count S, 0...32 |
 | 9 | u8 | Input count I, 0...64 |
@@ -140,6 +143,7 @@ duplicate inputs. The guest computes expressions from this fixed snapshot.
 ### Minor 2 record vectors
 
 Minor 2 has exactly one type 7 slot. Minors 3 and 4 permit zero or one.
+Minor 5 requires one.
 The vector name, cell and ordinal follow the existing state rules. Its schema initializer is zero. A live cell
 holds the row count as a u64, 0...32. No other descriptors change.
 
@@ -170,17 +174,16 @@ Encode Bool as u64 0 or 1. Compare keys by equality of the exact low
 including unused fields and rows. Minor 2 reserves the following
 1536 bytes in each bank as zero. From 3.3 use the first 256 bytes
 of each tail for heights as described below. Require distinct keys
-across the entire live vector,
-even for hidden rows. Check the count before computing any offsets.
+across the entire live vector, even for hidden rows. Check the count before computing any offsets.
 
-Collections are read-only in minor 2. The host supplies both banks
+Collections are read-only in minors 2 through 4. The host supplies both banks
 on every call. The plan emits ordinary records for the active rows.
 No layout, filtering or iteration bytecode runs on the host.
 Each node in a row subtree keeps its ID through reordering and
 value edits as long as the row key stays the same. Validate IDs as
 opaque nonzero u64 values and reject duplicates as before.
 
-Reject type 7 writes, including the slot bit in an action mask.
+Before 3.5 reject type 7 writes, including the slot bit in an action mask.
 On reload preserve the named vector only for a byte-identical record
 descriptor. Reject a changed layout for the same property. Publish a
 new version only after all state and its first redraw validate.
@@ -210,14 +213,14 @@ entry cost. Each row compares its key to at most 31 earlier keys.
 | Minor | Allowed function types |
 | --- | --- |
 | 0, 1, 2 | `() → i32`, `(i32) → i32` |
-| 3, 4 | The same two types plus `() → ()` |
+| 3, 4, 5 | The same two types plus `() → ()` |
 
 The emitter declares the signatures in table order. Plan and action
 exports always use the first type. Typed scalar mutations are private
 and use the second type. Starting in 3.3 exactly one private validation
 function uses the third type. It has no arguments and **no result**.
 It is never exported. The emitter places it last and calls it before
-plan or action stores. Minor 4 also checks the viewport in that same
+plan or action stores. From minor 4, a GeometryReader also checks the viewport in that same
 function. Refuse unexpected signatures, extra exports and any attempt
 to export the private validator.
 
@@ -237,7 +240,7 @@ in both arrays. Keep 11520..<12800 and 15104..<16384 zero. If no
 record vector is declared, keep both 2048-byte row regions zero too.
 For earlier minor versions the entire original tails remain zero.
 
-Sizes are read-only in 3.3 and 3.4. Reject size bits in action masks and
+Sizes remain read-only from 3.3 through 3.5. Reject size bits in action masks and
 any change to a size component. Validate both banks before use.
 Run actions and the proposed redraw on private copies. A rejected
 action, including a trap or a failed redraw, leaves **both installed
@@ -288,7 +291,7 @@ then the ID and the two resolved values −12.75 and 6.125.
 
 ### Minor 4 viewport inputs
 
-A full-viewport GeometryReader requires minor 4 and exactly two input
+A full-viewport GeometryReader requires at least minor 4 and exactly two input
 descriptors. Use type 3 for both. Put ID 1 first (width at 8704),
 then ID 2 (height at 8712). The remaining 62 input cells are zero.
 The host supplies binary64 values in logical points. Measure the content
@@ -321,6 +324,58 @@ measured content or output frame back in as its next proposal.
 Disable resize-driven redraws and retain the last good tree if the
 host cannot separate external sizing from guest layout.
 
+### Minor 5 collection replacements
+
+Use minor 5 only if at least one action writes the record vector.
+Type 7 keeps the existing count, row layout and key rules. The same
+module may use minor 4 viewport inputs, with the same two descriptors.
+All earlier versions keep their existing write restrictions.
+
+For type 7 at slot i, bit i of a tap's declared mask authorizes the
+candidate count cell and the entire candidate row span 12800..<14848.
+It never grants access to size heights or the current rows. The actual
+mask must select that bit to change either count or rows. Treat the
+bit as one logical replacement. Require every unused field and every
+row from the new count through row 31 to be all zero, including after
+a shrink or reset. Validate the whole candidate vector independently
+after every action that writes the collection. Once the call returns
+and before redraw, recheck the count against 32, key uniqueness,
+field types, unused bytes and schema. At row 33
+refuse the replacement and preserve all prior state. Never install
+a prefix of the list.
+Reject writes outside the selected cells and spans.
+
+An action can replace the vector once with an array of literal
+memberwise record initializers, or clear it with `[]`. Set the slot
+bit even for an identical replacement, including clearing an empty
+list. Always publish the complete replacement on success.
+
+Use declaration order and field labels. Accept only signed wasm32
+Int literals, Bool literals, nil or a declared payload-free enum
+case such as `.up`. A field cannot read scalar state or evaluate
+an expression. Omitted fields use their own declared defaults, such
+as `merging = false` or `entering: Direction? = nil`. A field with
+no default is required. Reject duplicate keys at the second key,
+out-of-range literals at the invalid value, and unknown enum cases
+at the offending case name during compilation. After return the host
+must also reject duplicate keys, invalid Int encodings, enum tags
+outside 0...case count and noncanonical Bool values.
+
+Reserve one unit of fuel for that assignment. Each action writes at most 32
+distinct slots. A replacement clears exactly 256 candidate cells and
+sets at most 256 literal cells. No work depends on an unbounded count.
+Append, removeAll (including filter removal), filter assignment,
+subscript mutation and editing one field are unsupported. Refuse
+them with a diagnostic naming the unsupported mutation. Check the
+known row count against 32 and the tighter snapshot limits at compile
+time. Do not truncate.
+The guest finishes checked scalar computations and fuel checks before
+any stores. Stage all scalar and vector changes together. Copy selected
+values into a private state, rehydrate both banks and render a fresh
+frame. Reject invalid output, stale events or mismatched layouts
+without publishing either the scalar or vector change. Preserve the
+last installed banks, tree, undo history and IDs on any failure.
+
 ## Snapshot at 16384
 
 A successful plan returns 16...49152 bytes. Copy that many bytes and
@@ -329,7 +384,7 @@ validate before rendering. Zero, negative or larger lengths are errors.
 | Offset | Type | Content |
 | --- | --- | --- |
 | 0 | 4 bytes | ASCII FTV3 |
-| 4 | u16 | Minor version, 0 through 4 |
+| 4 | u16 | Minor version, 0 through 5 |
 | 6 | u16 | Record count, 1...1024, including structural markers |
 | 8 | u32 | Exact byte length, equal to the export result |
 | 12 | u32 | Reserved, zero |
@@ -481,7 +536,8 @@ records. Reserve the following space so the verifier can group its checks.
    event kind. Dispatch at most once on a private copy. The i32 result is
    an unsigned 32-bit write mask, including bit 31. Zero is a valid no-op.
    Bit i selects candidate cell i. Require a subset of the declared write
-   mask. Reject any changed cell outside the returned mask, including
+   mask. For a type 7 bit in minor 5 include the candidate row span.
+   Reject any changed cell outside the returned mask, including
    unused cells. Validate every selected value before applying any of them.
 3. Render the proposed state through a clean plan invocation using the
    same input snapshot. Reject invalid lengths, records, identity or

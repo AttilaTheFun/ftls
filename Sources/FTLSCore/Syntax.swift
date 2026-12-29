@@ -200,7 +200,9 @@ public struct FileTree: Sendable {
                 case int, bool, optionalEnum(String, [String])
             }
             public let name: String
+            public enum Initialization: Sendable { case required, defaultZero, fixedZero }
             public let fields: [(name: String, type: Field)]
+            public let initialization: [Initialization]
             public let key: Int
         }
         public struct Slot: Sendable {
@@ -236,6 +238,7 @@ public struct FileTree: Sendable {
         public var state: String { slots[0].name }
         public var initial: NodeID { slots[0].initial }
         public internal(set) var targets: [Int] = []
+        public internal(set) var replacements: [Int: NodeID] = [:]
         public var actions: [NodeID: Int] = [:]
     }
     public internal(set) var liveView: LiveView?

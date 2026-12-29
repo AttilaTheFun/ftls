@@ -70,7 +70,8 @@ new language frontends.
    Minor 3 preserves both binary64 components of a CGSize property
    and resolves signed offsets in the guest. Minor 4 gives a root
    GeometryReader the preview's content size, including zero on the
-   first layout. Next add staged collection writes. Game2048 also needs filtering,
+   first layout. Minor 5 adds staged replacement or reset of a whole
+   record array. Game2048 still needs individual row changes, filtering,
    more optional types and sets.
    LivingTypography needs custom document and motion state.
    Check the same source with official Swift. Preserve the trusted

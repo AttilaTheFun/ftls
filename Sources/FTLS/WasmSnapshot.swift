@@ -2,7 +2,8 @@
 // Helper functions use the normal Swift expression checker and scalar ABI.
 extension WebAssembly {
     static func snapshot(_ plan: SnapshotPlan, values: ValueIndex, configuration: Configuration) throws -> [UInt8] {
-        guard values.imports.isEmpty, values.functions.count == plan.targets.count + 1,
+        let mutations = plan.targets.count - plan.replacements.count
+        guard values.imports.isEmpty, values.functions.count == mutations + 1,
               configuration.wasmFloatBatch == nil else {
             throw plan.file.error(0, "expected a standalone snapshot")
         }
@@ -23,7 +24,7 @@ extension WebAssembly {
         module.section(1, types)
         functions.unsigned(count)
         functions.byte(0)
-        functions.bytes += Array(repeating: 1, count: plan.targets.count)
+        functions.bytes += Array(repeating: 1, count: mutations)
         functions.bytes += Array(repeating: 0, count: plan.actions.count)
         if validator != nil { functions.byte(2) }
         module.section(3, functions)
@@ -49,9 +50,12 @@ extension WebAssembly {
             let body = try ValueChecker(values, slot, configuration).check()
             code.chunk(function(body, parameters: 1, metered: true, definitionCount: count, importCount: 0))
         }
+        var scalarFunction = 1
         for range in plan.updates {
             var action = WasmBuffer()
-            action.byte(0)
+            let replacement = range.compactMap { plan.replacements[$0] }.first
+            if replacement != nil { action.bytes = [1,1,0x7f] } // scratch row cursor
+            else { action.byte(0) }
             action.startSnapshot(fuel)
             if let validator { action.local(0x10, validator) }
             var mask: UInt32 = 0
@@ -59,13 +63,20 @@ extension WebAssembly {
                 let target = plan.targets[update]
                 mask |= 1 << target
                 action.literal(.i32, UInt64(8448 + 8 * target))
-                action.readState(target)
-                action.local(0x10, update + 1) // private mutation
+                if let rows = plan.replacements[update] {
+                    action.consumeFuel()
+                    action.literal(.i32, UInt64(rows.count / 8))
+                } else {
+                    action.readState(target)
+                    action.local(0x10, scalarFunction)
+                    scalarFunction += 1
+                }
                 if plan.minor < 3 { action.bytes += [0x36,2,0] }
             }
             // Keep address/value pairs on the Wasm stack until all
             // checked mutations succeed. Targets are distinct, so reverse
             // store order is unobservable. Older guests retain their bytes.
+            if let replacement { action.replaceRows(replacement) }
             if plan.minor >= 3 {
                 for _ in range { action.bytes += [0x36,2,0] }
             }
@@ -176,6 +187,28 @@ private extension WasmBuffer {
             }
         }
         byte(0x0b)
+    }
+
+    // Every address is constant or bounded by this fixed 256-cell
+    // sweep. No user code or fuel check runs once staging has begun.
+    mutating func replaceRows(_ cells: [UInt64]) {
+        literal(.i32, 12_800)
+        local(0x21, 0)
+        bytes += [0x03,0x40] // loop
+        local(0x20, 0)
+        literal(.i64, 0)
+        bytes += [0x37,3,0]
+        local(0x20, 0)
+        literal(.i32, 8)
+        byte(0x6a)
+        local(0x22, 0)
+        literal(.i32, 14_848)
+        bytes += [0x49,0x0d,0,0x0b] // repeat while cursor < candidate heights
+        for (index, value) in cells.enumerated() where value != 0 {
+            literal(.i32, UInt64(12_800 + index * 8))
+            literal(.i64, value)
+            bytes += [0x37,3,0]
+        }
     }
 
     mutating func loadCell(_ address: Int) {

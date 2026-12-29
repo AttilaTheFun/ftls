@@ -3385,3 +3385,28 @@ Bazel tests, Linux ARM64 ABI and segment checks, and 4,097 Node cases
 each in Fast and Compatible passed. Game2048 still stops at the
 optional Bool on line 71. Nested readers, local layout calculations
 and collection writes remain open. No performance runs were made.
+
+### Staged collection replacement in FTV3.5
+
+The guest can replace a bounded array with a literal list of records
+or clear it. All fallible scalar updates and fuel checks precede
+candidate stores. The [contract](Documentation/SharedViews.md)
+requires independent host validation after the action returns and a
+successful redraw before publishing. State reads in record literals,
+append, filter removal and individual field changes remain unsupported.
+
+Standings produced 238 bytes initially, 933 after Start with IDs 7,
+3 and 9, 710 after Final with 9 and 7, then 238 after Reset. Chromium
+checked identity across reorder, zeroed rows after shrinking from 32
+to one, reset twice, a late overflow and low fuel in both update orders.
+A guest that changed rows at unchanged count while returning only the
+scalar bit was refused. A separate verifier rejected duplicate keys,
+a count of 33, stale tail bytes and a height write. A second probe
+combined negative keys, default fields, enum tags, viewport inputs
+and a size slot. Official Swift compiled both probes against Isomer.
+
+The Worker matched native FTLS on nine screens. All eight earlier
+guests retained identical bytes. SwiftPM passed 188 compiler and 45
+reference tests, both uncached Bazel tests passed, and Linux ARM64
+ABI and segment checks and 4,097 Node cases per profile passed.
+Game2048 still stops at its optional Bool on line 71. No timings.
