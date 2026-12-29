@@ -727,6 +727,77 @@ struct Probe: View {
                     check(ops[12].op === 57 && ops[12].args.join() === "8");
                 }
             }
+            async function testClipAndShadow() {
+                const source = String.raw`import SwiftUI
+                import Isomer
+                import Observation
+
+                struct Layers: View {
+                    @State private var shown = false
+                    var body: some View {
+                        ZStack(alignment: .topLeading) {
+                            ZStack {
+                                Rectangle().fill(Color.white)
+                                Text("Board")
+                            }
+                            .frame(width: 288, height: 288)
+                            .cornerRadius(10)
+                            if shown {
+                                VStack(spacing: 10) {
+                                    Text("Game over")
+                                    Text("No more moves left.")
+                                }
+                                .padding(20)
+                                .frame(width: 240)
+                                .background(Color(red: 0.97, green: 0.94, blue: 0.87))
+                                .cornerRadius(16)
+                                .shadow(radius: 8)
+                                .offset(x: 24, y: 74)
+                            }
+                            Button("Show") { shown = true }
+                        }
+                    }
+                }`;
+                const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                let ids;
+                for (const [pair, expected] of [
+                    [".cornerRadius(16).shadow(radius: 8)", [[35,16],[36,8]]],
+                    [".shadow(radius: 8).cornerRadius(16)", [[36,8],[35,16]]],
+                    [".cornerRadius(0).shadow(radius: 0)", [[35,0],[36,0]]],
+                    [".cornerRadius(65536).shadow(radius: 0.25)", [[35,65536],[36,0.25]]]
+                ]) {
+                    const view = await snapshot(source.replace(/\.cornerRadius\(16\)\s*\.shadow\(radius: 8\)/, pair),512);
+                    const {half,records,g,cell,put}=view;
+                    const hidden = records();
+                    check(half(4)===6 && half(16388)===6);
+                    check(hidden.filter(r=>r.op===35 || r.op===36).length===1);
+                    check(g.ftls_action3_0()===1 && cell(8192)===0n && cell(8448)===1n);
+                    put(8192,cell(8448));
+                    const frame=records();
+                    const effects=frame.filter(r=>r.op===35 || r.op===36);
+                    check(effects.length===3 && half(16388)===6);
+                    for (const [i,[op,radius]] of [[35,10],...expected].entries()) {
+                        const r=effects[i];
+                        check(r.op===op && r.text==="" && r.args.length===1 && r.args[0]===bits(radius));
+                    }
+                    const board=frame.indexOf(effects[0]), card=frame.indexOf(effects[1]);
+                    check(frame[board-1].op===23 && frame[board-1].id===effects[0].id);
+                    check(frame[card-1].op===30 && frame[card+2].op===38);
+                    check(frame.slice(card-1,card+3).every(r=>r.id===effects[1].id));
+                    check(effects[0].id!==effects[1].id && hidden.find(r=>r.op===35).id===effects[0].id);
+                    const current=frame.map(r=>r.id).join();
+                    if (ids) check(current===ids);
+                    ids=current;
+                }
+                // A modifier on an inactive branch still requires minor 6.
+                const cardOnly=source.replace(".cornerRadius(10)","");
+                const v=await snapshot(cardOnly,512);
+                check(v.half(4)===6 && !v.records().some(r=>r.op===35 || r.op===36) && v.half(16388)===6);
+                for(const bad of [".cornerRadius(-1)", ".shadow(radius: 65537)", ".shadow(8)"]) {
+                    const r=await compiler.compile(source.replace(".shadow(radius: 8)",bad),{sharedView:3});
+                    check(r.diagnostic && !r.wasm);
+                }
+            }
             async function testPartitions() {
                 const source = String.raw`import SwiftUI
                     import Isomer
@@ -2089,6 +2160,7 @@ struct Probe: View {
                 await testTextStyles();
                 await testLiteralRanges();
                 await testPartitions();
+                await testClipAndShadow();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);
