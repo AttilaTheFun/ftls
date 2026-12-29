@@ -62,12 +62,16 @@ async function boot() {
 }
 
 self.onmessage = ({data}) => {
-    const {id, source, entry, modifiers, floatBatch = false, fuelPerCall = false, liveView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
+    const {id, source, entry, modifiers, floatBatch = false, fuelPerCall = false, liveView = false, sharedView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
     if (typeof source !== "string" || !Number.isInteger(fuel) || fuel < 0 || fuel > 0xffffffff) {
         self.postMessage({id, diagnostic: "Expected Swift source text and a UInt32 fuel limit"});
         return;
     }
-    if (typeof fuelPerCall !== "boolean" || (fuelPerCall && (floatBatch || liveView || modifiers != null))) {
+    if (typeof sharedView !== "boolean" || (sharedView && (liveView || floatBatch || entry != null || modifiers != null))) {
+        self.postMessage({id, diagnostic: "Expected a standalone shared view"});
+        return;
+    }
+    if (typeof fuelPerCall !== "boolean" || (fuelPerCall && (floatBatch || liveView || sharedView || modifiers != null))) {
         self.postMessage({id, diagnostic: "Per-call fuel requires a standalone module"});
         return;
     }
@@ -105,7 +109,7 @@ self.onmessage = ({data}) => {
         bytes(ptr, length).set(input);
         bytes(ptr, length).set(signature, input.length);
         output = undefined;
-        const status = runtime.ftls_compile(ptr, input.length, liveView ? -1 : signature.length, fuel);
+        const status = runtime.ftls_compile(ptr, input.length, sharedView ? -2 : liveView ? -1 : signature.length, fuel);
         if (!output) throw Error("compiler returned no result");
         if (status) self.postMessage({id, diagnostic:new TextDecoder().decode(output)});
         else self.postMessage({id, wasm:output}, [output.buffer]);

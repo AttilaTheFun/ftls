@@ -174,6 +174,9 @@ final class ValueChecker {
     func check() throws -> Body {
         let fn = info.function
         if tree.viewBodies || tree.liveView?.body == fn.body {
+            if let plan = index.sharedPlan {
+                return Body(code: [.literal(.uint, UInt64(plan.count)), .exit])
+            }
             var view = ViewBody(tree: tree, index: index)
             return try view.lower(fn.body)
         }

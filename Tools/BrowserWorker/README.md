@@ -331,7 +331,7 @@ fonts and colors, button styles, default padding, a frame expanding in
 both dimensions and a navigation title. The SwiftUI host supplies the
 public APIs and reads the current value during interpolation. The guest
 runs the action with checked wasm32 arithmetic. Arbitrary SwiftUI code,
-general result builders and multiple state properties remain open.
+general result builders and multiple state properties are outside v1.
 
 The v1 Wasm guest exports `ftls_body1(context: i32)` and
 `ftls_action1_N(value: i32) -> i32` for each button in source order.
@@ -341,6 +341,79 @@ operations with name, text, tag, alignment and optional spacing. The
 first two operations identify the screen and its initial state.
 Action slots belong to a single compiled version. Never persist a slot
 across a reorder.
+
+## Shared screen v2
+
+Use `compiler.compile(source, {sharedView:true, fuel:512})` or
+`Compiler.sharedView(configuration: .init(wasmFuel: 512, wasmFuelPerCall: true))`.
+The Worker refills fuel at each host call. Keep v1 for trusted previews.
+The two interfaces are separate. V2 uses the same screen and view subset
+with 1–32 private state properties initialized to nonnegative wasm32 Int
+or Bool literals. Each Button assigns one property using its current value
+and literals. Only Int interpolation is supported.
+
+A shared guest has zero imports, no table or start function, and one
+unshared memory with minimum and maximum one 64 KiB page. Verify the
+sections, exact export types and resource limits before instantiation.
+Allow only the memory export `memory`, `ftls_plan2() -> i32` and
+`ftls_action2_N(i32) -> i32` for each button, starting at N = 0.
+Require an active data segment at zero. Copy the returned byte count
+from address zero after checking it is in 6...65536. Cap source,
+module size, wall time and calls separately. A Wasm engine's validation
+alone does not enforce the application contract.
+
+The first four bytes are ASCII `FTV2`. A little-endian UInt16 count
+of at most 1,024 records follows. Each record has a UInt8 opcode, a
+UInt8 argument count, a little-endian UInt16 UTF-8 byte count, then
+the arguments and the text. Each argument is a little-endian UInt64
+except stack spacing, which is binary64. Check every length before
+reading. Reject invalid UTF-8, trailing bytes, unknown operations,
+wrong arity, unexpected text and nonfinite spacing. Require one screen,
+then unique slots in declaration order, then one balanced root view.
+Validate nesting, keys and modifier targets before publishing the plan.
+Limit identifiers to 1...128 bytes and other text to 32,768 bytes.
+
+| Code | Operation | Arguments in order | Text |
+| ---: | --- | --- | --- |
+| 0 | screen | navigation flag | Screen type |
+| 1 | stateInt | initial value, 0...2147483647 | Property |
+| 2 | stateBool | initial flag | Property |
+| 3 | stack | horizontal flag, alignment, has spacing flag, spacing | |
+| 4 | end | | |
+| 5 | text | verbatim flag | Literal |
+| 6 | beginKey | | |
+| 7 | keyLiteral | | Literal |
+| 8 | keyInt | Int slot index | |
+| 9 | endKey | | |
+| 10 | font | font index | |
+| 11 | color | color index | |
+| 12 | button | action index, target slot index | Title |
+| 13 | buttonStyle | style index | |
+| 14 | expandBoth | | |
+| 15 | inset | | |
+| 16 | navigationTitle | | Title |
+
+Flags are 0 or 1. All indices are zero-based. Center alignment is 0.
+The other alignments are top and bottom for horizontal stacks, leading
+and trailing for vertical stacks. Font order is largeTitle, title,
+title2, title3, headline, body, callout, subheadline, footnote, caption,
+caption2. Color order is primary, secondary, red, orange, blue, green,
+purple, pink. Styles are automatic, bordered and borderedProminent.
+
+Check each slot reference and require consecutive action indices in
+source order with at most 64 buttons. Pass the current value of the
+target slot to its action and store the returned replacement in that
+slot only. Use signed i32 for Int. Require 0 for false or 1 for true on
+both sides of a Bool call. The result is the new value, including zero.
+On a trap or an invalid result leave the prior state intact.
+
+Within one project, match slots by screen type and property name.
+A reorder or initializer edit preserves an existing value of the same
+type. Initialize new names, drop removed names and reject a conflicting
+type. Migrate a copy and publish it together with the new actions and
+view between events. Discard stale events and keep the prior instance
+on failure. The browser test includes a small host for its own fixture.
+The application supplies its section verifier, renderer and storage.
 
 ## Verification scope
 

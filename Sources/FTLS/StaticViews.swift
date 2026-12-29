@@ -8,6 +8,11 @@ extension Compiler {
         Compiler(configuration: configuration, parser: LiveViewParser())
     }
 
+    /// A self-contained Wasm view with a bounded plan and scalar actions.
+    public static func sharedView(configuration: Configuration = .init()) -> Compiler {
+        Compiler(configuration: configuration, parser: LiveViewParser(shared: true))
+    }
+
     public static func staticViews(module: String, platform: ARM64Platform,
                                    configuration: Configuration = .init()) -> Compiler {
         let runtime = ModuleInterface(name: "FTLSViewRuntime", platform: platform,
@@ -98,6 +103,7 @@ struct ViewBody {
     let tree: FileTree
     let index: ValueIndex
     private var code: Body
+    private(set) var plan: SharedViewPlan?
     private var constants: [String: NodeID] = [:]
     private var states: [String: UInt64] = [:]
     private var slots: [String: Int] = [:]
@@ -105,6 +111,7 @@ struct ViewBody {
     init(tree: FileTree, index: ValueIndex) {
         self.tree = tree
         self.index = index
+        if tree.liveView?.shared == true { plan = SharedViewPlan() }
         code = Body(locals: [index.target == .wasm ? .uint : .nativeUInt])
         for (i, item) in index.imports.enumerated() where item.module == "FTLSViewRuntime" {
             slots[item.symbol] = index.functions.count + i
@@ -132,8 +139,14 @@ struct ViewBody {
         if let live = tree.liveView {
             try bytes(live.name.utf8, at: root)
             try call(.screen, live.navigation ? 1 : 0)
-            try bytes(live.state.utf8, at: root)
-            try call(.stateInt, tree.literal(live.initial, .int, negative: false, target: .wasm).1)
+            for slot in live.slots {
+                try bytes(slot.name.utf8, at: root)
+                if slot.isBool {
+                    try plan?.append(.stateBool, [tree.text(slot.initial) == "true" ? 1 : 0], file: tree.file)
+                } else {
+                    try call(.stateInt, tree.literal(slot.initial, .int, negative: false, target: .wasm).1)
+                }
+            }
         }
         constants = tree.viewStrings[root] ?? [:]
         for (slot, name) in (tree.viewBoolStates[root] ?? []).enumerated() {
@@ -145,6 +158,13 @@ struct ViewBody {
     }
 
     private mutating func call(_ op: ViewOperation, _ values: UInt64...) throws {
+        if plan != nil {
+            guard let operation = SharedViewPlan.Operation(rawValue: op.rawValue) else {
+                throw tree.file.error(0, "unsupported shared view operation '\(op.rawValue)'")
+            }
+            try plan?.append(operation, values, file: tree.file)
+            return
+        }
         let signature = op.signature(index.target)
         guard let slot = slots[op.symbol], index.imports[slot - index.functions.count].signature == signature,
               values.count == op.parameters.count else {
@@ -190,6 +210,10 @@ struct ViewBody {
         // decodes UTF-8 only after all chunks have arrived.
         var bytes = input[...]
         guard bytes.count <= 32_768 else { throw error(id, "text literal exceeds 32 KiB") }
+        if plan != nil {
+            plan?.text = Array(bytes)
+            return
+        }
         while !bytes.isEmpty {
             let count = min(16, bytes.count)
             var a: UInt64 = 0, b: UInt64 = 0
@@ -301,7 +325,9 @@ struct ViewBody {
                 let args = tree.children(callee)
                 guard args.count == 1, let title = args.first else { throw error(id, "expected a Button title") }
                 try literal(title)
-                try call(.button, UInt64(slot))
+                if let live = tree.liveView, live.shared {
+                    try call(.button, UInt64(slot), UInt64(live.targets[slot]))
+                } else { try call(.button, UInt64(slot)) }
                 return .view
             }
             if name == "Toggle", !row, tree[callee].kind == .call {
@@ -352,8 +378,10 @@ struct ViewBody {
                     } else {
                         let value = tree.children(segment).first!
                         let args = tree.children(value)
-                        if tree[value].kind == .reference, tree.text(value) == tree.liveView?.state {
-                            try call(.keyInt)
+                        if tree[value].kind == .reference, let live = tree.liveView,
+                           let slot = live.slots.firstIndex(where: { $0.name == tree.text(value) && !$0.isBool }) {
+                            if live.shared { try call(.keyInt, UInt64(slot)) }
+                            else { try call(.keyInt) }
                         } else if tree[value].kind == .conditional {
                             try conditionalString(value)
                         } else if tree[value].kind == .call, tree.text(value) == "Image",

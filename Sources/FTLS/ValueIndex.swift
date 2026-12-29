@@ -132,6 +132,7 @@ struct ValueIndex: Sendable {
     private(set) var caseIterableEnums: Set<ValueType> = []
     private(set) var stringRawValues: [ValueType: [String]] = [:]
     private(set) var layouts: [ValueType: Layout] = [:]
+    private(set) var sharedPlan: [UInt8]?
     private(set) var imports: [ImportedFunction] = []
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
@@ -480,7 +481,7 @@ struct ValueIndex: Sendable {
             guard target == .wasm, trees.count == 1, module == nil else {
                 throw live.file.error(0, "expected a single Wasm live view")
             }
-            imports += ViewOperation.liveImports
+            if live.liveView?.shared != true { imports += ViewOperation.liveImports }
         }
         var calls: Set<String> = []
         for tree in trees where tree.importsFoundation { calls.formUnion(tree.calledNames) }
@@ -517,6 +518,12 @@ struct ValueIndex: Sendable {
                     imports.append(ImportedFunction(module: name, export: item, signature: signature))
                 }
             }
+        }
+        if let tree = trees.first, let live = tree.liveView, live.shared {
+            guard imports.isEmpty else { throw tree.file.error(0, "shared views cannot import functions") }
+            var view = ViewBody(tree: tree, index: self)
+            _ = try view.lower(live.body)
+            sharedPlan = view.plan?.bytes
         }
     }
 

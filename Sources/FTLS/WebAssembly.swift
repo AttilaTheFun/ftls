@@ -180,12 +180,14 @@ struct WebAssembly: ~Copyable {
     private let importCount: Int
     private let metered: Bool
     private let batch: FloatBatch?
+    private let sharedPlan: [UInt8]?
     private let invocationFuel: UInt32?
     private var arities: [Int] = []
 
     var header: [UInt8] { module.bytes }
 
     init(_ index: Index, configuration: Configuration, includeHeader: Bool, cachedHeader: [UInt8]?) {
+        sharedPlan = index.values?.sharedPlan
         let fuel = configuration.wasmFuel
         metered = fuel != nil
         definitionCount = index.declarations.count
@@ -223,7 +225,7 @@ struct WebAssembly: ~Copyable {
             imports.unsigned(types.register(item.signature, in: &signatures))
         }
         functions.unsigned(count)
-        exports.unsigned(definitionCount + (batch == nil ? 0 : 2))
+        exports.unsigned(definitionCount + (batch == nil ? 0 : 2) + (sharedPlan == nil ? 0 : 1))
         for (slot, decl) in index.declarations.enumerated() {
             functions.unsigned(types.register(decl.signature, in: &signatures))
             let name = decl.symbol.utf8
@@ -245,6 +247,11 @@ struct WebAssembly: ~Copyable {
             exports.bytes += map
             exports.byte(0)
             exports.unsigned(definitionCount)
+        }
+        if sharedPlan != nil {
+            exports.bytes += [6] + Array("memory".utf8) + [2, 0]
+        }
+        if batch != nil {
             let memory = WasmEntryPoint.memoryExport.utf8
             exports.unsigned(memory.count)
             exports.bytes += memory
@@ -256,9 +263,10 @@ struct WebAssembly: ~Copyable {
         module.section(1, table)
         if importCount > 0 { module.section(2, imports) }
         module.section(3, functions)
-        if batch != nil {
+        if batch != nil || sharedPlan != nil {
+            let pages: UInt8 = batch == nil ? 1 : FloatBatch.pages
             var memory = Buffer()
-            memory.bytes = [1, 1, FloatBatch.pages, FloatBatch.pages]
+            memory.bytes = [1, 1, pages, pages]
             module.section(5, memory)
         }
         if let fuel {
@@ -442,6 +450,13 @@ struct WebAssembly: ~Copyable {
         }
         if let batch { code.chunk(batch.body(metered: metered)) }
         module.section(10, code)
+        if let sharedPlan {
+            var data = Buffer()
+            data.bytes = [1, 0, 0x41, 0, 0x0b] // one active segment at address zero
+            data.unsigned(sharedPlan.count)
+            data.bytes += sharedPlan
+            module.section(11, data)
+        }
         return module.bytes
     }
 }

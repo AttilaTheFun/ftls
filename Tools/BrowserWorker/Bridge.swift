@@ -45,8 +45,14 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
             if batch { configuration.wasmFloatBatch = entry }
             else { plugins.append(entry) }
         }
-        let compiler = contractSize == -1 ? Compiler.liveView(configuration: configuration)
-            : Compiler(configuration: configuration, plugins: plugins)
+        let compiler: Compiler
+        switch contractSize {
+        case -2:
+            configuration.wasmFuelPerCall = true
+            compiler = .sharedView(configuration: configuration)
+        case -1: compiler = .liveView(configuration: configuration)
+        default: compiler = Compiler(configuration: configuration, plugins: plugins)
+        }
         let wasm = try compiler.compile(String(decoding: bytes, as: UTF8.self), to: .wasm)
         wasm.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
         return 0
