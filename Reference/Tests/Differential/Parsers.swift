@@ -999,3 +999,30 @@ func applicationSources() throws {
         #expect(native == reference)
     }
 }
+
+@Test func mainActorDeclarationLocations() throws {
+    let file = SourceFile(name: "Declarations.swift", source: """
+        // π
+        @MainActor public struct Panel { public static func width() -> Int { 2 } }
+        @MainActor enum Style { case plain }
+        struct Preview {}
+        @MainActor extension Preview { static func width() -> Int { Panel.width() } }
+        @MainActor func read() -> Int { Preview.width() }
+        """)
+    for parser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
+        let tree = try parser.parse(file)
+        let locations = tree.mainActorDeclarations
+        #expect(locations.count == 4)
+        for (location, keyword) in zip(locations, ["struct", "enum", "extension", "func"]) {
+            #expect(file.source.utf8.dropFirst(location.attribute).starts(with: "@MainActor".utf8))
+            #expect(file.source.utf8.dropFirst(location.declaration).starts(with: keyword.utf8))
+        }
+        let compiler = Compiler(parser: parser)
+        for source in [file.source, "@MainActor struct A {}", "@MainActor enum A { case a }",
+                       "@MainActor @MainActor struct A {}", "@MainActor(unsafe) struct A {}",
+                       "struct A { @MainActor var x: Int }", "@Observable struct A {}",
+                       "func f() -> Int { @MainActor func g() -> Int { 1 }; return g() }"] {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source) }
+        }
+    }
+}

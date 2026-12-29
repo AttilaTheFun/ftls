@@ -80,6 +80,14 @@ struct Declaration: Sendable {
     var symbol: String { linkName ?? function.name }
 }
 
+extension FileTree {
+    func checkIsolationSupport() throws {
+        if let first = mainActorDeclarations.first {
+            throw file.error(first.attribute, "@MainActor isolation is not yet supported")
+        }
+    }
+}
+
 struct Index: Sendable {
     var names: [String: Int] = [:]
     var declarations: [Declaration] = []
@@ -90,6 +98,7 @@ struct Index: Sendable {
     var byteEnums: [EnumDescriptor] = []
 
     init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
+        for tree in trees { try tree.checkIsolationSupport() }
         try self.init(trees, for: target, module: module, checking: checking)
         if let module { try publish(module, trees: trees) }
     }

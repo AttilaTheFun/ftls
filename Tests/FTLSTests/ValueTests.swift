@@ -551,3 +551,34 @@ func rejectInvalidTuples(_ source: String) {
         }
     }
 }
+
+@Test func isolationOnlyEdit() async throws {
+    let plain = SourceFile(name: "Logic.swift", source: "func read() -> Int32 { 42 }")
+    let isolated = SourceFile(name: plain.name, source: "// π\n@MainActor " + plain.source)
+    let sibling = SourceFile(name: "Other.swift", source: "func other() -> Int32 { 0 }")
+    let compiler = Compiler()
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        var session = compiler.makeSession()
+        session.update(plain)
+        let expected = try session.compile(to: target).bytes
+        session.update(isolated)
+        do {
+            _ = try session.compile(to: target)
+            Issue.record("reused the old function after adding @MainActor")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.file == plain.name && error.line == 2 && error.column == 1)
+            #expect(error.message.contains("@MainActor isolation"))
+        }
+        #expect(throws: CompilerDiagnostic.self) { try session.typeCheck(for: target) }
+        session.update(plain)
+        let restored = try session.compile(to: target).bytes
+        #expect(restored == expected)
+        await #expect(throws: CompilerDiagnostic.self) {
+            try await compiler.compileConcurrently(sources: [sibling, isolated], to: target)
+        }
+    }
+    for source in ["@MainActor import Foundation", "@MainActor @MainActor struct A {}",
+                   "@MainActor(unsafe) func f() {}", "@MainActor typealias X = Int"] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source) }
+    }
+}

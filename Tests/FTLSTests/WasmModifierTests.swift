@@ -178,3 +178,11 @@ private func chain(_ value: String) -> SourceFile {
         try words.withUnsafeBytes { try schema(7).decode(header: header, memory: $0) }
     }
 }
+
+@Test func modifierRefusesIsolation() throws {
+    let plain = chain("item.metallic()")
+    _ = try surface.compile(plain)
+    let isolated = SourceFile(name: plain.name, source: plain.source.split(separator: "\n").dropLast().joined(separator: "\n")
+        + "\n@MainActor func finish(_ item: Model) -> Model { item.metallic() }")
+    #expect(throws: CompilerDiagnostic.self) { try surface.compile(isolated) }
+}
