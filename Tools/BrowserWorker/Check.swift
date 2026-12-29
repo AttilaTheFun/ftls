@@ -58,14 +58,17 @@ func checkWorker() throws {
         }
     }
     try buildCompiler(swift, in: work)
+    // A combined compile and link gives Bridge a randomly located
+    // temporary object. Its path affects .swift_modhash even after stripping.
+    try run(swift + ["-enable-experimental-feature", "Extern", "-module-name", "ftls",
+                     "-c", test.appendingPathComponent("Bridge.swift").path, "-o", "Bridge.o"], in: work)
     let reactor = [
-        "-enable-experimental-feature", "Extern",
         "-Xclang-linker", "-resource-dir=" + lib.appendingPathComponent("clang").path,
         "-Xclang-linker", "-mexec-model=reactor", "-Xlinker", "-lwasi-emulated-signal",
         "-Xlinker", "--export=ftls_alloc", "-Xlinker", "--export=ftls_compile",
         "-Xlinker", "-z", "-Xlinker", "stack-size=8388608",
         "-Xlinker", "--max-memory=134217728",
-        test.appendingPathComponent("Bridge.swift").path, "FTLSCore.o", "FTLS.o", "-o", "ftls.wasm",
+        "Bridge.o", "FTLSCore.o", "FTLS.o", "-o", "ftls.wasm",
     ]
     let extra = stage ? ["-Xlinker", "--strip-all"] : []
     try run(swift + extra + reactor, in: work)

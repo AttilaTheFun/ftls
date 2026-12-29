@@ -23,6 +23,33 @@ does not cap Worker heap allocations or the generated module. Discard
 the Worker on a fatal error and preserve the last good guest. Serve the files together from the same origin. Only the build and
 test need the host toolchain, Playwright and Node.
 
+### Reproducing a staged build
+
+Pin the FTLS commit, Swift toolchain, WASI SDK and build flags together.
+Keep the sorted source order and run each build in its own work
+directory. For a Bazel action, use the same relative object names
+as `Check.swift`. Compile the bridge separately using the same Swift
+options as the other objects, plus `-enable-experimental-feature Extern`,
+`-module-name ftls` and `-c "$root/Tools/BrowserWorker/Bridge.swift" -o Bridge.o`.
+Link `Bridge.o FTLSCore.o FTLS.o`
+in that order. Copy the four staged files to the declared outputs.
+
+On Linux ARM64 with Swift 6.4.2, compiling and linking the bridge in
+one invocation creates an object under a random temporary path. That
+path affects the 16-byte Swift module hash in the reactor's data
+segment. The hash survives `--strip-all`. An absolute output path
+containing the build root has the same problem.
+
+To check a build, stage from two clean checkout paths using the same
+pinned inputs. Both runs execute the Worker tests before copying files.
+Compare the complete outputs, including metadata.
+
+```sh
+for file in compiler.js worker.js live-view.js ftls.wasm; do
+    cmp "$stage_a/$file" "$stage_b/$file" || exit 1
+done
+```
+
 ## Compile an edit
 
 ```js
