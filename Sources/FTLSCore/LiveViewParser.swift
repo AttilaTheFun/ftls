@@ -270,10 +270,13 @@ extension Parser {
             throw tree.file.error(key.offset, "duplicate, conflicting or excessive view helper")
         }
         var inputs: [NodeID] = []
+        var returnsDimension = false
         switch kind {
         case .method:
             inputs = try parameterList(key, kind: .method)
-            try expect("->", "some", "View")
+            try require("->")
+            returnsDimension = try take("CGFloat")
+            if !returnsDimension { try expect("some", "View") }
         case .getter: try expect(":", "some", "View")
         case .view:
             try expect(":", "View", "{")
@@ -300,7 +303,7 @@ extension Parser {
         }
         let body = try block()
         if child { try require("}") }
-        helpers[key.text] = .init(kind: kind, parameters: inputs, body: body)
+        helpers[key.text] = .init(kind: kind, returnsDimension: returnsDimension, parameters: inputs, body: body)
         try separator(atTopLevel: child)
     }
 

@@ -1014,6 +1014,60 @@ struct Probe: View {
                     const result = await compiler.compile(source,{sharedView:3});
                     check(!result.wasm && result.diagnostic.includes("unsupported named callback '." + name + "'"));
                 }
+                for (const modifier of [".onTapGesture { count += 1 }", ".onAppear { count += 1 }",
+                    ".gesture(DragGesture(minimumDistance: 6).onChanged { offset = $0.translation })"]) {
+                    const result = await compiler.compile(prefix + modifier + "\n}\n}",{sharedView:3});
+                    check(result.diagnostic && !result.wasm);
+                }
+            }
+            async function testScalarLayoutHelpers() {
+                const source = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct OriginProbe: View {
+                        @State private var index = 0
+                        private let gap: CGFloat = 8
+
+                        var body: some View {
+                            GeometryReader { geometry in
+                                let boardSize = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+                                let tileSize = (boardSize - gap * 5) / 4
+                                VStack {
+                                    Rectangle().fill(Color.white)
+                                        .frame(width: tileSize, height: tileSize)
+                                        .offset(x: origin(index, tileSize), y: origin(3, tileSize))
+                                    Button("Next") { index += 1 }
+                                    Text("\(index)")
+                                }
+                            }
+                        }
+
+                        private func origin(_ index: Int, _ tileSize: CGFloat) -> CGFloat {
+                            gap + CGFloat(index) * (tileSize + gap)
+                        }
+                    }`;
+                const {records,g,b,put,half,cell} = await snapshot(source);
+                check(half(4) === 4);
+                const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                let ids;
+                // The same helper is expanded twice with different Int arguments.
+                for (const [w,h,index,tile,x,y] of [[0,0,-1,40,-40,152],[390,844,0,79.5,8,270.5],
+                    [844,390,1,57.5,73.5,204.5],[320.5,599.125,2,62.125,148.25,218.375],
+                    [65536,65536,-1,16344,-16344,49064]]) {
+                    b.setFloat64(8704,w,true);
+                    b.setFloat64(8712,h,true);
+                    put(8192,index >>> 0);
+                    put(8448,index >>> 0);
+                    const frame = records();
+                    const current = frame.map(r=>r.id).join();
+                    if (ids) check(current === ids);
+                    ids = current;
+                    const size = frame.find(r=>r.op===23);
+                    check(size.args[1] === bits(tile) && size.args[3] === bits(tile));
+                    check(frame.find(r=>r.op===38).args.join() === [bits(x),bits(y)].join());
+                    check(g.ftls_action3_0() === 1 && cell(8448) === BigInt(index + 1));
+                }
             }
             async function testStackedReader(probe) {
                 const source = probe.replace("struct LayoutProbe", "struct StackProbe")
@@ -1592,6 +1646,7 @@ struct Probe: View {
                 await testReplacements();
                 await testViewport();
                 await testGestureDiagnostic();
+                await testScalarLayoutHelpers();
                 await testComputedLayout();
                 await testSizes();
                 await testShapes();

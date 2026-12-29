@@ -143,3 +143,24 @@ private let translationProbe = #"""
     // A subsequent valid edit continues to compile on the same compiler.
     #expect(try !compiler.compile(prefix + suffix).isEmpty)
 }
+
+@Test func unnamedCallbacksNeverCompileAsInertViews() throws {
+    let compiler = Compiler.snapshotView()
+    let beforeGesture = try #require(translationProbe.range(of: ".gesture(")?.lowerBound)
+    let prefix = String(translationProbe[..<beforeGesture])
+    let suffix = "\n    }\n}"
+    for modifier in [
+        ".onTapGesture { count += 1 }",
+        ".gesture(DragGesture(minimumDistance: 6).onChanged { offset = $0.translation })",
+        ".onAppear { count += 1 }"
+    ] {
+        do {
+            _ = try compiler.compile(prefix + modifier + suffix)
+            Issue.record("silently accepted \(modifier)")
+        } catch let diagnostic as CompilerDiagnostic {
+            // At the modifier name, or the enclosing gesture for the shorthand argument.
+            #expect(diagnostic.offset == prefix.utf8.count + 1)
+        }
+    }
+    #expect(try !compiler.compile(prefix + suffix).isEmpty)
+}
