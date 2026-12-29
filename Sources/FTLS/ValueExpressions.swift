@@ -52,6 +52,7 @@ extension ValueChecker {
                 return keyed ? .optional(.record(item)) : .record(item)
             }
             if type == .splitParts { return .substring }
+            if case .inlineArray(let element) = type { return element }
             if case .array(let element) = type { return element.type }
             if case .vector(_, let s) = type { return .scalar(s) }
             let slots = index.overloads["subscript"]?.filter { index.functions[$0].owner == type }
@@ -318,6 +319,12 @@ extension ValueChecker {
             body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
             return scalar(.bool)
         }
+        if case .inlineArray = value.type, name == "count" || name == "isEmpty" {
+            body.code.append(.get(value.first))
+            if name == "count" { return scalar(index.integer) }
+            body.code += [.literal(index.integer, 0), .binary(.eq, index.integer)]
+            return scalar(.bool)
+        }
         if case .array(let element) = array.type, name == "count" || name == "isEmpty" {
             arrayCall(element, .count, array)
             if name == "count" { return scalar(.nativeInt) }
@@ -526,6 +533,15 @@ extension ValueChecker {
 
     private func arrayExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let parts = tree.children(id)
+        if case .inlineArray(let element) = expected?.payload {
+            return try inlineLiteral(id, element)
+        }
+        if index.standalone, expected == nil, let first = parts.first, configuration.typeChecking != .explicit {
+            let type = hint(first) ?? .scalar(index.integer)
+            if case .inlineArray(let element) = resolve("[\(type.name)]") {
+                return try inlineLiteral(id, element)
+            }
+        }
         if case .array(let element) = expected?.payload { return try arrayLiteral(id, element) }
         if index.runtime, expected == nil, !parts.isEmpty, configuration.typeChecking != .explicit {
             let fallback: ValueType = tree[parts.first!].kind == .string ? .string : .scalar(.nativeInt)
@@ -623,6 +639,7 @@ extension ValueChecker {
             // String equality ignores the slice's starting index.
             stringCall(.equal, Value(type: .string, first: a.first, count: 2),
                        Value(type: .string, first: b.first, count: 2))
+        case .inlineArray: throw error(id, "inline array equality is unsupported")
         case .tuple: throw error(id, "tuple equality is unsupported")
         case .record:
             if index.cases[type] != nil {

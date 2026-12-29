@@ -648,6 +648,11 @@ extension ValueChecker {
                 pop(target.value)
                 return .void
             }
+            if name == "append", args.count == 1, args[0].label == "_",
+               let target = place(base), case .inlineArray(let element) = target.value.type {
+                try appendInline(target, element, args[0].value, at: id)
+                return .void
+            }
             if let target = place(base), case .collection(let item, false) = target.value.type,
                name == "append", args.count == 1, args[0].label == "_" {
                 guard discardedExpression == id, target.mutable, !inDefault, localName == nil else {
@@ -955,6 +960,9 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if case .inlineArray(let element) = base.type, args.count == 1, args[0].label == "_" {
+                return try inlineRead(base, element, require(args[0].value, intType))
+            }
             if case .array(let element) = base.type, args.count == 1, args[0].label == "_" {
                 let offset = try require(args[0].value, intType)
                 arrayCall(element, .get, base, offset)
@@ -1228,7 +1236,7 @@ extension ValueChecker {
         return result
     }
 
-    private var intType: ValueType { .scalar(index.target == .wasm ? .int : .nativeInt) }
+    private var intType: ValueType { .scalar(index.integer) }
 
     /// Lower a dynamic lane to bounded branches. No unchecked host indexing
     /// and no need for a Wasm linear memory or an address-taken local.

@@ -11,6 +11,7 @@ enum ValueType: Hashable, Sendable {
     case scalar(Scalar)
     case string
     case array(ArrayElement)
+    indirect case inlineArray(ValueType)
     case collection(String, keyed: Bool)
     case vector(Int, Scalar)
     case tuple([TupleElement])
@@ -33,6 +34,7 @@ enum ValueType: Hashable, Sendable {
         switch self {
         case .string: "String"
         case .array(let element): element.rawValue
+        case .inlineArray(let element): "[\(element.name)]"
         case .collection(let name, let keyed): keyed ? "[String:\(name)]" : "[\(name)]"
         case .scalar(let type): type.spelling
         case .tuple(let parts): "(" + parts.map { ($0.label.map { $0 + ":" } ?? "") + $0.type.name }.joined(separator: ",") + ")"
@@ -147,11 +149,15 @@ struct ValueIndex: Sendable {
     let checking: Configuration.TypeChecking
     private var compatible: Bool { checking == .compatible }
     let runtime: Bool
+    let standalone: Bool
+    static let arrayCapacity = 32
+    var integer: Scalar { target == .wasm ? .int : .nativeInt }
     // Foundation's String extensions are visible through a sibling
     // source's import. Unqualified Foundation names remain file-scoped.
     let hasFoundationExtensions: Bool
 
     init(_ trees: [FileTree], target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
+        standalone = module == nil
         runtime = module?.runtime == true
         hasFoundationExtensions = trees.contains(where: \.importsFoundation)
         self.checking = checking
@@ -566,6 +572,17 @@ struct ValueIndex: Sendable {
             }
         }
         if let type = types[name] { return type }
+        if standalone, name.first == "[", name.last == "]" {
+            let item = String(name.dropFirst().dropLast())
+            if item == "Int" { return .inlineArray(.scalar(integer)) }
+            guard !item.contains("["), !item.contains("("), depth < 32,
+                  let type = resolve(item, owner: owner, file: file, depth: depth + 1),
+                  case .record(let key) = type, records[key] != nil, let layout = layouts[type],
+                  (1...8).contains(layout.fields.count),
+                  layout.fields.allSatisfy({ if case .scalar = $0.type { true } else { false } })
+            else { return nil }
+            return .inlineArray(type)
+        }
         if runtime, name.first == "[", name.last == "]" {
             let keyed = name.hasPrefix("[String:")
             var item = String(name.dropFirst(keyed ? 8 : 1).dropLast())
@@ -646,6 +663,8 @@ struct ValueIndex: Sendable {
         switch type {
         case .string: [.u64, .u64]
         case .array, .collection: [.nativeUInt]
+        case .inlineArray(let element):
+            [integer] + Array(repeating: lanes(element), count: Self.arrayCapacity).flatMap { $0 }
         case .scalar(let s): s == .void ? [] : [s]
         case .vector(let n, let s): Array(repeating: s, count: n)
         case .record: layouts[type]!.lanes
