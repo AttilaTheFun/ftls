@@ -986,6 +986,18 @@ extension ValueChecker {
         return result
     }
 
+    // Check labels before evaluating any arguments. An initializer in
+    // an extension can coexist with the synthesized memberwise one.
+    private func matchesMembers(_ fields: [Field], _ args: [Argument]) -> Bool {
+        var remaining = args[...]
+        for field in fields {
+            if field.memberDefault != nil && (!field.mutable || remaining.first?.label != field.name) { continue }
+            guard remaining.first?.label == field.name else { return false }
+            remaining = remaining.dropFirst()
+        }
+        return remaining.isEmpty
+    }
+
     private func construct(_ type: ValueType, _ args: [Argument], at id: NodeID) throws -> Value {
         if let names = index.stringRawValues[type], args.count == 1, args[0].label == "rawValue" {
             guard index.runtime && names.count <= 64 else {
@@ -994,14 +1006,30 @@ extension ValueChecker {
             let input = try require(args[0].value, .string)
             return try rawEnum(type, names, input, at: id)
         }
-        if let layout = index.layouts[type], layout.memberwise,
-           args.elementsEqual(layout.fields, by: { $0.label == $1.name }) {
+        if let layout = index.layouts[type], layout.memberwise, matchesMembers(layout.fields, args) {
+            // A let with a stored value is not an initializer parameter.
+            // A var with a default can be skipped between required labels.
+            var remaining = args[...]
             let result = allocate(type)
-            for (arg, field) in zip(args, layout.fields) {
-                guard visibleField(field.name, in: type) != nil else {
-                    throw error(id, "inaccessible memberwise initializer")
+            for field in layout.fields {
+                let destination = project(result, field)
+                if let arg = remaining.first, arg.label == field.name {
+                    guard visibleField(field.name, in: type) != nil else {
+                        throw error(id, "inaccessible memberwise initializer")
+                    }
+                    initializeResult(destination, from: try require(arg.value, field.type))
+                    remaining = remaining.dropFirst()
+                    continue
                 }
-                initializeResult(project(result, field), from: try require(arg.value, field.type))
+                switch field.memberDefault {
+                case .absent:
+                    for i in destination.slots { body.code += [.literal(body.locals[i], 0), .set(i)] }
+                case .scalar(let scalar, let bits):
+                    if case .optional = field.type { body.code += [.literal(.bool, 1), .set(destination.first)] }
+                    body.code += [.literal(scalar, bits), .set(destination.first + destination.count - 1)]
+                case nil:
+                    throw error(id, "expected argument '\(field.name)' in declaration order")
+                }
             }
             return index.managed(type) ? try acceptOwned(result, at: id) : result
         }

@@ -61,6 +61,8 @@ struct Field: Sendable {
     let first: Int
     let mutable: Bool
     var restriction: FileTree.Restriction?
+    enum Default: Sendable { case absent, scalar(Scalar, UInt64) }
+    var memberDefault: Default?
 }
 
 struct Layout: Sendable {
@@ -660,6 +662,22 @@ struct ValueIndex: Sendable {
         return layouts[type]?.fields.first { $0.name == name }
     }
 
+    // Check literals in the declaring file even if every caller overrides
+    // the field. An omitted argument never evaluates a caller expression.
+    private func memberDefault(_ id: NodeID, type: ValueType, tree: FileTree) throws -> Field.Default {
+        if case .optional = type, tree[id].kind == .reference, tree.text(id) == "nil" { return .absent }
+        if type.payload == .bool, tree[id].kind == .boolean {
+            return .scalar(.bool, tree.text(id) == "true" ? 1 : 0)
+        }
+        let negative = tree[id].kind == .prefix && tree.text(id) == "-"
+        let value = negative ? tree.children(id).first! : id
+        guard case .scalar(let scalar) = type.payload, scalar.integer || scalar.floating,
+              tree[value].kind == .integer || tree[value].kind == .floating else {
+            throw tree.file.error(Int(tree[id].offset), "expected a matching scalar literal or optional nil")
+        }
+        return .scalar(scalar, try tree.literal(value, scalar, negative: negative, target: target).1)
+    }
+
     private mutating func layout(_ name: String, path: [String]) throws {
         let type = ValueType.record(name)
         guard layouts[type] == nil else { return }
@@ -732,6 +750,10 @@ struct ValueIndex: Sendable {
                 switch tree[value].kind {
                 case .integer: spelling = "Int"
                 case .floating: spelling = "Double"
+                case .prefix where tree.text(value) == "-" && tree[tree.children(value).first!].kind == .integer:
+                    spelling = "Int"
+                case .prefix where tree.text(value) == "-" && tree[tree.children(value).first!].kind == .floating:
+                    spelling = "Double"
                 case .boolean: spelling = "Bool"
                 case .string: spelling = "String"
                 case .call where tree.children(value).isEmpty &&
@@ -758,15 +780,16 @@ struct ValueIndex: Sendable {
                 }
             }
             if managed(fieldType) { layout.managed = true }
-            let field = Field(name: fieldName, type: fieldType, first: layout.lanes.count,
+            var field = Field(name: fieldName, type: fieldType, first: layout.lanes.count,
                               mutable: tree[id].kind == .variable, restriction: tree.restrictions[Int(tree[id].offset)])
-            layout.fields.append(field)
-            if let value = tree.children(id).dropFirst().first {
-                guard record.hasInitializer else {
-                    throw tree.file.error(Int(tree[id].offset), "stored defaults require an explicit initializer")
-                }
+            if let value = parts.dropFirst().first {
+                // An extension initializer still runs the stored defaults.
+                if layout.memberwise { field.memberDefault = try memberDefault(value, type: fieldType, tree: tree) }
                 layout.defaults.append((field, value))
+            } else if layout.memberwise, field.mutable, case .optional = fieldType {
+                field.memberDefault = .absent
             }
+            layout.fields.append(field)
             layout.lanes += lanes(fieldType)
             let limit = wordRecords[name] == nil ? 128 : 500
             guard layout.lanes.count <= limit else {

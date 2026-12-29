@@ -3475,3 +3475,26 @@ Bazel tests, Linux ARM64 ABI and segment checks and 4,097 independent
 Node cases per profile passed. Game2048 now reaches its stored CGFloat
 at line 80. Computed assignments, local collections, optional binding
 and switches in the screen's helpers remain ahead. No timings.
+
+## Stored defaults in general Swift memberwise initializers
+
+The shared checker and both code generators accept omitted scalar
+and optional defaults. Immutable properties with stored values stay
+fixed. Optional variables default to nil while optional constants
+without an initializer still require an argument. The checker validates
+literals in the declaring file even when a caller overrides them.
+Extension initializers also use the stored defaults.
+
+The integer correctness suite compares a plain Swift struct and helper
+against stock Swift for 4,097 inputs on Wasm and Linux ARM64 with
+optimization disabled and enabled. Three standalone probes also matched
+stock Swift for 4,097 inputs each in Fast and Compatible on both targets.
+They covered integer defaults, optional dimensions with fractional
+values, and nested records with getters and repeated method calls.
+Changing a default in a second file invalidated the previous caller on
+both targets. SwiftPM passed 193 compiler and 45 reference tests. Both
+uncached Bazel tests and ARM64 ABI and segment checks passed.
+
+These are ordinary Swift functions. Connecting stored inputs and helper
+calls to view composition remains separate. The screen adapter still
+stops at the stored CGFloat on line 80 of Game2048. No timings.
