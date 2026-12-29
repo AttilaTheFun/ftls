@@ -814,6 +814,61 @@ struct Probe: View {
                 draw([0,17,-1]);
                 draw(full);
                 draw([]);
+                // Keep the viewport calculation outside the scans. The two
+                // bodies use independent row fields and shared scalar inputs.
+                const positioned = board.slice(0,board.indexOf("var body:")) + `
+                    private let gap: CGFloat = 8
+                    var body: some View {
+                        GeometryReader { geometry in
+                            let size = (geometry.size.width - gap * 5) / 4
+                            ZStack {
+                                ForEach(tiles) { tile in face(tile, size: size) }
+                                Rectangle().fill(Color.white).frame(width: size + gap, height: size + gap)
+                                ForEach(tiles) { other in
+                                    Rectangle().fill(Color.white).offset(x: CGFloat(other.value) + size, y: CGFloat(other.row))
+                                }
+                            }
+                            .frame(width: size * 4, height: size * 4)
+                        }
+                    }
+                    private func origin(_ index: Int, _ tileSize: CGFloat) -> CGFloat {
+                        gap + CGFloat(index) * (tileSize + gap)
+                    }
+                    private func face(_ tile: Tile, size: CGFloat) -> some View {
+                        let x = origin(tile.col, size)
+                        let y = origin(tile.row, size)
+                        return Rectangle().fill(Color.white).frame(width: size, height: size).offset(x: x, y: y)
+                    }
+                }`;
+                const positions = await snapshot(positioned,512);
+                const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                const stable = new Map();
+                for (const [width,keys] of [[288.5,[]],[288.5,[-1,0,2]],[358,[2,-1,0]],[270,full],[270,[]]]) {
+                    setRows(positions,keys);
+                    positions.b.setFloat64(8704,width,true);
+                    positions.b.setFloat64(8712,500,true);
+                    for (const start of [9216,12800]) keys.forEach((key,i) => {
+                        positions.put(start+64*i+8,(i-1)>>>0);
+                        positions.put(start+64*i+16,(i%4)>>>0);
+                    });
+                    const size = (width-40)/4;
+                    const frame = positions.records();
+                    const offsets = frame.filter(r=>r.op===38);
+                    const sizes = frame.filter(r=>r.op===23);
+                    check(sizes.length===keys.length+3 && offsets.length===2*keys.length);
+                    check(sizes.at(-3).args[1]===bits(size+8) && sizes.at(-2).args[1]===bits(size*4));
+                    for (const [i,key] of keys.entries()) {
+                        const first = offsets[i], second = offsets[i+keys.length];
+                        check(first.args.join()===[bits(8+(i%4)*(size+8)),bits(8+(i-1)*(size+8))].join());
+                        check(second.args.join()===[bits(2+i+size),bits(i-1)].join());
+                        check(first.id!==second.id && BigInt.asIntN(32,first.id)===BigInt(key));
+                        const pair = [first.id,second.id].join();
+                        if (stable.has(key)) check(stable.get(key)===pair);
+                        stable.set(key,pair);
+                    }
+                }
+                setRows(positions,[1,1]);
+                refuse(positions);
                 for (const [offset,value] of [[8192,33],[8192,1n<<32n],[9216,1n<<32n],[9248,2],[9256,5]]) {
                     setRows(view,[1]);
                     put(offset,value);

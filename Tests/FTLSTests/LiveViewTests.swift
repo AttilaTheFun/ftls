@@ -994,3 +994,57 @@ private let originProbe = #"""
     _ = try compiler.compile(nested(9, twice: true))
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(nested(10, twice: true)) }
 }
+
+@Test func snapshotLayoutFromRowFields() throws {
+    let compiler = Compiler.snapshotView()
+    let end = try #require(board.range(of: "struct Board")?.lowerBound)
+    let source = String(board[..<end]) + """
+        struct TilePositions: View {
+            @State private var tiles: [Tile] = []
+            private let gap: CGFloat = 8
+
+            var body: some View {
+                GeometryReader { geometry in
+                    let boardSize = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+                    let tileSize = (boardSize - gap * 5) / 4
+                    ZStack {
+                        ForEach(tiles) { tile in tileView(tile, tileSize: tileSize) }
+                    }
+                    .frame(width: boardSize, height: boardSize)
+                }
+            }
+
+            private func origin(_ index: Int, _ tileSize: CGFloat) -> CGFloat {
+                gap + CGFloat(index) * (tileSize + gap)
+            }
+
+            private func tileView(_ tile: Tile, tileSize: CGFloat) -> some View {
+                let x = origin(tile.col, tileSize)
+                let y = origin(tile.row, tileSize)
+                return Rectangle().fill(Color.white)
+                    .frame(width: tileSize, height: tileSize)
+                    .offset(x: x, y: y)
+            }
+        }
+        """
+    _ = try compiler.compile(source)
+    let direct = source.replacingOccurrences(of: "origin(tile.col, tileSize)",
+        with: "gap + CGFloat(tile.col) * (tileSize + gap)")
+    _ = try compiler.compile(direct)
+    for (from, to) in [
+        ("tile.col", "tile.entering"), ("tile.col", "tile.merging"),
+        ("tile.col", "tile.missing"), ("tile.col", "other.col"),
+        ("let x =", "let tile = tileSize; let x ="),
+        ("width: boardSize", "width: CGFloat(tile.row)"),
+        ("CGFloat(index)", "CGFloat(tile.row)")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(source.replacingOccurrences(of: from, with: to))
+        }
+    }
+    for value in ["tile.col", "CGFloat(tile.merging)", "CGFloat(tile.entering)"] {
+        #expect(throws: CompilerDiagnostic.self) {
+            try compiler.compile(direct.replacingOccurrences(of: "CGFloat(tile.col)", with: value))
+        }
+    }
+}

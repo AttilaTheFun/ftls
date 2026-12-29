@@ -485,6 +485,13 @@ private extension WasmBuffer {
                 key = plan.vector?.key
                 beginScan(2, until: 3)
                 consumeFuel()
+                if let row = plan.layout?.rows[index] {
+                    for input in row.fields {
+                        readSource(.field(input.field))
+                        local(0x21, input.slot)
+                    }
+                    bytes += row.instructions
+                }
             }
             // Both branch markers are unconditional. Only the selected
             // region may advance the cursor or contribute to the count.

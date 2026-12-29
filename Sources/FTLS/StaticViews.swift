@@ -130,6 +130,8 @@ struct ViewBody {
 
     private var layout: ValueChecker?
     private var layoutInputs: [(address: Int, slot: Int)] = []
+    private var layoutRows: [SnapshotPlan.RowLayout] = []
+    private var layoutFields: [(field: Int, slot: Int)] = []
     private var storedDimensions: [String: Input] = [:]
     private var geometry: String?
     private var item: (parameter: String, record: FileTree.LiveView.Record)?
@@ -203,7 +205,9 @@ struct ViewBody {
             if let unused = live.helpers.values.filter({ !usedHelpers.contains($0.body) }).min(by: {
                 tree[$0.body].offset < tree[$1.body].offset
             }) { throw error(unused.body, "unreferenced view helper cannot be checked") }
-            if let layout { snapshot?.layout = WebAssembly.snapshotLayout(layout.body, inputs: layoutInputs) }
+            if let layout {
+                snapshot?.layout = WebAssembly.snapshotLayout(layout.body, inputs: layoutInputs, rows: layoutRows)
+            }
             try snapshot?.finish(live, tree: tree)
         }
         code.code.append(.exit)
@@ -412,6 +416,10 @@ struct ViewBody {
             switch tree[id].kind {
             case .integer, .floating: continue
             case .member:
+                if converting, let (field, type) = recordField(id), case .int = type {
+                    checker.boundProjections[id] = loadRowField(field, checker)
+                    continue
+                }
                 guard let address = viewportAddress(id) else { throw error(id, "expected viewport dimension") }
                 checker.boundProjections[id] = loadLayout(address, .f64, checker)
                 contextual = true
@@ -435,6 +443,7 @@ struct ViewBody {
                     case .dynamic(.computed(let slot)): value = Value(type: .scalar(.f64), first: slot, count: 1)
                     }
                 case .int(.state(let slot)): value = loadLayout(8192 + slot * 8, .int, checker)
+                case .int(.field(let field)): value = loadRowField(field, checker)
                 case .int(.constant(let bits)):
                     checker.body.code.append(.literal(.int, bits))
                     value = checker.scalar(.int)
@@ -460,7 +469,8 @@ struct ViewBody {
                     throw error(id, "invalid layout call")
                 }
                 if name == "CGFloat" {
-                    guard let operand = parts.first, tree[operand].kind == .reference else {
+                    guard let operand = parts.first, tree[operand].kind == .reference ||
+                            (tree[operand].kind == .member && recordField(operand) != nil) else {
                         throw error(id, "expected a scalar input for CGFloat conversion")
                     }
                     contextual = true
@@ -479,6 +489,15 @@ struct ViewBody {
         return .dynamic(.computed(value.first))
     }
 
+    private mutating func loadRowField(_ field: Int, _ checker: ValueChecker) -> Value {
+        if let input = layoutFields.first(where: { $0.field == field }) {
+            return Value(type: .scalar(.int), first: input.slot, count: 1)
+        }
+        let value = checker.allocate(.scalar(.int))
+        layoutFields.append((field, value.first))
+        return value
+    }
+
     private mutating func loadLayout(_ address: Int, _ type: Scalar, _ checker: ValueChecker) -> Value {
         if let input = layoutInputs.first(where: { $0.address == address }) {
             return Value(type: .scalar(type), first: input.slot, count: 1)
@@ -495,7 +514,7 @@ struct ViewBody {
             guard tree[node].kind == .constant, parts.count == 2, let type = parts.first,
                   let value = parts.last, ["", "CGFloat"].contains(tree.text(type)),
                   !["self", "nil", "CGFloat", "min", "max", "abs"].contains(name),
-                  inputs[name] == nil, name != geometry, storedColors[name] == nil,
+                  inputs[name] == nil, name != geometry, name != item?.parameter, storedColors[name] == nil,
                   storedDimensions[name] == nil, screen?.helpers[name] == nil,
                   screen?.slots.contains(where: { $0.name == name }) != true else {
                 throw error(node, "expected a distinct immutable CGFloat binding")
@@ -726,8 +745,13 @@ struct ViewBody {
                 }
                 item = (parameter, record)
                 try snapshot?.beginRows()
+                let start = layout?.body.code.count ?? 0
+                layoutFields.removeAll(keepingCapacity: true)
                 for child in children { try emit(child, depth: depth + 1) }
                 try snapshot?.endRows()
+                if !layoutFields.isEmpty, let layout, let loop = snapshot?.loops.last {
+                    layoutRows.append(.init(record: loop.lowerBound, code: start..<layout.body.code.count, fields: layoutFields))
+                }
                 item = nil
                 return .view
             }
