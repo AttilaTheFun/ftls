@@ -404,3 +404,66 @@ func rejectInvalidTuples(_ source: String) {
         }
         """)
 }
+
+@Test func memberwiseStoredDefaults() throws {
+    let type = SourceFile(name: "Panel.swift", source: """
+        struct Panel {
+            let base: Int32
+            let border: Int32 = 2
+            var width: Int32? = nil
+            var height: Int32?
+            var visible = true
+            private var inset: Float = -1.5
+            var depth: Double? = 2.75
+        }
+        """)
+    let use = SourceFile(name: "Use.swift", source: """
+        func measure(_ n: Int32) -> Int32 {
+            let panel = Panel(base: n, height: 4, visible: false)
+            return (panel.width ?? panel.base) + panel.border
+        }
+        """)
+    for target in [Target.wasm, .arm64(.linux)] {
+        var session = fast.makeSession()
+        session.update(type)
+        session.update(use)
+        let first = try session.compile(to: target)
+        let edit = SourceFile(name: type.name, source: type.source.replacingOccurrences(of: "= 2\n", with: "= 3\n"))
+        session.update(edit)
+        let second = try session.compile(to: target)
+        #expect(first.bytes != second.bytes)
+        #expect(second.metrics.functionsReused == 0)
+        #expect(try second.bytes == fast.compile(sources: [edit, use], to: target).bytes)
+    }
+    for args in ["", "height: 1", "base: 2, border: 1", "base: 2, inset: 1",
+                 "base: 1, height: 2, width: 3", "base: 2, height: false", "base: 2, width: 1, width: 2"] {
+        let call = SourceFile(name: "Bad.swift", source: "func create() -> Panel { Panel(\(args)) }")
+        #expect(throws: CompilerDiagnostic.self, "accepted \(args)") {
+            try fast.compile(sources: [type, call], to: .wasm)
+        }
+    }
+}
+
+@Test func memberwiseDefaultChecking() throws {
+    _ = try fast.compile("""
+        struct Value { var x: Int32 = -3; var y: Int32; var z: Bool? = true }
+        extension Value { init(_ value: Int32) { y = value } }
+        func read() -> Int32 { Value(1).x + Value(y: 2).x }
+        """)
+    _ = try Compiler().compile("""
+        struct Shape { let size: Double; var width: Double? = nil; var height: Double? = nil }
+        func width(_ x: Double) -> Double {
+            let shape: Shape = Shape(size: x, height: 5)
+            return shape.width ?? shape.size
+        }
+        """)
+    for field in ["var x: Int32 = true", "var x: Int32 = nil", "var x: Int32 = 2147483648",
+                  "var x: Int32 = unknown", "var x: Bool = 1", "var x: Int32? = false"] {
+        #expect(throws: CompilerDiagnostic.self) {
+            try fast.compile("struct S { \(field) }\nfunc value() -> Int32 { 1 }")
+        }
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        try fast.compile("struct S { let x: Int32? }\nfunc value() -> S { S() }")
+    }
+}

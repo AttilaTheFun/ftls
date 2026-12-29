@@ -30,6 +30,27 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         public func compareReadings(_ m: Int32, _ n: Int32) -> Bool {
             reading(m) == reading(n)
         }
+        struct Panel {
+            let base: Int32
+            let border: Int32 = 2
+            var width: Int32? = nil
+            var height: Int32?
+            var visible = true
+
+            func area(_ scale: Int32) -> Int32 {
+                if !visible { return 0 }
+                let w = width ?? base
+                let h = height ?? base
+                return (w + border) * (h + border) * scale
+            }
+        }
+
+        public func measure(_ x: Int32) -> Int32 {
+            let a = Panel(base: x)
+            let b = Panel(base: 5, height: x)
+            let c = Panel(base: x, width: x + 1, visible: false)
+            return a.area(2) + b.area(3) + c.area(4)
+        }
         struct Dimensions { let height: Int32 }
         struct Frame { let size: Dimensions }
         public func projected(_ n: Int32, _ present: Bool) -> Int32 {
@@ -137,6 +158,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
     let host = """
         for i in 0...6 { print(grouped(Int32(i))) }
         for i in 0..<256 { print(classify(UInt8(i)), implicit(UInt8(i))) }
+        for x in Int32(-2048)...2048 { print(measure(x)) }
         print(projected(0, false), projected(-2, true), projected(6, true))
         for m: Int32 in [-2, -1, 0, 1, 2, 55] {
             print(payload(m))
@@ -169,6 +191,7 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         }
         for (let i=0; i<=6; ++i) console.log(f.grouped(i));
         for (let i=0; i<256; ++i) console.log(f.classify(i), f.implicit(i));
+        for (let x=-2048; x<=2048; x++) console.log(f.measure(x));
         console.log(f.projected(0,0), f.projected(-2,1), f.projected(6,1));
         for (const m of [-2, -1, 0, 1, 2, 55]) {
             console.log(f.payload(m));
