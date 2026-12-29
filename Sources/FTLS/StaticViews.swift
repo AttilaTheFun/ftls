@@ -192,7 +192,7 @@ struct ViewBody {
         for (slot, name) in (tree.viewBoolStates[root] ?? []).enumerated() {
             states[name] = UInt64(slot)
         }
-        _ = try emit(view, depth: 0)
+        _ = try emit(view, depth: 0, viewport: true)
         if let live = tree.liveView {
             if let unused = live.helpers.values.filter({ !usedHelpers.contains($0.body) }).min(by: {
                 tree[$0.body].offset < tree[$1.body].offset
@@ -627,12 +627,36 @@ struct ViewBody {
         return .view
     }
 
+    private func solidColor(_ id: NodeID) -> Bool {
+        switch tree[id].kind {
+        case .reference: return !insideChild && bound(id) == nil && storedColors[tree.text(id)] != nil
+        case .call: return tree.text(id) == "Color"
+        case .member:
+            guard let base = tree.children(id).first else { return false }
+            return tree[base].kind == .reference && tree.text(base) == "Color"
+        default: return false
+        }
+    }
+
+    private mutating func viewportFrame(alignment: UInt64) throws {
+        try snapshot?.append(23, [1,0,1,0,alignment], components: [
+            .init(argument: 1, source: .memory(8704)), .init(argument: 3, source: .memory(8712))
+        ])
+    }
+
     @discardableResult
-    private mutating func emit(_ id: NodeID, depth: Int, row: Bool = false, allowRows: Bool = false) throws -> Kind {
+    private mutating func emit(_ id: NodeID, depth: Int, row: Bool = false, allowRows: Bool = false,
+                               viewport: Bool = false) throws -> Kind {
         guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
         if snapshot != nil, tree[id].kind == .call || tree[id].kind == .reference,
            let helper = tree.liveView?.helpers[tree.text(id)] {
             return try compose(helper, at: id, depth: depth)
+        }
+        if snapshot != nil, solidColor(id) {
+            let channels = try snapshotColor(id)
+            try snapshot?.append(28, [0,0])
+            try snapshot?.append(29, channels)
+            return .view
         }
         let parts = tree.children(id)
         switch tree[id].kind {
@@ -652,22 +676,21 @@ struct ViewBody {
             let children = tree.children(parts.last!)
             if name == "GeometryReader", snapshot != nil {
                 let parameter = tree.text(id)
-                guard depth == 0, tree[callee].kind == .reference,
+                guard viewport, tree[callee].kind == .reference,
                       !parameter.isEmpty, !["self", "nil"].contains(parameter),
                       let live = tree.liveView, !live.slots.contains(where: { $0.name == parameter }),
                       !live.colors.contains(where: { $0.name == parameter }),
                       storedDimensions[parameter] == nil, live.helpers[parameter] == nil,
                       let child = children.last, tree[child].kind != .branch else {
-                    throw error(id, "expected a root GeometryReader with a distinct parameter and one child")
+                    throw error(id, "expected a full-viewport GeometryReader with a distinct parameter and one child")
                 }
+                let saved = (geometry, inputs)
+                defer { (geometry, inputs) = saved }
                 geometry = parameter
                 try layoutBindings(children.dropLast())
                 snapshot?.useViewport()
                 try emit(child, depth: depth + 1)
-                // A root reader occupies its proposal with a top-leading child.
-                try snapshot?.append(23, [1,0,1,0,5], components: [
-                    .init(argument: 1, source: .memory(8704)), .init(argument: 3, source: .memory(8712))
-                ])
+                try viewportFrame(alignment: 5)
                 return .view
             }
             if name == "ForEach", snapshot != nil {
@@ -709,6 +732,19 @@ struct ViewBody {
             }
             try beginLayout(callee, row: row)
             guard !children.isEmpty else { throw error(id, "empty view builder") }
+            // A solid color and the reader both accept the stack's entire
+            // proposal. No padding, sibling measurement or modifier can
+            // intervene. Never propagate this through general recursion.
+            if snapshot != nil, viewport, name == "ZStack", tree.text(id).isEmpty,
+               children.count == 2, let color = children.first, solidColor(color),
+               let reader = children.last, tree[reader].kind == .builder,
+               let base = tree.children(reader).first, tree.text(base) == "GeometryReader" {
+                try emit(color, depth: depth + 1)
+                try viewportFrame(alignment: 0)
+                try emit(reader, depth: depth + 1, viewport: true)
+                try call(.end)
+                return .stack
+            }
             for child in children {
                 if name == "Grid" && tree[child].kind != .builder { throw error(child, "expected a GridRow") }
                 try emit(child, depth: depth + 1, row: name == "Grid", allowRows: name != "Grid")
