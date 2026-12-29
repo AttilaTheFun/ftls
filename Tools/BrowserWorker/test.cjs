@@ -727,6 +727,57 @@ struct Probe: View {
                     check(ops[12].op === 57 && ops[12].args.join() === "8");
                 }
             }
+            async function testTextStyles() {
+                const source = String.raw`import SwiftUI
+                    import Isomer
+                    import Observation
+
+                    struct Score: View {
+                        @State private var value = 0
+                        var body: some View {
+                            VStack {
+                                Text("Title").font(.caption2.weight(.bold)).foregroundColor(.white)
+                                Text("\(value)")
+                                    .font(.system(size: value < 128 ? 28 : (value < 1024 ? 23 : 18), weight: .black, design: .rounded))
+                                    .foregroundColor(value <= 4 ? Color(red: 0.45, green: 0.38, blue: 0.31) : .white)
+                                Text("Next").fontWeight(.regular)
+                            }
+                        }
+                    }`;
+                const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                const v = await snapshot(source,512);
+                check(v.half(4)===6);
+                let ids;
+                for (const value of [-2147483648,4,5,127,128,1023,1024,2147483647,0]) {
+                    for (const p of [8192,8448]) v.put(p,value>>>0);
+                    const frame = v.records();
+                    check(v.half(16388)===6);
+                    check(frame.map(r=>r.op).join()==="0,3,5,10,40,22,6,8,9,41,22,5,40,4");
+                    const current = frame.map(r=>r.id).join();
+                    if (ids) check(current===ids);
+                    ids = current;
+                    for (const [i,owner] of [[3,2],[4,2],[5,2],[9,8],[10,8],[12,11]]) {
+                        check(frame[i].id===frame[owner].id);
+                    }
+                    check(frame[3].args[0]===10n && frame[4].args[0]===1n && frame[12].args[0]===0n);
+                    const size = value<128 ? 28 : value<1024 ? 23 : 18;
+                    check(frame[9].args.join()===[bits(size),2n,1n].join());
+                    const color = value<=4 ? [0.45,0.38,0.31,1] : [1,1,1,1];
+                    check(frame[10].args.join()===color.map(bits).join());
+                }
+                const simple = source.slice(0,source.indexOf("VStack"))+'Text("X").font(.system(size: SIZE))\n}\n}';
+                for (const n of [0,65536]) {
+                    const guest = await snapshot(simple.replace("SIZE",String(n)));
+                    check(guest.records().find(r=>r.op===41).args.join()===[bits(n),0n,0n].join());
+                }
+                for (const invalid of ["65537","-1","value < 0 ? 10 : 65537","true ? 20 : 40"]) {
+                    const result = await compiler.compile(simple.replace("SIZE",invalid),{sharedView:3});
+                    check(result.diagnostic && !result.wasm);
+                }
+                const plain = await snapshot(source.slice(0,source.indexOf("VStack"))+
+                    'Text("X").foregroundColor(value == 0 ? .white : .black)\n}\n}');
+                check(plain.half(4)<6 && plain.records().find(r=>r.op===22).args.every(x=>x===bits(1)));
+            }
             async function testRows() {
                 const board = String.raw`import SwiftUI
                     import Isomer
@@ -1494,6 +1545,11 @@ struct Probe: View {
                     }`;
                 const {g,b,half,word,cell,records} = await snapshot(source,512);
                 check(half(4) === 5 && half(8) === 2 && b.getUint8(10) === 3);
+                // An empty row loop still declares the font capability.
+                const styled = await snapshot(source.replace('Text("Leader")','Text("Leader").fontWeight(.bold)'),512);
+                check(styled.half(4)===6);
+                styled.records();
+                check(styled.half(16388)===6);
                 for (let p=half(6)-48;p<half(6);p+=16) check(word(p+4) === 3);
                 const sites = new Map();
                 function apply(action,round,rows) {
@@ -1909,6 +1965,7 @@ struct Probe: View {
                 await testSizes();
                 await testShapes();
                 await testRows();
+                await testTextStyles();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);

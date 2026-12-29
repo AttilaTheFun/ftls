@@ -1249,3 +1249,52 @@ private let originProbe = #"""
     _ = try compiler.compile(cases(64))
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(cases(65)) }
 }
+
+@Test func snapshotTextStyles() throws {
+    let source = #"""
+        import SwiftUI
+        import Isomer
+        import Observation
+
+        struct Score: View {
+            @State private var value = 0
+            var body: some View {
+                VStack {
+                    Text("Title").font(.caption2.weight(.bold)).foregroundColor(.white)
+                    Text("\(value)")
+                        .font(.system(size: value < 128 ? 28 : (value < 1024 ? 23 : 18), weight: .black, design: .rounded))
+                        .foregroundColor(value <= 4 ? Color(red: 0.45, green: 0.38, blue: 0.31) : .white)
+                    Text("Next").fontWeight(.regular)
+                }
+            }
+        }
+        """#
+    let compiler = Compiler.snapshotView()
+    _ = try compiler.compile(source)
+    let sizes = "value < 128 ? 28 : (value < 1024 ? 23 : 18)"
+    for size in ["0", "65536", "value >= -1 ? 1.5 : 0"] {
+        _ = try compiler.compile(source.replacingOccurrences(of: sizes, with: size))
+    }
+    for (from, to) in [
+        ("value < 128", "missing < 128"), ("value < 128", "value < 1.5"),
+        ("value < 128", "value < 2147483648"), ("value < 128", "value + 2"),
+        ("? 23 : 18", "? 23 : -1"), ("? 28 :", "? 65537 :"),
+        ("? 23 : 18", "? true : 18"), ("value <= 4", "value == true"),
+        ("red: 0.45", "red: 1.5"), (": .white)", ": .missing)"),
+        (".caption2.weight(.bold)", ".caption2.weight(.heavy)"),
+        (".fontWeight(.regular)", ".fontWeight(.ultraLight)"),
+        ("weight: .black", "weight: .semibold"), ("design: .rounded", "design: .monospaced"),
+        ("weight: .black, design: .rounded", "design: .rounded, weight: .black"),
+        ("weight: .black", "weight: .black, weight: .bold"), ("system(size:", "system(height:")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(source.replacingOccurrences(of: from, with: to))
+        }
+    }
+    func nested(_ count: Int) -> String {
+        let expression = String(repeating: "value == 0 ? 1 : ", count: count) + "2"
+        return source.replacingOccurrences(of: sizes, with: expression)
+    }
+    _ = try compiler.compile(nested(8))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(nested(9)) }
+}
