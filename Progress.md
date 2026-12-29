@@ -3918,3 +3918,27 @@ These are diagnostic changes only.
 SwiftPM passed 218 compiler and 46 reference tests. Both uncached
 Bazel tests passed. The debug Chromium Worker matched 513 Swift
 samples and passed the edit and recovery checks. No timings.
+
+## Entry type checks before emission
+
+Both parsers record a top-level `@main` struct or enum. FTLS checks
+uniqueness across files and searches for a parameterless static
+`main()` returning Void, including in a separate extension. A free
+function cannot supply the type's method. Missing and ambiguous
+candidates get diagnostics. A candidate still produces an unsupported
+entry point diagnostic before object, link input or executable emission.
+This is a signature check. It does not resolve inherited methods,
+validate access across files or implement async startup.
+
+Swift 6.4.2 on Linux ARM64 and WASI accepted a method supplied by
+a second file. With two different entry types in separate files,
+per-file type checking missed the duplicate. Whole-module checking
+and module emission rejected it on both targets.
+
+The same unchanged Fast CLI probes on both targets stop at the
+`App` conformance in Game2048.swift 7:21 and at `@Observable`
+in AgentServerConnection.swift 14:1. Neither app gains compiled bodies.
+
+SwiftPM passed 219 compiler and 47 reference tests. Both uncached
+Bazel tests passed. The debug Chromium Worker matched 513 Swift
+samples and passed the edit and recovery checks. No timings.

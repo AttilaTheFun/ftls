@@ -1026,3 +1026,27 @@ func applicationSources() throws {
         }
     }
 }
+
+@Test func entryDeclarationLocations() throws {
+    for parser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
+        for declaration in ["struct A", "public enum A"] {
+            let prefix = "// π\n"
+            let file = SourceFile(name: "A.swift", source: prefix + "@main \(declaration) { static func main() {} }")
+            let tree = try parser.parse(file)
+            #expect(tree.entryType?.name == "A")
+            #expect(tree.entryType?.attribute == prefix.utf8.count)
+            do {
+                _ = try Compiler(parser: parser).compile(sources: [file])
+                Issue.record("emitted an entry type without an entry point")
+            } catch let diagnostic as CompilerDiagnostic {
+                #expect(diagnostic.message.contains("@main entry point emission"))
+            }
+        }
+        for source in ["@main func f() {}", "@main @main struct A {}", "@main extension A {}",
+                       "struct A { @main struct B {} }", "@main struct A {}\n@main enum B {}"] {
+            #expect(throws: CompilerDiagnostic.self) {
+                try parser.parse(SourceFile(name: "Bad.swift", source: source))
+            }
+        }
+    }
+}

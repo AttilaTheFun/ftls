@@ -582,3 +582,54 @@ func rejectInvalidTuples(_ source: String) {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source) }
     }
 }
+
+@Test func checkMainAcrossFiles() async throws {
+    let type = SourceFile(name: "Start.swift", source: "@main struct Start {}")
+    let ext = SourceFile(name: "Run.swift", source: "extension Start { static func main() {} }")
+    let other = SourceFile(name: "Other.swift", source: "@main enum Other { static func main() throws {} }")
+    let free = SourceFile(name: "Free.swift", source: "func main() -> Int32 { 0 }")
+    let unsupported = "@main entry point emission"
+    let missing = "static func main() returning Void"
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        func refused(_ message: String, file: String, _ run: () throws -> Void) {
+            do {
+                try run()
+                Issue.record("expected \(message)")
+            } catch let diagnostic as CompilerDiagnostic {
+                #expect(diagnostic.file == file)
+                #expect(diagnostic.message.contains(message), "\(diagnostic)")
+            } catch { Issue.record(error) }
+        }
+        var session = fast.makeSession()
+        session.update(type)
+        session.update(free)
+        refused(missing, file: type.name) { _ = try session.compile(to: target) }
+        session.update(ext)
+        refused(unsupported, file: type.name) { _ = try session.typeCheck(for: target) }
+        session.update(other)
+        refused("only one @main", file: other.name) { _ = try session.compile(to: target) }
+        session.remove(other.name)
+        refused(unsupported, file: type.name) { _ = try session.compile(to: target) }
+        session.remove(ext.name)
+        refused(missing, file: type.name) { _ = try session.compile(to: target) }
+        refused("unsupported @main conformance 'App'", file: "Input.swift") {
+            _ = try fast.compile("@main struct Example: App {}", to: target)
+        }
+        for (body, reason) in [
+            ("static func main() async {}", "async functions"),
+            ("func main() {}", missing), ("static func main(_ n: Int = 1) {}", missing),
+            ("static func main() -> Int { 1 }", missing), ("static func main() throws {}", unsupported),
+            ("static func main() {}; static func main(_ n: Int) {}", unsupported),
+            ("static func main() {}; static func main() {}", "ambiguous static main")
+        ] {
+            refused(reason, file: "Input.swift") {
+                _ = try fast.compile("@main struct Start { \(body) }", to: target)
+            }
+        }
+        await #expect(throws: CompilerDiagnostic.self) {
+            try await fast.compileConcurrently(sources: [type, ext, other], to: target)
+        }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try fast.link(sources: [type, ext, free]) }
+    #expect(throws: CompilerDiagnostic.self) { try fast.compileLinkInput(sources: [type, ext, free]) }
+}
