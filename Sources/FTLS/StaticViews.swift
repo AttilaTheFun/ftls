@@ -1330,20 +1330,7 @@ struct ViewBody {
             default: throw error(part, "unexpected system font argument")
             }
         }
-        let sizes = try styleValues(argument(first).1) { view, node in
-            let bits = try view.number(node)
-            guard (0...65_536).contains(Double(bitPattern: bits)) else { throw view.error(node, "invalid font size") }
-            return [.literal(bits)]
-        }
-        let size: UInt64
-        var components: [SnapshotPlan.Component] = []
-        switch sizes[0] {
-        case .literal(let bits): size = bits
-        case .dynamic(let source):
-            size = 0
-            components.append(.init(argument: 0, source: source))
-        }
-        try snapshot?.append(41, [size, weight ?? 0, design ?? 0], components: components)
+        try appendStyleNumber(41, argument(first).1, limit: 65_536, name: "font size", extra: [weight ?? 0, design ?? 0])
     }
 
     private mutating func font(_ id: NodeID) throws {
@@ -1482,6 +1469,20 @@ private extension ViewBody {
         return slots.enumerated().map { .init(argument: $0.offset, source: .computed($0.element)) }
     }
 
+    private mutating func appendStyleNumber(_ op: UInt8, _ node: NodeID, limit: Double, name: String,
+                                            extra: [UInt64] = []) throws {
+        let values = try styleValues(node) { view, leaf in
+            let bits = try view.number(leaf)
+            guard (0...limit).contains(Double(bitPattern: bits)) else { throw view.error(leaf, "invalid \(name)") }
+            return [.literal(bits)]
+        }
+        switch values[0] {
+        case .literal(let bits): try snapshot?.append(op, [bits] + extra)
+        case .dynamic(let source):
+            try snapshot?.append(op, [0] + extra, components: [.init(argument: 0, source: source)])
+        }
+    }
+
     private mutating func styleSelector(_ source: SnapshotPlan.Source, at id: NodeID,
                                         _ checker: ValueChecker) throws -> Int {
         switch source {
@@ -1502,13 +1503,24 @@ private extension ViewBody {
         let parts = tree.children(node)
         guard depth < 8, parts.count == 3, let test = parts.first, tree[test].kind == .binary,
               let comparison = Binary(rawValue: tree.text(test)), comparison.comparison,
-              let lhs = tree.children(test).first, let rhs = tree.children(test).last,
-              case .int(let source) = try input(lhs, as: .scalar(.int)) else {
-            throw error(node, "expected an Int comparison in a style expression of depth at most 8")
+              let lhs = tree.children(test).first, let rhs = tree.children(test).last else {
+            throw error(node, "expected a style comparison of depth at most 8")
         }
         let checker = layoutChecker()
-        let selector = try styleSelector(source, at: lhs, checker)
-        let key = try SnapshotPlan.intCell(rhs, tree: tree)
+        let selector: Int, key: UInt64
+        if let (field, type) = recordField(lhs), case .optionalEnum = type {
+            guard comparison == .eq || comparison == .ne, tree[rhs].kind == .reference, tree.text(rhs) == "nil" else {
+                throw error(test, "expected == nil or != nil for an optional enum field")
+            }
+            selector = loadRowField(field, checker).first
+            key = 0 // Nil is the validated zero tag in a record row.
+        } else {
+            guard case .int(let source) = try input(lhs, as: .scalar(.int)) else {
+                throw error(lhs, "expected an Int style input")
+            }
+            selector = try styleSelector(source, at: lhs, checker)
+            key = try SnapshotPlan.intCell(rhs, tree: tree)
+        }
         checker.body.code += [.get(selector), .literal(.int, key), .binary(comparison, .int)]
         let condition = checker.scalar(.bool)
         let yes = try styleValues(parts[parts.startIndex + 1], depth: depth + 1, leaf: leaf)
@@ -1640,6 +1652,12 @@ private extension ViewBody {
             try appendColor(22, args[0])
         case "background" where args.count == 1:
             try appendColor(30, args[0])
+        case "scaleEffect", "opacity":
+            guard args.count == 1, let arg = args.first, argument(arg).0 == "_" else {
+                throw error(id, "expected \(name)(_:)")
+            }
+            let scale = name == "scaleEffect"
+            try appendStyleNumber(scale ? 39 : 37, argument(arg).1, limit: scale ? 16 : 1, name: name)
         case "cornerRadius", "shadow":
             let clip = name == "cornerRadius"
             guard args.count == 1, let arg = args.first, argument(arg).0 == (clip ? "_" : "radius") else {

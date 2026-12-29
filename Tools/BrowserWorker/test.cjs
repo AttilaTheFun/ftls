@@ -727,6 +727,80 @@ struct Probe: View {
                     check(ops[12].op === 57 && ops[12].args.join() === "8");
                 }
             }
+            async function testTileEffects() {
+                const source = String.raw`import SwiftUI
+                import Isomer
+                import Observation
+
+                enum Direction { case up, down, left, right }
+                struct Tile: Identifiable {
+                    let id: Int
+                    var entering: Direction? = nil
+                }
+                struct Board: View {
+                    @State private var tiles: [Tile] = []
+                    var body: some View {
+                        ZStack {
+                            ForEach(tiles) { tile in
+                                Text("Tile")
+                                    .scaleEffect(tile.entering == nil ? 1 : 0.6)
+                                    .opacity(tile.entering != nil ? 0.4 : 1)
+                                    .offset(x: 24, y: 74)
+                            }
+                        }
+                    }
+                }`;
+                const {put,half,records,b,g} = await snapshot(source,512);
+                const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                const ids = new Map();
+                check(half(4)===6 && !records().some(r=>r.op===39 || r.op===37) && half(16388)===6);
+                function render(rows) {
+                    for (const [slot,base] of [[8192,9216],[8448,12800]]) {
+                        put(slot,rows.length);
+                        rows.forEach(([key,tag],i)=>{
+                            put(base+64*i,key>>>0);
+                            put(base+64*i+8,tag);
+                        });
+                    }
+                    const frame=records();
+                    const effects=frame.filter(r=>r.op===39 || r.op===37);
+                    check(effects.length===2*rows.length);
+                    rows.forEach(([key,tag],i)=>{
+                        const scale=effects[i*2], alpha=effects[i*2+1], start=frame.indexOf(scale);
+                        check(scale.op===39 && alpha.op===37 && frame[start+1]===alpha && frame[start+2].op===38);
+                        check(frame.slice(start-1,start+3).every(r=>r.id===scale.id));
+                        check(BigInt.asIntN(32,scale.id)===BigInt(key));
+                        if(ids.has(key)) check(ids.get(key)===scale.id);
+                        ids.set(key,scale.id);
+                        check([scale,alpha].every(r=>r.args.length===1 && r.text===""));
+                        check(scale.args[0]===bits(tag ? 0.6 : 1) && alpha.args[0]===bits(tag ? 0.4 : 1));
+                    });
+                }
+                const tiles=[[-7,0],[1,1],[2,2],[3,3],[23,4]];
+                render(tiles);
+                render(tiles.slice().reverse().map(([id,tag])=>[id,(tag+1)%5]));
+                put(9224,5);
+                const before=new Uint8Array(b.buffer).slice();
+                let refused=false;
+                try { g.ftls_plan3(); } catch(e) { refused=e instanceof WebAssembly.RuntimeError; }
+                check(refused && before.every((v,i)=>b.getUint8(i)===v));
+                render(tiles);
+                for (const modifier of [".opacity(0)",".scaleEffect(16)"]) {
+                    const hidden=await snapshot(`import SwiftUI
+                    struct Card: View {
+                        @State private var shown = false
+                        var body: some View {
+                            VStack {
+                                if shown { Text("Hidden")${modifier} }
+                                Text("Board")
+                            }
+                        }
+                    }`);
+                    check(hidden.half(4)===6 && hidden.records().every(r=>r.op!==37 && r.op!==39));
+                    check(hidden.half(16388)===6);
+                }
+            }
+
             async function testClipAndShadow() {
                 const source = String.raw`import SwiftUI
                 import Isomer
@@ -2161,6 +2235,7 @@ struct Probe: View {
                 await testLiteralRanges();
                 await testPartitions();
                 await testClipAndShadow();
+                await testTileEffects();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);

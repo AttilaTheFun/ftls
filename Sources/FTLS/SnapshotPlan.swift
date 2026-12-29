@@ -420,7 +420,7 @@ struct SnapshotPlan: Sendable {
 
     mutating func append(_ op: UInt8, _ args: [UInt64] = [], source: Source? = nil,
                          inverted: Bool = false, components: [Component] = []) throws {
-        if op == 35 || op == 36 || op == 40 || op == 41 { minor = max(minor, 6) }
+        if (35...37).contains(op) || (39...41).contains(op) { minor = max(minor, 6) }
         if op == 38 { minor = max(minor, 3) }
         if op >= 26 { minor = max(minor, 1) }
         var values = args
