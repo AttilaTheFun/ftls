@@ -76,8 +76,10 @@ new language frontends.
    contract with dynamic rows and keyed partitions. The general checker
    now handles literal and optional defaults in synthesized memberwise
    initializers. The screen adapter binds typed inputs in view helpers
-   and repeated child views. Next handle stored geometry constants,
-   computed dimensions and expressions using the general checker.
+   and repeated child views. Stored CGFloat constants and immutable
+   layout calculations use the general checker for frames and offsets.
+   Next handle nested full-viewport readers, mutable tile geometry,
+   per-row math, branching and style expressions.
    Compare compiling
    Isomer's own views with extending the snapshot protocol before adding
    the proposed 3.7 input, lifecycle and animation operations.

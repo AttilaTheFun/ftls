@@ -33,6 +33,9 @@ final class ValueChecker {
     var scopes: [[String: Place]] = [[:]]
     var receiver: Place?
     var chainInput: Value?
+    // A host-supplied projection can have a scalar value without a
+    // materialized aggregate (for example a viewport's width).
+    var boundProjections: [NodeID: Value] = [:]
     var initialized: Set<Int> = []
     var possiblyInitialized: Set<Int> = []
     var depth = 0

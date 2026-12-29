@@ -452,13 +452,13 @@ private let viewportProbe = #"""
     for (from, to) in [
         ("geometry in", "in"), ("geometry in", "taps in"),
         ("geometry in", "geometry in Text(\"extra\");"),
-        ("geometry in", "geometry in let width = geometry.size.width;"),
+        ("geometry in", "geometry in let width: Int = geometry.size.width;"),
         ("GeometryReader {", "GeometryReader() {"),
         ("VStack {", "GeometryReader { other in"),
         ("geometry.size.width", "other.size.width"),
         ("geometry.size.width", "geometry.width"),
         ("geometry.size.width", "geometry.size.x"),
-        ("geometry.size.width", "geometry.size.width + 1"),
+        ("geometry.size.width", "geometry.size.width + true"),
         ("geometry.size.height", "geometry.safeAreaInsets.top"),
         ("width: geometry", "maxWidth: geometry"),
         ("taps += 1", "taps = geometry.size.width")
@@ -756,4 +756,85 @@ private let panelScreen = #"""
             try compiler.compile(panelScreen.replacingOccurrences(of: from, with: to))
         }
     }
+}
+
+private let layoutProbe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct LayoutProbe: View {
+        @State private var taps = 0
+        private let gap: CGFloat = 8
+        private let shift: CGFloat = -1.25
+
+        var body: some View {
+            GeometryReader { geometry in
+                let boardSize = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+                let tileSize = (boardSize - gap * 5) / 4
+                VStack {
+                    board(boardSize: boardSize, tileSize: tileSize)
+                    Button("Next") { taps += 1 }
+                    Text("\(taps)")
+                }
+            }
+        }
+
+        private func board(boardSize: CGFloat, tileSize: CGFloat) -> some View {
+            ZStack {
+                Rectangle().fill(Color(red: 1, green: 0, blue: 0))
+                    .frame(width: tileSize, height: tileSize)
+                    .offset(x: gap + tileSize, y: shift - abs(tileSize / 2))
+            }
+            .frame(width: boardSize, height: boardSize)
+        }
+    }
+    """#
+
+@Test func snapshotComputedDimensions() throws {
+    let compiler = Compiler.snapshotView()
+    let expected = try compiler.compile(layoutProbe)
+    let renamed = layoutProbe.replacingOccurrences(of: "gap", with: "spacing")
+        .replacingOccurrences(of: "geometry", with: "viewport")
+    #expect(try compiler.compile(renamed) == expected)
+    _ = try compiler.compile(layoutProbe.replacingOccurrences(of: "let tileSize =", with: "let tileSize: CGFloat ="))
+    _ = try compiler.compile(layoutProbe.replacingOccurrences(of: "gap + tileSize", with: "CGFloat(taps) * (gap + tileSize)"))
+    _ = try compiler.compile(layoutProbe.replacingOccurrences(of: "ZStack {", with:
+        "let edge = tileSize + gap; return ZStack {").replacingOccurrences(of: "gap + tileSize", with: "edge"))
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(layoutProbe) }
+}
+
+@Test func snapshotRejectsInvalidLayoutInputs() {
+    let compiler = Compiler.snapshotView()
+    for (from, to) in [
+        ("gap: CGFloat = 8", "gap: CGFloat = taps"), ("gap: CGFloat = 8", "gap: CGFloat = 65537"),
+        ("gap: CGFloat = 8", "gap: CGFloat = .nan"), ("shift: CGFloat", "gap: CGFloat"),
+        ("let tileSize =", "var tileSize ="), ("let tileSize =", "let tileSize: Int ="),
+        ("let tileSize =", "let tileSize = 5; let tileSize ="), ("let boardSize =", "let gap ="),
+        ("min(geometry", "min(other"), ("max(200,", "max(width: 200,"),
+        ("gap * 5", "taps * 5"), ("gap * 5", "CGFloat(taps) + taps"),
+        ("gap * 5", "CGFloat(missing)"), ("gap * 5", "abs(true)"),
+        ("gap * 5", "gap % 5"), ("gap * 5", "gap &+ 5"),
+        ("gap + tileSize", "geometry.size.width"), ("abs(tileSize / 2)", "abs(tileSize, 2)"),
+        ("boardSize - gap * 5", "tileSize"), ("gap * 5", "boardSize()")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(layoutProbe.replacingOccurrences(of: from, with: to))
+        }
+    }
+}
+
+@Test func snapshotLayoutBudgets() throws {
+    let compiler = Compiler.snapshotView()
+    func repeated(_ count: Int, _ expression: String) -> String {
+        let definitions = (0..<count).map { "let local\($0) = \(expression)" }.joined(separator: "\n")
+        return layoutProbe.replacingOccurrences(of: "let tileSize =", with: definitions + "\nlet tileSize =")
+    }
+    _ = try compiler.compile(repeated(30, "boardSize"))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(repeated(31, "boardSize")) }
+    var expression = "boardSize"
+    for _ in 0..<7 { expression = "(\(expression) + \(expression))" }
+    _ = try compiler.compile(repeated(1, expression))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(repeated(1, expression + " + gap")) }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(repeated(9, expression)) }
 }

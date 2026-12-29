@@ -481,6 +481,12 @@ expand into ordinary snapshot records. Methods can receive the current
 ForEach element and pass its fields to child views. The host needs no
 new reader for composition. Use the operations and state actually
 emitted to determine the required minor.
+
+[Computed layout](../../Documentation/SharedViews.md#computed-layout)
+uses the existing frame and offset records. The Wasm guest resolves
+immutable dimensions on each redraw. Discard a failed plan and retain
+the last validated frame, even if some records have already been written.
+
 Keep using `sharedView:true` for FTV2. The two guest formats have
 different exports.
 

@@ -119,7 +119,7 @@ struct ViewBody {
         case dimension(Length?, optional: Bool)
     }
     private enum Length {
-        case literal(UInt64), viewport(Int)
+        case literal(UInt64), dynamic(SnapshotPlan.Component.Source)
     }
     private var inputs: [String: Input] = [:]
     private var insideChild = false
@@ -127,6 +127,9 @@ struct ViewBody {
     private var usedHelpers = Set<NodeID>()
     private var screen: FileTree.LiveView? { insideChild ? nil : tree.liveView }
 
+    private var layout: ValueChecker?
+    private var layoutInputs: [(address: Int, slot: Int)] = []
+    private var storedDimensions: [String: Input] = [:]
     private var geometry: String?
     private var item: (parameter: String, record: FileTree.LiveView.Record)?
     private var storedColors: [String: [UInt64]] = [:]
@@ -171,6 +174,11 @@ struct ViewBody {
                 let channels = try snapshotColor(value, allowStored: false)
                 storedColors[name] = channels
             }
+            for (name, value) in live.dimensions {
+                let bits = try number(value)
+                guard abs(Double(bitPattern: bits)) <= 65_536 else { throw error(value, "invalid stored dimension") }
+                storedDimensions[name] = .dimension(.literal(bits), optional: false)
+            }
             for slot in live.slots where !live.snapshot {
                 try bytes(slot.name.utf8, at: root)
                 if slot.isBool {
@@ -189,6 +197,7 @@ struct ViewBody {
             if let unused = live.helpers.values.filter({ !usedHelpers.contains($0.body) }).min(by: {
                 tree[$0.body].offset < tree[$1.body].offset
             }) { throw error(unused.body, "unreferenced view helper cannot be checked") }
+            if let layout { snapshot?.layout = WebAssembly.snapshotLayout(layout.body, inputs: layoutInputs) }
             try snapshot?.finish(live, tree: tree)
         }
         code.code.append(.exit)
@@ -369,10 +378,128 @@ struct ViewBody {
     }
 
     private func bound(_ id: NodeID) -> Input? {
-        tree[id].kind == .reference ? inputs[tree.text(id)] : nil
+        guard tree[id].kind == .reference else { return nil }
+        let name = tree.text(id)
+        return inputs[name] ?? (insideChild ? nil : storedDimensions[name])
     }
 
-    private func length(_ node: NodeID) throws -> Length {
+    // Check the same arithmetic AST as a Swift function. Bind only the
+    // immutable leaves available at this call site. No host callbacks,
+    // user functions or loop bodies can enter the renderer prelude.
+    private mutating func computedLength(_ node: NodeID, inferred: Bool) throws -> Length {
+        if layout == nil {
+            let checker = ValueChecker(index, 0, .init(typeChecking: index.checking))
+            checker.body.locals = Array(repeating: .int, count: SnapshotPlan.rendererLocals)
+            layout = checker
+        }
+        let checker = layout!
+        checker.scopes = [[:]]
+        checker.boundProjections.removeAll(keepingCapacity: true)
+        var pending = [(node, false)]
+        var count = 0
+        var contextual = false
+        while let (id, converting) = pending.popLast() {
+            count += 1
+            guard count <= 256 else { throw error(id, "layout expression is too large") }
+            let name = tree.text(id)
+            let parts = tree.children(id)
+            switch tree[id].kind {
+            case .integer, .floating: continue
+            case .member:
+                guard let address = viewportAddress(id) else { throw error(id, "expected viewport dimension") }
+                checker.boundProjections[id] = loadLayout(address, .f64, checker)
+                contextual = true
+                continue
+            case .reference:
+                if let local = checker.local(name) {
+                    guard converting || local.value.type == .scalar(.f64) else {
+                        throw error(id, "convert Int to CGFloat explicitly")
+                    }
+                    continue
+                }
+                let value: Value
+                switch bound(id) {
+                case .dimension(let length?, false):
+                    contextual = true
+                    switch length {
+                    case .literal(let bits):
+                        checker.body.code.append(.literal(.f64, bits))
+                        value = checker.scalar(.f64)
+                    case .dynamic(.memory(let address)): value = loadLayout(address, .f64, checker)
+                    case .dynamic(.computed(let slot)): value = Value(type: .scalar(.f64), first: slot, count: 1)
+                    }
+                case .int(.state(let slot)): value = loadLayout(8192 + slot * 8, .int, checker)
+                case .int(.constant(let bits)):
+                    checker.body.code.append(.literal(.int, bits))
+                    value = checker.scalar(.int)
+                case nil:
+                    guard let slot = screen?.slots.firstIndex(where: { $0.name == name && $0.isInt }) else {
+                        throw error(id, "unknown layout input")
+                    }
+                    value = loadLayout(8192 + slot * 8, .int, checker)
+                default: throw error(id, "expected a numeric layout input")
+                }
+                guard converting || value.type == .scalar(.f64) else {
+                    throw error(id, "convert Int to CGFloat explicitly")
+                }
+                try checker.bind(id, value, mutable: false)
+                continue
+            case .prefix where name == "-": break
+            case .binary where ["+", "-", "*", "/"].contains(name): break
+            case .call where ["min", "max", "abs", "CGFloat"].contains(name):
+                guard inputs[name] == nil, screen?.helpers[name] == nil, name != geometry,
+                      storedColors[name] == nil, storedDimensions[name] == nil,
+                      screen?.slots.contains(where: { $0.name == name }) != true,
+                      parts.count == (name == "min" || name == "max" ? 2 : 1) else {
+                    throw error(id, "invalid layout call")
+                }
+                if name == "CGFloat" {
+                    guard let operand = parts.first, tree[operand].kind == .reference else {
+                        throw error(id, "expected a scalar input for CGFloat conversion")
+                    }
+                    contextual = true
+                    pending.append((operand, true))
+                    continue
+                }
+            default: throw error(id, "unsupported layout expression")
+            }
+            for part in parts.reversed() { pending.append((part, false)) }
+        }
+        guard contextual || !inferred else { throw error(node, "annotate the layout constant with CGFloat") }
+        let value = try checker.require(node, .scalar(.f64))
+        guard checker.body.locals.count <= 1024, checker.body.code.count <= 4096 else {
+            throw error(node, "layout computation exceeds the guest limit")
+        }
+        return .dynamic(.computed(value.first))
+    }
+
+    private mutating func loadLayout(_ address: Int, _ type: Scalar, _ checker: ValueChecker) -> Value {
+        if let input = layoutInputs.first(where: { $0.address == address }) {
+            return Value(type: .scalar(type), first: input.slot, count: 1)
+        }
+        let value = checker.allocate(.scalar(type))
+        layoutInputs.append((address, value.first))
+        return value
+    }
+
+    private mutating func layoutBindings(_ nodes: ArraySlice<NodeID>) throws {
+        guard nodes.count <= 32 else { throw error(nodes.first!, "too many layout bindings") }
+        for node in nodes {
+            let name = tree.text(node), parts = tree.children(node)
+            guard tree[node].kind == .constant, parts.count == 2, let type = parts.first,
+                  let value = parts.last, ["", "CGFloat"].contains(tree.text(type)),
+                  !["self", "nil", "CGFloat", "min", "max", "abs"].contains(name),
+                  inputs[name] == nil, name != geometry, storedColors[name] == nil,
+                  storedDimensions[name] == nil, screen?.helpers[name] == nil,
+                  screen?.slots.contains(where: { $0.name == name }) != true else {
+                throw error(node, "expected a distinct immutable CGFloat binding")
+            }
+            let length = try length(value, inferred: tree.text(type).isEmpty)
+            inputs[name] = .dimension(length, optional: false)
+        }
+    }
+
+    private mutating func length(_ node: NodeID, inferred: Bool = false) throws -> Length {
         if tree[node].kind == .binary, tree.text(node) == "??",
            let lhs = tree.children(node).first, let rhs = tree.children(node).last,
            case .dimension(let value, true) = bound(lhs) {
@@ -383,13 +510,17 @@ struct ViewBody {
             guard case .dimension(let value?, false) = input else { throw error(node, "expected a CGFloat value") }
             return value
         }
-        if let address = viewportAddress(node) { return .viewport(address) }
+        if let address = viewportAddress(node) { return .dynamic(.memory(address)) }
+        let literal = tree[node].kind == .prefix && tree.text(node) == "-" ? tree.children(node).first! : node
+        if inferred || ![.integer, .floating].contains(tree[literal].kind) {
+            return try computedLength(node, inferred: inferred)
+        }
         let bits = try number(node)
         guard abs(Double(bitPattern: bits)) <= 65_536 else { throw error(node, "invalid view dimension") }
         return .literal(bits)
     }
 
-    private func input(_ node: NodeID, as type: ValueType) throws -> Input {
+    private mutating func input(_ node: NodeID, as type: ValueType) throws -> Input {
         let name = tree.text(node)
         let slot = tree[node].kind == .reference ? screen?.slots.firstIndex { $0.name == name } : nil
         switch type {
@@ -475,7 +606,7 @@ struct ViewBody {
         }
         guard arguments.isEmpty else { throw error(arguments.first!, "unexpected view argument") }
         let statements = tree.children(helper.body)
-        guard statements.count == 1, var result = statements.first else {
+        guard var result = statements.last else {
             throw error(helper.body, "expected one view result")
         }
         if tree[result].kind == .exit {
@@ -491,6 +622,7 @@ struct ViewBody {
         insideChild = child
         geometry = nil
         item = row
+        try layoutBindings(statements.dropLast())
         try emit(result, depth: depth + 1)
         return .view
     }
@@ -524,15 +656,17 @@ struct ViewBody {
                       !parameter.isEmpty, !["self", "nil"].contains(parameter),
                       let live = tree.liveView, !live.slots.contains(where: { $0.name == parameter }),
                       !live.colors.contains(where: { $0.name == parameter }),
-                      children.count == 1, let child = children.first, tree[child].kind != .branch else {
+                      storedDimensions[parameter] == nil, live.helpers[parameter] == nil,
+                      let child = children.last, tree[child].kind != .branch else {
                     throw error(id, "expected a root GeometryReader with a distinct parameter and one child")
                 }
                 geometry = parameter
+                try layoutBindings(children.dropLast())
                 snapshot?.useViewport()
                 try emit(child, depth: depth + 1)
                 // A root reader occupies its proposal with a top-leading child.
                 try snapshot?.append(23, [1,0,1,0,5], components: [
-                    .init(argument: 1, address: 8704), .init(argument: 3, address: 8712)
+                    .init(argument: 1, source: .memory(8704)), .init(argument: 3, source: .memory(8712))
                 ])
                 return .view
             }
@@ -541,7 +675,7 @@ struct ViewBody {
                 let parameter = tree.text(id)
                 guard allowRows, item == nil, parameter != geometry, !parameter.isEmpty, !["self", "nil"].contains(parameter),
                       args.count == 1, let arg = args.first, tree[arg].kind == .reference,
-                      inputs[parameter] == nil, inputs[tree.text(arg)] == nil, let live = screen,
+                      inputs[parameter] == nil, storedDimensions[parameter] == nil, inputs[tree.text(arg)] == nil, let live = screen,
                       let record = live.slots.first(where: { $0.name == tree.text(arg) })?.record,
                       !live.slots.contains(where: { $0.name == parameter }),
                       !live.colors.contains(where: { $0.name == parameter }) else {
@@ -979,18 +1113,20 @@ private extension ViewBody {
             for (index, arg) in args.enumerated() {
                 let (label, value) = argument(arg)
                 guard label == (index == 0 ? "x" : "y") else { throw error(arg, "expected offset(x:y:)") }
-                if let address = viewportAddress(value) {
-                    components.append(.init(argument: index, address: address))
-                    values.append(0)
-                } else if tree[value].kind == .member, let base = tree.children(value).first,
+                if tree[value].kind == .member, let base = tree.children(value).first,
                    tree[base].kind == .reference, bound(base) == nil, let live = screen,
                    let slot = live.slots.firstIndex(where: { $0.name == tree.text(base) }),
                    case .size = live.slots[slot].kind, ["width", "height"].contains(tree.text(value)) {
                     let bank = tree.text(value) == "width" ? 8192 : 11_264
-                    components.append(.init(argument: index, address: bank + 8 * slot))
+                    components.append(.init(argument: index, source: .memory(bank + 8 * slot)))
                     values.append(0)
                 } else {
-                    values.append(try dimension(value, signed: true))
+                    switch try length(value) {
+                    case .literal(let bits): values.append(bits)
+                    case .dynamic(let source):
+                        components.append(.init(argument: index, source: source))
+                        values.append(0)
+                    }
                 }
             }
             try snapshot?.append(38, values, components: components)
@@ -1026,7 +1162,7 @@ private extension ViewBody {
                 modes[axis] = infinite ? 2 : 1
                 if !infinite {
                     switch try length(value) {
-                    case .viewport(let address): components.append(.init(argument: axis + 1, address: address))
+                    case .dynamic(let source): components.append(.init(argument: axis + 1, source: source))
                     case .literal(let bits):
                         guard Double(bitPattern: bits) >= 0 else { throw error(value, "invalid view dimension") }
                         modes[axis + 1] = bits

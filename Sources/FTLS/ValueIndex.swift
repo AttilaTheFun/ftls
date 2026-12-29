@@ -144,7 +144,7 @@ struct ValueIndex: Sendable {
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
 
-    private let checking: Configuration.TypeChecking
+    let checking: Configuration.TypeChecking
     private var compatible: Bool { checking == .compatible }
     let runtime: Bool
     // Foundation's String extensions are visible through a sibling
@@ -156,10 +156,10 @@ struct ValueIndex: Sendable {
         hasFoundationExtensions = trees.contains(where: \.importsFoundation)
         self.checking = checking
         self.target = target
-        if let live = trees.first?.liveView, live.snapshot, !live.helpers.isEmpty {
+        if let live = trees.first?.liveView, live.snapshot {
             // Child input records use the normal memberwise field layout.
             // String arguments are bound to literal text at composition time.
-            types["String"] = .string
+            if !live.helpers.isEmpty { types["String"] = .string }
             types["CGFloat"] = .scalar(.f64)
         }
         if runtime {
