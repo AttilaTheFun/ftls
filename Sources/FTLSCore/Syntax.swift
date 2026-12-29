@@ -234,6 +234,7 @@ public struct FileTree: Sendable {
         public struct Helper: Sendable {
             public enum Kind: Sendable { case method, getter, view }
             public let kind: Kind
+            public let returnsDimension: Bool
             public let parameters: [NodeID]
             public let body: NodeID
         }

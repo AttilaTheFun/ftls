@@ -125,6 +125,7 @@ struct ViewBody {
     private var insideChild = false
     private var activeHelpers = Set<NodeID>()
     private var usedHelpers = Set<NodeID>()
+    private var helperCalls = 0
     private var screen: FileTree.LiveView? { insideChild ? nil : tree.liveView }
 
     private var layout: ValueChecker?
@@ -505,6 +506,10 @@ struct ViewBody {
     }
 
     private mutating func length(_ node: NodeID, inferred: Bool = false) throws -> Length {
+        if tree[node].kind == .call, let helper = screen?.helpers[tree.text(node)] {
+            guard helper.returnsDimension else { throw error(node, "expected a CGFloat helper") }
+            return try withHelper(helper, at: node) { view, result in try view.length(result) }
+        }
         if tree[node].kind == .binary, tree.text(node) == "??",
            let lhs = tree.children(node).first, let rhs = tree.children(node).last,
            case .dimension(let value, true) = bound(lhs) {
@@ -571,9 +576,14 @@ struct ViewBody {
         }
     }
 
-    private mutating func compose(_ helper: FileTree.LiveView.Helper, at id: NodeID, depth: Int) throws -> Kind {
+    private mutating func withHelper<Result>(_ helper: FileTree.LiveView.Helper, at id: NodeID,
+                                             evaluate: (inout Self, NodeID) throws -> Result) throws -> Result {
+        helperCalls += 1
+        guard activeHelpers.count < 32, helperCalls <= 1024 else { throw error(id, "view helper expansion limit") }
         let child = helper.kind == .view
-        guard !insideChild || child, (helper.kind == .getter) == (tree[id].kind == .reference),
+        let name = tree.text(id)
+        guard inputs[name] == nil, name != geometry, name != item?.parameter, !insideChild || child,
+              (helper.kind == .getter) == (tree[id].kind == .reference),
               activeHelpers.insert(helper.body).inserted else {
             throw error(id, "recursive, inaccessible or incorrectly called view helper")
         }
@@ -617,6 +627,8 @@ struct ViewBody {
         if tree[result].kind == .exit {
             guard let value = tree.children(result).first else { throw error(result, "expected a returned view") }
             result = value
+        } else if helper.returnsDimension && statements.count > 1 {
+            throw error(result, "expected return in a multi-statement CGFloat helper")
         }
         let saved = (inputs, insideChild, geometry, item)
         defer {
@@ -628,8 +640,7 @@ struct ViewBody {
         geometry = nil
         item = row
         try layoutBindings(statements.dropLast())
-        try emit(result, depth: depth + 1)
-        return .view
+        return try evaluate(&self, result)
     }
 
     private func solidColor(_ id: NodeID) -> Bool {
@@ -655,7 +666,11 @@ struct ViewBody {
         guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
         if snapshot != nil, tree[id].kind == .call || tree[id].kind == .reference,
            let helper = tree.liveView?.helpers[tree.text(id)] {
-            return try compose(helper, at: id, depth: depth)
+            guard !helper.returnsDimension else { throw error(id, "expected a view result") }
+            _ = try withHelper(helper, at: id) { view, result in
+                try view.emit(result, depth: depth + 1)
+            }
+            return .view
         }
         if snapshot != nil, solidColor(id) {
             let channels = try snapshotColor(id)

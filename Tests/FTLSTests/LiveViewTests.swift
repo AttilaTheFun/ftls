@@ -919,3 +919,78 @@ private let stackProbe = #"""
                                                   with: "}.padding()\n    }\n\n    private func board")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(limited) }
 }
+
+private let originProbe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct OriginProbe: View {
+        @State private var index = 0
+        private let gap: CGFloat = 8
+
+        var body: some View {
+            GeometryReader { geometry in
+                let boardSize = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+                let tileSize = (boardSize - gap * 5) / 4
+                VStack {
+                    Rectangle().fill(Color.white)
+                        .frame(width: tileSize, height: tileSize)
+                        .offset(x: origin(index, tileSize), y: origin(3, tileSize))
+                    Button("Next") { index += 1 }
+                    Text("\(index)")
+                }
+            }
+        }
+
+        private func origin(_ index: Int, _ tileSize: CGFloat) -> CGFloat {
+            gap + CGFloat(index) * (tileSize + gap)
+        }
+    }
+    """#
+
+@Test func scalarLayoutMethods() throws {
+    let compiler = Compiler.snapshotView()
+    let guest = try compiler.compile(originProbe)
+    let explicit = originProbe.replacingOccurrences(of: "gap + CGFloat", with: "return gap + CGFloat")
+    #expect(try compiler.compile(explicit) == guest)
+    let labeled = originProbe.replacingOccurrences(of: "_ tileSize: CGFloat", with: "size tileSize: CGFloat")
+        .replacingOccurrences(of: ", tileSize)", with: ", size: tileSize)")
+    #expect(try compiler.compile(labeled) == guest)
+    _ = try compiler.compile(originProbe.replacingOccurrences(of: "gap + CGFloat(index) * (tileSize + gap)",
+        with: "let stride = tileSize + gap; return gap + CGFloat(index) * stride"))
+    for (from, to) in [
+        ("origin(index, tileSize)", "origin(tileSize, index)"),
+        ("origin(3, tileSize)", "origin(index: 3, tileSize)"),
+        ("origin(3, tileSize)", "origin(3)"),
+        ("-> CGFloat", "-> some View"),
+        ("Rectangle().fill(Color.white)", "origin(index, tileSize)"),
+        ("gap + CGFloat(index) * (tileSize + gap)", "Text(\"bad\")"),
+        ("gap + CGFloat(index) * (tileSize + gap)", "origin(index, tileSize)"),
+        ("gap + CGFloat(index) * (tileSize + gap)", "geometry.size.height"),
+        ("gap + CGFloat(index) * (tileSize + gap)", "boardSize"),
+        ("gap + CGFloat(index) * (tileSize + gap)", "let stride = tileSize + gap; stride"),
+        ("geometry in", "origin in")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(originProbe.replacingOccurrences(of: from, with: to))
+        }
+    }
+}
+
+@Test func scalarLayoutExpansionLimits() throws {
+    let compiler = Compiler.snapshotView()
+    func nested(_ count: Int, twice: Bool = false) -> String {
+        let helpers = (0..<count).map { i in
+            let value = i == 0 ? "gap" : "step\(i - 1)()"
+            let duplicate = twice ? "let extra = \(value); " : ""
+            return "private func step\(i)() -> CGFloat { \(duplicate)return \(value) }"
+        }.joined(separator: "\n")
+        return originProbe.replacingOccurrences(of: "private func origin", with: helpers + "\nprivate func origin")
+            .replacingOccurrences(of: "gap + CGFloat(index) * (tileSize + gap)", with: "step\(count - 1)()")
+    }
+    _ = try compiler.compile(nested(31))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(nested(32)) }
+    _ = try compiler.compile(nested(9, twice: true))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(nested(10, twice: true)) }
+}
