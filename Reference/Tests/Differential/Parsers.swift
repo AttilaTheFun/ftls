@@ -1050,3 +1050,90 @@ func applicationSources() throws {
         }
     }
 }
+
+@Test func observationDeclarationOffsets() throws {
+    let source = """
+        import Observation
+        // π
+        @Observable final class Meter {
+            let limit: Int = 9
+            var enabled = true
+            @ObservationIgnored private var initialAngle: Float = 0
+            @ObservationTracked public private(set) var count: Int = 1
+            var total: Int { count + limit }
+        }
+        """
+    for input in [source, source.replacingOccurrences(of: "@Obs", with: "@Observation.Obs"),
+                  source.replacingOccurrences(of: "@Observable", with: "@MainActor @Observable")] {
+        let file = SourceFile(name: "Meter.swift", source: input)
+        let tree = try NativeParser().parse(file)
+        let reference = try SwiftSyntaxParser().parse(file)
+        let markers = tree.observationAttributes
+        #expect(markers == reference.observationAttributes)
+        #expect(markers.count == 3)
+        #expect(markers.map(\.property) == [nil, "initialAngle", "count"])
+        for (marker, keyword) in zip(markers, ["class", "var", "var"]) {
+            #expect(marker.owner == "Meter")
+            #expect(file.source.utf8.dropFirst(marker.offset).starts(with: ("@" + marker.spelling).utf8))
+            #expect(file.source.utf8.dropFirst(marker.declaration).starts(with: keyword.utf8))
+        }
+        #expect(tree.records.isEmpty && tree.functions.isEmpty)
+        #expect(reference.records.isEmpty && reference.functions.isEmpty)
+        #expect(tree.mainActorDeclarations.count == (input.contains("@MainActor") ? 1 : 0))
+    }
+}
+
+@Test func observationRefusals() throws {
+    let cases = [
+        ("@Observable class A {}", "final class"),
+        ("@Observable final class A<T> {}", "generic"),
+        ("@Observable final class A: B {}", "inheritance"),
+        ("@Observable final class A { init() {} }", "init"),
+        ("@Observable final class A { lazy var n = 0 }", "lazy"),
+        ("@Observable final class A { static var n = 0 }", "static"),
+        ("@Observable final class A { @Wrapper var n = 1 }", "Wrapper"),
+        ("@Observable final class A { @ObservationTracked @ObservationIgnored var x = true }", "conflicting"),
+        ("@Observable final class A { @ObservationTracked let x = 1 }", "stored var"),
+        ("@Observable final class A { @ObservationIgnored var n: Float = false }", "compatible scalar"),
+        ("@Observable final class A { @ObservationIgnored var n: [Int] = [] }", "[Int]"),
+        ("@Observable final class A { var n: Int? = nil }", "Int?"),
+        ("@Observable final class A { var item: Model }", "Model"),
+        ("@Observable final class A { var n = 0 { didSet {} } }", "observers"),
+        ("@Observable final class A { var n: Int { get { 1 } set {} } }", "accessors"),
+        ("@Observable final class A { var n: Int }", "literal default"),
+        ("@Observable final class A { var _n = 0; var n = 1 }", "collides"),
+        ("@Observable final class A { var n = 1; var _n = 0 }", "reserved"),
+        ("@Observable final class A { var n: Int? = nil; lazy var later = 1 }", "Int?"),
+        ("@Other.Observable final class A {}", "by module"),
+        ("struct A { @ObservationIgnored var value = 0 }", "ObservationIgnored"),
+        ("@Observable final class A { public init() {} }", "init"),
+        ("macro Observable() = #externalMacro(module: \"Local\", type: \"M\")", "macro declarations")
+    ]
+    for parser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
+        for (input, reason) in cases {
+            do {
+                _ = try parser.parse(SourceFile(name: "A.swift", source: input))
+                Issue.record("accepted \(input)")
+            } catch let error as CompilerDiagnostic {
+                #expect(error.message.contains(reason), "\(input) — \(error)")
+            }
+        }
+    }
+}
+
+@Test func observationSpellingCannotEstablishIdentity() throws {
+    for parser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
+        for prefix in ["", "import Observation\n", "import Observation\nstruct Observable {}\n", "struct Observation {}\n"] {
+            for spelling in ["Observable", "Observation.Observable"] {
+                let input = prefix + "@\(spelling) final class Meter { var n = 1 }"
+                do {
+                    _ = try Compiler(parser: parser).compile(input)
+                    Issue.record("resolved macro by name")
+                } catch let error as CompilerDiagnostic {
+                    #expect(error.offset == prefix.utf8.count)
+                    #expect(error.message.contains("cannot resolve macro '@\(spelling)' by module"))
+                }
+            }
+        }
+    }
+}

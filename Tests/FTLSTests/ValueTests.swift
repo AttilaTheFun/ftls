@@ -633,3 +633,33 @@ func rejectInvalidTuples(_ source: String) {
     #expect(throws: CompilerDiagnostic.self) { try fast.link(sources: [type, ext, free]) }
     #expect(throws: CompilerDiagnostic.self) { try fast.compileLinkInput(sources: [type, ext, free]) }
 }
+
+@Test func unresolvedObservationNeverEmits() async throws {
+    let plain = SourceFile(name: "Model.swift", source: "func read() -> Int32 { 1 }")
+    let model = "@Observable final class Model { @ObservationIgnored var n = 0 }"
+    let annotated = SourceFile(name: plain.name, source: plain.source + "\n" + model)
+    let collision = SourceFile(name: "Other.swift", source: "struct Observable {}")
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        var session = fast.makeSession()
+        session.update(plain)
+        let good = try session.compile(to: target).bytes
+        session.update(annotated)
+        do {
+            _ = try session.compile(to: target)
+            Issue.record("emitted a partial module")
+        } catch let diagnostic as CompilerDiagnostic {
+            #expect(diagnostic.line == 2 && diagnostic.column == 1)
+            #expect(diagnostic.message.contains("cannot resolve macro '@Observable' by module"))
+        }
+        session.update(collision)
+        #expect(throws: CompilerDiagnostic.self) { try session.typeCheck(for: target) }
+        await #expect(throws: CompilerDiagnostic.self) {
+            try await fast.compileConcurrently(sources: [collision, annotated], to: target)
+        }
+        session.remove(collision.name)
+        session.update(plain)
+        let restored = try session.compile(to: target).bytes
+        #expect(restored == good)
+    }
+    #expect(throws: CompilerDiagnostic.self) { try fast.compileLinkInput(sources: [plain, collision, .init(name: "A.swift", source: model)]) }
+}

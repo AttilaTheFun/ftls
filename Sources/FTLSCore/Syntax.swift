@@ -146,6 +146,15 @@ public struct FileTree: Sendable {
         needsValues = true
     }
 
+    /// Spelled attributes only. No class, peer storage or accessor is
+    /// lowered until these names can be resolved to a module's macros.
+    public private(set) var observationAttributes: [ObservationAttribute] = []
+
+    public mutating func recordObservation(_ attribute: ObservationAttribute) {
+        observationAttributes.append(attribute)
+        needsValues = true
+    }
+
     public var functions: [Function] = []
     public var readWriteProperties: [Function] = []
     public var records: [Record] = []

@@ -60,7 +60,85 @@ private struct Adapter: ~Copyable {
 
     var operators = OperatorTable.standardOperators
 
+    mutating func observationClass(_ decl: ClassDeclSyntax) throws {
+        let keyword = decl.classKeyword.offset
+        let owner = decl.name.text
+        var found = false, isolated = false
+        for attr in decl.attributes {
+            guard let attribute = attr.as(AttributeSyntax.self) else { throw error(attr, "unsupported class attribute") }
+            let name = spelling(attribute.attributeName)
+            if attribute.leftParen != nil { throw error(attr, "unsupported arguments on '@\(name)'") }
+            if name == "MainActor" {
+                guard !isolated else { throw error(attr, "duplicate @MainActor") }
+                tree.recordMainActor(at: attr.offset, declaration: keyword)
+                isolated = true
+                continue
+            }
+            guard name == "Observable" || name == "Observation.Observable" else {
+                throw error(attr, "cannot resolve attribute '@\(name)' by module")
+            }
+            guard !found else { throw error(attr, "duplicate @Observable") }
+            tree.recordObservation(.init(name, at: attr.offset, declaration: keyword, owner: owner))
+            found = true
+        }
+        guard found else { throw error(decl.classKeyword, "unsupported class declaration") }
+        guard decl.modifiers.contains(where: { $0.name.text == "final" }) else {
+            throw error(decl.classKeyword, "@Observable requires a supported final class")
+        }
+        if let params = decl.genericParameterClause { throw error(params, "unsupported generic @Observable class") }
+        if let bases = decl.inheritanceClause {
+            throw error(bases, "unsupported inheritance or conformance on @Observable class")
+        }
+        var fields = ObservationFields()
+        for member in decl.memberBlock.members {
+            if let initializer = member.decl.as(InitializerDeclSyntax.self) {
+                throw error(initializer.initKeyword, "unsupported @Observable member 'init'")
+            }
+            guard let v = member.decl.as(VariableDeclSyntax.self) else {
+                let first = member.decl.firstToken(viewMode: .sourceAccurate)?.text ?? ""
+                throw error(member, "unsupported @Observable member '\(first)'")
+            }
+            var marker: (String, Int)?
+            for attr in v.attributes {
+                guard let attribute = attr.as(AttributeSyntax.self) else { throw error(attr, "unsupported property attribute") }
+                let spelling = spelling(attribute.attributeName)
+                try ObservationFields.attribute(spelling, at: attr.offset, file: tree.file, previous: marker?.0)
+                if attribute.leftParen != nil { throw error(attr, "unsupported arguments on '@\(spelling)'") }
+                marker = (spelling, attr.offset)
+            }
+            for modifier in v.modifiers where !["private", "fileprivate", "internal", "public"].contains(modifier.name.text) {
+                throw error(modifier, "unsupported @Observable member '\(modifier.name.text)'")
+            }
+            guard v.bindings.count == 1, let binding = v.bindings.first,
+                  let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier else {
+                throw error(v, "unsupported multiple observation bindings or pattern")
+            }
+            if let marker {
+                tree.recordObservation(.init(marker.0, at: marker.1, declaration: v.bindingSpecifier.offset,
+                                             owner: owner, property: field.text))
+            }
+            let mutable = v.bindingSpecifier.text == "var"
+            if let accessor = binding.accessorBlock {
+                guard mutable, binding.initializer == nil, case .getter = accessor.accessors else {
+                    throw error(accessor, "unsupported accessors or observers on '\(field.text)'")
+                }
+                _ = try getter(accessor)
+            }
+            let type = binding.typeAnnotation.map { spelling($0.type) }
+            let value = try binding.initializer.map { try expr($0.value) }
+            try fields.check(field.text, at: field.offset, mutable: mutable, attribute: marker?.0,
+                             type: type, value: value, computed: binding.accessorBlock != nil, tree: tree)
+        }
+    }
+
     mutating func declaration(_ item: CodeBlockItemSyntax) throws {
+        if let decl = item.item.as(ClassDeclSyntax.self) {
+            try observationClass(decl)
+            return
+        }
+        if item.item.is(MacroDeclSyntax.self) {
+            throw error(item, "user macro declarations and module resolution are unsupported")
+        }
         if let attributes = item.item.as(DeclSyntax.self)?.asProtocol(WithAttributesSyntax.self)?.attributes,
            !attributes.isEmpty {
             var isolated = false
@@ -77,7 +155,7 @@ private struct Adapter: ~Copyable {
                     try tree.recordEntryType(type.text, at: attr.offset)
                     continue
                 }
-                guard name == "MainActor" else { throw error(attr, "unsupported declaration attribute") }
+                guard name == "MainActor" else { throw error(attr, "unsupported declaration attribute '@\(name)'") }
                 guard !isolated else { throw error(attr, "duplicate @MainActor") }
                 isolated = true
                 guard let keyword = item.item.as(FunctionDeclSyntax.self)?.funcKeyword
@@ -212,7 +290,7 @@ private struct Adapter: ~Copyable {
 
     func restriction(_ member: MemberBlockItemSyntax, fileDefault: Bool = false) throws -> FileTree.Restriction? {
         if let attribute = member.decl.asProtocol(WithAttributesSyntax.self)?.attributes.first {
-            throw error(attribute, "unsupported member attribute")
+            throw error(attribute, "unsupported member attribute '\(attribute.trimmedDescription)'")
         }
         let access: FileTree.Restriction?
         switch member.decl.firstToken(viewMode: .sourceAccurate)?.text {

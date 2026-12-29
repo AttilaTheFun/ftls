@@ -37,6 +37,10 @@ new language frontends.
    Both parsers retain top-level `@MainActor` locations. Resolve the
    actor identity and propagate isolation to members before checking
    cross-actor calls and emitting executor hops.
+   Both parsers preserve unresolved Observation attributes for diagnostics.
+   Resolve macros through imports and module identity before expansion.
+   Class identity, ARC, key paths and a compatible Observation runtime
+   are prerequisites for executing tracked or ignored storage.
    The initial `@main` check finds direct static candidates across
    files. Resolve imported conformances and their default implementations,
    validate access and effects, then emit the target's startup code.

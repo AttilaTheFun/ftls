@@ -64,10 +64,20 @@ struct Parser: ~Copyable {
         try advance()
         while token.kind != .end {
             var mainActor: Int?, entry: Int?
+            var observable: (String, Int)?
             while token.text == "@" {
                 let offset = token.offset
                 try advance()
                 let attribute = try name()
+                if attribute.text == "Observable" || token.text == "." {
+                    let spelling = try attributeSpelling(attribute.text)
+                    guard spelling == "Observable" || spelling == "Observation.Observable" else {
+                        throw tree.file.error(offset, "cannot resolve attribute '@\(spelling)' by module")
+                    }
+                    guard observable == nil else { throw tree.file.error(offset, "duplicate @Observable") }
+                    observable = (spelling, offset)
+                    continue
+                }
                 if attribute.text == "main" {
                     guard entry == nil else { throw tree.file.error(offset, "duplicate @main") }
                     entry = offset
@@ -79,6 +89,12 @@ struct Parser: ~Copyable {
                 guard mainActor == nil else { throw tree.file.error(offset, "duplicate @MainActor") }
                 guard token.text != "(", token.text != "." else { throw error("expected bare @MainActor") }
                 mainActor = offset
+            }
+            if let observable {
+                if let entry { throw tree.file.error(entry, "unsupported @main class") }
+                try observationClass(observable, mainActor: mainActor)
+                try separator(atTopLevel: true)
+                continue
             }
             let isPublic = try take("public")
             let limited = !isPublic && (token.text == "private" || token.text == "fileprivate")
@@ -97,6 +113,8 @@ struct Parser: ~Copyable {
             }
             if isPublic && token.text != "func" && token.text != "enum" && token.text != "struct" { tree.publicTypeOffset = token.offset }
             switch token.text {
+            case "macro":
+                throw error("user macro declarations and module resolution are unsupported")
             case "import":
                 try advance()
                 guard !isPublic else { throw error("unsupported public import") }
@@ -253,6 +271,13 @@ struct Parser: ~Copyable {
     }
 
     mutating func memberRestriction(visible: Bool, fileDefault: Bool = false) throws -> FileTree.Restriction? {
+        if token.text == "@" {
+            let offset = token.offset
+            try advance()
+            let first = try name()
+            let spelling = try attributeSpelling(first.text)
+            throw tree.file.error(offset, "unsupported member attribute '@\(spelling)'")
+        }
         if visible { return nil }
         let access: FileTree.Restriction?
         if try take("private") { access = .lexical }
