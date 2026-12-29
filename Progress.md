@@ -3942,3 +3942,31 @@ in AgentServerConnection.swift 14:1. Neither app gains compiled bodies.
 SwiftPM passed 219 compiler and 47 reference tests. Both uncached
 Bazel tests passed. The debug Chromium Worker matched 513 Swift
 samples and passed the edit and recovery checks. No timings.
+
+## Observation declaration diagnostics
+
+The native and SwiftSyntax parsers retain the written names and UTF-8
+positions of `@Observable`, `@ObservationIgnored` and
+`@ObservationTracked` in a restricted final class. These records have
+no executable class layout. The parsers reject unsupported storage,
+conflicts, observer bodies and backing name collisions. An ignored
+property still goes through the same scalar and default checks.
+
+An import, a local type name or a spelled qualifier cannot establish
+macro identity. Even an otherwise supported declaration stops before
+emission because FTLS cannot resolve the macro by module. No expansion,
+tracking, ownership or runtime behavior is implemented.
+
+On Linux ARM64 and WASI, Swift 6.4.2 accepted the scalar example and
+an ignored array, and rejected an ignored Float with a Boolean default.
+FTLS deliberately refuses collections here. Qualifying all three
+attributes triggered a recursive expansion diagnostic and a stock
+compiler trap on both targets. This case tests FTLS refusal only.
+
+On the pinned Fast inputs, AgentServerConnection.swift now stops at
+15:41 on the inheritance clause. Game2048.swift remains at 7:21 on
+the App conformance. There are no additional compiled app bodies.
+
+SwiftPM passed 220 compiler and 50 reference tests. Both uncached
+Bazel tests passed. The debug Chromium Worker matched 513 Swift
+samples and passed the edit and recovery checks. No timings.
