@@ -3005,3 +3005,59 @@ paths agree. SwiftPM passed 171 tests twice, Reference passed 44
 and both Bazel targets passed. Node checked 4,097 inputs per mode.
 All three 126-file protocol revisions above compiled and imported.
 The client at `b52285e7` matched all 2,057 lines at -Onone and -O.
+
+### VisorHeadless with 126 VisorProtocol inputs
+
+The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
+accepts Visor `9087f9d6393a58445e96975a73317c3e080135f8` alongside
+the earlier pin. Both configurations used the same Linux ARM64 archive.
+For the mixed run the overlay's Swift methods replaced MODULE.bazel
+and five BUILD files in that archive. The application, tests and five
+libraries' Swift sources matched the archive after the build.
+
+| Module | FTLS files | Explicit declarations in manifest | Global text symbols in object |
+| --- | ---: | ---: | ---: |
+| VisorProtocol | 126 | 398 | 2,875 |
+| VisorServices | 4 | 4 | 42 |
+| MessageCache | 3 | 3 | 37 |
+| VisorClient | 5 | 6 | 68 |
+| VisorUI | 1 | 0 | 12 |
+
+The mixed executable defined all 411 manifest symbols. A separate
+`nm` check found every global text symbol from each FTLS object in
+the executable. These include synthesized accessors, witnesses and
+ABI entry points. For example, SessionSelection contributes 12 such
+symbols even though its source declares no explicit functions. Stock
+and mixed binaries necessarily share many Swift symbol names. Of the
+3,034 text symbols counted across the objects, 490 were absent from
+the stock executable. These counts do not measure executed bodies.
+
+Both executables launched with `fixture=snapshot`. One driver listing
+per named fixture in the feature-map test sources produced 18 nonempty
+screens in each configuration. All 18 pairs matched as JSON objects.
+No performance comparisons were run.
+
+Bazel's link arguments contained all five FTLS objects. The inputs of
+the five FTLS actions matched their worker manifests. The source paths
+from those actions, the four stock primary lists and four stock compile
+actions partitioned the 339 distinct stock paths without overlap. FTLS
+compiled 139, leaving 200 to stock Swift. Official Swift still emitted
+the four mixed modules, reading all 202 of their inputs, and imported
+the FTLS VisorProtocol interface to produce a binary Swift module.
+
+| Module | Stock Swift implementations |
+| --- | ---: |
+| VisorServices | 16 |
+| MessageCache | 7 |
+| VisorClient | 64 |
+| VisorUI | 102 |
+| VisorHeadless | 4 |
+| VisorSpeechModels | 5 |
+| VisorCamera | 1 |
+| VisorPasteboard | 1 |
+
+Both builds passed the same 95 uncached tests across client protocol
+(5), MessageCache (6), feature map (54) and chat (30). Separately,
+at `b52285e7`, 126 individual FTLS protocol objects linked against the
+same Swift client as the single object. The interface and all 2,057
+lines still matched. These checks cover this Linux configuration only.
