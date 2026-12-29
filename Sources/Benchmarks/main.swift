@@ -36,6 +36,7 @@ func linkNative(_ command: [String], input: String? = nil) throws {
     guard let i = command.lastIndex(of: "-o"), i + 1 < command.count else {
         throw Failure("expected an explicit native output path")
     }
+    for path in command where path.hasSuffix(".o") { try checkMetadataRelocations(path) }
     // Swift distributions can default to gold, which rejects separate-code.
     let linker = command.first == "swiftc" ? "-use-ld=bfd" : "-fuse-ld=bfd"
     try run(command + [linker, "-Xlinker", "-z", "-Xlinker", "separate-code"], input: input)
@@ -46,6 +47,33 @@ func linkNative(_ command: [String], input: String? = nil) throws {
 }
 
 #if os(Linux)
+/// Check each input independently. A static executable can satisfy an
+/// unsafe reference using a definition in a different object. Swift
+/// metadata symbols end in N. Allow a definition anywhere in this object
+/// since the symbol table may also contain a forward declaration.
+func checkMetadataRelocations(_ path: String) throws {
+    let output = try run(["LC_ALL=C", "readelf", "--wide", "--relocs", "--symbols", path])
+    var references = Set<Substring>()
+    var definitions = Set<Substring>()
+    var sawSymbols = false
+    for line in output.split(separator: "\n") {
+        guard line.contains("R_AARCH64_PREL32") || line.contains(":") else { continue }
+        let fields = line.split(whereSeparator: \.isWhitespace)
+        guard fields.count >= 5 else { continue }
+        if fields[2] == "R_AARCH64_PREL32" {
+            let name = fields[4]
+            if name.hasPrefix("$s"), name.hasSuffix("N") { references.insert(name) }
+        } else if fields.count >= 8, fields[0].last == ":", Int(fields[0].dropLast()) != nil {
+            sawSymbols = true
+            if fields[6] != "UND" { definitions.insert(fields[7]) }
+        }
+    }
+    guard sawSymbols else { throw Failure("missing ELF symbols in \(path)") }
+    if let missing = references.subtracting(definitions).min() {
+        throw Failure("R_AARCH64_PREL32 references external metadata \(missing) in \(path)")
+    }
+}
+
 /// Inspect ELF64 program headers before executing the client. Section
 /// permissions on individual input objects cannot establish this property.
 func checkLoadSegments(_ path: String) throws {
