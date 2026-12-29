@@ -76,7 +76,7 @@ and Bool fields there. The following inputs are supported.
 | Type | Sources and uses |
 | --- | --- |
 | String | Plain literal or forwarded input. `Text(title)` emits verbatim text |
-| Int | Literal, state, row field or forwarded input for interpolation |
+| Int | Literal, state, row field or forwarded input for interpolation or color selection |
 | Bool | Literal, state, row field or forwarded input for conditions |
 | CGFloat | Literal, viewport dimension, computed or forwarded input for a frame or offset |
 | CGFloat? | A dimension or nil, resolved with a frame fallback such as `width ?? size` |
@@ -748,11 +748,32 @@ completed target's ID. All RGBA channels must be finite in 0...1.
 For code 57 use 0 center, 1 top, 2 bottom, 3 leading, 4 trailing,
 5 topLeading, 6 topTrailing, 7 bottomLeading and 8 bottomTrailing.
 
-The compiler accepts a single constant color per fill or background.
+A fill, text foreground or background accepts a constant color.
 Use `Color(red:green:blue:)` with optional opacity, or explicit
 `Color.white`, `Color.black` and `Color.clear`. One literal
 `.opacity(...)` multiplies the base alpha. Up to 64 private constant
 colors can follow the state declarations.
+
+A child view can also declare up to 16 computed Color properties
+after its body. Each getter switches on one stored Int input with
+1–64 distinct signed Int literal cases and a required default. Use
+one constant color per arm. For example, a child can use
+`Rectangle().fill(shade)` and declare the following property.
+
+```swift
+private var shade: Color {
+    switch value {
+    case -1: return Color.white
+    case 2: return Color(red: 0.93, green: 0.89, blue: 0.82)
+    default: return Color.black.opacity(0.5)
+    }
+}
+```
+
+The guest computes the channels once for each child evaluation,
+including once per row in a ForEach. Each use emits a normal RGBA
+record. No new host operation or minimum minor is required. These
+getters share the layout instruction and local limits.
 
 A file can define zero-argument `@ViewBuilder` methods in `extension View`
 wrapping one `toolbarTitleDisplayMode` or `defaultScrollAnchor` call.

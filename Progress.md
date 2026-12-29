@@ -3730,3 +3730,27 @@ Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
 comparisons on ARM64 and Wasm passed. Each Chromium mode matched
 513 Swift samples. All 19 screen guests matched byte for byte between
 native FTLS and the Worker. No timings.
+
+## Computed child colors
+
+Child views can use a computed Color property for a shape fill, text
+foreground or background. The getter switches on a stored Int input.
+Cases use distinct signed literals and a required default. All color
+channels are validated during compilation. The renderer computes four
+channels in Wasm locals without changing host records or IDs.
+
+TilePalette uses Game2048's tileColor getter unchanged. The old parser
+expected the child view to end at 39:5. Stock Swift 6.4.2 compiled both
+fixtures against Isomer for Wasm. Node matched 80 RGBA tuples bit for
+bit against a stock Swift oracle using the same getter and a plain
+RGB value type. This covers all ten named values, signed endpoints,
+fallback colors, empty and full collections, and stable row IDs.
+
+The fixture omits the adaptive font and conditional foreground. The
+unchanged game still stops at 242:30 while parsing `resetGame()`.
+
+SwiftPM passed 210 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 20 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.

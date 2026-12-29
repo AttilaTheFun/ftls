@@ -842,6 +842,49 @@ struct Probe: View {
                 }`;
                 const positions = await snapshot(positioned,512);
                 const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                const paletteSource = board.slice(0,board.indexOf("struct Board")) + `
+                    struct Palette: View {
+                        @State private var tiles: [Tile] = []
+                        var body: some View {
+                            ZStack { ForEach(tiles) { tile in Face(value: tile.value) } }
+                        }
+                    }
+                    struct Face: View {
+                        let value: Int
+                        var body: some View {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 7).fill(shade)
+                                Text("Number").foregroundColor(shade)
+                            }
+                            .background(shade)
+                        }
+                        private var shade: Color {
+                            switch value {
+                            case 2: return Color(red: 0.93, green: 0.89, blue: 0.82)
+                            case -1: return Color.white
+                            default: return Color.black.opacity(0.5)
+                            }
+                        }
+                    }`;
+                const palette = await snapshot(paletteSource,512);
+                let paletteIDs;
+                for (const values of [[],[2,-1,4],[4,2,-1],[],[2,2,2]]) {
+                    setRows(palette,values.map((_,i)=>i-1));
+                    for (const base of [9216,12800]) {
+                        values.forEach((value,i)=>palette.put(base+64*i+24,value>>>0));
+                    }
+                    const colors = palette.records().filter(r=>[29,22,30].includes(r.op));
+                    check(colors.length===values.length*3);
+                    const ids = colors.map(r=>r.id).join();
+                    if (ids && paletteIDs) check(ids===paletteIDs);
+                    if (ids) paletteIDs = ids;
+                    values.forEach((value,i)=>{
+                        const rgba = value===2 ? [0.93,0.89,0.82,1] : value===-1 ? [1,1,1,1] : [0,0,0,0.5];
+                        const row = colors.slice(i*3,i*3+3);
+                        check(row.map(r=>r.op).join()==="29,22,30");
+                        check(row.every(r=>r.args.join()===rgba.map(bits).join()));
+                    });
+                }
                 const stable = new Map();
                 for (const [width,keys] of [[288.5,[]],[288.5,[-1,0,2]],[358,[2,-1,0]],[270,full],[270,[]]]) {
                     setRows(positions,keys);
