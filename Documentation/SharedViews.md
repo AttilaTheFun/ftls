@@ -49,8 +49,10 @@ for chained trailing closures on members. This covers the syntax of
 Member callbacks with an explicit argument list, such as
 `.onChange(of: count) { next in … }`, retain their arguments too.
 Until event dispatch is supported, view lowering refuses the first
-named member callback at its name and produces no guest. Keep the
-previous screen active on failure. Do not dispatch reserved input kinds.
+named member callback at its name and produces no guest. A parameterless
+`.onTapGesture` or `.onAppear` and a gesture using `$0.translation` also
+fail compilation. Keep the previous screen active on failure. Do not
+dispatch reserved input kinds.
 
 ### Typed helper calls
 
@@ -61,8 +63,9 @@ Each child needs explicit stored input types followed by a single
 Use at most 64 distinct helper names and 32 inputs per declaration.
 Overloading, recursion, unused helpers, additional state owners and
 helper-defined actions are unsupported. Keep buttons on the root screen.
-All expansions count toward the same 32-level builder, operation and
-output limits as direct views.
+A screen allows 32 active helper expansions and 1024 calls in total,
+including methods that return dimensions. Expanded views also count
+toward the ordinary builder depth, operation and output limits.
 
 The compiler binds arguments in declaration order at each call site.
 Method parameters support separate argument labels and local names.
@@ -103,6 +106,22 @@ GeometryReader { geometry in
         .offset(x: gap + cell, y: -cell / 2)
 }
 ```
+
+A screen method returning `CGFloat` can supply a whole dimension
+for a binding, frame, offset or helper argument. Bind the result to a
+local before using it in arithmetic. For example, with `gap` as above
+and `index` an Int state slot, use `.offset(x: origin(index, cell),
+y: origin(3, cell))` in the reader.
+
+```swift
+private func origin(_ index: Int, _ tileSize: CGFloat) -> CGFloat {
+    gap + CGFloat(index) * (tileSize + gap)
+}
+```
+
+Each call binds its own arguments. The method can read stored screen
+values. Pass reader dimensions and caller locals explicitly. Use
+`return` after any local bindings in a scalar method.
 
 Frame dimensions, offsets and helper inputs support binary64 arithmetic
 with `+`, `-`, `*`, `/`, unary minus, two-argument `min` and `max`, and

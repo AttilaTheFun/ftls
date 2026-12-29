@@ -79,10 +79,10 @@ new language frontends.
    and repeated child views. Stored CGFloat constants and immutable
    layout calculations use the general checker for frames and offsets.
    A reader can share a root ZStack with a solid color. The parser
-   retains named member callbacks. Next handle scalar layout helpers,
-   mutable tile geometry, per-row math, branching and style expressions.
-   Compare compiling
-   Isomer's own views with extending the snapshot protocol before adding
+   retains named member callbacks. Scalar layout methods can supply
+   dimensions. Next handle mutable tile geometry, per-row math, branching
+   and style expressions. Compare compiling Isomer's own views with
+   extending the snapshot protocol before adding
    the proposed 3.7 input, lifecycle and animation operations.
    Require deterministic move replay and a working host before calling
    Game2048 playable.

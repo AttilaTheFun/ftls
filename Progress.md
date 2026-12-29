@@ -3617,3 +3617,31 @@ comparisons on ARM64 and Wasm passed. Both Chromium Worker modes
 matched 513 Swift samples each. All 15 screen guests matched byte for
 byte across native FTLS and the Worker. The direct and stacked reader
 probes each matched 262 stock layouts. No timings.
+
+## Scalar layout methods
+
+FTV3 screen methods returning `CGFloat` now supply dimensions in
+bindings, frames, offsets and helper arguments. Typed arguments bind
+in caller scope. Each body sees its parameters and screen members.
+Expansion is bounded to 32 active calls and 1024 calls overall, even
+for methods that only forward a literal. There are no new records,
+imports or host inputs.
+
+Stock Swift 6.4.2 compiled OriginProbe and all three shorthand callback
+fixtures against Isomer for wasm32. FTLS refused the callbacks before
+this change. Tests now pin the diagnostic locations for tap, appearance
+and the enclosing drag gesture using `$0.translation`. A later valid
+edit still compiles.
+
+The probe calls the same `origin(_:_:)` as Game2048 lines 170–172 with
+an Int state value and again with a literal. The guest matched 262
+stock Swift layouts, including signed offsets, taps and stable IDs.
+Unchanged Game2048 moves from 170:63 to 242:30, where `resetGame()`
+has no result arrow. This is the first parse error. Per-row arithmetic,
+mutable tile geometry and gesture dispatch remain unsupported.
+
+SwiftPM passed 206 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 16 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.
