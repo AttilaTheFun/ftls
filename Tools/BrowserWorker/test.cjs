@@ -727,6 +727,31 @@ struct Probe: View {
                     check(ops[12].op === 57 && ops[12].args.join() === "8");
                 }
             }
+            async function testMultilineAlignment() {
+                for (const [index,name] of ["leading","center","trailing"].entries()) {
+                    const view = await snapshot(`import SwiftUI
+                    struct Card: View {
+                        @State private var shown = false
+                        var body: some View {
+                            VStack {
+                                if shown {
+                                    Text("No more moves left.").font(.subheadline).multilineTextAlignment(.${name})
+                                        .foregroundColor(Color(red: 0.38, green: 0.31, blue: 0.23))
+                                }
+                                Button("Show") { shown = true }
+                            }
+                        }
+                    }`);
+                    check(view.half(4)===6 && !view.records().some(r=>r.op===42) && view.half(16388)===6);
+                    check(view.g.ftls_action3_0()===1);
+                    view.put(8192,view.cell(8448));
+                    const f=view.records(), p=f.findIndex(r=>r.op===42);
+                    check(p>0 && f[p-1].op===10 && f[p+1].op===22);
+                    check(f[p].args.length===1 && f[p].args[0]===BigInt(index) && f[p].text==="");
+                    check(f[p-1].id===f[p].id && f[p+1].id===f[p].id);
+                }
+            }
+
             async function testTileEffects() {
                 const source = String.raw`import SwiftUI
                 import Isomer
@@ -1676,7 +1701,20 @@ struct Probe: View {
                     check(v.cell(8448) === BigInt(taps + 1));
                     v.put(8192,taps + 1);
                 }
-                for (const invalid of ["cream.padding()", "cream.ignoresSafeArea()", "cream; Color.black"]) {
+                const extended = await snapshot(source.replace("cream\n","cream.ignoresSafeArea()\n"));
+                for (const [w,h] of [[0,0],[390,844],[844,390],[320.5,599.125]]) {
+                    extended.b.setFloat64(8704,w,true);
+                    extended.b.setFloat64(8712,h,true);
+                    const f=extended.records();
+                    check(extended.half(4)===6 && extended.half(16388)===6);
+                    check(f.map(r=>r.id).filter((_,i)=>i!==5).join()===ids);
+                    check(f.slice(2,6).map(r=>r.op).join()==="28,29,23,48");
+                    check(f[5].id===f[2].id && f[5].args.length===0 && f[5].text==="");
+                    for (const [i,alignment] of [[4,0],[19,5]]) {
+                        check(f[i].args.join()===[1,bits(w),1,bits(h),alignment].join());
+                    }
+                }
+                for (const invalid of ["cream.padding()", "cream.ignoresSafeArea(edges: .top)", "cream; Color.black"]) {
                     const result = await compiler.compile(source.replace("cream\n", invalid+"\n"),{sharedView:3});
                     check(result.diagnostic && !result.wasm);
                 }
@@ -2236,6 +2274,7 @@ struct Probe: View {
                 await testPartitions();
                 await testClipAndShadow();
                 await testTileEffects();
+                await testMultilineAlignment();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();
                 check(g.ftls_action3_0() === 3 && cell(8448) === 1n && cell(8456) === 1n);

@@ -925,12 +925,54 @@ private let stackProbe = #"""
     #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(stackProbe) }
 }
 
+@Test func snapshotBackgroundAndAlignment() throws {
+    let compiler = Compiler.snapshotView()
+    for color in ["cream", "Color.white", "Color(red: 1, green: 0, blue: 0)"] {
+        let source = stackProbe.replacingOccurrences(of: "cream\n", with: "\(color).ignoresSafeArea()\n")
+        let bytes = try compiler.compile(source)
+        #expect(bytes.contains(Array("FTS3".utf8) + [6, 0]))
+    }
+    func source(_ child: String) -> String {
+        """
+        import SwiftUI
+        struct Card: View {
+            @State private var shown = false
+            var body: some View {
+                VStack {
+                    if shown { \(child) }
+                    Text("Score")
+                }
+            }
+        }
+        """
+    }
+    for alignment in ["leading", "center", "trailing"] {
+        let child = """
+            Text("Game over").font(.subheadline).multilineTextAlignment(.\(alignment))
+                .foregroundColor(Color(red: 0.38, green: 0.31, blue: 0.23))
+            """
+        let bytes = try compiler.compile(source(child))
+        #expect(bytes.contains(Array("FTS3".utf8) + [6, 0]))
+    }
+    for bad in [
+        #"Text("x").multilineTextAlignment(.top)"#, #"Text("x").multilineTextAlignment()"#,
+        #"Text("x").multilineTextAlignment(alignment: .center)"#,
+        #"Text("x").multilineTextAlignment(.center, .leading)"#,
+        #"VStack { Text("x") }.multilineTextAlignment(.center)"#,
+        #"Text("x").ignoresSafeArea()"#, "Color.white.ignoresSafeArea()"
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "\(bad)") { try compiler.compile(source(bad)) }
+    }
+}
+
 @Test func snapshotRequiresProvenProposal() {
     let compiler = Compiler.snapshotView()
     for (from, to) in [
         ("ZStack {", "VStack {"), ("ZStack {", "HStack {"),
         ("cream\n", "Text(\"Background\")\n"), ("cream\n", "Color.unknown\n"),
-        ("cream\n", "cream.padding()\n"), ("cream\n", "cream.ignoresSafeArea()\n"),
+        ("cream\n", "cream.padding()\n"), ("cream\n", "cream.ignoresSafeArea(edges: .top)\n"),
+        ("cream\n", "cream.ignoresSafeArea().ignoresSafeArea()\n"), ("cream\n", "cream.ignoresSafeArea(.all)\n"),
+        ("cream\n", "cream.padding().ignoresSafeArea()\n"), ("cream\n", "cream.ignoresSafeArea().padding()\n"),
         ("cream\n", "cream.frame(width: 10)\n"), ("cream\n", "cream; Color.white\n"),
         ("cream\n", "cream; GeometryReader { size in Text(\"Second\") }\n"),
         ("cream\n", "cream; Text(\"Extra\")\n"), ("cream\n", ""),
