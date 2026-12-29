@@ -251,6 +251,9 @@ public struct FileTree: Sendable {
         public var actions: [NodeID: Int] = [:]
     }
     public internal(set) var liveView: LiveView?
+    /// First member with a named trailing closure, in source order.
+    /// View lowering must reject it until the host supports callbacks.
+    public internal(set) var firstNamedCallback: NodeID?
     public internal(set) var viewBodies = false
     public var moduleImports: [NodeID] = []
     public var publicTypeOffset: Int?

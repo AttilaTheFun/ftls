@@ -163,6 +163,11 @@ struct ViewBody {
     }
 
     mutating func lower(_ root: NodeID) throws -> Body {
+        // Reject callbacks before expanding helpers or selecting records.
+        // An unsupported callback must never disappear with its receiver.
+        if let member = tree.firstNamedCallback {
+            throw error(member, "unsupported named callback '.\(tree.text(member))' in view builder")
+        }
         guard tree.children(root).count == 1, let view = tree.children(root).first else {
             throw error(root, "expected a single root view")
         }

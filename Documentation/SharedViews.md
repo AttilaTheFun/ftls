@@ -43,6 +43,15 @@ default budget of 1,000,000. A call needs one unit plus one per
 assignment and the row costs below. Cross-slot expressions, individual
 row changes and animation events remain future extensions.
 
+The view parser retains single named parameters and complete blocks
+for chained trailing closures on members. This covers the syntax of
+`.onChanged { sample in … }` followed by `.onEnded { sample in … }`.
+Member callbacks with an explicit argument list, such as
+`.onChange(of: count) { next in … }`, retain their arguments too.
+Until event dispatch is supported, view lowering refuses the first
+named member callback at its name and produces no guest. Keep the
+previous screen active on failure. Do not dispatch reserved input kinds.
+
 ### Typed helper calls
 
 The screen can declare computed properties and methods returning

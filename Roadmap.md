@@ -78,7 +78,8 @@ new language frontends.
    initializers. The screen adapter binds typed inputs in view helpers
    and repeated child views. Stored CGFloat constants and immutable
    layout calculations use the general checker for frames and offsets.
-   A reader can share a root ZStack with a solid color. Next handle
+   A reader can share a root ZStack with a solid color. The parser
+   retains named member callbacks. Next handle scalar layout helpers,
    mutable tile geometry, per-row math, branching and style expressions.
    Compare compiling
    Isomer's own views with extending the snapshot protocol before adding
