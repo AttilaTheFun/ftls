@@ -81,9 +81,13 @@ struct Declaration: Sendable {
 }
 
 extension FileTree {
-    func checkIsolationSupport() throws {
-        if let first = mainActorDeclarations.first {
+    func checkDeclarationSupport() throws {
+        let observation = observationAttributes.first
+        if let first = mainActorDeclarations.first, first.attribute < (observation?.offset ?? Int.max) {
             throw file.error(first.attribute, "@MainActor isolation is not yet supported")
+        }
+        if let observation {
+            throw file.error(observation.offset, "cannot resolve macro '@\(observation.spelling)' by module")
         }
     }
 }
@@ -98,7 +102,7 @@ struct Index: Sendable {
     var byteEnums: [EnumDescriptor] = []
 
     init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
-        for tree in trees { try tree.checkIsolationSupport() }
+        for tree in trees { try tree.checkDeclarationSupport() }
         try Self.checkEntryType(trees)
         try self.init(trees, for: target, module: module, checking: checking)
         if let module { try publish(module, trees: trees) }
