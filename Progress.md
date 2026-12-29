@@ -2769,3 +2769,20 @@ Substring parameter. Split with an explicit omission flag currently
 materializes strings, losing the original index. Full module probes reach
 ServerControlsChange's JSON property at `7518ea56` and the new internal
 AgentModel method at `9087f9d6`.
+
+### Optional records alongside packed enum payloads
+
+Linux ARM64 interface 76 permits one optional embedded record with a
+compact layout in a record with packed enums. Its field starts as nil.
+The equality witness and the concrete equality function now pass both
+the payload type and the field metadata to the runtime. A getter and
+a nonfailable initializer may convert to and from another payload enum.
+A failable conversion still needs spare storage to represent nil.
+
+A stock Swift client linked to the generated object and to a stock build
+in separate runs. Across 500 iterations it exercised an optional record
+between two packed fields, heap-backed strings, nested dictionaries and
+arrays, mutation, copies, generic equality and concrete comparisons. The
+two builds agreed on size 105, stride 112 and field offsets 40 and 88.
+VisorProtocol at `7518ea56` now reaches the split result passed to
+`isRegistry` in ContainerImageAddress.

@@ -2583,7 +2583,13 @@ extension ELFMetadata {
         let compare = text.count
         let numeric = (record.numeric?.doubles ?? 0) != 0
         let payload = record.tags.compactMap(\.payload).first.flatMap { SwiftSymbol.enumContext(module: module, name: $0) }
-        let equalityName = payload != nil ? "ftls1_record_equalPacked" : record.list != nil || record.embedded != nil ? "ftls1_record_equalLists" : numeric ? "ftls1_record_numericEqual" : "ftls1_record_equal"
+        let needsKeys = record.list != nil || record.embedded != nil
+        let equalityName: String
+        if payload != nil {
+            equalityName = needsKeys ? "ftls1_record_equalPackedWithKeys" : "ftls1_record_equalPacked"
+        } else {
+            equalityName = needsKeys ? "ftls1_record_equalLists" : numeric ? "ftls1_record_numericEqual" : "ftls1_record_equal"
+        }
         let equal: Int
         if record.indirect {
             recordShape(record, register: 2, text: &text)
@@ -2591,7 +2597,8 @@ extension ELFMetadata {
                 let offset = cell(payload + "N", strings: &strings)
                 address(.metadata, offset, register: 3, text: &text)
                 text.words(0xf9400063)
-            } else if record.list != nil || record.embedded != nil { address(.descriptors, keys, register: 3, text: &text) }
+            }
+            if needsKeys { address(.descriptors, keys, register: payload == nil ? 3 : 4, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
             equal = text.count
             recordShape(record, register: 2, text: &text)
@@ -2599,7 +2606,8 @@ extension ELFMetadata {
                 let offset = cell(payload + "N", strings: &strings)
                 address(.metadata, offset, register: 3, text: &text)
                 text.words(0xf9400063)
-            } else if record.list != nil || record.embedded != nil { address(.descriptors, keys, register: 3, text: &text) }
+            }
+            if needsKeys { address(.descriptors, keys, register: payload == nil ? 3 : 4, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
         } else if record.optional != 0 || record.managed != nil {
             // Never compare the unspecified payload of nil or alignment

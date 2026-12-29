@@ -398,6 +398,12 @@ public func equalPackedFields(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, _ sh
     equalFields(a, b, shape, nil, type)
 }
 
+@_silgen_name("ftls1_record_equalPackedWithKeys")
+public func equalPackedWithKeys(_ a: UnsafeRawPointer, _ b: UnsafeRawPointer, _ shape: Int,
+                                _ type: Any.Type, _ keys: UnsafePointer<UInt32>) -> Bool {
+    equalFields(a, b, shape, keys, type)
+}
+
 private func equalFields(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ shape: Int,
                          _ keys: UnsafePointer<UInt32>?, _ packedType: Any.Type? = nil) -> Bool {
     let layout = RecordShape(bits: shape)

@@ -346,6 +346,35 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
     let source = """
+        public enum Value: Equatable {
+            case empty, flag(Bool), number(Double), text(String), list([Value]), table([String: Value])
+        }
+        public struct Edit: Equatable {
+            public enum Limit: Equatable { case count(Int), reset, unknown(Value) }
+            public var label: String?
+            public var lower: Limit?
+            public var labels: Labels?
+            public var upper: Limit?
+            public init(label: String? = nil, lower: Limit? = nil, upper: Limit? = nil) {
+                self.label = label
+                self.lower = lower
+                self.upper = upper
+            }
+            public init(value: Value) {
+                self.init()
+                if case .text(let text) = value { labels = Labels(title: text) }
+                lower = .unknown(value)
+            }
+            public var value: Value {
+                if let lower, case .unknown(let value) = lower { return value }
+                return .empty
+            }
+            public static func label(_ group: Labels) -> Edit {
+                var item = Edit()
+                item.labels = group
+                return item
+            }
+        }
         public struct Preferences: Equatable {
             public var title = ""
             public var state = State()
@@ -399,8 +428,28 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
         """
     let client = """
         import Payloads
+        precondition(MemoryLayout<Edit>.size == 105 && MemoryLayout<Edit>.stride == 112)
+        precondition(MemoryLayout<Edit>.offset(of: \\.labels) == 40)
+        precondition(MemoryLayout<Edit>.offset(of: \\.upper) == 88)
+        func equal<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
         for n in 0..<100 {
             let s = String(repeating: String(n), count: 32)
+            let projected = Edit(value: .text(s))
+            precondition(projected.value == .text(s) && projected.labels?.title == s + "!")
+            let nested = Value.table(["items": .list([.text(s)])])
+            let record = Edit(value: nested)
+            precondition(record.value == nested && record.labels == nil)
+            let edit = Edit.label(Labels(title: s))
+            var copy = edit
+            copy.labels?.first = s
+            precondition(edit != copy && !equal(edit, copy))
+            copy.lower = .unknown(nested)
+            copy.upper = .count(n)
+            var other = Edit(lower: .unknown(nested), upper: .count(n))
+            other.labels = Labels(title: s, first: s)
+            precondition(other == copy && equal(other, copy))
+            copy.labels = nil
+            precondition(other != copy && !equal(other, copy))
             let initial = Preferences()
             var changed = initial
             precondition(initial.state.labels.title == "!")
