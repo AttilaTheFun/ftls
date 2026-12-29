@@ -204,6 +204,7 @@ extension ValueChecker {
         if let receiver, let slot = getter(name, owner: receiver.value.type, static: false) {
             return try emitCall(slot, try read(receiver, at: id), [], at: id)
         }
+        if localFunctions[name] != nil { throw error(id, "escaping local functions are unsupported") }
         throw error(id, "unknown local '\(name)'")
     }
 

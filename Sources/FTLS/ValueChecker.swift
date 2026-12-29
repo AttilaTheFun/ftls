@@ -57,6 +57,10 @@ final class ValueChecker {
     var localName: String?
     var localExpression = false
     var forbiddenCaptures: Set<Int> = []
+    var localArrayReads: Set<Int> = []
+    // Track storage identity, independent of lexical shadowing in predicates.
+    var predicateInputs: [Int] = []
+    var removingFrom: Int?
     var localFunctions: [String: LocalFunction] = [:]
 
     init(_ index: ValueIndex, _ slot: Int, _ configuration: Configuration) {
@@ -154,7 +158,12 @@ final class ValueChecker {
     }
 
     func checkRead(_ value: Value, at id: NodeID) throws {
-        if !forbiddenCaptures.isDisjoint(with: value.slots) {
+        if case .inlineArray = value.type {
+            if removingFrom == value.first {
+                throw error(id, "overlapping access to array in removeAll predicate")
+            }
+            if localName != nil { localArrayReads.insert(value.first) }
+        } else if !forbiddenCaptures.isDisjoint(with: value.slots) {
             throw error(id, "local functions cannot capture mutable variables")
         }
         if !delayed.isDisjoint(with: value.slots), !initialized.isSuperset(of: value.slots) {
@@ -587,6 +596,11 @@ final class ValueChecker {
                     scopes[top][name] = bound
                 }
                 continue
+            }
+            if let localResult, index.standalone, statements.count == 1,
+               tree[id].kind != .exit, localResult.type != .void, earlyExit == nil {
+                copy(try require(id, localResult.type), to: localResult.first)
+                return true
             }
             if let localResult, tree[id].kind == .exit {
                 guard earlyExit == nil, id == statements.last, let first else {

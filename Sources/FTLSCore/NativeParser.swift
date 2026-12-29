@@ -433,6 +433,10 @@ struct Parser: ~Copyable {
 
     mutating func typeName(depth: Int = 0) throws -> String {
         guard depth < 32 else { throw error("type exceeds 32 levels") }
+        if try take("@") {
+            if token.text == "escaping" { throw error("escaping closures are unsupported") }
+            throw error("unsupported type attribute")
+        }
         if try take("[") {
             tree.needsValues = true
             var element = try typeName(depth: depth + 1)
@@ -442,6 +446,7 @@ struct Parser: ~Copyable {
         }
         if try take("(") {
             tree.needsValues = true
+            if token.text == ")" { throw error("empty tuple and escaping closure types are unsupported") }
             var parts: [String] = []
             repeat {
                 var item = try typeName(depth: depth + 1)
@@ -449,6 +454,7 @@ struct Parser: ~Copyable {
                 parts.append(item)
             } while try take(",")
             try require(")")
+            if token.text == "->" { throw error("function types and escaping closures are unsupported") }
             return "(" + parts.joined(separator: ",") + ")" + (try take("?") ? "?" : "")
         }
         var text = try name().text
@@ -844,8 +850,12 @@ struct Parser: ~Copyable {
     mutating func transformClosure() throws -> (String, Expression) {
         try advance()
         var parameter = "$0"
+        if try take("_") {
+            try require("in")
+            parameter = "_"
+        }
         var body = try expression()
-        if tree[body.id].kind == .reference, token.text == "in" || token.text == "->" {
+        if parameter == "$0", tree[body.id].kind == .reference, token.text == "in" || token.text == "->" {
             parameter = tree.text(body.id)
             guard parameter != "$0", parameter != "nil", parameter != "self" else {
                 throw error("expected a closure parameter")
@@ -860,7 +870,10 @@ struct Parser: ~Copyable {
             try require("in")
             body = try expression()
         }
-        try require("}")
+        guard token.text == "}" else {
+            throw error("expected one closure expression without assignments or array mutation")
+        }
+        try advance()
         return (parameter, body)
     }
 
@@ -894,7 +907,7 @@ struct Parser: ~Copyable {
 
     func transformArgument(_ arg: NodeID, for method: String) -> (String, NodeID)? {
         let input: NodeID
-        if ["contains", "first", "firstIndex", "lastIndex", "prefix", "max"].contains(method) {
+        if ["contains", "first", "firstIndex", "lastIndex", "removeAll", "prefix", "max"].contains(method) {
             let label = method == "max" ? "by" : (method == "prefix" ? "while" : "where")
             guard tree[arg].kind == .argument, tree.text(arg) == label,
                   let value = tree.children(arg).first else { return nil }
@@ -949,7 +962,7 @@ struct Parser: ~Copyable {
                 }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", [.member, .reference].contains(tree[e.id].kind),
-                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "prefix", "max", "mapValues", "compactMapValues"].contains(tree.text(e.id)) {
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "removeAll", "prefix", "max", "mapValues", "compactMapValues"].contains(tree.text(e.id)) {
                 tree.needsValues = true
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])
@@ -1103,6 +1116,8 @@ struct Parser: ~Copyable {
             try advance()
             let member = try name()
             return Expression(id: tree.append(.member, at: member.offset, text: member.text))
+        case .symbol where first.text == "{":
+            throw error("stored or escaping closures are unsupported")
         case .symbol where first.text == "[":
             tree.needsValues = true
             try advance()

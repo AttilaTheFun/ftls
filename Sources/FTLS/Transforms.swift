@@ -184,6 +184,11 @@ extension ValueChecker {
         scopes.append([:])
         defer { scopes.removeLast() }
         switch source.type {
+        case .inlineArray(let element) where ["firstIndex", "filter", "removeAll"].contains(method):
+            return try inlinePredicate(id, method, source, element, base: base) { item in
+                scopes[scopes.count - 1][name] = Place(value: item, mutable: false)
+                return try require(expression, .bool)
+            }
         case .string where method == "allSatisfy" && tree[expression].kind == .member &&
             tree.text(expression) == "isNumber" && tree.children(expression).first.map({
                 tree[$0].kind == .reference && tree.text($0) == name

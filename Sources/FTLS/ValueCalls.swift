@@ -149,10 +149,7 @@ extension ValueChecker {
                     throw error(id, "expected unlabeled local function arguments")
                 }
                 let inputs = try zip(args, fn.parameters).map { try require($0.value, $1.type) }
-                for (input, parameter) in zip(inputs, fn.parameters) { copy(input, to: parameter.first) }
-                body.code += fn.code
-                let result = snapshot(fn.result)
-                return index.managed(result.type) ? try acceptOwned(result, at: id) : result
+                return try callLocal(fn, inputs, at: id)
             }
             if index.overloads[name] == nil, !index.imports.isEmpty,
                let result = try importedCall(name, args, at: id) {
@@ -339,6 +336,19 @@ extension ValueChecker {
                 throw error(id, "expected a method")
             }
             let name = tree.text(member)
+            if index.standalone, ["firstIndex", "filter", "removeAll"].contains(name),
+               args.count == 1, args[0].label == (name == "filter" ? "_" : "where"),
+               tree[args[0].value].kind == .reference, local(tree.text(args[0].value)) == nil,
+               let helper = localFunctions[tree.text(args[0].value)] {
+                let source = try expr(base)
+                guard case .inlineArray(let element) = source.type,
+                      helper.parameters.map(\.type) == [element], helper.result.type == .bool else {
+                    throw error(id, "expected a local predicate from array element to Bool")
+                }
+                return try inlinePredicate(id, name, source, element, base: base) { item in
+                    try callLocal(helper, [item], at: id)
+                }
+            }
             if name == "allSatisfy", args.count == 1, args[0].label == "_",
                tree[args[0].value].kind == .reference, local(tree.text(args[0].value)) == nil,
                localFunctions[tree.text(args[0].value)] == nil, let slots = index.overloads[tree.text(args[0].value)] {
@@ -961,7 +971,9 @@ extension ValueChecker {
                 return try acceptOwned(result, at: id)
             }
             if case .inlineArray(let element) = base.type, args.count == 1, args[0].label == "_" {
-                return try inlineRead(base, element, require(args[0].value, intType))
+                let node = args[0].value
+                let literal = tree[node].kind == .integer ? Int(tree.text(node)) : nil
+                return try inlineRead(base, element, require(node, intType), literal: literal)
             }
             if case .array(let element) = base.type, args.count == 1, args[0].label == "_" {
                 let offset = try require(args[0].value, intType)

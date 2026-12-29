@@ -1,17 +1,29 @@
 import FTLSCore
 
 /// Nonescaping, nonrecursive local functions with immutable local captures
-/// and a terminal return. A range may return early through a guard.
+/// and a terminal return. Standalone helpers can also share scalar
+/// locals and read array storage. A range may return early through a guard.
 /// Void helpers can also conditionally update a captured dictionary.
 /// Check once at declaration and splice the short template at direct calls. Parameter slots are assigned only after all
 /// arguments have been evaluated, so nested calls can reuse the same slots.
 struct LocalFunction {
     let parameters: [Value]
+    let arrayReads: Set<Int>
     let code: [Instruction]
     let result: Value
 }
 
 extension ValueChecker {
+    func callLocal(_ fn: LocalFunction, _ inputs: [Value], at id: NodeID) throws -> Value {
+        if let removingFrom, fn.arrayReads.contains(removingFrom) {
+            throw error(id, "overlapping access to array in removeAll predicate")
+        }
+        for (input, parameter) in zip(inputs, fn.parameters) { copy(input, to: parameter.first) }
+        body.code += fn.code
+        let result = snapshot(fn.result)
+        return index.managed(result.type) ? try acceptOwned(result, at: id) : result
+    }
+
     func declareLocal(_ id: NodeID) throws {
         let parts = tree.children(id)
         let name = tree.text(id)
@@ -19,8 +31,8 @@ extension ValueChecker {
               let type = resolve(tree.text(parts[parts.endIndex - 2])) else {
             throw error(id, "expected a unique local function with a result type")
         }
-        // Keep mutable names visible for shadowing, but reject any
-        // access to their storage. Filtering them could expose an older
+        // Keep mutable names visible for shadowing even when access
+        // is forbidden. Filtering them could expose an older
         // binding of the same name.
         let saved = (scopes, receiver, localFunctions)
         guard localName == nil else { throw error(id, "nested local declarations are unsupported") }
@@ -28,6 +40,7 @@ extension ValueChecker {
         localProcedure = type == .void
         for scope in scopes {
             for capture in scope.values where capture.mutable {
+                if index.standalone, case .scalar = capture.value.type { continue }
                 if localProcedure, case .collection(_, true) = capture.value.type { continue }
                 forbiddenCaptures.formUnion(capture.value.slots)
             }
@@ -36,6 +49,7 @@ extension ValueChecker {
             localProcedure = false
             localExpression = false
             localName = nil
+            localArrayReads.removeAll(keepingCapacity: true)
             forbiddenCaptures.removeAll(keepingCapacity: true)
         }
         scopes.append([:])
@@ -89,6 +103,6 @@ extension ValueChecker {
         let code = Array(body.code[start...])
         body.code.removeSubrange(start...)
         (scopes, receiver, localFunctions) = saved
-        localFunctions[name] = LocalFunction(parameters: params, code: code, result: result)
+        localFunctions[name] = LocalFunction(parameters: params, arrayReads: localArrayReads, code: code, result: result)
     }
 }
