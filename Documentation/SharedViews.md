@@ -9,7 +9,7 @@ Keep `sharedView:true` on FTV2. The separate Worker request is
 Use the same minor version in FTS3 and every resulting FTV3 frame.
 Use the highest minor version required by the screen. The additions listed
 under minor 6 require 3.6. Literal collection replacements require at
-least minor 5. A root
+least minor 5. A full-viewport
 GeometryReader requires minor 4, size state or offsets require minor 3,
 and record vectors require minor 2. Use minor 1 for a 3.1 operation
 and minor 0 for all other plans.
@@ -23,7 +23,7 @@ mismatched headers and operations newer than the declared version.
 Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
 Swift. The compiler checks a single screen with 1...32 state properties
 (Int, Bool, Bool?, a named optional enum, CGSize, one Set<Int> or one
-bounded record vector). Only a root
+bounded record vector). Only a full-viewport
 GeometryReader requests inputs. A condition reads one Bool property
 or field, optionally negated, or tests an optional or set as described
 under minor 6.
@@ -79,7 +79,7 @@ minimum minor is required for composition.
 ### Computed layout
 
 A screen may declare literal constants such as `private let gap: CGFloat = 8`.
-Use up to 64 stored dimensions and colors in total. A root GeometryReader
+Use up to 64 stored dimensions and colors in total. A full-viewport GeometryReader
 or view helper can bind up to 32 immutable dimensions before its single
 result. Use distinct names. An inferred binding must have a dimension
 input or an explicit `CGFloat` conversion. Annotate a literal-only
@@ -375,13 +375,27 @@ draws with zero dimensions, using no guessed or cached size.
 Reject negative values, NaNs, infinities and values above 65536.
 Validate both inputs before plan and action calls.
 
-The compiler accepts a single root GeometryReader with a named
-parameter and one child. Read its size components in fixed frames
-or offsets. The guest resolves the two components into the existing
-operations. The host needs no expression evaluator. The child is
-placed at the top leading corner of the content area. The guest
-emits a final frame (code 23) matching the proposal with alignment 5.
-The two input descriptors are required even for constant content.
+The compiler accepts a single GeometryReader with a named parameter
+and one child. It may be the root, or the second of exactly two
+direct children of a root ZStack. In the latter case the first child
+must be a solid color with no modifiers. Both children receive the
+entire viewport proposal. Padding, frames, additional siblings,
+intervening containers and modifiers on the stack or reader prevent
+this proof and are rejected. A reader inside a helper cannot inherit
+a viewport from its caller.
+
+A solid color used as a view emits a rectangle and fill (28 and 29).
+Use a stored color, an explicit RGB Color or Color.white, Color.black
+or Color.clear. A full-viewport background additionally gets a centered
+frame (23) using both viewport dimensions. The shape, fill and frame
+share one ID. The reader applies a top-leading frame (23, alignment 5)
+to its own child before the stack ends. No operation extends into the
+safe area. A zero proposal gives both layers zero-sized frames.
+
+Read the reader's size components in fixed frames or offsets. The
+guest resolves the two components into the existing operations. The
+host needs no expression evaluator. Both input descriptors are
+required even for constant content.
 
 On resize, supply the new pair together, rehydrate the installed
 state, run the plan and validate the frame before publication. Keep

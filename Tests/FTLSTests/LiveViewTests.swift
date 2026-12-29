@@ -838,3 +838,84 @@ private let layoutProbe = #"""
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(repeated(1, expression + " + gap")) }
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(repeated(9, expression)) }
 }
+
+private let stackProbe = #"""
+    import SwiftUI
+    import Isomer
+    import Observation
+
+    struct StackProbe: View {
+        @State private var taps = 0
+        private let gap: CGFloat = 8
+        private let shift: CGFloat = -1.25
+
+        private let cream = Color(red: 0.97, green: 0.95, blue: 0.90)
+
+        var body: some View {
+            ZStack {
+                cream
+                GeometryReader { geometry in
+                    let boardSize = max(200, min(geometry.size.width - 32, geometry.size.height - 120))
+                    let tileSize = (boardSize - gap * 5) / 4
+                    VStack {
+                        board(boardSize: boardSize, tileSize: tileSize)
+                        Button("Next") { taps += 1 }
+                        Text("\(taps)")
+                    }
+                }
+            }
+        }
+
+        private func board(boardSize: CGFloat, tileSize: CGFloat) -> some View {
+            ZStack {
+                Rectangle().fill(Color(red: 1, green: 0, blue: 0))
+                    .frame(width: tileSize, height: tileSize)
+                    .offset(x: gap + tileSize, y: shift - abs(tileSize / 2))
+            }
+            .frame(width: boardSize, height: boardSize)
+        }
+    }
+    """#
+
+@Test func snapshotStackedViewport() throws {
+    let compiler = Compiler.snapshotView()
+    let expected = try compiler.compile(stackProbe)
+    let inline = stackProbe.replacingOccurrences(of: "cream\n", with: "Color(red: 0.97, green: 0.95, blue: 0.90)\n")
+    #expect(try compiler.compile(inline) == expected)
+    let aligned = stackProbe.replacingOccurrences(of: "ZStack {", with: "ZStack(alignment: .topLeading) {")
+    _ = try compiler.compile(aligned)
+    for color in ["Color.white", "Color.black", "Color.clear", "cream"] {
+        let source = stackProbe.replacingOccurrences(of: "cream\n", with: "\(color)\n")
+        _ = try compiler.compile(source)
+        let rectangle = stackProbe.replacingOccurrences(of: "Rectangle().fill(Color(red: 1, green: 0, blue: 0))", with: color)
+        let fill = stackProbe.replacingOccurrences(of: "Color(red: 1, green: 0, blue: 0)", with: color)
+        #expect(try compiler.compile(rectangle) == compiler.compile(fill))
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(stackProbe) }
+}
+
+@Test func snapshotRequiresProvenProposal() {
+    let compiler = Compiler.snapshotView()
+    for (from, to) in [
+        ("ZStack {", "VStack {"), ("ZStack {", "HStack {"),
+        ("cream\n", "Text(\"Background\")\n"), ("cream\n", "Color.unknown\n"),
+        ("cream\n", "cream.padding()\n"), ("cream\n", "cream.ignoresSafeArea()\n"),
+        ("cream\n", "cream.frame(width: 10)\n"), ("cream\n", "cream; Color.white\n"),
+        ("cream\n", "cream; GeometryReader { size in Text(\"Second\") }\n"),
+        ("cream\n", "cream; Text(\"Extra\")\n"), ("cream\n", ""),
+        ("cream\n", "if taps { cream }\n"), ("cream\n", "taps\n"),
+        ("GeometryReader {", "GeometryReader() {"), ("geometry in", "cream in"),
+        ("ZStack {", "ZStack { bad in"), ("green: 0.95", "green: 1.1"),
+        ("cream\n", "Color(red: 1, blue: 0, green: 0)\n")
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
+            try compiler.compile(stackProbe.replacingOccurrences(of: from, with: to))
+        }
+    }
+    let shadow = stackProbe.replacingOccurrences(of: "geometry", with: "Color")
+        .replacingOccurrences(of: "VStack {", with: "VStack {\nColor.white")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(shadow) }
+    let limited = stackProbe.replacingOccurrences(of: "}\n    }\n\n    private func board",
+                                                  with: "}.padding()\n    }\n\n    private func board")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(limited) }
+}

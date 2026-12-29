@@ -78,8 +78,8 @@ new language frontends.
    initializers. The screen adapter binds typed inputs in view helpers
    and repeated child views. Stored CGFloat constants and immutable
    layout calculations use the general checker for frames and offsets.
-   Next handle nested full-viewport readers, mutable tile geometry,
-   per-row math, branching and style expressions.
+   A reader can share a root ZStack with a solid color. Next handle
+   mutable tile geometry, per-row math, branching and style expressions.
    Compare compiling
    Isomer's own views with extending the snapshot protocol before adding
    the proposed 3.7 input, lifecycle and animation operations.

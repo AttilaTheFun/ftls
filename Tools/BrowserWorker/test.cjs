@@ -976,6 +976,46 @@ struct Probe: View {
                     b.setFloat64(address,0,true);
                 }
             }
+            async function testStackedReader(probe) {
+                const source = probe.replace("struct LayoutProbe", "struct StackProbe")
+                    .replace("var body: some View {", `private let cream = Color(red: 0.97, green: 0.95, blue: 0.90)
+                    var body: some View {
+                        ZStack {
+                            cream`)
+                    .replace("private func board", "}\nprivate func board");
+                const v = await snapshot(source);
+                check(v.half(4) === 4 && v.half(8) === 0x0201);
+                const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
+                let ids;
+                for (const [w,h,board,tile,taps] of [[0,0,200,40,0],[390,844,358,79.5,1],
+                    [844,390,270,57.5,2],[320.5,599.125,288.5,62.125,3],[0,0,200,40,4]]) {
+                    v.b.setFloat64(8704,w,true);
+                    v.b.setFloat64(8712,h,true);
+                    const state = new Uint8Array(v.b.buffer,0,16384).slice();
+                    const f = v.records();
+                    check(state.every((x,i)=>v.b.getUint8(i)===x));
+                    check(f.map(r=>r.op).join() === "0,25,28,29,23,3,25,28,29,23,38,4,23,12,6,8,9,4,23,4");
+                    check(f[1].id === f[19].id && f[2].id === f[3].id && f[2].id === f[4].id);
+                    check(f[5].id === f[18].id && f[2].id !== f[5].id);
+                    check(f[2].args.join() === "0,0" && f[3].args.join() === [0.97,0.95,0.90,1].map(bits).join());
+                    for (const [i,width,height,alignment] of [[4,w,h,0],[9,tile,tile,0],[12,board,board,0],[18,w,h,5]]) {
+                        check(f[i].args.join() === [1,bits(width),1,bits(height),alignment].join());
+                    }
+                    const current = f.map(r=>r.id).join();
+                    if (ids) check(ids === current);
+                    ids = current;
+                    check(f[15].args[0] === BigInt(taps) && v.g.ftls_action3_0() === 1);
+                    check(v.cell(8448) === BigInt(taps + 1));
+                    v.put(8192,taps + 1);
+                }
+                for (const invalid of ["cream.padding()", "cream.ignoresSafeArea()", "cream; Color.black"]) {
+                    const result = await compiler.compile(source.replace("cream\n", invalid+"\n"),{sharedView:3});
+                    check(result.diagnostic && !result.wasm);
+                }
+                const shadow = source.replaceAll("geometry","Color").replace("VStack {","VStack {\nColor.white");
+                check((await compiler.compile(shadow,{sharedView:3})).diagnostic);
+                check(v.records()[15].args[0] === 5n);
+            }
             async function testComputedLayout() {
                 const probe = String.raw`import SwiftUI
                     import Isomer
@@ -1007,6 +1047,7 @@ struct Probe: View {
                             .frame(width: boardSize, height: boardSize)
                         }
                     }`;
+                await testStackedReader(probe);
                 const {records,g,b,put,half} = await snapshot(probe);
                 check(half(4) === 4);
                 const bits = n => new BigUint64Array(new Float64Array([n]).buffer)[0];
