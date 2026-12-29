@@ -75,7 +75,7 @@ extension WebAssembly {
                         action.literal(.i64, height)
                     case .members(let members): action.literal(.i32, UInt64(members.count))
                     case .insert(let key):
-                        action.findMember(slot: target, key: key, cursor: 1)
+                        action.findMember(slot: target, key: .constant(key), cursor: 1)
                         action.readState(target)
                         action.literal(.i32, 32)
                         action.byte(0x46)
@@ -154,7 +154,7 @@ private extension WasmBuffer {
             literal(.i32, value)
             if inverted { byte(0x45) }
         case .contains(let slot, let key):
-            findMember(slot: slot, key: key, cursor: 5)
+            findMember(slot: slot, key: .constant(key), cursor: 5)
             local(0x20, 6)
             if inverted { byte(0x45) }
         case .equalsTag(let slot, let tag):
@@ -190,7 +190,7 @@ private extension WasmBuffer {
     // Both render and actions use the same lower bound search. The
     // validator has already checked count, signed ordering and padding.
     // cursor holds the insertion index, cursor+1 is the membership bit.
-    mutating func findMember(slot: Int, key: UInt64, cursor: Int) {
+    mutating func findMember(slot: Int, key: SnapshotPlan.Source, cursor: Int) {
         literal(.i32, 0)
         local(0x21, cursor)
         literal(.i32, 0)
@@ -201,11 +201,11 @@ private extension WasmBuffer {
         bytes += [0x4f,0x0d,1] // reached count
         memberAddress(cursor)
         bytes += [0x28,2,0]
-        literal(.i32, key)
+        readSource(key)
         bytes += [0x4e,0x04,0x40] // member >= key (signed)
         memberAddress(cursor)
         bytes += [0x28,2,0]
-        literal(.i32, key)
+        readSource(key)
         byte(0x46)
         local(0x21, cursor + 1)
         bytes += [0x0c,2,0x0b] // exit search
@@ -487,7 +487,12 @@ private extension WasmBuffer {
                 consumeFuel()
                 if let row = plan.layout?.rows[index] {
                     for input in row.fields {
-                        readSource(.field(input.field))
+                        if let set = input.set {
+                            findMember(slot: set, key: .field(input.field), cursor: 5)
+                            local(0x20, 6)
+                        } else {
+                            readSource(.field(input.field))
+                        }
                         local(0x21, input.slot)
                     }
                     bytes += row.instructions
