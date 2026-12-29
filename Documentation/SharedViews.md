@@ -43,6 +43,13 @@ default budget of 1,000,000. A call needs one unit plus one per
 assignment and the row costs below. Cross-slot expressions, individual
 row changes and animation events remain future extensions.
 
+The view parser retains single named parameters and complete blocks
+for chained trailing closures on members. This covers the syntax of
+`.onChanged { sample in … }` followed by `.onEnded { sample in … }`.
+Gesture bindings remain unsupported. Compiling a screen with
+`.gesture(...)` produces a diagnostic and no guest. Keep the previous
+screen active on failure. Do not dispatch reserved input kinds.
+
 ### Typed helper calls
 
 The screen can declare computed properties and methods returning
