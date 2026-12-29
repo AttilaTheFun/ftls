@@ -3703,3 +3703,30 @@ native FTLS and the Worker. No timings.
 A further staged Chromium check first uses a state input in a row
 and repeats the calculation after the loop. The outer frame width
 matched for empty, populated and empty redraws with changing inputs.
+
+## Conditional tile geometry
+
+A layout method can unwrap optional enum state and branch on Bool
+values or membership of a row's Int field in a bounded set. Each arm
+receives its own local bindings. Updated dimensions pass to the next
+statement, while a missing else preserves the incoming values. Sizes
+can be read in calculations. A signed size used as a frame dimension
+gets the same nonnegative check as any other computed frame.
+
+TilePreview uses Game2048 lines 176–205 unchanged with a rectangle
+in place of the styled face. It previously stopped at 50:9 on the
+optional binding. Stock Swift 6.4.2 compiled it against Isomer for
+wasm32. Node compared both offsets and both dimensions bit for bit
+against Swift for 7,500 combinations of viewports, directions, signed
+translations, entry tags, IDs and merge flags. The guest preserved
+both banks and stable IDs.
+
+This exercises host-supplied state. The unchanged template still stops
+at 242:30 on `resetGame()`. Styles, filtered rows, movement rules,
+events and animation remain separate work.
+
+SwiftPM passed 209 compiler tests and 45 reference tests. Both uncached
+Bazel tests, ARM64 ABI and segment checks and the stock Swift integer
+comparisons on ARM64 and Wasm passed. Each Chromium mode matched
+513 Swift samples. All 19 screen guests matched byte for byte between
+native FTLS and the Worker. No timings.

@@ -81,9 +81,10 @@ new language frontends.
    A reader can share a root ZStack with a solid color. The parser
    retains named member callbacks. Scalar layout methods can supply
    dimensions using the current row's Int fields. Local CGFloat updates
-   and optional enum switches handle entry positions. Next handle
-   conditional drag geometry, set membership by row ID and style
-   expressions. Compare compiling Isomer's own views with extending
+   and optional enum switches handle entry positions. Host-supplied
+   sizes, directions and moving IDs drive conditional tile geometry.
+   Next handle style expressions, range loops and keyed partitions.
+   Compare compiling Isomer's own views with extending
    the snapshot protocol before adding the proposed 3.7 input,
    lifecycle and animation operations.
    Require deterministic move replay and a working host before calling
