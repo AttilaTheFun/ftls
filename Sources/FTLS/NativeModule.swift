@@ -807,7 +807,11 @@ extension Index {
                             candidate.projections = [entry]
                             guard candidate.valid(module: module.name),
                                   !entry.initializer || record.hasProjectionSpare else {
-                                throw tree.file.error(fn.offset, "unsupported internal enum projection layout")
+                                // Still callable from FTLS. No Swift entry point
+                                // exists for this layout, so a stock caller that
+                                // requires it will fail to link.
+                                declarations[slot].linkName = prefix + "local_\(slot)"
+                                continue
                             }
                             declarations[slot].hidden = true
                         }
