@@ -183,18 +183,68 @@ extension ValueChecker {
         guard tree[argument].kind == .invoke, let method = parts.first,
               tree[method].kind == .member, tree.text(method) == "dropFirst",
               let base = tree.children(method).first, parts.count <= 2 else {
-            throw error(id, "expected Array(value.dropFirst(...))")
+            let source = try expr(argument)
+            guard source.type == .string || source.type == .substring || source.type.characters else {
+                throw error(id, "expected a character sequence or Array(value.dropFirst(...))")
+            }
+            // Rebuilding an Array rebases a slice to zero.
+            let result = allocate(.characterArray)
+            initializeResult(Value(type: .string, first: result.first, count: 2),
+                             from: Value(type: .string, first: source.first, count: 2))
+            return try acceptOwned(result, at: id)
         }
         let source = try expr(base)
-        guard case .array(let element) = source.type else { throw error(base, "expected an array") }
         let distance: Value
         if parts.count == 2 { distance = try require(parts.last!, .scalar(.nativeInt)) }
         else {
             body.code.append(.literal(.nativeInt, 1))
             distance = scalar(.nativeInt)
         }
-        arrayCall(element, .dropFirst, source, distance)
-        let result = allocate(source.type)
+        let result: Value
+        if case .array(let element) = source.type {
+            arrayCall(element, .dropFirst, source, distance)
+            result = allocate(source.type)
+        } else if source.type == .string || source.type == .substring || source.type.characters {
+            stringCall(.dropFirst, source, distance)
+            result = allocate(.characterArray)
+        } else { throw error(base, "expected an array or a character sequence") }
+        pop(result)
+        return try acceptOwned(result, at: id)
+    }
+
+    func characterSubscript(_ base: Value, _ argument: NodeID, at id: NodeID) throws -> Value {
+        let int = ValueType.scalar(.nativeInt)
+        let origin = base.type == .characterSlice
+            ? Value(type: int, first: base.first + 2, count: 1) : zero(int)
+        func local(_ position: Value) -> Value {
+            if base.type == .characterArray { return position }
+            body.code += [.get(position.first), .get(origin.first), .binary(.sub, .nativeInt)]
+            return scalar(.nativeInt)
+        }
+        let op = tree.text(argument)
+        let bounds = tree.children(argument)
+        let lower: Value, upper: Value
+        if tree[argument].kind == .binary, op == "..." || op == "..<" {
+            lower = try require(bounds.first!, int)
+            upper = local(try require(bounds.last!, int))
+        } else if tree[argument].kind == .partialRange, op == "from" {
+            lower = try require(bounds.first!, int)
+            stringCall(.count, base)
+            upper = scalar(.nativeInt)
+        } else if tree[argument].kind == .partialRange, op == "before" || op == "through" {
+            lower = origin
+            upper = local(try require(bounds.first!, int))
+        } else {
+            stringCall(.characterAt, base, local(try require(argument, int)))
+            let result = allocate(.character)
+            pop(result)
+            return try acceptOwned(result, at: id)
+        }
+        body.code.append(.literal(.bool, op == "..." || op == "through" ? 1 : 0))
+        let inclusive = scalar(.bool)
+        stringCall(.characterBounds, base, local(lower), upper, inclusive)
+        body.code.append(.get(lower.first))
+        let result = allocate(.characterSlice)
         pop(result)
         return try acceptOwned(result, at: id)
     }

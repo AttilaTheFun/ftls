@@ -25,6 +25,8 @@ enum ValueType: Hashable, Sendable {
     static let substring = Self.record("$Substring")
     static let allowedCharacters = Self.record("$AlphanumericSet")
     static let characterArray = Self.record("$Characters")
+    static let characterSlice = Self.record("$CharacterSlice")
+    var characters: Bool { self == .characterArray || self == .characterSlice }
     static let byteIterator = Self.record("$ByteIterator")
     static let character = Self.record("$Character")
     static let stringRange = Self.record("$StringRange")
@@ -242,7 +244,7 @@ struct ValueIndex: Sendable {
             layouts[.byteIterator] = Layout(fields: [bytes, cursor], managed: true, lanes: [.nativeUInt, .nativeInt],
                                              memberwise: false, equatable: false)
             layouts[.characterArray] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
-                                               memberwise: false, equatable: false)
+                                               memberwise: false, equatable: true)
             layouts[.character] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
                                          memberwise: false, equatable: true)
             // Materialized bytes start at zero, but Substring indices
@@ -250,6 +252,9 @@ struct ValueIndex: Sendable {
             let origin = Field(name: "$origin", type: .scalar(.nativeInt), first: 2, mutable: false)
             layouts[.substring] = Layout(fields: [storage, origin], managed: true, lanes: [.u64, .u64, .nativeInt],
                                          memberwise: false, equatable: true)
+            // ArraySlice<Character> stores an Int origin in Characters.
+            // A Substring's origin instead measures UTF-8 bytes.
+            layouts[.characterSlice] = layouts[.substring]
             layouts[.splitParts] = Layout(fields: [
                 Field(name: "$parts", type: .array(.string), first: 0, mutable: false),
                 Field(name: "$offsets", type: .array(.int), first: 1, mutable: false)

@@ -258,10 +258,12 @@ extension ValueChecker {
             if source.type == .substring { body.code += [.get(source.first + 2), .binary(.add, .nativeInt)] }
             body.code += [.set(result.first + 1), .breakLoop, .end, .repeatLoop]
             return result
-        case .string where method == "allSatisfy" || method == "contains" || method == "prefix",
-             .substring where method == "prefix" || method == "allSatisfy" || method == "contains":
-            let prefix = method == "prefix"
-            let count = prefix ? zero(.scalar(.nativeInt)) : .void
+        case .string, .substring, .characterArray, .characterSlice:
+            guard ["allSatisfy", "contains", "prefix", "drop"].contains(method) else {
+                throw error(id, "unsupported character sequence transform")
+            }
+            let slice = method == "prefix" || method == "drop"
+            let count = slice ? zero(.scalar(.nativeInt)) : .void
             let all = method == "allSatisfy"
             body.code.append(.literal(.bool, all ? 1 : 0))
             let answer = scalar(.bool)
@@ -278,13 +280,15 @@ extension ValueChecker {
             _ = endOperands(mark, preserving: .void)
             manage(character, copy: false)
             push(predicate)
-            if all || prefix { body.code.append(.not) }
+            if all || slice { body.code.append(.not) }
             body.code += [.branch, .get(predicate.first), .set(answer.first), .breakLoop, .end]
-            if prefix {
+            if slice {
                 body.code += [.get(count.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(count.first), .repeatLoop]
+                if method == "drop" { return try droppingCharacters(source, count: count, at: id) }
                 stringCall(.prefix, source, count)
-                body.code.append(source.type == .substring ? .get(source.first + 2) : .literal(.nativeInt, 0))
-                let result = allocate(.substring)
+                let hasOrigin = source.type == .substring || source.type == .characterSlice
+                body.code.append(hasOrigin ? .get(source.first + 2) : .literal(.nativeInt, 0))
+                let result = allocate(source.type.characters ? .characterSlice : .substring)
                 pop(result)
                 return try acceptOwned(result, at: id)
             }

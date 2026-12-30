@@ -163,6 +163,54 @@ import Testing
     }
 }
 
+@Test(arguments: [false, true])
+func characterArraySlices(_ optimize: Bool) throws {
+    let source = #"""
+        public func traceOrderToken(_ input: String, _ tag: String) -> String? {
+            let text = Array("\(input)")
+            let token = Array(tag)
+            guard text.count >= token.count else { return nil }
+            for start in 0...(text.count - token.count) where Array(text[start..<start + token.count]) == token {
+                let rest = text[(start + token.count)...].drop { $0.isNumber }
+                guard rest.first == ":" else { return nil }
+                let digits = text[(start + token.count)...].prefix { $0.isNumber }
+                return String(digits) + "|" + String(rest.dropFirst().drop { $0 == " " })
+            }
+            return nil
+        }
+        public func traceOrderIndices(_ input: String, _ skip: Int) -> String {
+            let values = Array(input)
+            let tail = values.dropFirst(skip)
+            let part = tail[..<tail.endIndex].drop(while: { c in c.isNumber })
+            let fresh = Array(part)
+            if part.isEmpty { return String(part.startIndex) }
+            let first = part[part.startIndex...part.startIndex]
+            guard first == part[...part.startIndex], part[part.startIndex] == fresh[0] else { return "mismatch" }
+            return "\(part.startIndex):\(part.endIndex):\(fresh.startIndex):" + String(first)
+        }
+        """#
+    for checking in [Configuration.TypeChecking.compatible, .fast] {
+        let compiler = Compiler(configuration: .init(typeChecking: checking, optimize: optimize),
+                                module: NativeModule("Selections", runtime: true))
+        for platform in [ARM64Platform.linux, .macOS] {
+            let object = try compiler.compile(source, to: .arm64(platform))
+            let symbols = String(decoding: object, as: UTF8.self)
+            #expect(symbols.contains("ftls1_string_characterBounds"))
+            #expect(symbols.contains("ftls1_string_dropCharacters"))
+        }
+        for invalid in [
+            source.replacingOccurrences(of: "Array(tag)", with: "Array(2)"),
+            source.replacingOccurrences(of: "start..<start", with: "input.startIndex..<start"),
+            source.replacingOccurrences(of: "$0.isNumber", with: "$0"),
+            source.replacingOccurrences(of: "fresh[0]", with: "fresh[false]"),
+            source.replacingOccurrences(of: "String(first)", with: #""\(first)""#),
+        ] {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+        }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source, to: .wasm) }
+}
+
 @Test func nativeStrings() throws {
     let text = #"""
         public func starts(_ name: String) -> Bool {

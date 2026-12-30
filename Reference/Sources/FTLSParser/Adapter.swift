@@ -1014,11 +1014,11 @@ private struct Adapter: ~Copyable {
         } else if let ref = call.calledExpression.as(DeclReferenceExprSyntax.self), call.leftParen == nil {
             method = ref.baseName.text
         } else { return nil }
-        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "prefix", "max", "mapValues", "compactMapValues"].contains(method) else { return nil }
+        guard ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "prefix", "drop", "max", "mapValues", "compactMapValues"].contains(method) else { return nil }
         if call.leftParen == nil { return call.trailingClosure }
         let label: String? = switch method {
         case "max": "by"
-        case "prefix": "while"
+        case "prefix", "drop": "while"
         case "contains", "first", "firstIndex", "lastIndex": "where"
         default: nil
         }

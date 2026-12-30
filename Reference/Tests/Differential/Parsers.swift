@@ -2008,6 +2008,31 @@ func applicationSources() throws {
     }
 }
 
+@Test func characterSliceExpressions() throws {
+    let source = #"""
+        public func traceOrderToken(_ input: String, _ tag: String) -> String? {
+            let text = Array("\(input)")
+            let token = Array(tag)
+            guard text.count >= token.count else { return nil }
+            for start in 0...(text.count - token.count) where Array(text[start..<start + token.count]) == token {
+                let rest = text[(start + token.count)...].drop { $0.isNumber }
+                guard rest.first == ":" else { return nil }
+                let digits = text[(start + token.count)...].prefix { $0.isNumber }
+                return String(digits) + "|" + String(rest.dropFirst().drop { $0 == " " })
+            }
+            return nil
+        }
+        """#
+    let file = SourceFile(name: "Token.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    #expect(try snapshot(native.parse(file)) == snapshot(reference.parse(file)))
+    let config = Configuration(typeChecking: .compatible)
+    let module = NativeModule("Selections", runtime: true)
+    let a = try Compiler(configuration: config, parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(configuration: config, parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}
+
 @Test func existentialResultAndSingleStringError() throws {
     let text = """
         @MainActor public protocol Loader: AnyObject {

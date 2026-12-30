@@ -614,6 +614,28 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     // stock Swift client. Each state transition appends a decimal digit.
     let order = """
         import Foundation
+        public func traceOrderToken(_ input: String, _ tag: String) -> String? {
+            let text = Array("\\(input)")
+            let token = Array(tag)
+            guard text.count >= token.count else { return nil }
+            for start in 0...(text.count - token.count) where Array(text[start..<start + token.count]) == token {
+                let rest = text[(start + token.count)...].drop { $0.isNumber }
+                guard rest.first == ":" else { return nil }
+                let digits = text[(start + token.count)...].prefix { $0.isNumber }
+                return String(digits) + "|" + String(rest.dropFirst().drop { $0 == " " })
+            }
+            return nil
+        }
+        public func traceOrderIndices(_ input: String, _ skip: Int) -> String {
+            let values = Array(input)
+            let tail = values.dropFirst(skip)
+            let part = tail[..<tail.endIndex].drop(while: { c in c.isNumber })
+            let fresh = Array(part)
+            if part.isEmpty { return String(part.startIndex) }
+            let first = part[part.startIndex...part.startIndex]
+            guard first == part[...part.startIndex], part[part.startIndex] == fresh[0] else { return "mismatch" }
+            return "\\(part.startIndex):\\(part.endIndex):\\(fresh.startIndex):" + String(first)
+        }
         public func traceOrderSearch(_ text: String) -> String {
             let tail = text.dropFirst()
             guard let first = tail.firstIndex(where: { !$0.isWhitespace }),
@@ -1040,6 +1062,15 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         precondition(characterRange("az", true) && characterRange("az", false))
         precondition(characterRange("aa", true) && !characterRange("aa", false))
+        for input in ["", "é", "🧭a#１２𝟠:   👨‍👧", "e\u{301}3:   two", "#99", "##3: other", "🔥:  ", "2: text",
+                      String(repeating: "a👨‍👧", count: 60) + "#123: " + String(repeating: "β", count: 50)] {
+            for tag in ["#", "é", "👨", "👨‍👧", "", "🧭a#", "not present"] {
+                precondition(traceOrderToken(input, tag) == stockOrderToken(input, tag))
+            }
+            for n in [0, 1, 2, input.count, input.count + 4] {
+                precondition(traceOrderIndices(input, n) == stockOrderIndices(input, n))
+            }
+        }
         for input in ["éa//β/💬", "🍓me/e\u{301}🌊/λ", "x//", "xab/end", "z///", "x/β/中/"] {
             for skip in [true, false] {
                 precondition(traceOrderBounds(input, skip) == stockOrderBounds(input, skip))

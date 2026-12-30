@@ -402,6 +402,21 @@ public func characterAt(_ text: String, _ offset: Int) -> String {
     String(text[text.index(text.startIndex, offsetBy: offset)])
 }
 
+// The compiler materializes a contiguous run of Characters as a String.
+// Array and ArraySlice indices count graphemes, independent of UTF-8 size.
+@_silgen_name("ftls1_string_characterBounds")
+public func characterBounds(_ text: String, _ start: Int, _ end: Int, _ inclusive: Bool) -> String {
+    let lower = text.index(text.startIndex, offsetBy: start)
+    let upper = text.index(text.startIndex, offsetBy: end)
+    return inclusive ? String(text[lower...upper]) : String(text[lower..<upper])
+}
+
+@_silgen_name("ftls1_string_dropCharacters")
+public func dropCharacters(_ text: String, _ count: Int) -> (String, Int) {
+    let tail = text.dropFirst(count)
+    return (String(tail), text.distance(from: text.startIndex, to: tail.startIndex))
+}
+
 @_silgen_name("ftls1_string_materializeSlice")
 public func materializeSlice(_ text: consuming Substring) -> (String, Int) {
     (String(text), text.base.utf8.distance(from: text.base.startIndex, to: text.startIndex))

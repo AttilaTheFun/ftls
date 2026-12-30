@@ -17,6 +17,7 @@ enum StringOperation: String, CaseIterable {
     case characterAt, nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
     case percentEncode, percentDecode, replaceOccurrences, limitedSplit, utf8Count
     case components, previousCharacter, sliceBounds, splitOmitting
+    case characterBounds, dropCharacters
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
@@ -29,7 +30,7 @@ enum StringOperation: String, CaseIterable {
             return Signature(parameters: self == .percentEncode ? string + string : string,
                              result: .bool, moreResults: string, nullableResult: true)
         case .components: return Signature(parameters: string + string, result: .nativeUInt)
-        case .sliceBounds: return Signature(parameters: string + [.nativeInt, .nativeInt, .bool], result: .u64, moreResults: [.u64], swiftString: true)
+        case .sliceBounds, .characterBounds: return Signature(parameters: string + [.nativeInt, .nativeInt, .bool], result: .u64, moreResults: [.u64], swiftString: true)
         case .nextCharacter, .previousCharacter: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .isASCII, .isLetter, .isNumber: return Signature(parameters: string, result: .bool)
         case .subset: return Signature(parameters: [.nativeUInt, .nativeUInt], result: .bool)
@@ -40,7 +41,7 @@ enum StringOperation: String, CaseIterable {
             return Signature(parameters: string + string + [.bool, .nativeInt], result: .nativeUInt,
                              moreResults: [.nativeUInt], swiftTuple: true)
         case .dropWhitespace: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
-        case .dropping: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
+        case .dropping, .dropCharacters: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .joinSuffix, .joinDroppingLast: return Signature(parameters: [.nativeUInt, .nativeInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .range, .lastRange: return Signature(parameters: string + string, result: .bool, moreResults: [.nativeInt, .nativeInt], swiftTuple: true)
         case .firstCharacter, .lastCharacter:
@@ -234,9 +235,9 @@ extension ValueChecker {
         }
         guard tree[node].kind == .invoke, let method = parts.first, tree[method].kind == .member,
               tree.text(method) == "dropFirst", let base = tree.children(method).first,
-              parts.count <= 2 else { return try formattedString(node) }
+              parts.count <= 2 else { return try formattedString(node, convertingCharacters: true) }
         let text = try expr(base)
-        guard text.type == .string || text.type == .substring else { throw error(base, "expected string slice") }
+        guard text.type == .string || text.type == .substring || text.type.characters else { throw error(base, "expected string slice") }
         let distance: Value
         if parts.count == 2 { distance = try require(parts.last!, .scalar(.nativeInt)) }
         else {
@@ -266,9 +267,9 @@ extension ValueChecker {
         return try acceptOwned(text, at: input)
     }
 
-    private func formattedString(_ input: NodeID) throws -> Value {
+    private func formattedString(_ input: NodeID, convertingCharacters: Bool = false) throws -> Value {
         let value = try expr(input)
-        if value.type == .substring || value.type == .character {
+        if value.type == .substring || value.type == .character || (convertingCharacters && value.type.characters) {
             return Value(type: .string, first: value.first, count: 2)
         }
         if value.type == .string { return value }
@@ -317,11 +318,21 @@ extension ValueChecker {
         return result
     }
 
+    func droppingCharacters(_ source: Value, count: Value, at id: NodeID) throws -> Value {
+        stringCall(source.type.characters ? .dropCharacters : .dropping, source, count)
+        if source.type == .substring || source.type == .characterSlice {
+            body.code += [.get(source.first + 2), .binary(.add, .nativeInt)]
+        }
+        let result = allocate(source.type.characters ? .characterSlice : .substring)
+        pop(result)
+        return try acceptOwned(result, at: id)
+    }
+
     func stringCall(_ operation: StringOperation, _ values: Value...) {
         // Runtime entries precede math and module imports in declaration order.
         let slot = StringOperation.allCases.firstIndex(of: operation)!
         for v in values {
-            if v.type == .substring { push(Value(type: .string, first: v.first, count: 2)) }
+            if v.type == .substring || v.type == .characterSlice { push(Value(type: .string, first: v.first, count: 2)) }
             else { push(v) }
         }
         body.code.append(.call(index.functions.count + slot))

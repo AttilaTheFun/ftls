@@ -256,12 +256,6 @@ extension ValueChecker {
             }
             if index.runtime, name == "Array", index.overloads[name] == nil, resolve(name) == nil,
                args.count == 1, args[0].label == "_" {
-                if tree[args[0].value].kind == .string {
-                    let text = try inlineString(args[0].value)
-                    let result = allocate(.characterArray)
-                    initializeResult(Value(type: .string, first: result.first, count: 2), from: text)
-                    return try acceptOwned(result, at: id)
-                }
                 return try materializeArray(args[0].value, at: id)
             }
             if index.overloads[name] == nil, args.allSatisfy({ $0.label == "_" }) {
@@ -902,6 +896,15 @@ extension ValueChecker {
                 pop(result)
                 return try acceptOwned(result, at: id)
             }
+            if value.type.characters, name == "dropFirst", args.isEmpty || args.map(\.label) == ["_"] {
+                let count: Value
+                if let first = args.first { count = try require(first.value, intType) }
+                else {
+                    body.code.append(.literal(.nativeInt, 1))
+                    count = scalar(.nativeInt)
+                }
+                return try droppingCharacters(value, count: count, at: id)
+            }
             if value.type == .string, name == "prefix", args.map(\.label) == ["_"] {
                 stringCall(.prefix, value, try require(args[0].value, .scalar(.nativeInt)))
                 body.code.append(.literal(.nativeInt, 0))
@@ -910,11 +913,7 @@ extension ValueChecker {
                 return try acceptOwned(result, at: id)
             }
             if value.type == .string || value.type == .substring, name == "dropFirst", args.map(\.label) == ["_"] {
-                stringCall(.dropping, value, try require(args[0].value, .scalar(.nativeInt)))
-                if value.type == .substring { body.code += [.get(value.first + 2), .binary(.add, .nativeInt)] }
-                let result = allocate(.substring)
-                pop(result)
-                return try acceptOwned(result, at: id)
+                return try droppingCharacters(value, count: require(args[0].value, intType), at: id)
             }
             if case .collection(let item, false) = value.type, name == "contains",
                args.map(\.label) == ["_"], index.cases[.record(item)] != nil || index.wordRecords[item]?.rawString == true {
@@ -1087,11 +1086,8 @@ extension ValueChecker {
                 let offset = try require(args[0].value, intType)
                 return try acceptOwned(splitItem(base, offset), at: id)
             }
-            if base.type == .characterArray, args.count == 1, args[0].label == "_" {
-                stringCall(.characterAt, base, try require(args[0].value, intType))
-                let result = allocate(.character)
-                pop(result)
-                return try acceptOwned(result, at: id)
+            if base.type.characters, args.count == 1, args[0].label == "_" {
+                return try characterSubscript(base, args[0].value, at: id)
             }
             if case .inlineArray(let element) = base.type, args.count == 1, args[0].label == "_" {
                 let node = args[0].value
