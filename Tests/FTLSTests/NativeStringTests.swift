@@ -1154,6 +1154,58 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func protocolCallbackRequirements() throws {
+    let source = """
+        public protocol Stream {
+            var onChange: (@MainActor () -> Void)? { get set }
+            var waiting: (@Sendable (Bool) -> Void)? { get }
+            func start(heard: @escaping @Sendable ([Float]) -> Void,
+                       level: @escaping @MainActor @Sendable (Double) -> Void) async throws
+            func observe(_ event: @escaping @Sendable (Int, String?) -> Void)
+            func stop(done: @escaping @Sendable () -> Void)
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Media", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Stream.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 85)
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    func render(_ text: String) throws -> String {
+        try JSONDecoder().decode(ModuleInterface.self, from: Data(text.utf8)).swiftDeclarations()
+    }
+    let interface = try render(json)
+    #expect(interface.contains("import _Concurrency"))
+    #expect(interface.contains("@escaping @Sendable ([Swift.Float]) -> Swift.Void"))
+    #expect(interface.contains("@escaping @_Concurrency.MainActor @Sendable (Swift.Double) -> Swift.Void"))
+    #expect(interface.contains("@escaping @Sendable (Swift.Int, Swift.String?) -> Swift.Void"))
+    #expect(interface.contains("@escaping @Sendable () -> Swift.Void"))
+    #expect(interface.contains("(@_Concurrency.MainActor () -> Swift.Void)? { get set }"))
+    #expect(interface.contains("(@Sendable (Swift.Bool) -> Swift.Void)? { get }"))
+    for invalid in ["(@escaping @Sendable () -> Void)?", "(@MainActor () async -> Void)?",
+                    "(@MainActor () -> Int)?", "(@Other () -> Void)?", "(@Sendable (Unknown) -> Void)?"] {
+        let changed = source.replacingOccurrences(of: "(@MainActor () -> Void)?", with: invalid)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(changed, to: .arm64(.linux)) }
+    }
+    for (before, after) in [("\"version\":85", "\"version\":84"), ("[Float]", "[Unknown]"), ("Void", "Int")] {
+        let tampered = json.replacingOccurrences(of: before, with: after)
+        #expect(tampered != json)
+        #expect(throws: CompilerDiagnostic.self) { try render(tampered) }
+    }
+    for invalid in ["@escaping", "@Sendable", "@escaping @Sendable @Sendable", "@escaping @Other @Sendable",
+                    "@autoclosure @escaping @Sendable", "@escaping @escaping @Sendable"] {
+        let changed = source.replacingOccurrences(of: "@escaping @Sendable", with: invalid)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(changed, to: .arm64(.linux)) }
+    }
+    for invalid in ["(Unknown) -> Void", "(Double) throws -> Void", "(Double) async -> Void",
+                    "(Double) -> Int", "(label: Double) -> Void", "(inout Double) -> Void"] {
+        let changed = source.replacingOccurrences(of: "(Double) -> Void", with: invalid)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(changed, to: .arm64(.linux)) }
+    }
+}
+
 @Test func publicProtocolDescriptors() throws {
     let source = """
         @MainActor public protocol Visitor {

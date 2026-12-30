@@ -4690,3 +4690,44 @@ SwiftPM passed 237 compiler tests. The reference suites passed 10
 inventory and 43 differential tests. Both drivers passed the ARM64
 and independent Wasm checks, including snapshot traps. Both uncached
 Bazel targets and the separate compiler worker test passed.
+
+### VisorServices callback requirements
+
+Linux ARM64 protocol declarations can now include synchronous
+`@escaping @Sendable` callbacks returning Void, optionally isolated
+to the main actor. Optional callback properties require `@MainActor`
+or `@Sendable`. A writable property adds setter and modify entries
+after the getter. Both parsers preserve the attributes. Interface
+version 85 carries these requirements. Existing protocols without
+callbacks stay on 84.
+
+On ten unchanged sources at Visor `a382febf`, a stock Swift class
+conformed to four protocols. Through protocol values the client
+stored a sample callback and a main-actor level callback, invoked
+them later, installed and swapped out a change handler and called the
+saved handler again. The same four inputs passed in Swift 5 and 6 at
+`-Onone` and `-O` with each of the three module and object combinations
+used in the [earlier check](#standalone-visorservices-check).
+
+A separate client checked all four combinations of Swift 5 and 6
+module and client modes with both module producers. Matching modes
+passed. With a Swift 5 module the Swift 6 client rejected the
+conformance on sendability. With a Swift 6 module the Swift 5 client
+rejected the inout swap because it could store a non-Sendable closure.
+
+The mixed app now links **140 implementations and four declaration
+files out of 348**, previously 140 and two. The two additional files
+are `VisorMicrophone` and `VisorNetworkService`. Direct object inputs
+fell from 211 to 209. Each protocol registered once in each executable
+with matching requirement flags in order. All five mixed modules
+still use Swift 5 throughout. Stock Swift emits all nine full modules.
+The independent client supplies the conformances. Hardware access and
+FTLS-generated calls through protocol values remain unverified.
+
+Both headless builds passed 95 tests. All 18 first reads
+matched in this run. The 13 static screens, ten named phases, six
+ConnectForm frames and four clients matched. The compiler suite passed
+238 tests and the reference suites passed 10 and 43. Both drivers
+passed the Linux ARM64
+and independent Wasm checks. The two uncached Bazel targets and the
+separate worker check passed.

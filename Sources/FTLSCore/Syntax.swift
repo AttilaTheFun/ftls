@@ -127,15 +127,48 @@ public struct Directive: Sendable {
 
 /// Public protocol requirements retain source order for Swift witness dispatch.
 public struct ProtocolDecl: Equatable, Codable, Sendable {
+    /// A synchronous callback. The enclosing parameter or property names
+    /// its result. Isolation belongs to the callback independently of the
+    /// method receiving it.
+    public struct Callback: Equatable, Codable, Sendable {
+        public let inputs: [String]
+        public let mainActor: Bool
+        public let sendable: Bool
+
+        public init?(inputs: [String], attributes: [String], parameter: Bool) {
+            var names = Set(attributes)
+            guard names.count == attributes.count, (names.remove("escaping") != nil) == parameter,
+                  !names.isEmpty, names.isSubset(of: ["MainActor", "Sendable"]),
+                  !parameter || names.contains("Sendable")
+            else { return nil }
+            self.inputs = inputs
+            self.mainActor = names.contains("MainActor")
+            self.sendable = names.contains("Sendable")
+        }
+    }
+
+    /// Optional function storage. Its type is not an escaping parameter.
+    public struct CallbackProperty: Equatable, Codable, Sendable {
+        public let callback: Callback
+        public let settable: Bool
+
+        public init(callback: Callback, settable: Bool) {
+            self.callback = callback
+            self.settable = settable
+        }
+    }
+
     public struct Parameter: Equatable, Codable, Sendable {
         public let label: String
         public let name: String
         public let type: String
+        public let callback: Callback?
 
-        public init(label: String, name: String, type: String) {
+        public init(label: String, name: String, type: String, callback: Callback? = nil) {
             self.label = label
             self.name = name
             self.type = type
+            self.callback = callback
         }
     }
 
@@ -144,15 +177,18 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
         public let parameters: [Parameter]
         public let result: String
         public let getter: Bool
+        public let callbackProperty: CallbackProperty?
         public let isAsync: Bool
         public let isThrowing: Bool
 
         public init(name: String, parameters: [Parameter] = [], result: String,
-                    getter: Bool = false, isAsync: Bool = false, isThrowing: Bool = false) {
+                    getter: Bool = false, callbackProperty: CallbackProperty? = nil,
+                    isAsync: Bool = false, isThrowing: Bool = false) {
             self.name = name
             self.parameters = parameters
             self.result = result
             self.getter = getter
+            self.callbackProperty = callbackProperty
             self.isAsync = isAsync
             self.isThrowing = isThrowing
         }
@@ -162,6 +198,10 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     public let mainActor: Bool
     public let bases: [String]
     public let requirements: [Requirement]
+
+    public var hasCallbacks: Bool {
+        requirements.contains { $0.callbackProperty != nil || $0.parameters.contains { $0.callback != nil } }
+    }
 
     public init(name: String, mainActor: Bool, bases: [String], requirements: [Requirement]) {
         self.name = name

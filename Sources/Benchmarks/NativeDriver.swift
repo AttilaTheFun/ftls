@@ -1253,6 +1253,63 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
 /// Mix inputs with no function slots and records with one each. The frontend reads only
 /// FTLS's textual interface. Check concrete calls and indirect witnesses
 /// separately at the last spare tag and the first two-byte Optional.
+// Swift 6 infers Sendable for global-actor-isolated closures. A client
+// must see the same protocol requirement through either module producer.
+private func verifyCallbackModes(_ dir: URL, _ driver: String) throws {
+    let module = "CallbackABI"
+    let source = dir.appendingPathComponent("Protocols.swift").path
+    let client = dir.appendingPathComponent("CallbackClient.swift")
+    try """
+        import CallbackABI
+        @MainActor final class Recorder: Source {
+            var name = "recorder"
+            var onChange: (@MainActor () -> Void)?
+            func fetch(limit: Int) async throws -> String { name }
+        }
+        @MainActor func replace(_ source: any Source) {
+            var saved: (@MainActor () -> Void)?
+            swap(&source.onChange, &saved)
+        }
+        """.write(to: client, atomically: true, encoding: .utf8)
+    for version in ["5", "6"] {
+        for producer in ["stock", "ftls"] {
+            let folder = dir.appendingPathComponent("\(producer)-\(version)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let binary = folder.appendingPathComponent("\(module).swiftmodule").path
+            let flags = ["-swift-version", version, "-module-name", module, "-parse-as-library"]
+            if producer == "stock" {
+                try run(["swiftc"] + flags + ["-emit-module", "-emit-module-path", binary, source])
+            } else {
+                let header = folder.appendingPathComponent("\(module).swiftinterface").path
+                let object = folder.appendingPathComponent("\(module).o").path
+                try run([driver, "--compatible", "--ftls-runtime"] + flags +
+                        ["-emit-module-interface-path", header, "-c", source, "-o", object])
+                try run(["swiftc", "-frontend", "-compile-module-from-interface", header,
+                         "-module-name", module, "-o", binary])
+            }
+            for mode in ["5", "6"] {
+                let check = Process()
+                check.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                check.arguments = ["swiftc", "-swift-version", mode, "-typecheck", "-I", folder.path, client.path]
+                let errors = Pipe()
+                check.standardError = errors
+                try check.run()
+                let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                check.waitUntilExit()
+                // Swift 6 rejects the conformance against a Swift 5 module.
+                // In the opposite direction the inout swap would write a
+                // non-Sendable callback into a Sendable requirement.
+                let expected: String? = version == mode ? nil :
+                    (mode == "6" ? "sendability of function types" : "converting non-Sendable function value")
+                guard check.terminationReason == .exit, check.terminationStatus == (expected == nil ? 0 : 1),
+                      expected.map({ message.contains("error: " + $0) && message.contains("onChange") }) ?? true else {
+                    throw Failure("\(producer) module in Swift \(version), Swift \(mode) client: \(message)")
+                }
+            }
+        }
+    }
+}
+
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     let dir = temp.appendingPathComponent("WireABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -2498,15 +2555,20 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("Protocols.swift", """
         @MainActor public protocol Visitor {
             func visit(_ text: String)
+            func subscribe(samples: @escaping @Sendable ([Float]) -> Void,
+                           level: @escaping @MainActor @Sendable (Double) -> Void) async throws
+            func deliver()
         }
         @MainActor public protocol Source: AnyObject {
             var name: String { get }
+            var onChange: (@MainActor () -> Void)? { get set }
             func fetch(limit: Int) async throws -> String
         }
         public protocol Marker: Sendable {
             func score(_ value: Double) -> Double
         }
         """)
+    try verifyCallbackModes(dir, driver)
     try write("BundlePair.swift", """
         public struct BundlePair: Codable, Hashable {
             public var name: String
@@ -2577,7 +2639,19 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         import WireABI
         @MainActor final class Client: Visitor, Source {
             var name = "input"
+            var onChange: (@MainActor () -> Void)?
+            private var samples: (@Sendable ([Float]) -> Void)?
+            private var level: (@MainActor @Sendable (Double) -> Void)?
             func visit(_ text: String) { name = text }
+            func subscribe(samples: @escaping @Sendable ([Float]) -> Void,
+                           level: @escaping @MainActor @Sendable (Double) -> Void) async throws {
+                self.samples = samples
+                self.level = level
+            }
+            func deliver() {
+                samples?([0.25, 0.5])
+                level?(0.75)
+            }
             func fetch(limit: Int) async throws -> String {
                 if limit == 0 { throw Refusal(name) }
                 return String(name.prefix(limit))
@@ -2589,6 +2663,20 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 guard let visitor = object as? any Visitor, let source = object as? any Source,
                       let plus = marker as? any Marker else { fatalError("protocol cast") }
                 visitor.visit("changed")
+                var received = 0.0
+                try await visitor.subscribe(samples: { precondition($0 == [0.25, 0.5]) },
+                                            level: { received = $0 })
+                precondition(received == 0)
+                visitor.deliver()
+                precondition(received == 0.75)
+                precondition(source.onChange == nil)
+                source.onChange = { received += 1 }
+                source.onChange?()
+                var saved: (@MainActor () -> Void)?
+                swap(&source.onChange, &saved)
+                precondition(source.onChange == nil && received == 1.75)
+                saved?()
+                precondition(received == 2.75)
                 let output = try await source.fetch(limit: 3)
                 precondition(source.name == "changed" && output == "cha" && plus.score(1) == 2)
                 do {

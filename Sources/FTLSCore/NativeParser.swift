@@ -174,11 +174,18 @@ struct Parser: ~Copyable {
             if try take("var") {
                 let property = try name().text
                 try require(":")
+                let function = try take("(") ? try protocolCallback(parameter: false) : nil
                 let result = try typeName()
+                if function != nil {
+                    try require(")")
+                    try require("?")
+                }
                 try require("{")
                 try require("get")
+                let settable = function != nil ? try take("set") : false
                 try require("}")
-                requirements.append(.init(name: property, result: result, getter: true))
+                let callback = function.map { ProtocolDecl.CallbackProperty(callback: $0, settable: settable) }
+                requirements.append(.init(name: property, result: result, getter: true, callbackProperty: callback))
             } else {
                 try require("func")
                 let method = try name().text
@@ -190,7 +197,8 @@ struct Parser: ~Copyable {
                         if try !take("_") { _ = try name() }
                         let local = token.text == ":" ? label : try name().text
                         try require(":")
-                        parameters.append(.init(label: label, name: local, type: try typeName()))
+                        let callback = token.text == "@" ? try protocolCallback(parameter: true) : nil
+                        parameters.append(.init(label: label, name: local, type: try typeName(), callback: callback))
                     } while try take(",")
                     try require(")")
                 }
@@ -203,6 +211,23 @@ struct Parser: ~Copyable {
             try separator()
         }
         tree.protocols.append(.init(name: type, mainActor: mainActor, bases: bases, requirements: requirements))
+    }
+
+    mutating func protocolCallback(parameter: Bool) throws -> ProtocolDecl.Callback {
+        var attributes: [String] = []
+        while try take("@") { attributes.append(try name().text) }
+        try require("(")
+        var inputs: [String] = []
+        if try !take(")") {
+            repeat { inputs.append(try typeName()) } while try take(",")
+            try require(")")
+        }
+        try require("->")
+        guard let callback = ProtocolDecl.Callback(inputs: inputs, attributes: attributes, parameter: parameter) else {
+            throw error(parameter ? "expected @escaping @Sendable callback with optional @MainActor" :
+                        "expected @MainActor or @Sendable callback property")
+        }
+        return callback
     }
 
     mutating func enumeration(owner: String, isPublic: Bool = false, restricted: Bool = false, entry: Int? = nil) throws {

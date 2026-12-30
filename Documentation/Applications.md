@@ -346,7 +346,7 @@ do
     case "$path" in
         */NotificationTarget.swift|*/VisorDictationDownload.swift|*/VisorDictationReadiness.swift|\
         */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorDictationService.swift|\
-        */VisorSSHHop.swift|*/VisorWidgetService.swift)
+        */VisorMicrophone.swift|*/VisorNetworkService.swift|*/VisorSSHHop.swift|*/VisorWidgetService.swift)
             set -- "$@" "$path" ;;
         *) set -- "$@" --stock-primary "$path" ;;
     esac
@@ -362,15 +362,23 @@ stock actions and the FTLS textual interface. Check all three action
 arguments against the original `SwiftCompile` action. The FTLS driver
 accepts either mode for the supported native subset. A standalone
 invocation without `-swift-version` continues to emit a Swift 6 header.
-FTLS emits one object for six value files and two protocol declarations.
-`VisorDictationService` and `VisorWidgetService` supply descriptors and
-requirement tables. Count these two files separately because neither
-contains method bodies. The registered Swift frontend sees all 20 files.
-Its code generation action selects the remaining 12 with
+FTLS emits one object for six value files and four protocol declarations.
+`VisorDictationService`, `VisorMicrophone`, `VisorNetworkService` and
+`VisorWidgetService` supply descriptors and requirement tables.
+Count these four files separately because they supply no method bodies.
+The registered Swift frontend sees
+all 20 files. Its code generation action selects the remaining 10 with
 `-primary-file`. A separate action writes
 the complete binary Swift module, which rules_swift exposes via
 `swift_import`. All types keep their VisorServices module name. A client
 cannot import the partial interface in place of the full module.
+
+For an isolated callback check, compile a client against both a stock
+module and a module built from the FTLS textual interface. Use the
+original language mode for each. In Swift 6, global-actor isolation
+implies sendability for these closure types. With mixed language modes,
+a protocol conformance or a swap through a writable property can fail
+even when the callback's source spelling is identical.
 
 The audit checks the FTLS inputs and manifest, the exact primary list,
 the inputs of both official actions and the module dependency to

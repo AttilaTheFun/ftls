@@ -317,7 +317,7 @@ struct ELFMetadata {
                          rawTable: rawTable, rawGetter: rawGetter, rawInit: rawInit, allCases: allCases, text: &text, strings: &strings)
     }
 
-    // A non-resilient protocol has one witness slot per requirement.
+    // A non-resilient protocol has one witness slot per method or accessor.
     // Its descriptor, registration and reflection records belong to the
     // defining source even when that source has no function bodies.
     private mutating func emitProtocol(_ decl: ProtocolDecl, module: String, strings: inout Bytes) throws {
@@ -335,7 +335,8 @@ struct ELFMetadata {
         parts[ro].data.words(classOnly ? 0x43 : 0x10043)
         parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4))
         parts[ro].data.u32(UInt32(truncatingIfNeeded: name - descriptor - 8))
-        parts[ro].data.words(classOnly ? 1 : 0, decl.requirements.count, 0)
+        let writable = decl.requirements.count { $0.callbackProperty?.settable == true }
+        parts[ro].data.words(classOnly ? 1 : 0, decl.requirements.count + 2 * writable, 0)
         if classOnly {
             // Generic layout constraint on Self (symbolic reference x).
             parts[refs].data.align(2)
@@ -348,6 +349,10 @@ struct ELFMetadata {
         for req in decl.requirements {
             let kind = req.getter ? 3 : 1
             parts[ro].data.words(kind | 0x10 | (req.isAsync ? 0x20 : 0), 0)
+            if req.callbackProperty?.settable == true {
+                // Instance setter and modify coroutine, in witness table order.
+                parts[ro].data.words(0x14, 0, 0x16, 0)
+            }
         }
         parts[Section.protocols.rawValue].pointer(to: Section.descriptors.symbol, offset: descriptor)
         parts[refs].data.align(2)

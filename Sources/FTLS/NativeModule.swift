@@ -188,7 +188,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
-        if protocols != nil { return 84 }
+        if let protocols { return protocols.contains(where: \.hasCallbacks) ? 85 : 84 }
         if records?.contains(where: { $0.hasPayload && $0.list != nil }) == true { return 83 }
         if records?.contains(where: { $0.hasPayload && $0.additionalEmbedded != nil }) == true { return 82 }
         if records?.contains(where: { record in
@@ -548,7 +548,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }
-        if protocols?.contains(where: \.mainActor) == true { text += "import _Concurrency\n" }
+        if protocols?.contains(where: { $0.mainActor || $0.hasCallbacks }) == true { text += "import _Concurrency\n" }
         for item in protocols ?? [] { text += item.declaration }
         for item in unions ?? [] { text += item.declarations }
         for record in wordRecords ?? [] {
@@ -649,12 +649,22 @@ private extension ProtocolDecl {
         var signatures = Set<String>()
         for req in requirements {
             guard identifier(req.name), req.result == "Void" || known(req.result),
-                  !req.getter || (req.parameters.isEmpty && !req.isAsync && !req.isThrowing && req.result != "Void"),
+                  !req.getter || (req.parameters.isEmpty && !req.isAsync && !req.isThrowing),
                   Set(req.parameters.map(\.name)).count == req.parameters.count else { return false }
+            if let property = req.callbackProperty {
+                let callback = property.callback
+                guard req.getter, req.result == "Void", callback.mainActor || callback.sendable,
+                      callback.inputs.allSatisfy(known) else { return false }
+            } else if req.getter && req.result == "Void" { return false }
             var signature = req.name
             for p in req.parameters {
-                guard isIdentifier(p.label), identifier(p.name), known(p.type) else { return false }
-                signature += "/" + p.label + ":" + p.type
+                guard isIdentifier(p.label), identifier(p.name) else { return false }
+                signature += "/" + p.label + ":"
+                if let callback = p.callback {
+                    guard p.type == "Void", callback.sendable, callback.inputs.allSatisfy(known) else { return false }
+                    signature += "(" + callback.inputs.joined(separator: ",") + ")->"
+                } else if !known(p.type) { return false }
+                signature += p.type
             }
             guard signatures.insert(signature).inserted else { return false }
         }
@@ -667,12 +677,23 @@ private extension ProtocolDecl {
             if name.first == "[" { return "[" + type(String(name.dropFirst().dropLast())) + "]" }
             return Self.builtins.contains(name) ? "Swift." + name : "`\(name)`"
         }
+        func signature(_ callback: Callback) -> String {
+            let actor = callback.mainActor ? "@_Concurrency.MainActor " : ""
+            let sendable = callback.sendable ? "@Sendable " : ""
+            let inputs = callback.inputs.map(type).joined(separator: ", ")
+            return actor + sendable + "(" + inputs + ") -> Swift.Void"
+        }
         let isolation = mainActor ? "@_Concurrency.MainActor " : ""
         var text = isolation + "public protocol `\(name)`"
         if !bases.isEmpty { text += " : " + bases.map { $0 == "AnyObject" ? $0 : "Swift.Sendable" }.joined(separator: ", ") }
         text += " {\n"
         for req in requirements {
             text += "  " + isolation
+            if let property = req.callbackProperty {
+                let access = property.settable ? "get set" : "get"
+                text += "var `\(req.name)`: (\(signature(property.callback)))? { \(access) }\n"
+                continue
+            }
             if req.getter {
                 text += "var `\(req.name)`: \(type(req.result)) { get }\n"
                 continue
@@ -680,6 +701,9 @@ private extension ProtocolDecl {
             let parameters = req.parameters.map { p in
                 let label = p.label == "_" ? "_" : "`\(p.label)`"
                 let local = p.label == p.name ? "" : " `\(p.name)`"
+                if let callback = p.callback {
+                    return label + local + ": @escaping " + signature(callback)
+                }
                 return label + local + ": " + type(p.type)
             }
             text += "func `\(req.name)`(" + parameters.joined(separator: ", ") + ")"
