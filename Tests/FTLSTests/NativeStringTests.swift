@@ -1,5 +1,5 @@
 import Foundation
-import FTLS
+@_spi(Driver) import FTLS
 import Testing
 
 @Test func stringGetterVisibilityAcrossEdits() throws {
@@ -56,6 +56,8 @@ import Testing
     for access in ["", "fileprivate ", "private ", ""] {
         session.update(SourceFile(name: "Extension.swift", source: access + extensionSource))
         let artifact = try session.compile(to: .arm64(.linux))
+        let notes = session.entryPointNotes
+        #expect(notes.isEmpty)
         let object = String(decoding: artifact.bytes, as: UTF8.self)
         let snapshot = session.moduleInterface
         let api = try #require(snapshot)
@@ -986,6 +988,32 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         """
     let mixed = labels + "\n" + source.replacingOccurrences(of: "public var upper:",
         with: "public var labels: Labels?\n    public var upper:")
+    // The optional leading String already uses the spare representation.
+    // The initializer can be called inside FTLS, but has no Swift wrapper.
+    var local = compiler.makeSession()
+    local.update(SourceFile(name: "Edit.swift", source: mixed))
+    let conversion = """
+        extension Edit {
+            init?(value: Value) {
+                guard case .text(let text) = value else { return nil }
+                self.init(label: text)
+            }
+        }
+        """
+    for access in ["", "private ", ""] {
+        local.update(SourceFile(name: "Conversion.swift", source: access + conversion))
+        let pending = local.entryPointNotes
+        #expect(pending.isEmpty)
+        _ = try local.compile(to: .arm64(.linux))
+        let notes = local.entryPointNotes
+        #expect(notes.count == (access.isEmpty ? 1 : 0))
+        if access.isEmpty {
+            let note = try #require(notes.first)
+            #expect(note.file == "Conversion.swift" && note.line == 2)
+            #expect(note.message.contains("Edit.init(value:) has no Swift entry point"))
+            #expect(note.message.contains("$s7Choices4EditV5value"))
+        }
+    }
     var session = compiler.makeSession()
     session.update(SourceFile(name: "Mixed.swift", source: mixed))
     let artifact = try session.compile(to: .arm64(.linux))

@@ -211,6 +211,7 @@ public struct CompilationSession: ~Copyable {
     private var checked: TypeCheckResult?
     private var nativeIndex: Index?
     public var moduleInterface: ModuleInterface? { nativeIndex?.interface }
+    @_spi(Driver) public var entryPointNotes: [CompilerDiagnostic] { nativeIndex?.entryPointNotes ?? [] }
     private var lastArtifact: Artifact? {
         didSet { if lastArtifact == nil { nativeIndex = nil } }
     }

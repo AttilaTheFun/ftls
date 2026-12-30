@@ -1,6 +1,6 @@
 import ArgumentParser
 import Foundation
-import FTLS
+@_spi(Driver) import FTLS
 
 private struct ModuleKey: Equatable {
     let name: String
@@ -188,8 +188,12 @@ final class NativeWorker {
                 try write(Data("\(targets): \(inputs)\n".utf8), path)
             }
         }
+        // Keep the metrics stream valid JSON and skip notes on typecheck-only requests.
+        let notes = action.typecheck || action.timings ? "" : build.session.entryPointNotes.map {
+            "\($0.file):\($0.line):\($0.column): note: \($0.message)\n"
+        }.joined()
         if action.incremental { remember(build, bytes: inputBytes) }
-        guard action.timings else { return "" }
+        guard action.timings else { return notes }
         return String(decoding: try encoder.encode(metrics), as: UTF8.self) + "\n"
     }
 

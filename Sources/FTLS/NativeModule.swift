@@ -813,6 +813,10 @@ extension Index {
                                 // Still callable from FTLS. No Swift entry point
                                 // exists for this layout, so a stock caller that
                                 // requires it will fail to link.
+                                let member = entry.initializer ? "init(\(entry.name):)" : entry.name
+                                entryPointNotes.append(tree.file.error(fn.offset,
+                                    "\(fn.owner).\(member) has no Swift entry point for this layout. " +
+                                    "A stock Swift caller cannot link to \(symbol)."))
                                 declarations[slot].linkName = prefix + "local_\(slot)"
                                 continue
                             }
