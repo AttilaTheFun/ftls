@@ -737,12 +737,14 @@ private let standings = #"""
     }
     let row = "ResultRow(id: round, points: -12, leader: true)"
     let append = "results.append(\(row))"
-    for source in [append + "; round += 1", "results[round] = \(row)", "results[0] = \(row)"] {
+    for source in [append + "; round += 1", "results[round] = \(row)", "results[0] = \(row)",
+                   "round += 1; " + append, "round -= 1; results[round] = \(row)"] {
         let bytes = try compiler.compile(edit(source))
         #expect(bytes.contains(Array("FTS3".utf8) + [6,0]))
     }
     for (operation, message) in [
-        ("round += 1; " + append, "earlier update"),
+        ("round += 1; " + append + "; round += 1", "one assignment"),
+        ("round += 1; results.append(ResultRow(id: round, points: 1, leader: round))", "state type"),
         (append + "; " + append, "one assignment"),
         ("results.append(row: \(row))", "memberwise"),
         ("results.append(contentsOf: [\(row)])", "memberwise"),

@@ -2079,6 +2079,53 @@ struct Probe: View {
                 for (let i=0;i<3;i++) tight.put(9216+64*i,i+1);
                 refuse(tight,2);
 
+                // Earlier scalar writes feed a later edit through private
+                // locals. Read both operands twice, including the index.
+                const sequential = source
+                    .replace("var round = 0", "var round = 0\n@State private var ready = false")
+                    .replace("results = []; round = 0", `
+                        round += 1
+                        ready = !ready
+                        results.append(ResultRow(id: round, points: round, leader: ready))
+                    }
+                    Button("Change") {
+                        round -= 1
+                        results[round] = ResultRow(id: round, points: round)`);
+                // Entry and both scalar assignments fit. The append
+                // exhausts fuel after their computed values are ready.
+                const failedEdit = await snapshot(sequential,3);
+                failedEdit.put(8192,8); failedEdit.put(8448,8);
+                refuse(failedEdit,2);
+                const seq = await snapshot(sequential,512);
+                check(seq.half(4)===6);
+                const bank = new Uint8Array(seq.b.buffer);
+                function publish() {
+                    bank.copyWithin(8192,8448,8704);
+                    bank.copyWithin(9216,12800,14848);
+                }
+                refuse(seq,3); // Computed index -1.
+                seq.put(8192,1n<<32n);
+                refuse(seq,2); // A dirty high half cannot be silently truncated.
+                seq.put(8192,0x7fffffff);
+                refuse(seq,2);
+                seq.put(8192,0);
+                seq.put(8200,2);
+                refuse(seq,2); // Malformed input Bool.
+                seq.put(8200,0);
+                check(seq.g.ftls_action3_2()===7);
+                check(seq.cell(8448)===1n && seq.cell(8456)===1n && seq.cell(8464)===1n);
+                check(seq.cell(12800)===1n && seq.cell(12808)===1n && seq.cell(12816)===1n);
+                publish();
+                seq.put(8192,0);
+                refuse(seq,2); // The computed ID collides after both scalar writes.
+                seq.put(8192,1);
+                check(seq.g.ftls_action3_3()===5);
+                check(seq.cell(8448)===0n && seq.cell(8464)===1n && seq.cell(12800)===0n);
+                check(seq.cell(12808)===0n && seq.cell(12816)===0n);
+                publish();
+                check(seq.g.ftls_action3_2()===7);
+                check(seq.cell(12864)===1n && seq.cell(12872)===1n && seq.cell(12880)===0n);
+
                 // A guest may return a mask missing the array bit even
                 // when it changed only the rows and left the count equal.
                 // Standings ends its three actions with i32.const 3, end.

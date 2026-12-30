@@ -55,14 +55,15 @@ extension WebAssembly {
             var action = WasmBuffer()
             let replacement = range.compactMap { plan.replacements[$0] }.first
             let edit = range.compactMap { plan.rowEdits[$0] }.first
-            if edit != nil { action.bytes = [1,5,0x7f] }
-            else if let set = plan.setSlot, range.contains(where: { plan.targets[$0] == set }) {
+            if let edit {
+                action.bytes = [1, UInt8(SnapshotPlan.RowEdit.scratchCount + edit.forwarded.count), 0x7f]
+            } else if let set = plan.setSlot, range.contains(where: { plan.targets[$0] == set }) {
                 action.bytes = [1,3,0x7f] // replacement cursor, insertion index, membership
             } else if replacement != nil { action.bytes = [1,1,0x7f] } // scratch row cursor
             else { action.byte(0) }
             action.startSnapshot(fuel)
             if let validator { action.local(0x10, validator) }
-            if let edit, let vector = plan.vector {
+            if let edit, edit.forwarded.isEmpty, let vector = plan.vector {
                 action.prepareRow(edit, plan: plan, slot: vector.slot, key: vector.key)
             }
             var mask: UInt32 = 0
@@ -92,6 +93,11 @@ extension WebAssembly {
                         action.bytes += [0x45,0x6a] // count + !found
                     }
                 } else if let row = plan.rowEdits[update] {
+                    // Wait for earlier scalar results. No candidate writes
+                    // can occur before the last trapping instruction.
+                    if !row.forwarded.isEmpty, let vector = plan.vector {
+                        action.prepareRow(row, plan: plan, slot: vector.slot, key: vector.key)
+                    }
                     action.consumeFuel()
                     action.readState(target)
                     if row.index == nil {
@@ -105,6 +111,10 @@ extension WebAssembly {
                     action.readState(target)
                     action.local(0x10, scalarFunction)
                     scalarFunction += 1
+                }
+                if let position = edit?.forwarded.firstIndex(of: target) {
+                    // local.tee leaves the original result on the store stack.
+                    action.local(0x22, SnapshotPlan.RowEdit.scratchCount + position)
                 }
                 if plan.minor < 3 { action.bytes += [0x36,2,0] }
             }
@@ -394,9 +404,22 @@ private extension WasmBuffer {
     // bank is immutable for this call. Local 3 holds its end, local 4
     // the row to replace (or the end for an append).
     mutating func prepareRow(_ edit: SnapshotPlan.RowEdit, plan: SnapshotPlan, slot: Int, key: Int) {
+        // A set insertion keeps its membership bit in local 2 until
+        // commit. A row depending on a prior scalar write can scan
+        // after that insertion. Preserve the bit beneath the scan.
+        let preserveMembership = plan.setSlot != nil && !edit.forwarded.isEmpty
+        if preserveMembership { local(0x20, 2) }
+        defer { if preserveMembership { local(0x21, 2) } }
         validateRows(plan, slot: slot, key: key)
         func checkInput(_ input: SnapshotPlan.Source, limit: UInt64, code: inout WasmBuffer) {
-            guard case .state(let source) = input else { return }
+            let source: Int
+            switch input {
+            case .state(let slot): source = slot
+            case .computed(let local): source = edit.forwarded[local - SnapshotPlan.RowEdit.scratchCount]
+            default: return
+            }
+            // Validate the full original cell even when an earlier
+            // checked expression produced the i32 used by the edit.
             code.loadCell(8192 + 8 * source)
             code.literal(.i64, limit)
             code.byte(0x56) // i64.gt_u

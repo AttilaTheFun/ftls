@@ -312,7 +312,7 @@ private func verifyWasmFuel(_ temp: URL, driver: String?) throws {
 /// Execute the native compiler's snapshot guests in CI without a browser.
 /// A failed 3.5 or 3.6 action must leave the entire page, including scratch, alone.
 private func verifySnapshotActions(_ temp: URL) throws {
-    func guest(_ statements: String, fuel: UInt32) throws -> String {
+    func guest(_ statements: String, fuel: UInt32, state: String = "") throws -> String {
         let source = #"""
             import SwiftUI
             import Isomer
@@ -325,6 +325,7 @@ private func verifySnapshotActions(_ temp: URL) throws {
             struct Standings: View {
                 @State private var round = 0
                 @State private var results: [Entry] = []
+                \#(state)
                 var body: some View {
                     VStack {
                         Text("Round \(round)")
@@ -340,6 +341,41 @@ private func verifySnapshotActions(_ temp: URL) throws {
         try Data(compiler.compile(source)).write(to: path)
         return path.path
     }
+    // An insertion and a row scan both use the action's scratch locals.
+    // The candidate must include both changes, or neither on a late trap.
+    let combined = try guest("selected.insert(4); round += 1; results.append(Entry(id: round, points: round))",
+                             fuel: 512, state: "@State private var selected: Set<Int> = []")
+    let checkInsertion = """
+        const assert = require("node:assert/strict");
+        const bytes = require("fs").readFileSync(process.argv[1]);
+        const g = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+        const page = Buffer.from(g.memory.buffer);
+        const initial = Buffer.from(page);
+        for (const [old, wanted, id] of [[[2,6],[2,4,6],9], [[2,6],[2,4,6],7], [[2,4,6],[2,4,6],7]]) {
+            initial.copy(page);
+            for (const start of [8192,8448]) {
+                page.writeUInt32LE(8, start);
+                page.writeUInt32LE(1, start + 8);
+                page.writeUInt32LE(old.length, start + 16);
+            }
+            for (const start of [11520,15104]) old.forEach((key,i)=>page.writeUInt32LE(key,start+8*i));
+            for (const start of [9216,12800]) page.writeUInt32LE(id,start);
+            const expected = Buffer.from(page);
+            if (id === 9) {
+                assert.throws(g.ftls_action3_0, WebAssembly.RuntimeError);
+            } else {
+                assert.equal(g.ftls_action3_0(),7);
+                expected.writeUInt32LE(9,8448);
+                expected.writeUInt32LE(2,8456);
+                expected.writeUInt32LE(wanted.length,8464);
+                wanted.forEach((key,i)=>expected.writeUInt32LE(key,15104+8*i));
+                expected.writeUInt32LE(9,12864);
+                expected.writeUInt32LE(9,12872);
+            }
+            assert.ok(page.equals(expected), "row and set updates must commit together");
+        }
+        """
+    try run(["node", "-e", checkInsertion, combined])
     let script = """
         const assert = require("node:assert/strict");
         function load(index, round, ids) {
@@ -381,12 +417,21 @@ private func verifySnapshotActions(_ temp: URL) throws {
         assert.equal(changed.act(),2);
         assert.equal(changed.cell(12800),9n);
         assert.equal(changed.cell(12808),2n);
+        refuse(load(6, 8, [])); // Scalar computed, no fuel for the append.
+        refuse(load(7, 8, [9])); // Its new ID already exists.
+        const forwarded = load(7, 8, [8]);
+        assert.equal(forwarded.act(),3);
+        assert.equal(forwarded.cell(8448),9n);
+        assert.equal(forwarded.cell(12864),9n);
+        assert.equal(forwarded.cell(12872),9n);
         """
     let reset = "results = []; round += 1"
     var guests = try [guest(reset, fuel: 2), guest(reset, fuel: 512)]
     let append = "results.append(Entry(id: round, points: 1)); round += 1"
     guests += try [guest(append, fuel: 4), guest(append, fuel: 512),
                    guest("results[round] = Entry(id: 9, points: 2)", fuel: 512)]
+    let forwarded = "round += 1; results.append(Entry(id: round, points: round))"
+    guests += try [guest(forwarded, fuel: 2), guest(forwarded, fuel: 512)]
     try run(["node", "-e", script] + guests)
     print("Snapshot action state and trap checks passed")
 }
