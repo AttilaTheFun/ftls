@@ -4149,3 +4149,16 @@ scalar assignment in the same action. The guest retains that value
 in a local until the complete row passes validation. Regression cases
 cover computed IDs and indices, malformed input cells and recovery
 after a duplicate key. Execution on a clean machine is pending.
+
+### Sequential snapshot writes
+
+Int and Bool state can be written more than once in a button
+action, including through repeated calls to a helper. The compiler
+keeps intermediate values in private locals, checks every operation
+and publishes the last value of each slot. A row edit captures the
+values at its position in the sequence.
+
+Regression cases cover the 128-assignment limit, an overflow before
+an overwrite, fuel exhaustion, repeated toggles and scalar writes
+on both sides of an append. Execution on a clean machine is pending.
+Multiple writes to the record collection remain unsupported.

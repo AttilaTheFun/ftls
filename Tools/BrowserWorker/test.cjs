@@ -2126,6 +2126,19 @@ struct Probe: View {
                 check(seq.g.ftls_action3_2()===7);
                 check(seq.cell(12864)===1n && seq.cell(12872)===1n && seq.cell(12880)===0n);
 
+                // Later writes cannot change a field already captured
+                // for append, even when the same scalar is updated again.
+                const insertion = "results.append(ResultRow(id: round, points: round, leader: ready))";
+                const repeated = await snapshot(sequential.replace(insertion,
+                    insertion + "; ready = !ready; round += 1"),512);
+                repeated.put(8192,0x7ffffffe);
+                refuse(repeated,2); // The final increment traps after the row has been checked.
+                repeated.put(8192,3);
+                check(repeated.g.ftls_action3_2()===7);
+                check(repeated.cell(8448)===5n && repeated.cell(8456)===0n && repeated.cell(8464)===1n);
+                check(repeated.cell(12800)===4n && repeated.cell(12808)===4n && repeated.cell(12816)===1n);
+                check(repeated.cell(8192)===3n && repeated.cell(8200)===0n && repeated.cell(8208)===0n);
+
                 // A guest may return a mask missing the array bit even
                 // when it changed only the rows and left the count equal.
                 // Standings ends its three actions with i32.const 3, end.
@@ -2531,6 +2544,23 @@ struct Probe: View {
                 check(delegated.cell(8448) === 1n && delegated.cell(8456) === 1n);
                 const cycle = await compiler.compile(methods.replace("bump();", "advance();"), {sharedView:3});
                 check(cycle.diagnostic && delegated.render()[0] === before[0]);
+                const steps = methods.replace("advance() }", "count = 0; advance(); advance() }");
+                const advanced = await compile(steps);
+                advanced.put(8192,100);
+                check(advanced.g.ftls_action3_0()===3);
+                check(advanced.cell(8192)===100n && advanced.cell(8448)===2n && advanced.cell(8456)===0n);
+                const overwritten = await snapshot(source.replace("count += 1;", "count += 1; count = 0;"));
+                overwritten.put(8192,0x7fffffff);
+                overwritten.put(8448,0x7fffffff);
+                const originalPage = new Uint8Array(overwritten.b.buffer).slice();
+                let overflowed = false;
+                try { overwritten.g.ftls_action3_0(); } catch (e) { overflowed = e instanceof WebAssembly.RuntimeError; }
+                check(overflowed && new Uint8Array(overwritten.b.buffer).every((x,i)=>x===originalPage[i]));
+                const starved = await snapshot(steps,5);
+                const untouched = new Uint8Array(starved.b.buffer).slice();
+                let exhausted = false;
+                try { starved.g.ftls_action3_0(); } catch (e) { exhausted = e instanceof WebAssembly.RuntimeError; }
+                check(exhausted && new Uint8Array(starved.b.buffer).every((x,i)=>x===untouched[i]));
                 const low = await compile(source,2);
                 let trapped = false;
                 try { low.g.ftls_action3_0(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }
