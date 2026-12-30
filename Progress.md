@@ -5326,7 +5326,10 @@ Separate fixtures matched on 640 cases for the disk layout and
 SwiftPM ran 265 tests, the inventory suite ran ten and the
 differential suite ran 54. All passed, including parser agreement
 on all 135 original files. ARM64 and Wasm correctness checks passed.
-The linked VisorHeadless count is unchanged pending a Bazel run.
+Both Bazel test targets passed. The Bazel driver passed the
+ARM64 and Wasm checks and the persistent worker passed its
+toolchain test. The linked VisorHeadless count is unchanged
+pending a separate application run.
 
 ### AgentProgramChoice in VisorHeadless
 
