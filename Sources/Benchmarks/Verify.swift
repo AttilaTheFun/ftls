@@ -424,6 +424,14 @@ private func verifySnapshotActions(_ temp: URL) throws {
         assert.equal(forwarded.cell(8448),9n);
         assert.equal(forwarded.cell(12864),9n);
         assert.equal(forwarded.cell(12872),9n);
+        refuse(load(8, 8, [])); // Second increment runs out of fuel.
+        refuse(load(9, 2147483646, [])); // Second increment overflows.
+        const advanced = load(9, 8, []);
+        assert.equal(advanced.act(),3);
+        assert.equal(advanced.cell(8192),8n);
+        assert.equal(advanced.cell(8448),10n);
+        assert.equal(advanced.cell(12800),9n);
+        assert.equal(advanced.cell(12808),9n);
         """
     let reset = "results = []; round += 1"
     var guests = try [guest(reset, fuel: 2), guest(reset, fuel: 512)]
@@ -432,6 +440,8 @@ private func verifySnapshotActions(_ temp: URL) throws {
                    guest("results[round] = Entry(id: 9, points: 2)", fuel: 512)]
     let forwarded = "round += 1; results.append(Entry(id: round, points: round))"
     guests += try [guest(forwarded, fuel: 2), guest(forwarded, fuel: 512)]
+    let twice = forwarded + "; round += 1"
+    guests += try [guest(twice, fuel: 3), guest(twice, fuel: 512)]
     try run(["node", "-e", script] + guests)
     print("Snapshot action state and trap checks passed")
 }
