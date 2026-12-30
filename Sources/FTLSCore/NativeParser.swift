@@ -97,7 +97,6 @@ struct Parser: ~Copyable {
                 continue
             }
             let isPublic = try take("public")
-            if mainActor && token.text != "protocol" { throw error("expected a public protocol after @MainActor") }
             let limited = !isPublic && (token.text == "private" || token.text == "fileprivate")
             if limited {
                 try advance()
