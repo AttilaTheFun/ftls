@@ -98,7 +98,7 @@ private func compare(_ files: [SourceFile], configuration: Configuration = .init
     #expect(left == right)
     for parser in [a, b] {
         for literal in ["\"\"\"x\n\"\"\"", "\"\"\"\nx\"\"\"", "\"\"\"\n x\n  \"\"\"",
-                        "\"\"\"\nx\\\n\"\"\"", "#\"unterminated\""] {
+                        "\"\"\"\n  alpha\n \n  beta\n  \"\"\"", "\"\"\"\nx\\\n\"\"\"", "#\"unterminated\""] {
             let bad = SourceFile(name: "Bad.swift", source: "func f() -> String { " + literal + " }")
             #expect(throws: CompilerDiagnostic.self) { try parser.parse(bad) }
         }

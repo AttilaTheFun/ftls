@@ -42,12 +42,15 @@ extension FileTree {
             var lineStart = multiline
             while i < end {
                 if lineStart {
-                    for j in indent {
-                        if i == end || newline(i) { break }
-                        guard bytes[i] == bytes[j] else {
-                            throw file.error(i, "indentation does not match multiline string closing delimiter")
+                    // A completely empty line has no indentation requirement.
+                    // A whitespace-only line must still include the full prefix.
+                    if !newline(i) {
+                        for j in indent {
+                            guard i < end, bytes[i] == bytes[j] else {
+                                throw file.error(i, "indentation does not match multiline string closing delimiter")
+                            }
+                            i += 1
                         }
-                        i += 1
                     }
                     lineStart = false
                     if i == end { break }
