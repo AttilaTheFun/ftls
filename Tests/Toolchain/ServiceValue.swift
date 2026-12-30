@@ -26,3 +26,16 @@ public struct Selection: Hashable {
     public var serverID: String
     public var sessionID: String
 }
+
+// The parameter order differs from storage order.
+public struct Labels: Equatable, Sendable {
+    public var detail: String
+    public var label: String
+    public var ending: String
+
+    public init(label: String = "", detail: String = "First paragraph, second paragraph", ending: String = "Done") {
+        self.detail = detail
+        self.label = label
+        self.ending = ending
+    }
+}

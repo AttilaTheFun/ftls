@@ -160,6 +160,36 @@ func rejectsInvalidExports(_ source: String) {
     }
 }
 
+@Test func stringDefaultGeneratorsFollowParameterOrder() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Passes", runtime: true))
+    var session = compiler.makeSession()
+    let source = """
+        public struct Ticket: Sendable, Equatable {
+            public var note: String
+            public var label: String
+            public var owner: String
+            public init(label: String, owner: String = "guest", note: String = "") {
+                self.label = label
+                self.owner = owner
+                self.note = note
+            }
+        }
+        """
+    let prefix = "$s6Passes6TicketV5label5owner4noteACSS_S2StcfcfA"
+    session.update(SourceFile(name: "Ticket.swift", source: source))
+    let object = try session.compile(to: .arm64(.linux)).bytes
+    #expect(!object.contains(Array((prefix + "_\0").utf8)))
+    #expect(object.contains(Array((prefix + "0_\0").utf8)))
+    #expect(object.contains(Array((prefix + "1_\0").utf8)))
+
+    let edited = source.replacingOccurrences(of: #" = "guest""#, with: "")
+    session.update(SourceFile(name: "Ticket.swift", source: edited))
+    let next = try session.compile(to: .arm64(.linux)).bytes
+    #expect(!next.contains(Array((prefix + "0_\0").utf8)))
+    #expect(next.contains(Array((prefix + "1_\0").utf8)))
+}
+
 @Test func standardModuleAndUnsignedStorage() throws {
     let compiler = Compiler(configuration: .init(typeChecking: .compatible),
                             module: NativeModule("Values", runtime: true))

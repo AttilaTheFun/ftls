@@ -18,7 +18,11 @@ while these features are missing.
 
    Use [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
    to bring more of VisorServices across the ABI boundary. The linked
-   Linux ARM64 headless build covers the 126-file protocol module.
+   Linux ARM64 headless build at the earlier pin covers the 126-file
+   protocol module. At [the newer revision](Progress.md#string-defaults-in-a-mixed-module),
+   125 of 130 link through FTLS. Restore tuple switches, imported
+   conformances and the expanded settings record. Check default
+   argument calls across primary files when moving a type.
    Six VisorServices implementations now exercise Linux Error and
    CustomStringConvertible witnesses and shared tags for multiple empty
    cases. The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
