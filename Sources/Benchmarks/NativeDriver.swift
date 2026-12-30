@@ -1645,6 +1645,32 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             }
         }
 
+        public struct Endpoint: Equatable, Sendable {
+            public var group: String
+            public var label: String
+            public var enabled: Bool
+            public var delay: Double?
+            public init(group: String, label: String, enabled: Bool, delay: Double? = nil) {
+                self.group = group
+                self.label = label
+                self.enabled = enabled
+                self.delay = delay
+            }
+            public var path: String { Self.path(group: group, label: label) }
+            public var description: String {
+                guard enabled else { return label }
+                if let delay, delay > 0 { return group }
+                return path
+            }
+            public static func path(group: String, label: String) -> String { group + "/" + label }
+            public static func accepts(_ text: String) -> Bool {
+                (1...12).contains(text.utf8.count) && plain(text)
+            }
+            private static func plain(_ text: String) -> Bool {
+                text.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "-" }
+            }
+        }
+
         public struct Event: Equatable {
             public var enabled: Bool
             public var time: Double?
@@ -1749,6 +1775,28 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 precondition(e.active == (a && (b || c)) && e.time?.bitPattern == sample?.bitPattern)
                 check(e, e, same)
             }
+        }
+        @inline(never) func delayedPath(_ label: String) -> String {
+            let group = String(repeating: "λ", count: 20) + label
+            var value = Endpoint(group: group, label: label, enabled: true)
+            precondition(value.path == group + "/" + label && value.description == value.path)
+            precondition(value.path == Endpoint.path(group: group, label: label))
+            value.delay = -1
+            precondition(value.description == value.path)
+            value.delay = 2.5
+            precondition(value.description == group)
+            value.enabled = false
+            precondition(value.description == label)
+            value.enabled = true
+            return value.description
+        }
+        for label in ["", "a", "-", "z-y", "A", "é", "e\u{301}", "a1", "📱", "abcdefghijkl",
+                      "abcdefghijklm", String(repeating: "a", count: 200)] {
+            let expected = (1...12).contains(label.utf8.count) &&
+                label.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "-" }
+            precondition(Endpoint.accepts(label) == expected)
+            let result = delayedPath(label)
+            precondition(result.utf8.elementsEqual((String(repeating: "λ", count: 20) + label).utf8))
         }
         print("packed Bool pairs")
         """#

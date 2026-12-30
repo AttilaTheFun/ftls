@@ -1283,6 +1283,45 @@ func applicationSources() throws {
     }
 }
 
+@Test func compactRecordStringFunctions() throws {
+    let source = #"""
+        public struct Endpoint: Equatable, Sendable {
+            public var group: String
+            public var label: String
+            public var enabled: Bool
+            public var delay: Double?
+            public init(group: String, label: String, enabled: Bool, delay: Double? = nil) {
+                self.group = group
+                self.label = label
+                self.enabled = enabled
+                self.delay = delay
+            }
+            public var path: String { Self.path(group: group, label: label) }
+            public var description: String {
+                guard enabled else { return label }
+                if let delay, delay > 0 { return group }
+                return path
+            }
+            public static func path(group: String, label: String) -> String { group + "/" + label }
+            public static func accepts(_ text: String) -> Bool {
+                (1...12).contains(text.utf8.count) && plain(text)
+            }
+            private static func plain(_ text: String) -> Bool {
+                text.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "-" }
+            }
+        }
+        """#
+    let file = SourceFile(name: "Endpoint.swift", source: source)
+    let module = NativeModule("Model", runtime: true)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let left = try native.parse(file)
+    let right = try reference.parse(file)
+    #expect(snapshot(left) == snapshot(right))
+    let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}
+
 @Test func directRecordWithOptionalDouble() throws {
     let source = #"""
         public struct Reading: Equatable, Sendable {

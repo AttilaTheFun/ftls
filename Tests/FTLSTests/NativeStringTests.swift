@@ -1981,6 +1981,64 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func compactRecordStringMethods() throws {
+    let source = #"""
+        public struct Endpoint: Equatable, Sendable {
+            public var group: String
+            public var label: String
+            public var enabled: Bool
+            public var delay: Double?
+            public init(group: String, label: String, enabled: Bool, delay: Double? = nil) {
+                self.group = group
+                self.label = label
+                self.enabled = enabled
+                self.delay = delay
+            }
+            public var path: String { Self.path(group: group, label: label) }
+            public var description: String {
+                guard enabled else { return label }
+                if let delay, delay > 0 { return group }
+                return path
+            }
+            public static func path(group: String, label: String) -> String { group + "/" + label }
+            public static func accepts(_ text: String) -> Bool {
+                (1...12).contains(text.utf8.count) && plain(text)
+            }
+            private static func plain(_ text: String) -> Bool {
+                text.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "-" }
+            }
+        }
+        """#
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Endpoint.swift", source: source))
+    _ = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 92)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("var `path`: Swift.String { get }"))
+    #expect(declarations.contains("func `path`(`group` p0: Swift.String, `label` p1: Swift.String) -> Swift.String"))
+    #expect(declarations.contains("func `accepts`(_ p0: Swift.String) -> Swift.Bool"))
+    #expect(!declarations.contains("plain"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (from, to) in [("\"version\":92", "\"version\":91"),
+                       ("\"labels\":[\"group\",\"label\"]", "\"labels\":[\"group\",\"!\"]")] {
+        let bad = json.replacingOccurrences(of: from, with: to)
+        #expect(bad != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    for (from, to) in [("label: String) -> String", "label: String = \"\") -> String"),
+                       ("_ text: String) -> Bool", "_ text: String) throws -> Bool"),
+                       ("group: group, label: label", "label: label, group: group")] {
+        let bad = source.replacingOccurrences(of: from, with: to)
+        #expect(bad != source)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: target) }
+    }
+}
+
 @Test func flagsAfterOptionalDouble() throws {
     let source = #"""
         public struct Reading: Equatable, Sendable {
