@@ -331,6 +331,19 @@ func rejection(_ source: String) {
     let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
     let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
     #expect(native == reference)
+    let isolated = "@MainActor " + source.replacingOccurrences(of: "public func", with: "@MainActor public func")
+    let first = try Compiler(module: module).compile(isolated, to: .arm64(.linux))
+    let second = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(isolated, to: .arm64(.linux))
+    #expect(first == second)
+    for parser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
+        let compiler = Compiler(parser: parser, module: module)
+        #expect(throws: CompilerDiagnostic.self) {
+            try compiler.compile("@MainActor " + source, to: .arm64(.linux))
+        }
+        #expect(throws: CompilerDiagnostic.self) {
+            try compiler.compile(isolated + "\n@MainActor public func other() -> Bool { true }", to: .arm64(.linux))
+        }
+    }
 }
 
 @Test func protocolRequirements() throws {

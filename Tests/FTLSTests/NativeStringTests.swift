@@ -1254,6 +1254,61 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(api + "\n" + reader, to: .arm64(.macOS)) }
 }
 
+@Test func borrowedGetterIsolation() throws {
+    let compiler = Compiler(module: NativeModule("Gates", runtime: true))
+    let target = Target.arm64(.linux)
+    let api = "public protocol Availability { var isAvailable: Bool { get } }"
+    let reader = "public func available(_ item: any Availability) -> Bool { item.isAvailable }"
+    var session = compiler.makeSession()
+    let call = SourceFile(name: "Read.swift", source: reader)
+    let isolated = SourceFile(name: call.name, source: "@MainActor " + reader)
+    session.update(SourceFile(name: "API.swift", source: api))
+    session.update(call)
+    _ = try session.compile(to: target)
+    let plain = session.moduleInterface
+    #expect(plain?.version == 87)
+    session.update(isolated)
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let module = try #require(snapshot)
+    #expect(module.version == 88)
+    #expect(module.exports.first?.symbol == plain?.exports.first?.symbol)
+    let text = try module.swiftDeclarations()
+    #expect(text.contains("import _Concurrency\n"))
+    #expect(text.contains("@_Concurrency.MainActor public func `available`"))
+    session.update(call)
+    _ = try session.compile(to: target)
+    #expect(session.moduleInterface == plain)
+    let requirement = SourceFile(name: "API.swift", source: "@MainActor " + api)
+    session.update(requirement)
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    session.update(isolated)
+    let bytes = try session.compile(to: target).bytes
+    let fresh = try compiler.compile(sources: [requirement, isolated], to: target)
+    #expect(bytes == fresh.bytes)
+    let both = session.moduleInterface
+    let valid = try #require(both)
+    let data = try JSONEncoder().encode(valid)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    #expect(try decoded.swiftDeclarations() == valid.swiftDeclarations())
+    let json = String(decoding: data, as: UTF8.self)
+    for (from, to) in [("\"version\":88", "\"version\":87"), ("\"mainActor\":true", "\"mainActor\":false")] {
+        let bad = json.replacingOccurrences(of: from, with: to)
+        #expect(json != bad)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    session.update(call)
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    session.update(isolated)
+    #expect(try session.compile(to: target).bytes == bytes)
+    for suffix in ["struct MainActor {}", "public protocol MainActor { var ready: Bool { get } }",
+                   "@MainActor public func other() -> Int { 1 }", "@MainActor struct Record {}"] {
+        let input = requirement.source + "\n" + isolated.source + "\n" + suffix
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(input, to: target) }
+    }
+}
+
 @Test func protocolDefaultBodies() throws {
     let compiler = Compiler(module: NativeModule("Services", runtime: true))
     let decl = "@MainActor public protocol Sink { func flush() ; func capacity() -> Int }"

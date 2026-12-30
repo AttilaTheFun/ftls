@@ -1427,8 +1427,93 @@ private func verifyBorrowedGetter(_ temp: URL, _ driver: String) throws {
     print("Borrowed Bool witness checks passed")
 }
 
+/// Check isolation in the producer, across the interface and in an
+/// independently compiled Swift witness. No executor hop is needed.
+private func verifyIsolatedGetter(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("Isolated")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func write(_ name: String, _ source: String) throws -> String {
+        let file = dir.appendingPathComponent(name)
+        try source.write(to: file, atomically: true, encoding: .utf8)
+        return file.path
+    }
+    func reject(_ command: [String], _ name: String) throws {
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        check.arguments = command
+        let errors = Pipe()
+        check.standardError = errors
+        try check.run()
+        let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        check.waitUntilExit()
+        guard check.terminationReason == .exit, check.terminationStatus == 1,
+              message.contains("error:"), message.contains(name), message.lowercased().contains("actor") else {
+            throw Failure("expected isolation error for \(name) from \(command): \(message)")
+        }
+    }
+    let api = try write("Status.swift", "@MainActor public protocol Status { var online: Bool { get } }")
+    let read = "public func active(_ item: any Status) -> Bool { item.online }"
+    let good = try write("Read.swift", "@MainActor " + read)
+    let bad = try write("Bad.swift", read)
+    let off = try write("Off.swift", """
+        import Network
+        func invalid(_ value: any Status) -> Bool { active(value) }
+        """)
+    let client = try write("Use.swift", """
+        import Network
+        @MainActor final class Connection: Status {
+            var flag = false
+            var reads = 0
+            var online: Bool {
+                MainActor.preconditionIsolated()
+                reads += 1
+                return flag
+            }
+        }
+        \u{40}main struct Run {
+            @MainActor static func main() {
+                let connection = Connection()
+                for index in 1...32 {
+                    connection.flag.toggle()
+                    let result = active(connection)
+                    precondition(result == connection.flag && connection.reads == index)
+                }
+                print("isolated")
+            }
+        }
+        """)
+    for mode in ["5", "6"] {
+        let flags = ["-swift-version", mode, "-parse-as-library", "-module-name", "Network"]
+        let fast = [driver, "--compatible", "--ftls-runtime"] + flags
+        try reject(["swiftc"] + flags + ["-typecheck", api, bad], "online")
+        try reject(fast + ["-c", api, bad, "-o", dir.appendingPathComponent("bad.o").path], "Status")
+        for producer in ["stock", "ftls"] {
+            let folder = dir.appendingPathComponent("\(producer)-\(mode)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            let base = folder.appendingPathComponent("Network").path
+            let object = base + ".o", binary = base + ".swiftmodule"
+            if producer == "stock" {
+                try run(["swiftc"] + flags + ["-whole-module-optimization", "-emit-module",
+                        "-emit-module-path", binary, "-c", api, good, "-o", object])
+            } else {
+                let header = base + ".swiftinterface"
+                try run(fast + ["-emit-module-interface-path", header, "-c", api, good, "-o", object])
+                try run(["swiftc", "-frontend", "-compile-module-from-interface", header,
+                         "-module-name", "Network", "-o", binary])
+            }
+            let consumer = ["swiftc", "-swift-version", mode, "-parse-as-library", "-I", folder.path]
+            try reject(consumer + ["-typecheck", off], "active")
+            let executable = folder.appendingPathComponent("use").path
+            try linkNative(consumer + [client, object, "-o", executable])
+            guard try run([executable]) == "isolated" else { throw Failure("isolated witness") }
+        }
+    }
+    print("MainActor Bool witness checks passed in Swift 5 and 6")
+}
+
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try verifyBorrowedGetter(temp, driver)
+    try verifyIsolatedGetter(temp, driver)
     let dir = temp.appendingPathComponent("WireABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }

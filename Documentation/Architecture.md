@@ -129,6 +129,15 @@ single getter read, optionally preceded by `return`. The input cannot
 be copied, captured, returned or passed on. These readers stay out
 of ordinary scalar overload resolution.
 
+Interface 88 adds explicit `@MainActor` isolation to the reader.
+The protocol can be plain or isolated. An isolated protocol requires
+an isolated reader. The compiler checks this before lowering and
+checks it again when consuming a serialized module. Stock clients see
+`@_Concurrency.MainActor` on the exported function. The Swift symbol
+and calling convention are unchanged. The caller must already be on
+the main actor, so the synchronous read needs no executor hop. Other
+isolated functions and general cross-actor calls remain unsupported.
+
 The checked instruction carries the witness slot. The conformance
 descriptor occupies slot zero. Each method or getter contributes one
 slot, and a writable callback property contributes two more for its

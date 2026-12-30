@@ -53,7 +53,8 @@ while these features are missing.
    the opposite call direction on inline, boxed and class conformers.
    [Linked text cleanup](Progress.md#linked-visor-text-cleanup) reaches
    142 implementations plus four descriptor-only files out of 348.
-   Next, preserve actor isolation and support class-bound protocols
+   [Main-actor getters](Progress.md#main-actor-getters) preserve isolation
+   in the caller's Swift interface. Next, support class-bound protocols
    for calls such as `network.hasVPN` in AgentServerConnection.
    Before accepting asynchronous callbacks, verify ownership across
    suspension on normal return, error and cancellation.
