@@ -1597,6 +1597,16 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             public static let neither = Options(y: false)
         }
 
+        public struct Swapped: Equatable {
+            public var x: Bool
+            public var y: Bool
+            public init(x: Bool, y: Bool) {
+                self.x = y
+                self.y = x
+            }
+            public static let selected = Swapped(x: true, y: false)
+        }
+
         public struct Reading: Equatable, Sendable {
             public var live: Bool
             public var count: Int
@@ -1675,6 +1685,13 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(Mirror(reflecting: item).children.compactMap { $0.value as? Bool } == [x, y])
         }
         precondition(start.pointee == Options())
+        precondition(!Swapped.selected.x && Swapped.selected.y)
+        for x in [false, true] {
+            for y in [false, true] {
+                let value = Swapped(x: x, y: y)
+                precondition(value.x == y && value.y == x)
+            }
+        }
         @inline(never) func check<T: Equatable>(_ x: T, _ y: T, _ expected: Bool) {
             precondition((x == y) == expected)
             let values: [T??] = [nil, .some(nil), .some(.some(x)), .some(.some(y))]
