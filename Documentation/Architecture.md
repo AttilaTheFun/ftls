@@ -251,6 +251,29 @@ writes zero on failure. FTLS therefore rejects that public initializer
 for this layout. An internal conversion remains callable within FTLS.
 The driver reports the missing entry point for stock Swift callers.
 
+### Borrowing wide records on Linux ARM64
+
+Interface 94 permits a getter that returns a payload enum to borrow
+a record containing embedded fields beyond the former limit of 248
+internal words. The record limit remains 500. Converting initializers
+still use the old limit because they also own the incoming enum.
+
+Swift passes the receiver by address in x20. Before calling the FTLS
+body, the wrapper expands the receiver into the stack space reserved
+for outgoing arguments and the enum result. It then reads the words
+in order. The first eight integer arguments and first eight floating
+arguments go into separate register banks. Each spill writes to a
+slot at or below the word just read. The wrapper checks that the
+store stays below the result area and never overwrites unread data.
+The caller retains ownership of the receiver throughout the call.
+
+The load and store instructions address one 64-bit register at a
+time. Their unsigned 12-bit immediate counts eight-byte words, so the
+largest offset is 32,760 bytes. The encoder places the word index in
+bits 10 through 21. Stack adjustment uses a separate 12-bit immediate
+in bytes. Keeping the frame aligned to 16 bytes limits it to 510 words
+(4,080 bytes), well within range of each load and store.
+
 ### Bounded arrays in standalone functions
 
 Standalone ARM64 and Wasm code accepts `[Int]`, arrays of plain

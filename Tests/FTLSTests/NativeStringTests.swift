@@ -810,6 +810,78 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(crowded, to: .arm64(.linux)) }
 }
 
+@Test(arguments: [247, 248, 249, 455, 457, 499, 500, 501])
+func payloadGetterWidths(_ width: Int) throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Wire", runtime: true))
+    // A required String, one or two optional children (183 lanes each),
+    // then enough optional scalar fields to reach the requested width.
+    let children = width > 400 ? 2 : 1
+    let rest = width - 2 - 183 * children
+    let numbers = (0...2).first { (rest - 2 * $0).isMultiple(of: 3) }!
+    let strings = (rest - numbers * 2) / 3
+    let source = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        public struct Details: Codable {
+            public var label: String
+            \((0..<60).map { "public var item\($0): String?" }.joined(separator: "\n"))
+            public init(label: String) { self.label = label }
+        }
+        public struct Message: Codable {
+            public var label: String
+            \((0..<children).map { "public var child\($0): Details?" }.joined(separator: "\n"))
+            \((0..<numbers).map { "public var number\($0): Int?" }.joined(separator: "\n"))
+            \((0..<strings).map { "public var item\($0): String?" }.joined(separator: "\n"))
+            public init(label: String) { self.label = label }
+        }
+        """
+    let getter = """
+        extension Message {
+            var packet: Packet { .text(item\(strings - 1) ?? label) }
+        }
+        """
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Message.swift", source: source))
+    session.update(SourceFile(name: "Get.swift", source: getter))
+    if width > 500 {
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+        return
+    }
+    let symbol = "$s4Wire7MessageV6packetAA6PacketOvg"
+    let object = try session.compile(to: target)
+    let notes = session.entryPointNotes
+    #expect(notes.isEmpty)
+    #expect(String(decoding: object.bytes, as: UTF8.self).contains(symbol + "\0"))
+    if width == 500 {
+        // All 500 words here are integer arguments. Eight fit in registers.
+        // The final spill must copy slot 499 into 491 without truncating
+        // either scaled offset. LDR X9, [SP, #3992] then STR X9, [SP, #3928].
+        let lastSpill = Data([0xe9, 0xcf, 0x47, 0xf9, 0xe9, 0xaf, 0x07, 0xf9])
+        #expect(Data(object.bytes).range(of: lastSpill) != nil)
+    }
+    let exposed = getter.replacingOccurrences(of: "var packet:", with: "public var packet:")
+    session.update(SourceFile(name: "Get.swift", source: exposed))
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect((api.version == 94) == (width > 248))
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public var `packet`: `Packet` { get }"))
+    if width > 248 {
+        let conversion = """
+            extension Message {
+                public init?(packet: Packet) {
+                    guard case .text(let s) = packet else { return nil }
+                    self.init(label: s)
+                }
+            }
+            """
+        session.update(SourceFile(name: "Init.swift", source: conversion))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+}
+
 @Test func wideRecordInterfaceRoundTrip() throws {
     let fields = (0..<70).map { "v\($0)" }
     let source = """

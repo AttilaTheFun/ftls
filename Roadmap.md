@@ -67,7 +67,10 @@ while these features are missing.
    [AgentProgramChoice](Progress.md#agentprogramchoice-in-visorheadless)
    brings VisorProtocol to 127 of 135 and the app to 146 implementations.
    Compare test names, skips and reasons alongside the failure count.
-   Check the missing `Envelope.json` getter separately. The eight
+   The [borrowed Envelope getter](Progress.md#borrowed-envelope-getter-on-linux-arm64)
+   is callable from Swift using the mixed application's objects.
+   Coverage remains at 146 implementations and four descriptor-only
+   files. The eight
    remaining VisorProtocol files are `ContainerDisk+JSON`,
    `ContainerAgentProgram`, and the three pairs of records and JSON
    extensions for `ContainerBoxes`, `ContainerStatus` and `ServerControls`.
