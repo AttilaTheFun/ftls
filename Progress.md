@@ -6113,3 +6113,37 @@ SwiftPM passed 287 compiler, ten inventory and 65 differential tests.
 Both parsers matched all 162 selected files. Both Bazel tests and the
 persistent worker passed. Both drivers passed the ARM64 and Wasm
 checks. These results precede integration with the package API.
+
+### VisorSSHService and synthesized error equality
+
+At Visor `a382febf`, the next mixed Linux ARM64 VisorHeadless link
+moved only `VisorSSHService.swift`. Of 348 application files, FTLS
+now supplied 158 with implementations already counted above, **one
+more with synthesized code**, and four descriptor-only files. Of
+20 VisorServices files, twelve had previous implementations, one
+supplied synthesized code and four supplied descriptors alone. The
+three remaining primary inputs were VisorHTTPService, VisorHost and
+VisorNotificationHandler. Stock Swift still emitted all nine binary
+modules and linked the executable.
+
+The SSH source declares two protocols and a public Error enum.
+Its manifest lists no user function bodies. The object and executable
+contained all ten public definitions selected from the stock link,
+including synthesized equality for `VisorSSHError`. The stock
+VisorAgentServer+SSH object referenced its metadata. This verifies
+the boundary. It does not exercise an SSH connection or implement
+the async requirements.
+
+All 1,428 Swift inputs and 190 linked application object digests
+were verified. Each build ran 83 tests, passed 83, skipped 12 and
+failed zero. Names, 34 argument rows and [skip reasons](#containerbox-in-visorheadless)
+matched. So did 18 first reads, 13 static screens and ten named phases.
+Neither executable had a writable and executable load segment.
+
+Interface 125 describes the supported Linux Error layout with
+one String payload case and empty cases. A separate client exercises
+copying, throwing, catching, equality and calls through existential
+protocol results. SwiftPM passed 294 compiler, ten inventory and 66
+differential tests. Both parsers matched 163 of 163 selected files.
+Both Bazel tests, the persistent worker, both correctness drivers
+and the Wasm package checks passed.

@@ -171,6 +171,9 @@ struct ValueIndex: Sendable {
     private(set) var payloadLabels: [ValueType: [String?]] = [:]
     private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
     private(set) var nativeUnions: [String: (layout: UnionLayout, accessor: Int)] = [:]
+    // These declarations have two ABI words. Keep them out of the three-
+    // word member and projection lowering used by multi-payload enums.
+    private(set) var stringErrors: [String: UnionLayout] = [:]
     private(set) var enumAccessors: [String: Int] = [:]
     private(set) var enumRead = 0
     private(set) var listReaders: [String: Int] = [:]
@@ -323,6 +326,7 @@ struct ValueIndex: Sendable {
                 }
             }
         }
+        var errorEnums = Set<String>()
         for (fileIndex, tree) in trees.enumerated() {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
@@ -361,6 +365,15 @@ struct ValueIndex: Sendable {
                 }
                 for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable", "Error", "CustomStringConvertible"].contains(tree.text(base)) {
                     if tree.text(base) == "Error", wordRecords[tree.text(inheritance)]?.errorConformance == true { continue }
+                    if tree.text(base) == "Error", runtime, target == .arm64(.linux), module?.enumBodies == false {
+                        let name = tree.text(inheritance)
+                        if tree.publicNominals.contains(name), isIdentifier(name),
+                           tree.equatableEnums.contains(where: { tree.text($0) == name }),
+                           Set(tree.children(inheritance).map(tree.text)).isSubset(of: ["Error", "Equatable", "Sendable"]) {
+                            errorEnums.insert(name)
+                            continue
+                        }
+                    }
                     if tree.text(base) == "CustomStringConvertible", wordRecords[tree.text(inheritance)]?.customDescription == true { continue }
                     if tree.text(base) == "RawRepresentable", wordRecords[tree.text(inheritance)]?.rawString == true { continue }
                     if tree.text(base) == "Identifiable", wordRecords[tree.text(inheritance)]?.identity != nil { continue }
@@ -464,6 +477,17 @@ struct ValueIndex: Sendable {
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             try indexClassEntries(trees, module)
             for tree in trees {
+                for inheritance in tree.inheritances where errorEnums.contains(tree.text(inheritance)) {
+                    for base in tree.children(inheritance) {
+                        let name = tree.text(base)
+                        guard protocols[name] == nil, resolve(name, file: tree.file.name) == nil,
+                              !module.dependencies.contains(where: { dep in
+                                  tree.moduleImports.contains { tree.text($0) == dep.name } && dep.declaresType(name)
+                              }) else {
+                            throw tree.file.error(Int(tree[base].offset), "cannot resolve shadowed \(name)")
+                        }
+                    }
+                }
                 for (item, location) in zip(tree.rootClasses, tree.classOffsets) where item.mainActor == true {
                     guard protocols["MainActor"] == nil, resolve("MainActor", file: tree.file.name) == nil,
                           !module.dependencies.contains(where: { dep in
@@ -486,6 +510,9 @@ struct ValueIndex: Sendable {
                 }
             }
             for fn in tree.functions {
+                if errorEnums.contains(fn.owner) {
+                    throw tree.file.error(fn.offset, "custom members of a public Error enum are unsupported")
+                }
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
                 if fn.mainActorOffset != nil, !classes.isEmpty, fn.parameters.contains(where: {
                     tree.text(tree.children($0).first!) == "any Error"
@@ -514,14 +541,22 @@ struct ValueIndex: Sendable {
             for tree in trees {
                 for id in tree.enumerations where tree.equatableEnums.contains(id) {
                     let name = tree.text(id)
+                    let isError = errorEnums.contains(name)
                     guard tree.publicNominals.contains(name), !name.contains(".") || isNestedFieldType(name),
                           let fields = payloads[.record(name)],
                           let layout = UnionLayout(name: name, cases: tree.children(id).map(tree.text),
                                                    fields: fields, labels: payloadLabels[.record(name)],
                                                    sendable: tree.inheritances.contains(where: {
                                                        tree.text($0) == name && tree.children($0).map(tree.text).contains("Sendable")
-                                                   })),
-                          let prefix = SwiftSymbol.enumContext(module: module.name, name: name) else { continue }
+                                                   }), stringError: isError),
+                          let prefix = SwiftSymbol.enumContext(module: module.name, name: name) else {
+                        if isError { throw tree.file.error(Int(tree[id].offset), "unsupported Error enum layout") }
+                        continue
+                    }
+                    if isError {
+                        stringErrors[name] = layout
+                        continue
+                    }
                     nativeUnions[name] = (layout, imports.count)
                     imports.append(ImportedFunction(payload: prefix + "Ma",
                                                     Signature(parameters: [.nativeUInt], result: .nativeUInt)))

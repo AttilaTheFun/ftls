@@ -1,3 +1,46 @@
+// A single String payload on ARM64 Linux leaves the first 4096 values
+// of its object word for empty cases and extra inhabitants. None of
+// these own a String, even if a stale first word is still present.
+private func containsStringPayload(_ value: UnsafeRawPointer) -> Bool {
+    value.load(fromByteOffset: 8, as: UInt.self) >= 4096
+}
+
+@_silgen_name("ftls1_stringEnum_destroy")
+public func destroyStringEnum(_ value: UnsafeMutableRawPointer, _ type: Any.Type) {
+    if containsStringPayload(value) {
+        value.assumingMemoryBound(to: String.self).deinitialize(count: 1)
+    }
+}
+
+@_silgen_name("ftls1_stringEnum_copy")
+public func copyStringEnum(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                           _ type: Any.Type) -> UnsafeMutableRawPointer {
+    if containsStringPayload(source) {
+        destination.initializeMemory(as: String.self, to: source.assumingMemoryBound(to: String.self).pointee)
+    } else {
+        destination.copyMemory(from: source, byteCount: MemoryLayout<String>.size)
+    }
+    return destination
+}
+
+@_silgen_name("ftls1_stringEnum_assign")
+public func assignStringEnum(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                             _ type: Any.Type) -> UnsafeMutableRawPointer {
+    if destination == source { return destination }
+    destroyStringEnum(destination, type)
+    return copyStringEnum(destination, source, type)
+}
+
+@_silgen_name("ftls1_stringEnum_takeAssign")
+public func takeStringEnum(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                           _ type: Any.Type) -> UnsafeMutableRawPointer {
+    if destination != source {
+        destroyStringEnum(destination, type)
+        destination.copyMemory(from: source, byteCount: MemoryLayout<String>.size)
+    }
+    return destination
+}
+
 // The ARM64 ELF multi-payload layout stores a Swift value at byte zero
 // and a discriminant at byte 16. Only read the active payload. In
 // particular neither padding nor an empty case owns a reference.

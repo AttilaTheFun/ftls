@@ -384,7 +384,7 @@ do
         */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorDictationService.swift|\
         */VisorLaunchSettings.swift|*/VisorMicrophone.swift|*/VisorNetworkService.swift|\
         */VisorNotificationID.swift|*/VisorNotificationService.swift|\
-        */VisorSSHHop.swift|*/VisorSettingsService.swift|*/VisorSocketService.swift|*/VisorTextCleanup.swift|*/VisorWidgetService.swift)
+        */VisorSSHHop.swift|*/VisorSSHService.swift|*/VisorSettingsService.swift|*/VisorSocketService.swift|*/VisorTextCleanup.swift|*/VisorWidgetService.swift)
             set -- "$@" "$path" ;;
         *) set -- "$@" --stock-primary "$path" ;;
     esac
@@ -400,7 +400,7 @@ stock actions and the FTLS textual interface. Check all three action
 arguments against the original `SwiftCompile` action. The FTLS driver
 accepts either mode for the supported native subset. A standalone
 invocation without `-swift-version` continues to emit a Swift 6 header.
-FTLS emits one object for eight value files and eight protocol files.
+FTLS emits one object for eight value files and nine protocol files.
 For `VisorLaunchSettings`, compare the key list and prefix with a stock
 build. Check that `values(in:prefix:)` filters unknown keys, skips empty
 values and accepts the unprefixed names when the caller passes `""`.
@@ -426,8 +426,14 @@ and the two kept-value helpers. Compare both a conformer using the
 defaults and a conformer overriding the secret operations. Trace the
 writes, including a failed readback. A failed migration must preserve
 the earlier plain setting.
+The ninth, `VisorSSHService`, declares two protocols and a String
+payload Error enum. Its source has no function bodies. Verify its
+synthesized equality and conformance definitions against the stock
+executable, then trace the stock caller's relocation to the enum
+metadata in the FTLS object. Count that file separately from files
+which supply only descriptors.
 The registered Swift frontend sees
-all 20 files. Its code generation action selects the remaining four with
+all 20 files. Its code generation action selects the remaining three with
 `-primary-file`. A separate action writes
 the complete binary Swift module, which rules_swift exposes via
 `swift_import`. All types keep their VisorServices module name. A client

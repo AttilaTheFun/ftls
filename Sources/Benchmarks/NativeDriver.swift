@@ -3826,6 +3826,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Protocols.swift", """
+        @MainActor public protocol Loader: AnyObject {
+            func fetch(_ names: [String], keys: [String?]) async throws -> any Reply
+        }
+        @MainActor public protocol Reply: AnyObject {
+            var values: [String] { get }
+            func length(of index: Int) async throws -> Int
+        }
+        public enum Issue: Error, Equatable, Sendable {
+            case cancelled
+            case reason(String)
+            case invalid
+        }
         @MainActor public protocol Journal {
             var changed: (@MainActor () -> Void)? { get set }
             func read(_ key: String) -> String
@@ -3948,6 +3960,70 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Escape the entry attribute so SwiftPM sees only the benchmark driver as the entry point.
     try write("Dispatch.swift", """
         import WireABI
+        @MainActor final class Output: Reply {
+            let values: [String]
+            init(_ values: [String]) { self.values = values }
+            func length(of index: Int) async throws -> Int { values[index].count }
+        }
+        @MainActor final class LoaderImpl: Loader {
+            func fetch(_ names: [String], keys: [String?]) async throws -> any Reply {
+                if names.count != keys.count { throw Issue.cancelled }
+                if names.count == 0 { throw Issue.invalid }
+                guard let key = keys.last! else { throw Issue.reason(names.last!) }
+                return Output(names + [key])
+            }
+        }
+        @inline(never) func exerciseErrors<T: Error & Equatable>(_ values: [T]) {
+            precondition(MemoryLayout<T>.size == 16 && MemoryLayout<T>.stride == 16)
+            precondition(MemoryLayout<T?>.size == 16 && MemoryLayout<T??>.stride == 16)
+            var copy = values
+            var optional: [T?] = [nil] + values.map(Optional.some)
+            var boxes: [Any] = []
+            for i in values.indices {
+                let x = values[i]
+                precondition(x._code == i && x._userInfo == nil)
+                for j in values.indices {
+                    let y = values[j]
+                    precondition((x == y) == (i == j))
+                    copy[j] = x
+                    boxes.append(copy[j])
+                    precondition(copy[j] == x)
+                    optional[j] = y
+                    precondition(optional[j] == y)
+                    optional[j] = nil
+                    precondition(optional[j] == nil)
+                }
+            }
+            precondition(boxes.count == values.count * values.count)
+            for i in boxes.indices {
+                precondition((boxes[i] as! T) == values[i / values.count])
+            }
+        }
+        @MainActor @inline(never) func exerciseLoader(_ loader: any Loader, _ text: String) async throws {
+            let result = try await loader.fetch(["one", text], keys: [nil, "two"])
+            precondition(result.values == ["one", text, "two"])
+            let length = try await result.length(of: 1)
+            precondition(length == text.count)
+            let failures: [Issue] = [.reason(text), .cancelled, .invalid]
+            exerciseErrors(failures)
+            for i in failures.indices {
+                do {
+                    _ = try await loader.fetch(i == 2 ? [] : [text], keys: i == 0 ? [nil] : [])
+                    fatalError("missing throw")
+                } catch let issue as Issue {
+                    precondition(issue == failures[i])
+                    precondition(issue._domain.hasSuffix(".Issue"))
+                    if case .reason(let value) = issue {
+                        precondition(value == text)
+                        precondition(Mirror(reflecting: issue).children.first?.label == "reason")
+                    } else {
+                        precondition(Mirror(reflecting: issue).children.isEmpty)
+                    }
+                }
+            }
+            precondition(Issue.reason("é") == .reason("e\\u{301}"))
+            precondition(Issue.reason("") != .cancelled && Issue.invalid != .cancelled)
+        }
         @MainActor final class Notebook: Journal {
             var changed: (@MainActor () -> Void)?
             var entries: [String: String] = [:]
@@ -4003,6 +4079,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 precondition(visitor.capacity() == 42 && plus.enabled())
                 precondition(!visitor.reconnects && plus.weight == 12)
                 let text = String(repeating: "é", count: 150)
+                try await exerciseLoader(LoaderImpl(), text)
+                try await exerciseLoader(LoaderImpl(), "")
                 let notebook = Notebook()
                 precondition(record(notebook, text, "first") == "first")
                 notebook.write("saved." + text, contents: text)
@@ -4054,6 +4132,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(a != clone && a[0] != a[1] && a[1] != a[2] && a[2] != a[3])
         }
         let long = String(repeating: CommandLine.arguments[1], count: 48)
+        indirect(Issue.reason(long), Issue.cancelled)
+        indirect(Issue.invalid, Issue.reason(long))
         \#(calls)
         let volume = Volume(count: 3, start: 1 << 34, end: 1 << 42)
         let mount = Mount(name: long, label: long, volume: volume, path: long)
