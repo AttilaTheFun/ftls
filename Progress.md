@@ -4164,6 +4164,11 @@ on both sides of an append. Execution on a clean machine is pending.
 
 ### Sequential record edits
 
+The CI fixture starts with 32 rows. A late overflow must preserve the
+entire page. On the same instance, compare 32 successive clear and
+repopulate actions against stock Swift, committing each successful
+candidate for the next call. The ID counter survives each clear.
+
 A snapshot action can clear a vector and append twice through calls to
 the same method. Each edit sees the current count, keys and scalar
 values. The guest checks every step before publishing any candidate

@@ -341,6 +341,64 @@ private func verifySnapshotActions(_ temp: URL) throws {
         try Data(compiler.compile(source)).write(to: path)
         return path.path
     }
+    // Run the same helper twice per action, then use the committed bank
+    // as the next input. The caller owns commit and the untouched slots.
+    let replay = try guest("results = []; round = 0; finished = false; add(); add()", fuel: 512, state: """
+        @State private var nextID = 0
+        @State private var finished = false
+        @State private var best = 0
+        private func add() {
+            results.append(Entry(id: nextID, points: round))
+            nextID += 1
+            round += 1
+        }
+        """)
+    var nextID = 32
+    var round = 17
+    var results = (0..<32).map { (id: $0, points: $0) }
+    func add() {
+        results.append((id: nextID, points: round))
+        nextID += 1
+        round += 1
+    }
+    var frames: [[Int]] = []
+    for _ in 0..<32 {
+        results = []
+        round = 0
+        add()
+        add()
+        frames.append([round, results.count, nextID, 0, 99] + results.flatMap { [$0.id, $0.points] })
+    }
+    let checkReplay = """
+        const assert = require("node:assert/strict");
+        const bytes = require("fs").readFileSync(process.argv[1]);
+        const g = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+        const page = Buffer.from(g.memory.buffer);
+        for (const base of [8192,8448]) {
+            [17,32,2147483646,1,99].forEach((v,i)=>page.writeUInt32LE(v,base+8*i));
+        }
+        for (const base of [9216,12800]) for (let i=0;i<32;i++) {
+            page.writeUInt32LE(i,base+64*i);
+            page.writeUInt32LE(i,base+64*i+8);
+        }
+        const before = Buffer.from(page);
+        assert.throws(g.ftls_action3_0, WebAssembly.RuntimeError); // Second increment overflows.
+        assert.ok(page.equals(before));
+        for (const base of [8192,8448]) page.writeUInt32LE(32,base+16);
+        for (const frame of JSON.parse(process.argv[2])) {
+            const expected = Buffer.from(page);
+            expected.fill(0,12800,14848);
+            frame.slice(0,5).forEach((v,i)=>expected.writeUInt32LE(v,8448+8*i));
+            frame.slice(5).forEach((v,i)=>expected.writeUInt32LE(v,12800+64*(i>>1)+8*(i&1)));
+            assert.equal(g.ftls_action3_0(),15);
+            assert.ok(page.equals(expected), "mismatched reset for nextID " + frame[2]);
+            page.copy(page,8192,8448,8480);
+            page.copy(page,9216,12800,14848);
+        }
+        """
+    let reference = String(decoding: try JSONEncoder().encode(frames), as: UTF8.self)
+    try run(["node", "-e", checkReplay, replay, reference])
+
     // An insertion and a row scan both use the action's scratch locals.
     // The candidate must include both changes, or neither on a late trap.
     let combined = try guest("selected.insert(4); round += 1; results.append(Entry(id: round, points: round))",
