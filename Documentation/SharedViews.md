@@ -42,6 +42,7 @@ overflow traps even if a later assignment would overwrite the result.
 Only the last value reaches the candidate bank. The action returns
 one mask bit per affected slot, even when its final value equals its
 initial value. Repeated scalar writes need no new wire operation.
+Record vectors also support repeated writes, as described below.
 Other state types allow one assignment per action.
 
 A screen may have up to 128 assignments across all its buttons. Plan
@@ -601,7 +602,7 @@ refuse the replacement and preserve all prior state. Never install
 a prefix of the list.
 Reject writes outside the selected cells and spans.
 
-An action can replace the vector once with an array of literal
+An action can replace the vector with an array of literal
 memberwise record initializers, or clear it with `[]`. Set the slot
 bit even for an identical replacement, including clearing an empty
 list. Always publish the complete replacement on success.
@@ -617,7 +618,7 @@ at the offending case name during compilation. After return the host
 must also reject duplicate keys, invalid Int encodings, enum tags
 outside 0...case count and noncanonical Bool values.
 
-Reserve one unit of fuel for that assignment. Each action writes at most 32
+Reserve one unit of fuel per assignment. Each action writes at most 32
 distinct slots. A replacement clears exactly 256 candidate cells and
 sets at most 256 literal cells. No work depends on an unbounded count.
 In 3.5, append, removeAll (including filter removal), filter assignment,
@@ -692,7 +693,7 @@ and preserve both installed banks on any failure.
   of .zero, CGSize.zero or CGSize(width:height:) with two signed finite
   literals in −65536...65536. Require 3.6 for a declared size write
   even if the value is always zero. Read-only sizes still require 3.3.
-* A type 7 writer may append one memberwise record or replace one row
+* A type 7 writer may append a memberwise record or replace a row
   by index. Both require minor 6 and use the complete 3.5 candidate
   span, count and mask bit. There is no additional wire operation.
   The host must validate the whole candidate vector before redraw.
@@ -717,15 +718,24 @@ the record bank and the largest possible snapshot. An indexed write
 needs an existing position. The key must differ from every other row's
 key. The old key at the replaced index can stay. Charge one unit per
 row during validation, one per row during the new key check and one
-for the edit. After all checks succeed, clear the 256 candidate cells,
-copy declared fields of live rows, then store the new row. Preserve
-the current bank, zero all padding and unused rows, and return the
-vector bit even when the count is unchanged. On any trap, including
-overflow in a later scalar update, neither bank changes.
+for the edit.
 
-Field assignments, multiple writes to the same vector, filtered removal
-and arbitrary Swift expressions in a record argument still require
-further compiler support.
+An action can combine whole replacements, appends and indexed writes.
+Validate the input vector once before a sequence containing row edits.
+Check each edit against the count and keys left by earlier statements.
+For example, after `tiles = []` and two appends, index 1 exists and the
+two appended IDs must differ. A later clear cannot hide an invalid edit.
+A replaced key is available for reuse on the next append.
+
+After all checks succeed, clear the 256 candidate cells and start with
+the last whole replacement or the declared fields of the original rows.
+Apply subsequent edits in order at their checked positions. Preserve the
+current bank, zero all padding and unused rows, and return the vector bit
+even when the count is unchanged. On any trap, including overflow in a
+later scalar update, neither bank changes.
+
+Field assignments, filtered removal and arbitrary Swift expressions in
+a record argument still require further compiler support.
 
 **View operations.** Use the previous completed target ID, empty text
 and the exact argument counts below. All numeric values must be finite.

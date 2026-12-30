@@ -341,6 +341,64 @@ private func verifySnapshotActions(_ temp: URL) throws {
         try Data(compiler.compile(source)).write(to: path)
         return path.path
     }
+    // Run the same helper twice per action, then use the committed bank
+    // as the next input. The caller owns commit and the untouched slots.
+    let replay = try guest("results = []; round = 0; finished = false; add(); add()", fuel: 512, state: """
+        @State private var nextID = 0
+        @State private var finished = false
+        @State private var best = 0
+        private func add() {
+            results.append(Entry(id: nextID, points: round))
+            nextID += 1
+            round += 1
+        }
+        """)
+    var nextID = 32
+    var round = 17
+    var results = (0..<32).map { (id: $0, points: $0) }
+    func add() {
+        results.append((id: nextID, points: round))
+        nextID += 1
+        round += 1
+    }
+    var frames: [[Int]] = []
+    for _ in 0..<32 {
+        results = []
+        round = 0
+        add()
+        add()
+        frames.append([round, results.count, nextID, 0, 99] + results.flatMap { [$0.id, $0.points] })
+    }
+    let checkReplay = """
+        const assert = require("node:assert/strict");
+        const bytes = require("fs").readFileSync(process.argv[1]);
+        const g = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+        const page = Buffer.from(g.memory.buffer);
+        for (const base of [8192,8448]) {
+            [17,32,2147483646,1,99].forEach((v,i)=>page.writeUInt32LE(v,base+8*i));
+        }
+        for (const base of [9216,12800]) for (let i=0;i<32;i++) {
+            page.writeUInt32LE(i,base+64*i);
+            page.writeUInt32LE(i,base+64*i+8);
+        }
+        const before = Buffer.from(page);
+        assert.throws(g.ftls_action3_0, WebAssembly.RuntimeError); // Second increment overflows.
+        assert.ok(page.equals(before));
+        for (const base of [8192,8448]) page.writeUInt32LE(32,base+16);
+        for (const frame of JSON.parse(process.argv[2])) {
+            const expected = Buffer.from(page);
+            expected.fill(0,12800,14848);
+            frame.slice(0,5).forEach((v,i)=>expected.writeUInt32LE(v,8448+8*i));
+            frame.slice(5).forEach((v,i)=>expected.writeUInt32LE(v,12800+64*(i>>1)+8*(i&1)));
+            assert.equal(g.ftls_action3_0(),15);
+            assert.ok(page.equals(expected), "mismatched reset for nextID " + frame[2]);
+            page.copy(page,8192,8448,8480);
+            page.copy(page,9216,12800,14848);
+        }
+        """
+    let reference = String(decoding: try JSONEncoder().encode(frames), as: UTF8.self)
+    try run(["node", "-e", checkReplay, replay, reference])
+
     // An insertion and a row scan both use the action's scratch locals.
     // The candidate must include both changes, or neither on a late trap.
     let combined = try guest("selected.insert(4); round += 1; results.append(Entry(id: round, points: round))",
@@ -432,6 +490,23 @@ private func verifySnapshotActions(_ temp: URL) throws {
         assert.equal(advanced.cell(8448),10n);
         assert.equal(advanced.cell(12800),9n);
         assert.equal(advanced.cell(12808),9n);
+        refuse(load(10, 0, [])); // The second append exhausts fuel.
+        refuse(load(11, 0, [1])); // Only the second key collides.
+        refuse(load(11, 0, Array.from({length:31}, (_,i)=>i+2)));
+        const grown = load(11, 0, [4]);
+        assert.equal(grown.act(),3);
+        assert.equal(grown.cell(8456),3n);
+        assert.equal(grown.cell(12800),4n);
+        assert.equal(grown.cell(12864),0n);
+        assert.equal(grown.cell(12928),1n);
+        const cleared = load(12, 8, [0,1,2]);
+        assert.equal(cleared.act(),3);
+        assert.equal(cleared.cell(8192),8n);
+        assert.equal(cleared.cell(8448),1n);
+        assert.equal(cleared.cell(8456),2n);
+        assert.equal(cleared.cell(12800),0n);
+        assert.equal(cleared.cell(12864),1n);
+        assert.equal(cleared.cell(12928),0n);
         """
     let reset = "results = []; round += 1"
     var guests = try [guest(reset, fuel: 2), guest(reset, fuel: 512)]
@@ -442,6 +517,9 @@ private func verifySnapshotActions(_ temp: URL) throws {
     guests += try [guest(forwarded, fuel: 2), guest(forwarded, fuel: 512)]
     let twice = forwarded + "; round += 1"
     guests += try [guest(twice, fuel: 3), guest(twice, fuel: 512)]
+    let grow = append + "; results.append(Entry(id: round, points: 2))"
+    guests += try [guest(grow, fuel: 4), guest(grow, fuel: 512),
+                   guest("results = []; round = 0; " + grow, fuel: 512)]
     try run(["node", "-e", script] + guests)
     print("Snapshot action state and trap checks passed")
 }

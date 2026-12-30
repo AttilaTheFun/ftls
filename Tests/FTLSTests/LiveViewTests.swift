@@ -756,14 +756,16 @@ private let standings = #"""
     let append = "results.append(\(row))"
     for source in [append + "; round += 1", "results[round] = \(row)", "results[0] = \(row)",
                    "round += 1; " + append, "round -= 1; results[round] = \(row)",
-                   "round += 1; " + append + "; round += 1"] {
+                   "round += 1; " + append + "; round += 1",
+                   "results = []; " + append + "; round += 1; " + append,
+                   append + "; results[0] = \(row); results = []"] {
         let bytes = try compiler.compile(edit(source))
         #expect(bytes.contains(Array("FTS3".utf8) + [6,0]))
     }
     for (operation, message) in [
         ("round += 1; " + append + "; round = results", "scalar expression"),
         ("round += 1; results.append(ResultRow(id: round, points: 1, leader: round))", "state type"),
-        (append + "; " + append, "one assignment"),
+        (append + "; results[true] = \(row)", "Int literal"),
         ("results.append(row: \(row))", "memberwise"),
         ("results.append(contentsOf: [\(row)])", "memberwise"),
         ("results.append(ResultRow(id: round, points: 1, leader: round))", "state type"),

@@ -53,20 +53,24 @@ extension WebAssembly {
         var scalarFunction = 1
         for range in plan.updates {
             var action = WasmBuffer()
-            let replacement = range.compactMap { plan.replacements[$0] }.first
-            let editIndex = range.first { plan.rowEdits[$0] != nil }
-            let edit = editIndex.flatMap { plan.rowEdits[$0] }
+            let replacement = range.last { plan.replacements[$0] != nil }
+            let edits = range.filter { plan.rowEdits[$0] != nil }
             let targets = plan.targets[range]
+            let batch = edits.count > 1 || (!edits.isEmpty && replacement != nil)
             var locals = 0
-            if let edit {
-                locals = SnapshotPlan.RowEdit.scratchCount + edit.forwarded.count
+            if let index = edits.last, let edit = plan.rowEdits[index] {
+                locals = edit.firstLocal + edit.forwarded.count
             } else if let set = plan.setSlot, targets.contains(set) {
                 locals = 3 // replacement cursor, insertion index, membership
             } else if replacement != nil { locals = 1 }
 
-            // Only plain Int and Bool slots can be assigned repeatedly.
-            // Each needs one working local, distinct from values frozen
-            // at a row edit. Preserve the old bytes for single writes.
+            // Only a multi-edit action needs a temporary key table and
+            // frozen destinations. No host scratch memory is available.
+            let keys = locals
+            let addresses = keys + plan.maximumRows
+            if batch { locals = addresses + range.count }
+
+            // Repeated targets need a working value (count for vectors).
             var working: [Int: Int] = [:]
             var last: [Int: Int] = [:]
             for update in range {
@@ -85,7 +89,17 @@ extension WebAssembly {
             let staged = plan.minor >= 3 || !working.isEmpty
             action.startSnapshot(fuel)
             if let validator { action.local(0x10, validator) }
-            if let edit, edit.forwarded.isEmpty, let vector = plan.vector {
+            if batch, let vector = plan.vector {
+                action.validateRows(plan, slot: vector.slot, key: vector.key)
+                action.readState(vector.slot)
+                action.local(0x21, working[vector.slot]!)
+                for i in 0..<plan.maximumRows {
+                    action.literal(.i32, UInt64(9216 + 64 * i + 8 * vector.key))
+                    action.bytes += [0x28,2,0]
+                    action.local(0x21, keys + i)
+                }
+            } else if let index = edits.first, let edit = plan.rowEdits[index],
+                      edit.forwarded.isEmpty, let vector = plan.vector {
                 action.prepareRow(edit, plan: plan, slot: vector.slot, key: vector.key)
             }
             var mask: UInt32 = 0
@@ -119,17 +133,31 @@ extension WebAssembly {
                 } else if let row = plan.rowEdits[update] {
                     // Wait for earlier scalar results. No candidate writes
                     // can occur before the last trapping instruction.
-                    if !row.forwarded.isEmpty, let vector = plan.vector {
-                        action.prepareRow(row, plan: plan, slot: vector.slot, key: vector.key)
+                    if batch, let vector = plan.vector {
+                        let count = working[target]!
+                        action.prepareNextRow(row, plan: plan, key: vector.key, count: count,
+                                              keys: keys, address: addresses + update - range.lowerBound)
+                        action.consumeFuel()
+                        action.local(0x20, count)
+                    } else {
+                        if !row.forwarded.isEmpty, let vector = plan.vector {
+                            action.prepareRow(row, plan: plan, slot: vector.slot, key: vector.key)
+                        }
+                        action.consumeFuel()
+                        action.readState(target)
                     }
-                    action.consumeFuel()
-                    action.readState(target)
                     if row.index == nil {
                         action.literal(.i32, 1)
                         action.byte(0x6a)
                     }
                 } else if let rows = plan.replacements[update] {
                     action.consumeFuel()
+                    if batch, let vector = plan.vector {
+                        for i in 0..<(rows.count / 8) {
+                            action.literal(.i32, rows[i * 8 + vector.key])
+                            action.local(0x21, keys + i)
+                        }
+                    }
                     action.literal(.i32, UInt64(rows.count / 8))
                 } else {
                     if previous { action.local(0x20, working[target]!) }
@@ -137,10 +165,10 @@ extension WebAssembly {
                     action.local(0x10, scalarFunction)
                     scalarFunction += 1
                 }
-                if let editIndex, update < editIndex, let position = edit?.forwarded.firstIndex(of: target) {
-                    // Freeze the last value seen before the row edit. A
-                    // subsequent assignment must not change the staged row.
-                    action.local(0x22, SnapshotPlan.RowEdit.scratchCount + position)
+                for index in edits where update < index {
+                    if let edit = plan.rowEdits[index], let position = edit.forwarded.firstIndex(of: target) {
+                        action.local(0x22, edit.firstLocal + position)
+                    }
                 }
                 if !final { action.local(0x21, working[target]!) }
                 else if !staged { action.bytes += [0x36,2,0] }
@@ -148,8 +176,18 @@ extension WebAssembly {
             // Keep address/value pairs on the Wasm stack until all
             // checked mutations succeed. Targets are distinct, so reverse
             // store order is unobservable. Older guests retain their bytes.
-            if let edit { action.stageRow(edit) }
-            if let replacement { action.replaceCells(replacement, start: 12_800, end: 14_848) }
+            if let replacement, let rows = plan.replacements[replacement] {
+                action.replaceCells(rows, start: 12_800, end: 14_848)
+            } else if !edits.isEmpty {
+                action.copyRows(fieldCount: plan.fieldLimits.count)
+            }
+            for index in edits where index > (replacement ?? -1) {
+                if batch {
+                    action.local(0x20, addresses + index - range.lowerBound)
+                    action.local(0x21, 4)
+                }
+                action.stageFields(plan.rowEdits[index]!)
+            }
             if staged {
                 for index in range.reversed() where last[targets[index]] == index {
                     switch plan.writes[index] {
@@ -438,11 +476,16 @@ private extension WasmBuffer {
         if preserveMembership { local(0x20, 2) }
         defer { if preserveMembership { local(0x21, 2) } }
         validateRows(plan, slot: slot, key: key)
+        validateInputs(edit, plan: plan)
+        locateRow(edit, plan: plan, slot: slot, key: key)
+    }
+
+    mutating func validateInputs(_ edit: SnapshotPlan.RowEdit, plan: SnapshotPlan) {
         func checkInput(_ input: SnapshotPlan.Source, limit: UInt64, code: inout WasmBuffer) {
             let source: Int
             switch input {
             case .state(let slot): source = slot
-            case .computed(let local): source = edit.forwarded[local - SnapshotPlan.RowEdit.scratchCount]
+            case .computed(let local): source = edit.forwarded[local - edit.firstLocal]
             default: return
             }
             // Validate the full original cell even when an earlier
@@ -457,6 +500,11 @@ private extension WasmBuffer {
         }
         if let index = edit.index {
             checkInput(index, limit: UInt64(UInt32.max), code: &self)
+        }
+    }
+
+    mutating func locateRow(_ edit: SnapshotPlan.RowEdit, plan: SnapshotPlan, slot: Int, key: Int) {
+        if let index = edit.index {
             readSource(index)
             readState(slot)
             byte(0x4f) // i32.ge_u also rejects negative indices
@@ -486,18 +534,68 @@ private extension WasmBuffer {
         endScan(2)
     }
 
+    // Keep just the current keys and each checked destination in locals.
+    // The fields are immutable inputs or scalar snapshots. Replaying their
+    // stores in source order after the final check needs no further scans.
+    mutating func prepareNextRow(_ edit: SnapshotPlan.RowEdit, plan: SnapshotPlan,
+                                 key: Int, count: Int, keys: Int, address: Int) {
+        validateInputs(edit, plan: plan)
+        if let index = edit.index {
+            readSource(index)
+            local(0x22, 4)
+            local(0x20, count)
+        } else {
+            local(0x20, count)
+            local(0x22, 4)
+            literal(.i32, UInt64(plan.maximumRows))
+        }
+        byte(0x4f) // unsigned index >= count, or count >= capacity
+        trapIf()
+        // Local indices in Wasm are static. Only active rows participate
+        // in uniqueness checks. A replacement may retain its own key.
+        for i in 0..<plan.maximumRows {
+            literal(.i32, UInt64(i))
+            local(0x20, count)
+            bytes += [0x49,0x04,0x40] // if i < count
+            consumeFuel()
+            local(0x20, 4)
+            literal(.i32, UInt64(i))
+            byte(0x47)
+            local(0x20, keys + i)
+            readSource(edit.fields[key])
+            bytes += [0x46,0x71]
+            trapIf()
+            byte(0x0b)
+            local(0x20, 4)
+            literal(.i32, UInt64(i))
+            bytes += [0x46,0x04,0x40]
+            readSource(edit.fields[key])
+            local(0x21, keys + i)
+            byte(0x0b)
+        }
+        local(0x20, 4)
+        literal(.i32, 6)
+        byte(0x74)
+        literal(.i32, 9216)
+        byte(0x6a)
+        local(0x21, address)
+    }
+
     // The count, key and every scalar were checked above. Copy only
     // described fields, keeping padding and the rest of the bank zero.
-    mutating func stageRow(_ edit: SnapshotPlan.RowEdit) {
+    mutating func copyRows(fieldCount: Int) {
         replaceCells([], start: 12_800, end: 14_848)
         beginScan(0, until: 3)
-        for field in edit.fields.indices {
+        for field in 0..<fieldCount {
             local(0x20, 0)
             local(0x20, 0)
             bytes += [0x29,3,UInt8(field * 8),0x37,3]
             unsigned(3584 + field * 8)
         }
         endScan(0)
+    }
+
+    mutating func stageFields(_ edit: SnapshotPlan.RowEdit) {
         for (field, input) in edit.fields.enumerated() {
             local(0x20, 4)
             readSource(input)

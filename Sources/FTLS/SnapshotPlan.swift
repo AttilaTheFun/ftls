@@ -254,11 +254,16 @@ struct SnapshotPlan: Sendable {
         let fields: [Source]
         // Five cursor and bounds locals precede scalar results in an action.
         static let scratchCount = 5
+        let firstLocal: Int
         let forwarded: [Int]
     }
 
     private func rowEdit(_ mutation: NodeID, record: FileTree.LiveView.Record, live: FileTree.LiveView,
                          earlier: ArraySlice<Int>, tree: FileTree) throws -> RowEdit {
+        // Each edit keeps its own scalar snapshots until the final commit.
+        let firstLocal = earlier.indices.reduce(RowEdit.scratchCount) {
+            $0 + (rowEdits[$1]?.forwarded.count ?? 0)
+        }
         var forwarded: [Int] = []
         func input(_ id: NodeID, as expected: FileTree.LiveView.Record.Field) throws -> Source {
             let offset = Int(tree[id].offset)
@@ -274,7 +279,7 @@ struct SnapshotPlan: Sendable {
                 if earlier.contains(slot) {
                     let position = forwarded.firstIndex(of: slot) ?? forwarded.count
                     if position == forwarded.count { forwarded.append(slot) }
-                    return .computed(RowEdit.scratchCount + position)
+                    return .computed(firstLocal + position)
                 }
                 return .state(slot)
             }
@@ -287,7 +292,7 @@ struct SnapshotPlan: Sendable {
         try memberwise(element, record: record, tree: tree) { field, value in
             fields[field] = try input(value, as: record.fields[field].type)
         }
-        return RowEdit(index: index, fields: fields, forwarded: forwarded)
+        return RowEdit(index: index, fields: fields, firstLocal: firstLocal, forwarded: forwarded)
     }
 
     private func memberwise(_ element: NodeID, record: FileTree.LiveView.Record, tree: FileTree,
