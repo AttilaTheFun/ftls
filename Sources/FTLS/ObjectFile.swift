@@ -233,7 +233,7 @@ struct ObjectFile {
                                             layout: values.nativeUnions[entry.type]!.layout,
                                             fields: values.payloads[.record(entry.type)]!, record: record, parameters: decl.signature.parameters,
                                             consumes: entry.initializer, infallible: entry.infallible == true, accessor: prefix + "Ma",
-                                            text: &table.text, strings: &table.strings)
+                                            hidden: decl.hidden, text: &table.text, strings: &table.strings)
                 }
                 if let (owner, member) = decl.unionEntry, let index = index.values,
                    let symbol = member.symbol(module: api.name, owner: owner) {

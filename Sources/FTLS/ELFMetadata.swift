@@ -817,8 +817,8 @@ extension ELFMetadata {
 }
 
 extension ELFMetadata {
-    private mutating func recordMethod(_ name: String, _ start: Int, _ end: Int, strings: inout Bytes) {
-        globals.words(strings.string(name), 0x00010312)
+    private mutating func recordMethod(_ name: String, _ start: Int, _ end: Int, hidden: Bool = false, strings: inout Bytes) {
+        globals.words(strings.string(name), hidden ? 0x00010212 : 0x00010312)
         globals.quads(start, end - start)
     }
 
@@ -901,7 +901,7 @@ extension ELFMetadata {
     mutating func unionEntry(_ entry: UnionEntry?, symbol: String, slot: Int, layout: UnionLayout,
                              fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false, infallible: Bool = false,
                              input: (layout: UnionLayout, fields: [Field?], accessor: String)? = nil,
-                             accessor: String = "", text: inout Bytes, strings: inout Bytes) throws {
+                             accessor: String = "", hidden: Bool = false, text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
         if entry?.form == .storedList {
             recordMember(.init(storedList: symbol), name: symbol, slot: slot, text: &text, strings: &strings)
@@ -1038,7 +1038,7 @@ extension ELFMetadata {
                 text.words(0x7100015f, 0x9a9f1021) // cmp w10,#0 ; csel x1,x1,xzr,ne
                 load(30, frame - 1)
                 text.words(0x910003ff | (frame << 13), 0xd65f03c0)
-                recordMethod(symbol, start, text.count, strings: &strings)
+                recordMethod(symbol, start, text.count, hidden: hidden, strings: &strings)
                 return
             }
             if record.embedded != nil || infallible {
@@ -1050,7 +1050,7 @@ extension ELFMetadata {
                 text.words(0x94000000)
                 load(30, frame - 1)
                 text.words(0x910003ff | (frame << 13), 0xd65f03c0)
-                recordMethod(symbol, start, text.count, strings: &strings)
+                recordMethod(symbol, start, text.count, hidden: hidden, strings: &strings)
                 return
             }
             load(8, saved + 3)
@@ -1134,7 +1134,7 @@ extension ELFMetadata {
         }
         let remaining = frame - spill
         text.words(0xf94003fe | ((remaining - 1) << 10), 0x910003ff | (remaining << 13), 0xd65f03c0)
-        recordMethod(symbol, start, text.count, strings: &strings)
+        recordMethod(symbol, start, text.count, hidden: hidden, strings: &strings)
     }
 
     mutating func integerInitializer(_ name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {

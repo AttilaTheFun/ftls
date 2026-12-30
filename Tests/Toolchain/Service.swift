@@ -17,3 +17,11 @@ public func defaultLabels(_ override: String?) -> Labels {
 public func trimLabel(_ value: String) -> String {
     value.edgeTrimmed
 }
+
+public func decodeLabels(_ value: Packet) -> Labels? {
+    Labels(packet: value)
+}
+
+public func encodeLabels(_ value: Labels) -> Packet {
+    value.packet
+}

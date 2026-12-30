@@ -40,6 +40,19 @@ public struct Labels: Equatable, Sendable {
     }
 }
 
+public enum Packet: Equatable {
+    case empty, count(Int), text(String), rejected(String)
+}
+
+extension Labels {
+    var packet: Packet { .text(label) }
+
+    init?(packet: Packet) {
+        guard case .text(let value) = packet else { return nil }
+        self.init(label: value, detail: "decoded", ending: value)
+    }
+}
+
 extension String {
     var edgeTrimmed: String {
         var text = Substring(self)

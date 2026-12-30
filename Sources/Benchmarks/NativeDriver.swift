@@ -2364,6 +2364,23 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     let compile = [driver, "-module-name", "WireABI", "-parse-as-library", "--compatible", "--ftls-runtime", "-c"]
     try run(compile + ["-emit-module-interface-path", interface, "-o", path("Whole.o")] + inputs)
     try run(compile + ["-output-file-map", path("split.json")] + inputs)
+    // Meter lives in another file. Its internal extension on the map
+    // side owns both the Swift entry points and the FTLS bodies.
+    for object in ["Whole.o", "Map.o", "Meter.o"] {
+        let table = try run(["LC_ALL=C", "readelf", "--wide", "--symbols", path(object)])
+        let rows = table.split(separator: "\n").map { $0.split(whereSeparator: \.isWhitespace) }
+        for suffix in ["AA4TreeOvg", "ACSgAA4TreeO_tcfC"] {
+            let name = "$s7WireABI5MeterV4tree" + suffix
+            for symbol in [name, name + "_ftls"] {
+                let matches = rows.filter { $0.last == symbol[...] }
+                guard matches.count == (object == "Meter.o" ? 0 : 1),
+                      matches.allSatisfy({ $0.count == 8 && $0[3] == "FUNC" && $0[4] == "GLOBAL" &&
+                          $0[5] == "HIDDEN" && $0[6] != "UND" }) else {
+                    throw Failure("invalid internal projection \(symbol) in \(object)")
+                }
+            }
+        }
+    }
     try run(["swiftc", "-frontend", "-compile-module-from-interface", interface, "-module-name", "WireABI",
              "-o", path("WireABI.swiftmodule")])
     try write("main.swift", #"""

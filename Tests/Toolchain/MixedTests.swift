@@ -39,6 +39,22 @@ import Testing
     #expect(choice.sessionID == path)
 }
 
+@Test func mixedPayloadProjections() throws {
+    let long = String(repeating: "🍐 Éclair ", count: 48)
+    for label in ["", "a", long] {
+        let packet = Packet.text(label)
+        var value = try #require(decodeLabels(packet))
+        #expect(value == Labels(label: label, detail: "decoded", ending: label))
+        let encoded = encodeLabels(value)
+        value.label = "updated"
+        #expect(encoded == packet)
+        #expect(encodeLabels(value) == .text("updated"))
+    }
+    for rejected in [Packet.empty, .count(1), .rejected(long)] {
+        #expect(decodeLabels(rejected) == nil)
+    }
+}
+
 @Test func mixedStringGetter() {
     let long = String(repeating: "🌿 Title ", count: 20) + "end"
     for text in ["", "Title", "a b", "e\u{301}", long] {
