@@ -381,12 +381,21 @@ private func verifySnapshotActions(_ temp: URL) throws {
         assert.equal(changed.act(),2);
         assert.equal(changed.cell(12800),9n);
         assert.equal(changed.cell(12808),2n);
+        refuse(load(6, 8, [])); // Scalar computed, no fuel for the append.
+        refuse(load(7, 8, [9])); // Its new ID already exists.
+        const forwarded = load(7, 8, [8]);
+        assert.equal(forwarded.act(),3);
+        assert.equal(forwarded.cell(8448),9n);
+        assert.equal(forwarded.cell(12864),9n);
+        assert.equal(forwarded.cell(12872),9n);
         """
     let reset = "results = []; round += 1"
     var guests = try [guest(reset, fuel: 2), guest(reset, fuel: 512)]
     let append = "results.append(Entry(id: round, points: 1)); round += 1"
     guests += try [guest(append, fuel: 4), guest(append, fuel: 512),
                    guest("results[round] = Entry(id: 9, points: 2)", fuel: 512)]
+    let forwarded = "round += 1; results.append(Entry(id: round, points: round))"
+    guests += try [guest(forwarded, fuel: 2), guest(forwarded, fuel: 512)]
     try run(["node", "-e", script] + guests)
     print("Snapshot action state and trap checks passed")
 }
