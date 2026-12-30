@@ -1089,6 +1089,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     var overlap = try #require(JSONSerialization.jsonObject(with: arrayData) as? [String: Any])
     var entries = try #require(overlap["wordRecords"] as? [[String: Any]])
     let edit = try #require(entries.firstIndex { $0["name"] as? String == "Edit" })
+    let original = entries
     let list = try #require(entries[edit]["list"] as? [String: Any])
     var tag = try #require(entries[edit]["nested"] as? [String: Any])
     tag["index"] = try #require(list["index"] as? Int)
@@ -1098,6 +1099,25 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     overlap["wordRecords"] = entries
     let malformed = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: overlap))
     #expect(throws: CompilerDiagnostic.self) { try malformed.swiftDeclarations() }
+
+    // Keep all legitimate fields covered. Insert one extra child at
+    // the array or enum slot, as either the first or the last child.
+    let primary = try #require(original[edit]["embedded"] as? [String: Any])
+    let others = try #require(original[edit]["additionalEmbedded"] as? [[String: Any]])
+    let payload = try #require(original[edit]["nested"] as? [String: Any])
+    for occupied in [list, payload] {
+        var duplicate = primary
+        duplicate["index"] = try #require(occupied["index"] as? Int)
+        for children in [[duplicate, primary] + others, [primary] + others + [duplicate]] {
+            var changed = original
+            changed[edit]["embedded"] = children[0]
+            changed[edit]["additionalEmbedded"] = Array(children.dropFirst())
+            overlap["wordRecords"] = changed
+            let bytes = try JSONSerialization.data(withJSONObject: overlap)
+            let decoded = try JSONDecoder().decode(ModuleInterface.self, from: bytes)
+            #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+        }
+    }
 
     for type in ["[String]", "[String:String]?", "[Labels]?", "[String]?\n    public var other: [String]?"] {
         let invalid = array.replacingOccurrences(of: "names: [String]?", with: "names: " + type)

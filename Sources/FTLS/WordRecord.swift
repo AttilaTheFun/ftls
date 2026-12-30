@@ -1136,7 +1136,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 isIdentifier(String(child.type.dropFirst(name.count + 1)))
             guard fields.indices.contains(i), child.type != name, isIdentifier(child.type) || localChild,
                   hasCoders || localChild || child.required != true || (storedDefaults ?? 0) & (1 << i) != 0,
-                  !isString(i), !isList(i), !isByte(i), !isOptional(i), !isDouble(i),
+                  !isString(i), !isList(i), !isBool(i), tagField(i) == nil, !isOptional(i), !isDouble(i),
                   (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) || ($0.required == true && optionalRealMask == nil && children.count == 1 && ($0.floatingLanes?.count ?? 0) + (realMask ?? 0).nonzeroBitCount <= 8) }),
                   simpleMembers || optional == 0,
                   simpleMembers || !tags.contains(where: { $0.nullable == true }),
