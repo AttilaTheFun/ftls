@@ -237,8 +237,11 @@ extension Parser {
                 }
                 for mutation in mutations {
                     let target = try liveAction(mutation, properties: properties, slot: live.targets.count, shared: shared)
-                    guard !live.targets[start...].contains(target) else {
-                        throw tree.file.error(Int(tree[mutation].offset), "expected one assignment per state slot")
+                    if live.targets[start...].contains(target) {
+                        switch properties[target].kind {
+                        case .int, .bool: break
+                        default: throw tree.file.error(Int(tree[mutation].offset), "expected one assignment per nonscalar state slot")
+                        }
                     }
                     if properties[target].record != nil {
                         if tree[mutation].kind == .invoke || tree[tree.children(mutation).first!].kind == .subscriptCall {

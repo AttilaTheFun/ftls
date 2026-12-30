@@ -35,13 +35,20 @@ lexical sibling position within each parent and gives each conditional
 arm a separate range. Structural edits can change these IDs. State
 migration uses property names independently of view identity.
 
-A button can change several properties. Each assignment can read only
-its own prior value and literals. Writing a slot twice is rejected.
+A button can change several properties. Each Int or Bool assignment
+can read its own latest value and literals. Repeated assignments run
+in source order, including inside called methods. An intermediate
+overflow traps even if a later assignment would overwrite the result.
+Only the last value reaches the candidate bank. The action returns
+one mask bit per affected slot, even when its final value equals its
+initial value. Repeated scalar writes need no new wire operation.
+Other state types allow one assignment per action.
+
 A screen may have up to 128 assignments across all its buttons. Plan
 and action calls refill their fuel budget on entry. Nil selects a
 default budget of 1,000,000. A call needs one unit plus one per
-assignment and the row costs below. Cross-slot expressions, individual
-row changes and animation events remain future extensions.
+assignment and the row costs below. General cross-slot expressions
+and animation events remain future extensions.
 
 The view parser retains single named parameters and complete blocks
 for chained trailing closures on members. This covers the syntax of
@@ -68,8 +75,9 @@ A root button action can call a screen method such as `reset()`
 with no parameters and an omitted or explicit `Void` result. These
 methods can call one another directly. The compiler expands calls
 in statement order and checks the combined action, including the
-one-write-per-slot limit. Each screen permits 1024 action calls
-across all expanded buttons, with at most 32 active methods.
+limits on total writes and repeated assignments. Each screen permits
+1024 action calls across all expanded buttons, with at most 32
+active methods.
 There are no extra exports or host callbacks. Passing arguments,
 returning early and calling an action while rendering are unsupported.
 
@@ -699,7 +707,9 @@ literal or Int state. If an earlier statement assigned a scalar used
 by a row edit, the edit sees the new value. Moving `nextID += 1`
 before the append above therefore gives the tile the incremented ID.
 The guest keeps those results in private Wasm locals until every check
-passes. Each slot can still be written only once per action.
+passes. A later scalar assignment cannot change the row the guest
+has already prepared. For example, incrementing `nextID` before
+and after the append stores the middle value in the row.
 
 Before writing anything the guest checks the current count, field
 ranges, key uniqueness and scalar inputs. An append needs room in both

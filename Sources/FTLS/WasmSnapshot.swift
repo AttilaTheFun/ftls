@@ -54,13 +54,35 @@ extension WebAssembly {
         for range in plan.updates {
             var action = WasmBuffer()
             let replacement = range.compactMap { plan.replacements[$0] }.first
-            let edit = range.compactMap { plan.rowEdits[$0] }.first
+            let editIndex = range.first { plan.rowEdits[$0] != nil }
+            let edit = editIndex.flatMap { plan.rowEdits[$0] }
+            let targets = plan.targets[range]
+            var locals = 0
             if let edit {
-                action.bytes = [1, UInt8(SnapshotPlan.RowEdit.scratchCount + edit.forwarded.count), 0x7f]
-            } else if let set = plan.setSlot, range.contains(where: { plan.targets[$0] == set }) {
-                action.bytes = [1,3,0x7f] // replacement cursor, insertion index, membership
-            } else if replacement != nil { action.bytes = [1,1,0x7f] } // scratch row cursor
-            else { action.byte(0) }
+                locals = SnapshotPlan.RowEdit.scratchCount + edit.forwarded.count
+            } else if let set = plan.setSlot, targets.contains(set) {
+                locals = 3 // replacement cursor, insertion index, membership
+            } else if replacement != nil { locals = 1 }
+
+            // Only plain Int and Bool slots can be assigned repeatedly.
+            // Each needs one working local, distinct from values frozen
+            // at a row edit. Preserve the old bytes for single writes.
+            var working: [Int: Int] = [:]
+            var last: [Int: Int] = [:]
+            for update in range {
+                let slot = targets[update]
+                if last.updateValue(update, forKey: slot) != nil, working[slot] == nil {
+                    working[slot] = locals
+                    locals += 1
+                }
+            }
+            if locals == 0 { action.byte(0) }
+            else {
+                action.byte(1)
+                action.unsigned(locals)
+                action.byte(0x7f)
+            }
+            let staged = plan.minor >= 3 || !working.isEmpty
             action.startSnapshot(fuel)
             if let validator { action.local(0x10, validator) }
             if let edit, edit.forwarded.isEmpty, let vector = plan.vector {
@@ -68,9 +90,11 @@ extension WebAssembly {
             }
             var mask: UInt32 = 0
             for update in range {
-                let target = plan.targets[update]
+                let target = targets[update]
+                let previous = mask & (1 << target) != 0
                 mask |= 1 << target
-                action.literal(.i32, UInt64(8448 + 8 * target))
+                let final = last[target] == update
+                if final { action.literal(.i32, UInt64(8448 + 8 * target)) }
                 if let write = plan.writes[update] {
                     action.consumeFuel()
                     switch write {
@@ -108,23 +132,26 @@ extension WebAssembly {
                     action.consumeFuel()
                     action.literal(.i32, UInt64(rows.count / 8))
                 } else {
-                    action.readState(target)
+                    if previous { action.local(0x20, working[target]!) }
+                    else { action.readState(target) }
                     action.local(0x10, scalarFunction)
                     scalarFunction += 1
                 }
-                if let position = edit?.forwarded.firstIndex(of: target) {
-                    // local.tee leaves the original result on the store stack.
+                if let editIndex, update < editIndex, let position = edit?.forwarded.firstIndex(of: target) {
+                    // Freeze the last value seen before the row edit. A
+                    // subsequent assignment must not change the staged row.
                     action.local(0x22, SnapshotPlan.RowEdit.scratchCount + position)
                 }
-                if plan.minor < 3 { action.bytes += [0x36,2,0] }
+                if !final { action.local(0x21, working[target]!) }
+                else if !staged { action.bytes += [0x36,2,0] }
             }
             // Keep address/value pairs on the Wasm stack until all
             // checked mutations succeed. Targets are distinct, so reverse
             // store order is unobservable. Older guests retain their bytes.
             if let edit { action.stageRow(edit) }
             if let replacement { action.replaceCells(replacement, start: 12_800, end: 14_848) }
-            if plan.minor >= 3 {
-                for index in range.reversed() {
+            if staged {
+                for index in range.reversed() where last[targets[index]] == index {
                     switch plan.writes[index] {
                     case .size:
                         action.bytes += [0x37,3,0,0x37,3,0]

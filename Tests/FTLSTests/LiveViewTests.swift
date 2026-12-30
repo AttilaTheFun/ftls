@@ -181,7 +181,7 @@ private let probe = #"""
     #expect(try compiler.compile(shared) == compiler.compile(twice))
     for (calls, methods, message) in [
         ("advance(1)", nested, "without arguments"),
-        ("advance(); bump()", nested, "one assignment"),
+        ("advance(); count = ready", nested, "scalar expression"),
         ("advance()", "private func advance() { advance() }", "recursive action"),
         ("advance()", "private func advance() { b() }\nprivate func b() { advance() }", "recursive action"),
         ("advance()", "private func advance() { missing() }", "expected one assignment"),
@@ -220,6 +220,23 @@ private let probe = #"""
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(duringRender) }
 }
 
+@Test func sequentialScalarWrites() throws {
+    let compiler = Compiler.snapshotView()
+    func source(_ actions: String) -> String {
+        probe.replacingOccurrences(of: "count += 1; ready = !ready", with: actions)
+    }
+    let nested = source("reset(); step(); step()").replacingOccurrences(of: "var body: some View {", with: """
+        private func reset() { count = 0; ready = false }
+        private func step() { count += 1; ready = !ready }
+        var body: some View {
+        """)
+    let flat = source("count = 0; ready = false; count += 1; ready = !ready; count += 1; ready = !ready")
+    #expect(try compiler.compile(nested) == compiler.compile(flat))
+    let limit = Array(repeating: "count += 1", count: 128).joined(separator: "; ")
+    _ = try compiler.compile(source(limit))
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source(limit + "; count += 1")) }
+}
+
 @Test func snapshotEdits() throws {
     let compiler = Compiler.snapshotView()
     var session = compiler.makeSession()
@@ -234,7 +251,7 @@ private let probe = #"""
     #expect(throws: CompilerDiagnostic.self) { try Compiler.sharedView().compile(probe) }
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(probe, to: .arm64(.linux)) }
     for (from, to) in [("if ready", "if count"), ("if ready", "if missing"),
-                       ("ready = !ready", "count -= 1"), ("ready = !ready", "ready = count > 1"),
+                       ("ready = !ready", "count -= false"), ("ready = !ready", "ready = count > 1"),
                        ("ready = !ready", "ready = 1"), (".light", ".other"),
                        ("spacing: 8", "spacing: 65537")] {
         #expect(throws: CompilerDiagnostic.self, "accepted \(to)") {
@@ -738,12 +755,13 @@ private let standings = #"""
     let row = "ResultRow(id: round, points: -12, leader: true)"
     let append = "results.append(\(row))"
     for source in [append + "; round += 1", "results[round] = \(row)", "results[0] = \(row)",
-                   "round += 1; " + append, "round -= 1; results[round] = \(row)"] {
+                   "round += 1; " + append, "round -= 1; results[round] = \(row)",
+                   "round += 1; " + append + "; round += 1"] {
         let bytes = try compiler.compile(edit(source))
         #expect(bytes.contains(Array("FTS3".utf8) + [6,0]))
     }
     for (operation, message) in [
-        ("round += 1; " + append + "; round += 1", "one assignment"),
+        ("round += 1; " + append + "; round = results", "scalar expression"),
         ("round += 1; results.append(ResultRow(id: round, points: 1, leader: round))", "state type"),
         (append + "; " + append, "one assignment"),
         ("results.append(row: \(row))", "memberwise"),
