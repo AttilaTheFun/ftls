@@ -4923,3 +4923,8 @@ a separate isolated reader of `hasVPN` now reaches the class constraint
 diagnostic. Stock Swift passes that protocol value in two registers.
 Supporting that layout is a separate step. Linked coverage stays at
 142 implementations plus four declaration-only files out of 348.
+
+Swift 6.4.2 on Linux ARM64 passed 241 SwiftPM tests and the two
+reference suites of 10 and 44 tests. Both drivers passed the isolated
+calls and refusals, other native checks and independent Wasm execution.
+Both uncached Bazel targets and the separate worker test passed.
