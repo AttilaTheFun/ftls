@@ -43,6 +43,8 @@ while these features are missing.
 
    The [protocol descriptor check](Progress.md#standalone-visorservices-check)
    exercises two main-actor protocols with conformances built by stock Swift.
+   The [linked app](Progress.md#protocol-metadata-in-visorheadless) now uses
+   FTLS for 140 implementations and two protocol declarations out of 348 files.
    Six VisorServices implementations now exercise Linux Error and
    CustomStringConvertible witnesses and shared tags for multiple empty
    cases. The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)

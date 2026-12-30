@@ -4595,3 +4595,26 @@ On Linux ARM64 with Swift 6.4.2, 237 compiler, 10 inventory and 43
 differential tests passed. The SwiftPM and Bazel drivers passed the
 ARM64 and Wasm checks including snapshot actions and traps. Both
 uncached Bazel targets and the additional worker test passed.
+
+### Protocol metadata in VisorHeadless
+
+At Visor `a382febf`, FTLS still supplies the same **140 implementation
+files out of 348**. It now supplies two more files containing only
+protocol declarations. In VisorServices this means six implementations
+and two declarations among 20 files. The stock primary objects for
+`VisorDictationService` and `VisorWidgetService` left the link, taking
+direct object inputs from 213 to 211. The five FTLS objects still supply
+405 explicit functions, 2,874 strong text symbols and 15 default
+argument generators. Stock Swift emits all nine Visor modules.
+
+In both executables, each protocol registered exactly once with the
+same name, module, class constraint and requirement base offset.
+All seven dictation requirement flags and the widget flag matched in
+order. A separate rules_swift client exercised both protocols on four
+inputs. The headless tests establish linkage and app behavior. They
+do not establish delivery of device services.
+
+Stock and mixed each passed 95 tests. All 18 first reads matched, as
+did 14 static screens, nine named phases across the four dynamic
+screens and six ConnectForm frames. The other clients still matched
+on 152 outputs, 76 JSON cases and 43 box and session cases.
