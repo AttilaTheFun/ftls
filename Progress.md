@@ -4526,3 +4526,33 @@ The compiler also rejects imported layouts that put a payload tag
 and an array in the same field. The client checks nil and empty arrays
 separately, copies and mutates strings while keeping a payload and
 a nested record alive, and checks concrete and generic equality.
+
+On Visor `a382febf`, the linked count rose from **138 to 140 of 348**.
+Only `ServerControlsChange.swift` and `ServerControlsChange+JSON.swift`
+moved back to FTLS, taking VisorProtocol to 124 of 135. The two
+corresponding stock objects disappeared from the link, leaving 213
+direct inputs. The five FTLS objects now contribute 405 explicit
+functions, 2,874 strong text symbols and 15 default argument generators.
+Stock Swift still emits all nine Visor modules.
+
+Stock and mixed each passed 95 uncached tests. The independent clients
+matched stock on 152 outputs, 76 JSON cases and 43 box and session cases.
+Under LLDB the independent mixed client invoked the FTLS box settings
+factory 18 times, JSON getter 36 times and initializer 19 times. The
+headless application linked all three symbols. Its tests do not
+establish those call counts.
+
+The first reads matched for 17 of 18 screens. On the sign-in fixture
+stock showed the alert and mixed showed the chat beneath it. In 48
+additional single starts per build, stock showed that exact chat twice
+and mixed three times. Every other read matched the original alert.
+Visor's own test waits for the sign-in title or the Open Sign-In Page
+button. In 12 further pairs all 24 first reads met that condition and
+the full alerts matched. Both builds agreed on 14 static screens, nine
+named phases across chat, turn, Inspector and sign-in, and six
+ConnectForm frames.
+
+On Linux ARM64 with Swift 6.4.2, SwiftPM passed 236 compiler tests,
+10 inventory tests and 42 differential tests. Both drivers passed
+the ARM64 and Wasm checks, including snapshot state and traps. Both
+uncached Bazel targets and the separate worker test passed.

@@ -31,9 +31,11 @@ while these features are missing.
    [Optional record fields](Progress.md#optional-record-fields-alongside-packed-enums-on-linux-arm64)
    bring both settings files across, reaching 140 of 345. Stock Swift
    still emits all nine modules. Keep first reads alongside the ordered
-   chat, turn and Inspector states. The [box settings baseline](Progress.md#visorheadless-at-a382febf)
+   chat, turn, Inspector and sign-in states. The [box settings baseline](Progress.md#visorheadless-at-a382febf)
    at `a382febf` starts at 138 of 348 with the two changed settings
-   files back on stock. Use the [remaining module blockers](Progress.md#remaining-module-blockers-at-visor-fb1113e8)
+   files back on stock. [Optional String arrays in packed records](Progress.md#optional-string-arrays-in-packed-records)
+   restore both files, reaching 140 of 348.
+   Use the [remaining module blockers](Progress.md#remaining-module-blockers-at-visor-fb1113e8)
    to prioritize main-actor protocols, callback requirements, default
    methods and witness calls. Report files supplying only protocol
    descriptors separately from files supplying method bodies.
