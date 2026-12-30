@@ -432,6 +432,23 @@ private func verifySnapshotActions(_ temp: URL) throws {
         assert.equal(advanced.cell(8448),10n);
         assert.equal(advanced.cell(12800),9n);
         assert.equal(advanced.cell(12808),9n);
+        refuse(load(10, 0, [])); // The second append exhausts fuel.
+        refuse(load(11, 0, [1])); // Only the second key collides.
+        refuse(load(11, 0, Array.from({length:31}, (_,i)=>i+2)));
+        const grown = load(11, 0, [4]);
+        assert.equal(grown.act(),3);
+        assert.equal(grown.cell(8456),3n);
+        assert.equal(grown.cell(12800),4n);
+        assert.equal(grown.cell(12864),0n);
+        assert.equal(grown.cell(12928),1n);
+        const cleared = load(12, 8, [0,1,2]);
+        assert.equal(cleared.act(),3);
+        assert.equal(cleared.cell(8192),8n);
+        assert.equal(cleared.cell(8448),1n);
+        assert.equal(cleared.cell(8456),2n);
+        assert.equal(cleared.cell(12800),0n);
+        assert.equal(cleared.cell(12864),1n);
+        assert.equal(cleared.cell(12928),0n);
         """
     let reset = "results = []; round += 1"
     var guests = try [guest(reset, fuel: 2), guest(reset, fuel: 512)]
@@ -442,6 +459,9 @@ private func verifySnapshotActions(_ temp: URL) throws {
     guests += try [guest(forwarded, fuel: 2), guest(forwarded, fuel: 512)]
     let twice = forwarded + "; round += 1"
     guests += try [guest(twice, fuel: 3), guest(twice, fuel: 512)]
+    let grow = append + "; results.append(Entry(id: round, points: 2))"
+    guests += try [guest(grow, fuel: 4), guest(grow, fuel: 512),
+                   guest("results = []; round = 0; " + grow, fuel: 512)]
     try run(["node", "-e", script] + guests)
     print("Snapshot action state and trap checks passed")
 }
