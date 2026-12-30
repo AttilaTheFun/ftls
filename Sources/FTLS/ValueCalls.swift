@@ -80,6 +80,20 @@ extension ValueChecker {
         guard args.map(\.label) == item.labels else {
             throw error(id, "incorrect argument count or labels for '\(name)'")
         }
+        if let api = item.referenceAPI {
+            let inputs = try zip(args, api.parameters).map { arg, name -> Value in
+                guard let type = resolve(name) else { throw error(id, "unknown imported parameter type '\(name)'") }
+                return try require(arg.value, type)
+            }
+            guard let output = resolve(api.result) else { throw error(id, "unknown imported result '\(api.result)'") }
+            for value in inputs { push(value) }
+            body.code.append(.call(index.functions.count + slot))
+            let result = allocate(output)
+            if item.signature.swiftError { return try throwingResult(result, at: id) }
+            pop(result)
+            if index.managed(output) { return try acceptOwned(result, at: id) }
+            return result
+        }
         if (item.signature.swiftString || item.signature.nullableResult) && !index.runtime {
             throw error(id, "managed results require FTLSRuntime")
         }
@@ -150,6 +164,20 @@ extension ValueChecker {
                 }
                 let inputs = try zip(args, fn.parameters).map { try require($0.value, $1.type) }
                 return try callLocal(fn, inputs, at: id)
+            }
+            if let entry = index.classes[name] {
+                guard args.count == 1, args[0].label == "_", let type = resolve(entry.item.type),
+                      resolve(name) == .object(name) else { throw error(id, "unsupported class initializer '\(name)'") }
+                let value = try require(args[0].value, type)
+                // The allocating entry consumes the field. Pass a fresh +1
+                // when the argument is borrowed from a parameter or binding.
+                if index.managed(type), !consumeTemporary(value) { push(ownedCopy(value)) }
+                else { push(value) }
+                let offset = index.functions.count
+                body.code += [.literal(.nativeUInt, 0), .call(offset + entry.metadata), .call(offset + entry.allocate)]
+                let result = allocate(.object(name))
+                pop(result)
+                return try acceptOwned(result, at: id)
             }
             if index.overloads[name] == nil, !index.imports.isEmpty,
                let result = try importedCall(name, args, at: id) {
@@ -1161,7 +1189,7 @@ extension ValueChecker {
         let searching = configuration.typeChecking == .compatible && candidates.count > 1
         for slot in candidates {
             let fn = index.functions[slot]
-            guard !fn.function.isThrowing, fn.owner == owner, visible(fn), (fn.receiver == nil) == (base == nil),
+            guard !fn.function.isThrowing || (trying && !fn.initializer), fn.owner == owner, visible(fn), (fn.receiver == nil) == (base == nil),
                   fn.function.kind != .getter, fn.function.kind != .typeGetter else { continue }
             var penalty = 0
             if searching {
@@ -1197,7 +1225,13 @@ extension ValueChecker {
                 matches.append((slot, bindings))
             }
         }
-        guard let best = matches.map({ $0.1.count }).min() else { throw error(id, "no matching '\(name)'") }
+        guard let best = matches.map({ $0.1.count }).min() else {
+            if !trying, candidates.contains(where: {
+                let fn = index.functions[$0]
+                return fn.function.isThrowing && !fn.initializer && fn.owner == owner && visible(fn)
+            }) { throw error(id, "call to throwing function '\(name)' requires try") }
+            throw error(id, "no matching '\(name)'")
+        }
         matches.removeAll { $0.1.count != best }
         guard matches.count == 1 else { throw error(id, "ambiguous call to '\(name)'") }
         let (slot, bindings) = matches[0]
@@ -1283,10 +1317,22 @@ extension ValueChecker {
         for value in inputs { push(value) }
         body.code.append(.call(slot))
         let result = allocate(callee.result)
+        if callee.function.isThrowing && !callee.initializer { return try throwingResult(result, at: id) }
         pop(result)
         if callee.mutates { pop(writeback!) }
         if index.managed(result.type) { return try acceptOwned(result, at: id) }
         return result
+    }
+
+    private func throwingResult(_ result: Value, at id: NodeID) throws -> Value {
+        guard trying, info.function.isThrowing, !info.initializer else { throw error(id, "throwing function requires try") }
+        let failure = allocate(.scalar(.nativeUInt))
+        pop(failure)
+        pop(result)
+        body.code += [.get(failure.first), .literal(.nativeUInt, 0), .binary(.ne, .nativeUInt), .branch]
+        propagate(failure)
+        body.code.append(.end)
+        return try acceptOwned(result, at: id)
     }
 
     private var intType: ValueType { .scalar(index.integer) }

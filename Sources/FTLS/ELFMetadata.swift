@@ -404,12 +404,14 @@ struct ELFMetadata {
         let accessor = text.count
         address(.caches, metadata, register: 0, text: &text)
         text.words(0xaa1f03e1, 0xd65f03c0)
+        helpers[s.owner + "Ma"] = firstGlobal + globals.count / 24
         recordMethod(s.owner + "Ma", accessor, text.count, strings: &strings)
 
         let getter = text.count
         text.words(0xf9400a80) // ldr x0, [x20, #16]
         if strong { tailCall("swift_retain", text: &text, strings: &strings) }
         else { text.words(0xd65f03c0) }
+        helpers[s.property + "g"] = firstGlobal + globals.count / 24
         recordMethod(s.property + "g", getter, text.count, strings: &strings)
 
         // The initializing entry consumes its argument. The allocating
@@ -423,6 +425,7 @@ struct ELFMetadata {
         let alloc = external("swift_allocObject", strings: &strings)
         textRelocations.quads(text.count, (alloc << 32) | 283, 0)
         text.words(0x94000000, 0xa8c17be8, 0xf9000808, 0xd65f03c0)
+        helpers[s.initializer + "C"] = firstGlobal + globals.count / 24
         recordMethod(s.initializer + "C", allocate, text.count, strings: &strings)
 
         let destroy = text.count
@@ -737,6 +740,11 @@ extension ELFMetadata {
             isReference = true
             offset = reference + 1
         }
+    }
+
+    mutating func classCall(_ name: String, at offset: Int, strings: inout Bytes) {
+        let symbol = external(name, strings: &strings)
+        textRelocations.quads(offset, (symbol << 32) | 283, 0)
     }
 
     private mutating func external(_ name: String, strings: inout Bytes) -> Int {

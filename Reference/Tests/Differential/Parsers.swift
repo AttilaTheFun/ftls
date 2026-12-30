@@ -467,6 +467,40 @@ func rejection(_ source: String) {
     }
 }
 
+@Test func throwingClassReferences() throws {
+    let source = """
+        public final class Point {
+            public let value: Int
+            public init(_ value: Int) { self.value = value }
+        }
+        public final class Box {
+            public let item: Point
+            public init(_ input: Point) { self.item = input }
+        }
+        public func checked(_ p: Point, _ fail: Bool, _ error: any Error) throws -> Point {
+            let first = Point(42)
+            if fail { throw error }
+            guard p.value > 0 else { return first }
+            return p
+        }
+        public func wrap(_ p: Point, _ fail: Bool, _ error: any Error) throws -> Box {
+            let prior = Box(p)
+            return Box(try checked(prior.item, fail, error))
+        }
+        """
+    let input = SourceFile(name: "Classes.swift", source: source)
+    let a = try NativeParser().parse(input)
+    let b = try SwiftSyntaxParser().parse(input)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(snapshot(a) == snapshot(b))
+    let module = NativeModule("Cells", runtime: true)
+    let options = Configuration(typeChecking: .compatible)
+    let native = try Compiler(configuration: options, module: module).compile(source, to: .arm64(.linux))
+    let reference = try Compiler(configuration: options, parser: SwiftSyntaxParser(), module: module)
+        .compile(source, to: .arm64(.linux))
+    #expect(native == reference)
+}
+
 @Test func errorConformances() throws {
     let file = SourceFile(name: "Refusal.swift", source: """
         public struct Refusal: Error, Sendable, CustomStringConvertible {

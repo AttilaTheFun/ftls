@@ -31,6 +31,11 @@ extension ValueChecker {
             return
         }
         switch value.type {
+        case .object:
+            push(value)
+            let operation = copy ? index.retainObject : index.releaseObject
+            body.code.append(.call(index.functions.count + operation))
+            if copy { pop(value) }
         case .string:
             stringCall(copy ? .copy : .release, value)
             if copy { pop(value) }
@@ -118,5 +123,13 @@ extension ValueChecker {
 
     func releaseOwners(from mark: Int = 0) {
         for value in owners[mark...].reversed() { manage(value, copy: false) }
+    }
+
+    /// The throwing edge owns its error independently. Keep the stacks
+    /// intact while emitting cleanup so the normal edge still owns them.
+    func propagate(_ error: Value) {
+        for value in temporaries.reversed() { manage(value, copy: false) }
+        releaseOwners()
+        body.code += [.literal(.nativeUInt, 0), .get(error.first), .exit]
     }
 }

@@ -16,6 +16,7 @@ enum ValueType: Hashable, Sendable {
     case vector(Int, Scalar)
     case tuple([TupleElement])
     case record(String)
+    case object(String)
     indirect case optional(ValueType)
 
     static let void = Self.scalar(.void)
@@ -38,7 +39,7 @@ enum ValueType: Hashable, Sendable {
         case .collection(let name, let keyed): keyed ? "[String:\(name)]" : "[\(name)]"
         case .scalar(let type): type.spelling
         case .tuple(let parts): "(" + parts.map { ($0.label.map { $0 + ":" } ?? "") + $0.type.name }.joined(separator: ",") + ")"
-        case .record(let name): name
+        case .record(let name), .object(let name): name
         case .vector(let count, let type): "SIMD\(count)<\(type.spelling)>"
         case .optional(let value): value.name + "?"
         }
@@ -110,6 +111,19 @@ struct Callable: Sendable {
 /// of storage in locals and in the private multi-result convention. There
 /// are no interior pointers. Managed fields own standard Swift values.
 struct ValueIndex: Sendable {
+    struct ClassEntry: Sendable {
+        let module: String
+        let item: RootClass
+        let metadata: Int
+        let allocate: Int
+        let getter: Int
+    }
+    private(set) var classes: [String: ClassEntry] = [:]
+    private(set) var retainObject = 0
+    private(set) var releaseObject = 0
+    private(set) var willThrow = 0
+    private(set) var classOperations: Range<Int> = 0..<0
+    private var classImports: [String: Set<String>] = [:]
     let target: Target
     private var types: [String: ValueType] = [:]
     // File-local names never enter the module-wide type namespace.
@@ -406,6 +420,9 @@ struct ValueIndex: Sendable {
             }
         }
         let protocols = Dictionary(uniqueKeysWithValues: trees.flatMap(\.protocols).map { ($0.name, $0) })
+        if runtime, target == .arm64(.linux), let module, !module.enumBodies {
+            try indexClassEntries(trees, module)
+        }
         for tree in trees {
             for ext in tree.publicExtensions where protocols[ext.owner] == nil {
                 throw tree.file.error(ext.offset, "expected a local public protocol for this extension")
@@ -418,7 +435,11 @@ struct ValueIndex: Sendable {
             }
             for fn in tree.functions {
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
-                if let param = tree.existentialParameter(of: fn) {
+                if fn.mainActorOffset != nil, !classes.isEmpty, fn.parameters.contains(where: {
+                    tree.text(tree.children($0).first!) == "any Error"
+                }) { throw tree.file.error(fn.offset, "unsupported @MainActor class function") }
+                if let param = tree.existentialParameter(of: fn),
+                   tree.text(tree.children(param).first!) != "any Error" || classes.isEmpty {
                     let name = String(tree.text(tree.children(param).first!).dropFirst(4))
                     if let offset = fn.mainActorOffset,
                        protocols["MainActor"] != nil || resolve("MainActor", file: tree.file.name) != nil {
@@ -554,6 +575,10 @@ struct ValueIndex: Sendable {
                 }
                 try dependency.validate()
                 for item in dependency.exports {
+                    if let origins = item.classModules,
+                       !origins.allSatisfy({ classes[$0.key]?.module == $0.value }) {
+                        throw tree.file.error(Int(tree[node].offset), "missing class dependency for '\(item.name)'")
+                    }
                     if let owner = item.borrowedProtocol {
                         throw tree.file.error(Int(tree[node].offset), "importing borrowed 'any \(owner)' calls is unsupported")
                     }
@@ -573,6 +598,50 @@ struct ValueIndex: Sendable {
         }
     }
 
+    private mutating func indexClassEntries(_ trees: [FileTree], _ module: NativeModule) throws {
+        let imported = Set(trees.flatMap { tree in tree.moduleImports.map(tree.text) })
+        let local = trees.flatMap(\.rootClasses)
+        let dependencies = module.dependencies.filter { imported.contains($0.name) && $0.rootClasses != nil }
+        guard !local.isEmpty || !dependencies.isEmpty else { return }
+        for tree in trees {
+            classImports[tree.file.name] = Set(tree.moduleImports.map(tree.text)).union([module.name])
+        }
+        let word = Scalar.nativeUInt
+        retainObject = imports.count
+        imports.append(.init(payload: "swift_retain", Signature(parameters: [word], result: word)))
+        releaseObject = imports.count
+        imports.append(.init(payload: "swift_release", Signature(parameters: [word], result: .void)))
+        willThrow = imports.count
+        imports.append(.init(payload: "swift_willThrow", Signature(parameters: [word], result: .void, context: .willThrow)))
+        for (owner, items) in [(module.name, local)] + dependencies.map({ ($0.name, $0.rootClasses ?? []) }) {
+            for item in items {
+                guard classes[item.name] == nil, resolve(item.name) == nil,
+                      let symbols = SwiftSymbol.rootClass(module: owner, item.name, field: item.field, type: item.type)
+                else {
+                    for tree in trees {
+                        if let node = tree.moduleImports.first(where: { tree.text($0) == owner }) {
+                            throw tree.file.error(Int(tree[node].offset), "conflicting class '\(item.name)' from '\(owner)'")
+                        }
+                    }
+                    throw trees[0].file.error(0, "conflicting class '\(item.name)'")
+                }
+                let field: Scalar = item.type == "Int" ? .nativeInt : word
+                let slot = imports.count
+                imports.append(.init(payload: symbols.owner + "Ma", Signature(parameters: [word], result: word)))
+                imports.append(.init(payload: symbols.initializer + "C",
+                                     Signature(parameters: [field, word], result: word, context: .instance)))
+                imports.append(.init(payload: symbols.property + "g",
+                                     Signature(parameters: [word], result: field, context: .instance)))
+                classes[item.name] = ClassEntry(module: owner, item: item, metadata: slot, allocate: slot + 1, getter: slot + 2)
+                types[item.name] = .object(item.name)
+            }
+        }
+        classOperations = retainObject..<imports.count
+        if resolve("Error") == nil && !trees.contains(where: { $0.protocols.contains { $0.name == "Error" } }) {
+            types["any Error"] = .object("any Error")
+        }
+    }
+
     private func reserve(_ name: String, _ file: SourceFile, _ offset: Int) throws {
         guard Scalar.resolve(name, target) == nil, types[name] == nil, aliases[name] == nil,
               !["Self", "SIMD2", "SIMD3", "SIMD4"].contains(name) else {
@@ -587,6 +656,7 @@ struct ValueIndex: Sendable {
     }
 
     func resolve(_ name: String, owner: ValueType? = nil, file: String? = nil, depth: Int = 0) -> ValueType? {
+        if let file, let entry = classes[name], classImports[file]?.contains(entry.module) != true { return nil }
         if name == "Self" { return owner }
         if let file, let key = fileTypes[file]?[name] { return .record(key) }
         if let owner {
@@ -686,7 +756,7 @@ struct ValueIndex: Sendable {
     func managed(_ type: ValueType) -> Bool {
         guard runtime else { return false }
         switch type.payload {
-        case .string, .array, .collection: return true
+        case .string, .array, .collection, .object: return true
         case .tuple(let elements): return elements.contains { managed($0.type) }
         case .record: return layouts[type.payload]?.managed == true
         default: return false
@@ -696,7 +766,7 @@ struct ValueIndex: Sendable {
     func lanes(_ type: ValueType) -> [Scalar] {
         switch type {
         case .string: [.u64, .u64]
-        case .array, .collection: [.nativeUInt]
+        case .array, .collection, .object: [.nativeUInt]
         case .inlineArray(let element):
             [integer] + Array(repeating: lanes(element), count: Self.arrayCapacity).flatMap { $0 }
         case .scalar(let s): s == .void ? [] : [s]
@@ -1023,7 +1093,9 @@ struct ValueIndex: Sendable {
             fn.parameters.count == 1 && owner.map { stringRawValues[$0] != nil } == true &&
             tree.children(fn.parameters[0]).map(tree.text) == ["Decoder", "from"] &&
             tree.inheritances.contains { tree.text($0) == fn.owner && tree.children($0).map(tree.text).contains("Codable") }
-        if fn.isThrowing && !decoder { throw error("throwing function lowering is unsupported") }
+        if fn.isThrowing && !decoder && (classes.isEmpty || fn.kind != .free) {
+            throw error("throwing function lowering is unsupported")
+        }
         if fn.kind == .initializer, let owner, layouts[owner] == nil || cases[owner]?.isEmpty == true {
             throw error("expected an inhabited nominal initializer")
         }
@@ -1041,7 +1113,7 @@ struct ValueIndex: Sendable {
             let parts = tree.children(p)
             let name = tree.text(parts.first!)
             if decoder { return Parameter(label: "from", type: .string, defaultValue: nil) }
-            var resolved = resolve(name, owner: owner, file: scope)
+            var resolved = resolve(name, owner: owner, file: classes[name] == nil ? scope : tree.file.name)
             // Internal calls borrow materialized slice or character lanes.
             // The public failable initializer has a separate ABI conversion.
             if resolved == nil, runtime {
@@ -1059,7 +1131,7 @@ struct ValueIndex: Sendable {
            parameters.map(\.label) == ["rawValue"] {
             throw error("custom String raw initializer is unsupported")
         }
-        guard let result = resolve(fn.result, owner: owner, file: scope) else {
+        guard let result = resolve(fn.result, owner: owner, file: classes[fn.result] == nil ? scope : tree.file.name) else {
             throw error("unknown result type '\(fn.result)'")
         }
         if owner == .fixedInteger {
@@ -1070,6 +1142,11 @@ struct ValueIndex: Sendable {
             integerInitializers[parameter.label] = functions.count
         }
         let info = Callable(tree: tree, function: fn, owner: owner, parameters: parameters, result: result)
+        if fn.isThrowing && !decoder {
+            guard case .object(let name) = result, classes[name] != nil else {
+                throw error("throwing functions require a class result")
+            }
+        }
         let isOperator = fn.name.first.map { "+-*/%&!=<>^|~?".contains($0) } ?? false
         if isOperator {
             guard parameters.count == 2, result != .void, info.receiver == nil,
@@ -1101,8 +1178,12 @@ struct ValueIndex: Sendable {
         guard args.count <= 512, results.count <= 512 else {
             throw info.tree.file.error(info.function.offset, "function exceeds value calling convention limits")
         }
-        let signature = Signature(parameters: args, result: results.first ?? .void,
+        var signature = Signature(parameters: args, result: results.first ?? .void,
                                   moreResults: Array(results.dropFirst()))
+        if info.function.isThrowing && !info.initializer {
+            signature.swiftError = true
+            signature.moreResults.append(.nativeUInt)
+        }
         let name = info.function.name
         let freeCount = overloads[name]?.count { functions[$0].owner == nil }
         let exported = info.owner == nil && freeCount == 1 && (name.first?.isLetter == true || name.first == "_")
