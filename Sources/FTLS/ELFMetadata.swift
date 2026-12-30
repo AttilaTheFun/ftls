@@ -994,6 +994,9 @@ extension ELFMetadata {
             for (i, reg) in [0, 1, 2, 8].enumerated() {
                 text.words(0xf90003e0 | ((saved + i) << 10) | reg)
             }
+        } else if let record, record.directStringLists {
+            // Swift and the private getter both borrow x0...x2 or x0...x3.
+            guard parameters.count == lanes, (3...4).contains(lanes), spill == 0 else { throw error }
         } else if let record, record.scalarFlags != nil {
             guard parameters.count == lanes, spill == 0 else { throw error }
             scalarArguments(record, packed: true, text: &text)
@@ -1102,6 +1105,18 @@ extension ELFMetadata {
             }
         }
         if let record, consumes {
+            if record.directStringLists {
+                // A failed conversion has no initialized payload. Return
+                // all zeroes, including the first required reference word.
+                guard !infallible, (3...4).contains(lanes) else { throw error }
+                for reg in 0..<lanes { mov(reg, 31) }
+                text.words(0x394003e9, 0x34000009 | ((lanes + 1) << 5)) // ldrb w9,[sp] ; cbz w9,restore
+                for reg in 0..<lanes { load(reg, reg + 1) }
+                load(30, frame - 1)
+                text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+                recordMethod(symbol, start, text.count, hidden: hidden, strings: &strings)
+                return
+            }
             if record.scalarFlags != nil {
                 guard !infallible else { throw error }
                 // Optional.none uses the first spare value in the leading

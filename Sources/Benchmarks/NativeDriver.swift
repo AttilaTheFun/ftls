@@ -1720,6 +1720,26 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         }
 
         public enum Packet: Equatable { case empty, count(Int), text(String) }
+        public struct Roster: Codable, Equatable {
+            public var before: [String]
+            public var label: String
+            public var after: [String]
+            public init(before: [String], label: String, after: [String]) {
+                self.before = before
+                self.label = label
+                self.after = after
+            }
+        }
+        extension Roster {
+            public var packet: Packet {
+                if before.count == after.count { return .empty }
+                return .text(label)
+            }
+            public init?(packet: Packet) {
+                guard case .text(let text) = packet else { return nil }
+                self.init(before: [text], label: text, after: [])
+            }
+        }
         extension Reading {
             public var packet: Packet {
                 guard live && !muted && ready && !dirty else { return .empty }
@@ -1813,6 +1833,14 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(((any as! T) == y) == expected)
         }
         precondition(MemoryLayout<Reading>.size == 28 && MemoryLayout<Reading>.stride == 32)
+        precondition(Roster(packet: .empty) == nil && Roster(packet: .count(7)) == nil)
+        for label in ["", "🌿", String(repeating: "α", count: 100)] {
+            let roster = Roster(packet: .text(label))!
+            precondition(roster.before == [label] && roster.label == label && roster.after == [])
+            var copy = roster
+            copy.after.append(label)
+            precondition(copy.packet == .empty && roster[keyPath: \.packet] == .text(label))
+        }
         precondition(MemoryLayout<Reading??>.size == 28 && MemoryLayout<Reading>.alignment == 8)
         precondition(MemoryLayout<Reading>.offset(of: \.sample) == 16)
         precondition(MemoryLayout<Reading>.offset(of: \.dirty) == 27)

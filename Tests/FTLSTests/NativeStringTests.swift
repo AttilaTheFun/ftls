@@ -2519,6 +2519,65 @@ func payloadGetterWidths(_ width: Int) throws {
     }
 }
 
+@Test func directListPayloadProjections() throws {
+    let model = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        public struct Roster: Codable, Equatable {
+            public var before: [String]
+            public var label: String
+            public var after: [String]
+            public init(before: [String], label: String, after: [String]) {
+                self.before = before
+                self.label = label
+                self.after = after
+            }
+        }
+        """
+    let conversion = """
+        extension Roster {
+            public var packet: Packet {
+                if before.count == after.count { return .empty }
+                return .text(label)
+            }
+            public init?(packet: Packet) {
+                guard case .text(let text) = packet else { return nil }
+                self.init(before: [text], label: text, after: [])
+            }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Roster.swift", source: model))
+    for visible in [false, true] {
+        let source = visible ? conversion : conversion.replacingOccurrences(of: "public ", with: "")
+        session.update(SourceFile(name: "Use.swift", source: source))
+        _ = try session.compile(to: .arm64(.linux))
+        let current = session.moduleInterface
+        let api = try #require(current)
+        #expect(api.version == (visible ? 102 : 98))
+        let declarations = try api.swiftDeclarations()
+        #expect(declarations.contains("public init?(") == visible)
+        #expect(declarations.contains("public var `packet`") == visible)
+        var objects: [String: String] = [:]
+        try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+        let object = try #require(objects["Use.swift"])
+        for suffix in ["AA6PacketOvg", "ACSgAA6PacketO_tcfC"] {
+            #expect(object.contains("$s5Model6RosterV6packet" + suffix + "\0"))
+        }
+        if visible {
+            let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+            for (old, new) in [("\"version\":102", "\"version\":98"),
+                               ("\"initializer\":true", "\"initializer\":true,\"infallible\":true")] {
+                let invalid = json.replacingOccurrences(of: old, with: new)
+                #expect(invalid != json)
+                let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+                #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+            }
+        }
+    }
+}
+
 @Test func scalarRecordPayloadProjections() throws {
     let model = """
         public enum Packet: Equatable { case empty, count(Int), text(String) }

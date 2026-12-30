@@ -200,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.projections != nil && $0.directStringLists }) == true { return 102 }
         if records?.contains(where: { record in
             record.directStringLists && record.members?.contains(where: { $0.form == .optionalText }) == true
         }) == true { return 101 }

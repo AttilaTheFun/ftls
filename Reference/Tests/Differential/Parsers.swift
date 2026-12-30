@@ -1516,6 +1516,26 @@ func applicationSources() throws {
             }
         }
         public enum Packet: Equatable { case empty, count(Int), text(String) }
+        public struct Roster: Codable, Equatable {
+            public var before: [String]
+            public var label: String
+            public var after: [String]
+            public init(before: [String], label: String, after: [String]) {
+                self.before = before
+                self.label = label
+                self.after = after
+            }
+        }
+        extension Roster {
+            public var packet: Packet {
+                if before.count == after.count { return .empty }
+                return .text(label)
+            }
+            public init?(packet: Packet) {
+                guard case .text(let text) = packet else { return nil }
+                self.init(before: [text], label: text, after: [])
+            }
+        }
         extension Reading {
             public var packet: Packet {
                 guard live && !muted && ready && !dirty else { return .empty }
