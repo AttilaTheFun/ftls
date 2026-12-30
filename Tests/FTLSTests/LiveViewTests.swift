@@ -205,6 +205,19 @@ private let probe = #"""
     }
     #expect(try compiler.compile(screen("step0()", chain(32))) == direct)
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(screen("step0()", chain(33))) }
+
+    // Count expanded calls even if an empty body contributes no writes.
+    let fanout = (1...9).reduce("private func f0() {}") { declarations, i in
+        declarations + "\nprivate func f\(i)() { f\(i-1)(); f\(i-1)() }"
+    }
+    let inline = "count += 1; ready = !ready"
+    #expect(try compiler.compile(screen("f9(); f0(); " + inline, fanout)) == direct)
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile(screen("f9(); f0(); f0(); " + inline, fanout))
+    }
+    let duringRender = screen("advance()", nested)
+        .replacingOccurrences(of: "if ready {", with: "advance()\nif ready {")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(duringRender) }
 }
 
 @Test func snapshotEdits() throws {
