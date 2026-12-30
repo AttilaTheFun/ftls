@@ -219,7 +219,44 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     }
 }
 
+/// A fixed-layout root class with one immutable word. Its explicit
+/// initializer transfers its only argument into that field.
+public struct RootClass: Codable, Equatable, Sendable {
+    /// Only unescaped identifiers are supported in this grammar.
+    public static func accepts(_ identifier: String) -> Bool {
+        switch identifier {
+        case "_", "Any", "Self", "self", "super", "init", "deinit", "import", "inout",
+             "let", "var", "class", "struct", "protocol", "extension", "enum", "case",
+             "func", "associatedtype", "operator", "typealias", "subscript", "precedencegroup",
+             "private", "fileprivate", "internal", "public", "static", "where", "is", "as",
+             "if", "else", "switch", "default", "guard", "for", "in", "while", "repeat",
+             "continue", "break", "fallthrough", "defer", "return", "do", "catch", "throw",
+             "try", "throws", "rethrows", "true", "false", "nil", "borrowing", "consuming":
+            return false
+        default: return !identifier.hasPrefix("$")
+        }
+    }
+
+    public let name: String
+    public let field: String
+    public let type: String
+    public init(name: String, field: String, type: String) {
+        self.name = name
+        self.field = field
+        self.type = type
+    }
+}
+
 public struct FileTree: Sendable {
+    public private(set) var rootClasses: [RootClass] = []
+    public private(set) var classOffsets: [(name: Int, fieldType: Int)] = []
+
+    public mutating func recordClass(_ item: RootClass, at offset: Int, fieldType: Int) {
+        rootClasses.append(item)
+        classOffsets.append((offset, fieldType))
+        needsValues = true
+    }
+
     public var protocols: [ProtocolDecl] = []
     public var publicExtensions: [(owner: String, offset: Int)] = []
     public var directives: [Directive] = []

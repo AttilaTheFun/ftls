@@ -84,10 +84,12 @@ while these features are missing.
    The [eight VisorServices probes](Progress.md#remaining-visorservices-files-at-a382febf)
    led to [default getters and forwarding](Progress.md#socket-protocol-defaults).
    The application now links 155 implementations plus four descriptor-only
-   files out of 348. Next, establish class
-   layout and ownership across the Swift boundary, including stored
-   properties, initialization, destruction and final and virtual
-   calls. Cover nonescaping closures before storing escaping callbacks.
+   files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
+   exercise one-word storage, strong fields and destruction in a
+   stock client. Next, check cleanup on every exit from generated
+   class-valued code. Enforce exclusive access before enabling mutable
+   properties. Add user initialization and destruction, then final and
+   virtual calls. Cover nonescaping closures before storing escaping callbacks.
    Test with address and thread sanitizers where supported. Then add
    main-actor isolation, followed by suspended calls in VisorAgentServer
    and AgentServerConnection. Specify the ownership of task contexts

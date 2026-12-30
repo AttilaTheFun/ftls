@@ -372,11 +372,115 @@ struct ELFMetadata {
         }
     }
 
+    /// Fixed-layout native root classes. The two header words belong to the
+    /// runtime. Only the payload at offset 16 is touched here.
+    private mutating func emitClass(_ item: RootClass, module: String, strings: inout Bytes,
+                                    text: inout Bytes) throws {
+        guard let s = SwiftSymbol.rootClass(module: module, item.name, field: item.field, type: item.type) else {
+            throw SourceFile(name: module, source: "").error(0, "unsupported class symbols")
+        }
+        let strong = item.type != "Int"
+        let ro = Section.descriptors.rawValue, rw = Section.caches.rawValue
+        let fields = Section.fields.rawValue, refs = Section.typeRefs.rawValue
+        let name = parts[ro].data.string(item.name)
+        let field = parts[ro].data.string(item.field)
+        parts[ro].data.align(8)
+        globals.words(strings.string(s.property + "pWvd"), (Section.descriptors.index << 16) | 0x311)
+        globals.quads(parts[ro].data.count, 8)
+        parts[ro].data.quads(16)
+        globals.words(strings.string(s.property + "pMV"), (Section.descriptors.index << 16) | 0x311)
+        globals.quads(parts[ro].data.count, 4)
+        parts[ro].data.words(0)
+        let descriptor = parts[ro].data.count
+        parts[rw].data.align(8)
+        let metadata = parts[rw].data.count + 24
+        globals.words(strings.string(s.owner + "Mn"), (Section.descriptors.index << 16) | 0x311)
+        globals.quads(descriptor, 60)
+        globals.words(strings.string(s.owner + "N"), (Section.caches.index << 16) | 0x311)
+        globals.quads(metadata, 72)
+        globals.words(strings.string(s.initializer + "CTq"), (Section.descriptors.index << 16) | 0x311)
+        globals.quads(descriptor + 52, 8)
+
+        let accessor = text.count
+        address(.caches, metadata, register: 0, text: &text)
+        text.words(0xaa1f03e1, 0xd65f03c0)
+        recordMethod(s.owner + "Ma", accessor, text.count, strings: &strings)
+
+        let getter = text.count
+        text.words(0xf9400a80) // ldr x0, [x20, #16]
+        if strong { tailCall("swift_retain", text: &text, strings: &strings) }
+        else { text.words(0xd65f03c0) }
+        recordMethod(s.property + "g", getter, text.count, strings: &strings)
+
+        // The initializing entry consumes its argument. The allocating
+        // entry fuses that same store after allocating with the metatype.
+        let initialize = text.count
+        text.words(0xf9000a80, 0xaa1403e0, 0xd65f03c0)
+        recordMethod(s.initializer + "c", initialize, text.count, strings: &strings)
+        let allocate = text.count
+        text.words(0xa9bf7be0, 0xaa1403e0) // save argument and LR, metatype to x0
+        text.words(0xd2800301, 0xd28000e2) // size 24, alignment mask 7
+        let alloc = external("swift_allocObject", strings: &strings)
+        textRelocations.quads(text.count, (alloc << 32) | 283, 0)
+        text.words(0x94000000, 0xa8c17be8, 0xf9000808, 0xd65f03c0)
+        recordMethod(s.initializer + "C", allocate, text.count, strings: &strings)
+
+        let destroy = text.count
+        if strong {
+            text.words(0xa9bf7bf4, 0xf9400a80) // preserve self and LR
+            let release = external("swift_release", strings: &strings)
+            textRelocations.quads(text.count, (release << 32) | 283, 0)
+            text.words(0x94000000, 0xa8c17bf4)
+        }
+        text.words(0xaa1403e0, 0xd65f03c0)
+        recordMethod(s.owner + "fd", destroy, text.count, strings: &strings)
+        let deallocate = text.count
+        text.words(0xa9bf7bf4)
+        let delta = (destroy - text.count) / 4
+        text.words(0x94000000 | (delta & 0x3ffffff), 0xa8c17bf4, 0xd2800301, 0xd28000e2)
+        tailCall("swift_deallocClassInstance", text: &text, strings: &strings)
+        recordMethod(s.owner + "fD", deallocate, text.count, strings: &strings)
+
+        // Native, unique, with a vtable containing the allocating initializer.
+        parts[ro].data.words(0x80000050)
+        parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4))
+        parts[ro].data.u32(UInt32(truncatingIfNeeded: name - descriptor - 8))
+        parts[ro].pointer(to: localCount, offset: accessor)
+        let fieldPosition = parts[fields].data.count
+        parts[ro].pointer(to: Section.fields.symbol, offset: fieldPosition)
+        // No superclass. The metadata address point has three words
+        // before it and nine starting at it. One field offset at word 7,
+        // one initializer vtable entry at word 8.
+        parts[ro].data.words(0, 3, 9, 2, 1, 7, 8, 1, 1)
+        parts[ro].pointer(to: localCount, offset: allocate)
+        let witnesses = external("$sBoWV", strings: &strings)
+        parts[rw].data.quads(0)
+        parts[rw].pointer(to: localCount, offset: deallocate, absolute: true)
+        parts[rw].pointer(to: witnesses, absolute: true)
+        parts[rw].data.quads(0, 0)
+        // Swift class flags, instance address point, size, alignment mask,
+        // total metadata size and metadata address point in bytes.
+        parts[rw].data.words(2, 0, 24, 7, 96, 24)
+        parts[rw].pointer(to: Section.descriptors.symbol, offset: descriptor, absolute: true)
+        parts[rw].data.quads(0, 16)
+        parts[rw].pointer(to: localCount, offset: allocate, absolute: true)
+        parts[Section.registrations.rawValue].pointer(to: Section.descriptors.symbol, offset: descriptor)
+        parts[refs].data.align(2)
+        let ownerRef = parts[refs].data.string(String(s.owner.dropFirst(2)))
+        parts[refs].data.align(2)
+        let fieldRef = parts[refs].data.string(strong ? String(s.fieldType.dropFirst(2)) : "Si")
+        parts[fields].pointer(to: Section.typeRefs.symbol, offset: ownerRef)
+        parts[fields].data.words(0, (12 << 16) | 1, 1, 0)
+        parts[fields].pointer(to: Section.typeRefs.symbol, offset: fieldRef)
+        parts[fields].pointer(to: Section.descriptors.symbol, offset: field)
+    }
+
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord], protocols: [ProtocolDecl],
+                       classes: [RootClass],
                        initializers: [String: (Int, Signature)], identityGetters: [String: IdentityGetter],
                        descriptionGetters: [String: Int], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int, needsRecordTable: Bool) throws {
-        guard needsRecordTable || !owners.isEmpty || !records.isEmpty || !protocols.isEmpty else {
+        guard needsRecordTable || !owners.isEmpty || !records.isEmpty || !protocols.isEmpty || !classes.isEmpty else {
             firstGlobal = 1 + functionCount
             return
         }
@@ -387,7 +491,7 @@ struct ELFMetadata {
         }
 
         let hasCases = !records.isEmpty || owners.contains { !$0.cases.isEmpty }
-        if hasCases {
+        if hasCases || !classes.isEmpty {
             locals.words(0, (1 << 16) | 3) // .text section symbol
             locals.quads(0, 0)
         }
@@ -429,6 +533,9 @@ struct ELFMetadata {
         parts[ro].data.words(0, 0, 4)
         _ = parts[ro].data.string(module)
         for decl in protocols { try emitProtocol(decl, module: module, strings: &strings) }
+        for item in classes {
+            try emitClass(item, module: module, strings: &strings, text: &text)
+        }
         for record in records {
             exported = true
             try emit(record, module: module, getTag: getTag, storeTag: getTag + 1,

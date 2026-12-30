@@ -111,6 +111,14 @@ struct Parser: ~Copyable {
                 }
                 tree.recordMainActor(at: mainActor, declaration: token.offset)
             }
+            if token.text == "class" || token.text == "final" {
+                guard isPublic && token.text == "final" else {
+                    throw error("expected a public final root class")
+                }
+                try rootClass()
+                try separator(atTopLevel: true)
+                continue
+            }
             if isPublic && !["func", "enum", "struct", "protocol", "extension"].contains(token.text) {
                 tree.publicTypeOffset = token.offset
             }
@@ -383,6 +391,54 @@ struct Parser: ~Copyable {
         tree.functions.append(Function(name: property.text, offset: property.offset, parameters: [], result: result,
                                        body: body, owner: owner, kind: .typeGetter,
                                        endOffset: first.offset + first.text.utf8.count, isPublic: isPublic))
+    }
+
+    private mutating func className() throws -> Token {
+        guard RootClass.accepts(token.text) else { throw error("unsupported class identifier '\(token.text)'") }
+        return try name()
+    }
+
+    private mutating func rootClass() throws {
+        try require("final")
+        try require("class")
+        let owner = try className()
+        guard token.text == "{" else { throw error("unsupported class header at '\(token.text)'") }
+        try require("{")
+        guard try take("public") else { throw error("expected public class storage, found '\(token.text)'") }
+        guard token.text == "let" else { throw error("unsupported class member '\(token.text)', expected let") }
+        try require("let")
+        let field = try className()
+        try require(":")
+        let type = try className()
+        if ["?", "!", "=", "{"].contains(token.text) {
+            throw error("unsupported stored class property '\(field.text)' at '\(token.text)'")
+        }
+        try separator()
+        guard try take("public") else { throw error("expected public class initializer, found '\(token.text)'") }
+        guard token.text == "init" else { throw error("unsupported class member '\(token.text)', expected init") }
+        try require("init")
+        try require("(")
+        guard try take("_") else { throw error("expected an unlabeled class initializer argument") }
+        let argument = try className()
+        try require(":")
+        guard token.text == type.text else { throw error("initializer must take the field type '\(type.text)'") }
+        try require(type.text)
+        try require(")")
+        guard try take("{") else { throw error("unsupported class initializer effect '\(token.text)'") }
+        guard token.text == "self" else { throw error("expected a stored property assignment in init") }
+        try require("self")
+        try require(".")
+        try require(field.text)
+        try require("=")
+        try require(argument.text)
+        try separator()
+        guard token.text == "}" else { throw error("unsupported initializer statement '\(token.text)'") }
+        try require("}")
+        try separator()
+        guard token.text == "}" else { throw error("unsupported additional class member '\(token.text)'") }
+        try require("}")
+        tree.recordClass(RootClass(name: owner.text, field: field.text, type: type.text),
+                         at: owner.offset, fieldType: type.offset)
     }
 
     mutating func record(isPublic: Bool, parent: String = "", limited: Bool = false, entry: Int? = nil) throws {

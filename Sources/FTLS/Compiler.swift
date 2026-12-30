@@ -143,14 +143,33 @@ public struct TypeCheckResult: Sendable {
         return trees.map { tree in
             let end = slot + tree.functions.count
             defer { slot = end }
-            return index.declarations[slot..<end].map(\.symbol)
+            return index.declarations[slot..<end].map(\.symbol) + index.classEntries(tree).map(\.symbol)
         }
     }
 
     public var declarationNames: [[String]] {
         trees.map { tree in
             tree.functions.map { fn in fn.owner.isEmpty ? fn.name : fn.owner + "." + fn.name }
+                + index.classEntries(tree).map(\.name)
         }
+    }
+}
+
+extension Index {
+    /// Include the public getter, allocating initializer and deallocator
+    /// even though they have no free-standing function body in the tree.
+    func classEntries(_ tree: FileTree) -> [(name: String, symbol: String)] {
+        guard let module = interface?.name else { return [] }
+        var result: [(String, String)] = []
+        for item in tree.rootClasses {
+            guard let s = SwiftSymbol.rootClass(module: module, item.name, field: item.field, type: item.type) else {
+                preconditionFailure("unvalidated class in native module")
+            }
+            result.append((item.name + "." + item.field, s.property + "g"))
+            result.append((item.name + ".init", s.initializer + "C"))
+            result.append((item.name + ".deinit", s.owner + "fD"))
+        }
+        return result
     }
 }
 
@@ -354,16 +373,17 @@ public struct CompilationSession: ~Copyable {
         return names.map { name in
             let end = slot + parsed[name]!.functions.count
             defer { slot = end }
-            return nativeIndex.declarations[slot..<end].map(\.symbol)
+            return nativeIndex.declarations[slot..<end].map(\.symbol) + nativeIndex.classEntries(parsed[name]!).map(\.symbol)
         }
     }
 
     /// Swift declaration names parallel to definitions(), before ABI
     /// adaptation. An overloaded name can occur more than once.
     public func declarationNames() throws -> [[String]] {
-        guard nativeIndex != nil else { throw noSnapshot() }
+        guard let nativeIndex else { throw noSnapshot() }
         return names.map { file in
             parsed[file]!.functions.map { fn in fn.owner.isEmpty ? fn.name : fn.owner + "." + fn.name }
+                + nativeIndex.classEntries(parsed[file]!).map(\.name)
         }
     }
 
