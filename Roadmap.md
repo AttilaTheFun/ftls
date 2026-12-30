@@ -31,20 +31,24 @@ while these features are missing.
    [Optional record fields](Progress.md#optional-record-fields-alongside-packed-enums-on-linux-arm64)
    bring both settings files across, reaching 140 of 345. Stock Swift
    still emits all nine modules. Keep first reads alongside the ordered
-   chat, turn, Inspector and sign-in states. The [box settings baseline](Progress.md#visorheadless-at-a382febf)
+   chat, turn, Inspector, model refusal and sign-in states.
+   The [box settings baseline](Progress.md#visorheadless-at-a382febf)
    at `a382febf` starts at 138 of 348 with the two changed settings
    files back on stock. [Optional String arrays in packed records](Progress.md#optional-string-arrays-in-packed-records)
    restore both files, reaching 140 of 348.
    Use the [remaining module blockers](Progress.md#remaining-module-blockers-at-visor-fb1113e8)
-   to prioritize callback requirements, default
-   methods and witness calls. Report files supplying only protocol
+   to prioritize default methods and witness calls.
+   Report files supplying only protocol
    descriptors separately from files supplying method bodies.
    Check default argument calls across primary files when moving a type.
 
    The [protocol descriptor check](Progress.md#standalone-visorservices-check)
    exercises two main-actor protocols with conformances built by stock Swift.
-   The [linked app](Progress.md#protocol-metadata-in-visorheadless) now uses
+   The [linked app](Progress.md#protocol-metadata-in-visorheadless) used
    FTLS for 140 implementations and two protocol declarations out of 348 files.
+   [Callback requirements](Progress.md#visorservices-callback-requirements)
+   add two more declarations. Verify calls through protocol values
+   from FTLS, including callback lifetime across suspension.
    For each new pin, [compare language modes](Progress.md#correction-to-the-mixed-visor-language-mode)
    across the original target, both mixed Swift actions, the FTLS action
    and its generated interface before comparing results.
