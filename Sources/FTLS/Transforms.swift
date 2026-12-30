@@ -184,8 +184,11 @@ extension ValueChecker {
         scopes.append([:])
         defer { scopes.removeLast() }
         switch source.type {
-        case .inlineArray(let element) where ["firstIndex", "filter", "removeAll"].contains(method):
-            return try inlinePredicate(id, method, source, element, base: base) { item in
+        case .inlineArray(let element):
+            guard let predicate = ArrayPredicate(rawValue: method) else {
+                throw error(id, "unsupported '\(method)' transform on \(source.type.name)")
+            }
+            return try inlinePredicate(id, predicate, source, element, base: base) { item in
                 scopes[scopes.count - 1][name] = Place(value: item, mutable: false)
                 return try require(expression, .bool)
             }
