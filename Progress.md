@@ -6079,3 +6079,37 @@ Unicode, long values, U+001E and earlier slash-separated identifiers.
 SwiftPM passed 286 compiler, ten inventory and 65 differential tests.
 Both parsers matched all 161 selected sources. Both Bazel tests,
 the persistent worker and ARM64 and Wasm checks with both drivers passed.
+
+### Linked VisorSettingsService
+
+The mixed VisorHeadless build on Linux ARM64 at `a382febf` moved only
+`VisorSettingsService.swift`. FTLS coverage rose from 157 to **158
+implementations plus four descriptor-only files out of 348**. This
+includes twelve implementations and four descriptor-only files in
+VisorServices. Four service primaries and all nine binary Swift
+modules still used stock Swift.
+
+The application link used 191 verified object digests. All 1,428
+Swift inputs matched. The executable and service object contained the
+four protocol extension methods. Relocations in the stock VisorStore,
+AgentServerRecord and VisorAgentServer+SSH objects identified calls
+to both `kept(key:)` and `setKept(key:value:)`. Neither executable
+contained a writable and executable load segment.
+
+The stock and mixed builds each ran and passed 83 tests, skipped 12
+and failed zero. The names, 34 argument rows and [12 skip reasons](#containerbox-in-visorheadless)
+matched. All 18 first reads, 13 static screens and ten named phases
+matched. The real system keychain was outside this check.
+
+Interface 122 supports the synchronous String requirements and
+extension calls used by the settings service. A separate client
+called the unchanged service with a struct using the defaults and
+a class overriding the secret operations. Eight combinations of
+provider, interface and optimization level matched the stock
+client's 2,000 rows each. The cases cover migration, rejected
+writes, Unicode and when the earlier copy is cleared.
+
+SwiftPM passed 287 compiler, ten inventory and 65 differential tests.
+Both parsers matched all 162 selected files. Both Bazel tests and the
+persistent worker passed. Both drivers passed the ARM64 and Wasm
+checks. These results precede integration with the package API.

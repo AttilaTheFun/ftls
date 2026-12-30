@@ -398,6 +398,22 @@ func rejection(_ source: String) {
 
 @Test func protocolRequirements() throws {
     let file = SourceFile(name: "Requirements.swift", source: """
+        @MainActor public protocol Catalog {
+            func read(path: String) -> String
+            func write(path: String, text: String)
+            func cached(path: String) -> String
+        }
+        public extension Catalog {
+            func cached(path key: String) -> String { read(path: "saved/" + key) }
+            func fetch(_ key: String) -> String {
+                let recent: String = cached(path: key)
+                if !recent.isEmpty { return recent }
+                let prior: String = read(path: key)
+                guard !prior.isEmpty else { return "" }
+                write(path: "saved/" + key, text: prior)
+                return prior
+            }
+        }
         public protocol Stream: AnyObject {
             var onChange: (@MainActor () -> Void)? { get set }
             var waiting: (@Sendable (Bool) -> Void)? { get }

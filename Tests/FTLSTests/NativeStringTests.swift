@@ -1834,6 +1834,104 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
     }
 }
 
+@Test(arguments: [false, true])
+func protocolStringMethods(_ optimize: Bool) throws {
+    let decl = """
+        @MainActor public protocol Catalog {
+            var changed: (@MainActor () -> Void)? { get set }
+            func read(path: String) -> String
+            func write(path: String, text: String)
+            func cached(path: String) -> String
+            func cache(path: String, text: String)
+            func combine(_ a: String, second: String, third: String) -> String
+        }
+        """
+    let ext = """
+        public extension Catalog {
+            func cached(path key: String) -> String { read(path: "cache." + key) }
+            func cache(path key: String, text value: String) { write(path: "cache." + key, text: value) }
+            func fetch(_ key: String) -> String {
+                let recent = cached(path: key)
+                if !recent.isEmpty { return recent }
+                let prior = read(path: key)
+                guard !prior.isEmpty else { return "" }
+                cache(path: key, text: prior)
+                if cached(path: key) == prior { write(path: key, text: "") }
+                return prior
+            }
+            func save(_ key: String, _ value: String) {
+                cache(path: key, text: value)
+                if cached(path: key) == value {
+                    if !read(path: key).isEmpty { write(path: key, text: "") }
+                } else {
+                    write(path: key, text: value)
+                }
+            }
+            func joined(_ a: String, with b: String, and c: String) -> String {
+                combine(a, second: b, third: c)
+            }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible, optimize: optimize),
+                            module: NativeModule("Shelf", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    let source = SourceFile(name: "Catalog.swift", source: decl)
+    let methods = SourceFile(name: "Methods.swift", source: ext)
+    session.update(methods)
+    session.update(source)
+    let baseline = try session.compile(to: target).bytes
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 122 && api.exports.isEmpty)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("@_Concurrency.MainActor public func `cached`(`path` `key`: Swift.String) -> Swift.String"))
+    #expect(declarations.contains("public func `save`(_ `key`: Swift.String, _ `value`: Swift.String)\n"))
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let owner = try #require(objects[source.name])
+    let implementation = try #require(objects[methods.name])
+    let symbol = "$s5Shelf7Catalog"
+    #expect(owner.contains(symbol + "Mp\0") && !implementation.contains(symbol + "Mp\0"))
+    for method in ["6cached4pathS2S_tF", "5cache4path4textySS_SStF", "5fetchyS2SF", "4saveyySS_SStF",
+                   "6joined_4with3andS2S_S2StF"] {
+        let name = symbol + "PAAE" + method + "\0"
+        #expect(implementation.contains(name) && !owner.contains(name))
+    }
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":122", "\"version\":121"), ("\"name\":\"value\"", "\"name\":\"self\""),
+                       ("\"name\":\"joined\"", "\"name\":\"_\""), ("\"stringMethods\":[", "\"stringMethods\":[],\"removed\":[")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    let readonly = SourceFile(name: source.name, source: decl.replacingOccurrences(of: "get set", with: "get"))
+    session.update(readonly)
+    let rebuilt = try session.compile(to: target).bytes
+    let fresh = try compiler.compile(sources: [methods, readonly], to: target)
+    #expect(rebuilt == fresh.bytes && rebuilt != baseline)
+    var changed: [String: String] = [:]
+    try session.emitObjects { name, bytes in changed[name] = String(decoding: bytes, as: UTF8.self) }
+    #expect(changed[methods.name] != implementation)
+    session.update(source)
+    for (old, new) in [
+        ("func cached(path key: String)", "func cached(path key: String = \"\")"),
+        ("func save(_ key: String, _ value: String)", "func save(_ key: String, _ value: Int)"),
+        ("write(path: key, text: value)", "write(path: key, other: value)"),
+        ("read(path: key)", "read(path: false)"),
+        ("read(path: key)", "unknown(path: key)"),
+        ("cache(path: key, text: value)", "cache(path: key)"),
+        ("func cached(path key: String) -> String", "func cached(path key: String) throws -> String"),
+        ("func save", "static func save"),
+    ] {
+        session.update(SourceFile(name: methods.name, source: ext.replacingOccurrences(of: old, with: new)))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    session.update(methods)
+    #expect(try session.compile(to: target).bytes == baseline)
+}
+
 @Test func protocolDefaultGetters() throws {
     let compiler = Compiler(module: NativeModule("Services", runtime: true))
     let decl = "@MainActor public protocol Link { var active: Bool { get } ; func size() -> Int }"

@@ -76,6 +76,9 @@ private struct Frame {
             case .witnessBool(_, let layout):
                 savesLink = true
                 depth += 1 - layout.parameters.count
+            case .witnessString(let witness):
+                savesLink = true
+                depth += (witness.returnsString ? 2 : 0) - witness.parameterWords
             case .call(let slot):
                 savesLink = true
                 let callee = index.signature(slot)
@@ -375,8 +378,8 @@ struct ARM64: ~Copyable {
         code.adjustStack(16, allocate: false)
     }
 
-    private mutating func call(_ slot: Int, witness: BorrowedLayout? = nil) {
-        let callee = witness?.getterSignature ?? index.signature(slot)
+    private mutating func call(_ slot: Int, witness: BorrowedLayout? = nil, stringWitness: Signature? = nil) {
+        let callee = stringWitness ?? witness?.getterSignature ?? index.signature(slot)
         let arguments = Arguments(callee, platform)
         let first = stack.count - callee.parameters.count
         let live = min(first, Frame.registers)
@@ -430,7 +433,12 @@ struct ARM64: ~Copyable {
                 }
             }
         }
-        if let witness {
+        if stringWitness != nil {
+            // A generic extension already borrows Self in callee-saved x20.
+            // Its witness table follows the String arguments and metadata.
+            code.access(8, .nativeUInt, 8 * slot, load: true, base: Reg(callee.parameters.count - 1))
+            code.emit(0xd63f0100) // blr x8
+        } else if let witness {
             witnessBool(slot, layout: witness)
         } else {
             if callee.context == .instance {
@@ -586,7 +594,7 @@ struct ARM64: ~Copyable {
         var candidates: [Int] = []
         scan: for op in body.code[start...] {
             switch op {
-            case .call, .witnessBool, .loop: return
+            case .call, .witnessBool, .witnessString, .loop: return
             case .repeatLoop: break scan
             case .set(let i): writes.insert(i)
             case .packed(let p):
@@ -731,6 +739,7 @@ struct ARM64: ~Copyable {
             case .packed(let op): packed(op, body)
             case .call(let slot): call(slot)
             case .witnessBool(let slot, let layout): call(slot, witness: layout)
+            case .witnessString(let witness): call(Int(witness.slot), stringWitness: witness.signature)
             case .exit:
                 if signature.swiftError {
                     let error = pop()

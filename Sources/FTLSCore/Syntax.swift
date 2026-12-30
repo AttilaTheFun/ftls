@@ -207,6 +207,10 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     public var defaultMethods: [String]?
     /// Indices distinguish default implementations of overloaded requirements.
     public var forwardingMethods: [Int]?
+    /// Signatures of synchronous extension methods with String arguments.
+    /// An extension may supply a requirement or add a new method. Only
+    /// requirements occupy witness table entries.
+    public var stringMethods: [Requirement]?
 
     public var hasCallbacks: Bool {
         requirements.contains { $0.callbackProperty != nil || $0.parameters.contains { $0.callback != nil } }

@@ -382,7 +382,7 @@ struct WebAssembly: ~Copyable {
             case .get(let i): instructions.load(i, body)
             case .packed(let op): instructions.packed(op, body)
             case .set(let i): instructions.local(0x21, i)
-            case .witnessBool: preconditionFailure("Swift witnesses require Linux ARM64")
+            case .witnessBool, .witnessString: preconditionFailure("Swift witnesses require Linux ARM64")
             case .call(let i):
                 let slot = callSlots?[i] ?? (i < definitionCount ? i + importCount : i - definitionCount)
                 instructions.local(0x10, slot)

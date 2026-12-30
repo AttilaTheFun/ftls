@@ -242,6 +242,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if protocols?.contains(where: { $0.stringMethods != nil }) == true { return 122 }
         if records?.contains(where: { record in
             record.members?.contains { member in
                 if case .optionalStringPair = member.form { return true }
@@ -673,6 +674,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       SwiftSymbol.protocolContext(module: name, name: item.name) != nil else {
                     throw file.error(0, "unsupported or duplicate protocol '\(item.name)'")
                 }
+                if let methods = item.stringMethods {
+                    guard !methods.isEmpty else { throw file.error(0, "empty protocol String method list") }
+                    for method in methods {
+                        guard let symbol = item.stringSymbol(method, module: name),
+                              symbols.insert(symbol).inserted else {
+                            throw file.error(0, "invalid or duplicate protocol String method")
+                        }
+                    }
+                }
                 if let ordinals = item.forwardingMethods {
                     guard !ordinals.isEmpty, !item.bases.contains("AnyObject") else {
                         throw file.error(0, "invalid protocol forwarding defaults")
@@ -890,6 +900,12 @@ func isIdentifier(_ name: String) -> Bool {
 }
 
 extension ProtocolDecl.Requirement {
+    var stringMethod: Bool {
+        !getter && !isAsync && !isThrowing && callbackProperty == nil &&
+            (result == "String" || result == "Void") && (1...3).contains(parameters.count) &&
+            parameters.allSatisfy { $0.callback == nil && $0.type == "String" }
+    }
+
     // No stack, indirect, floating or owned parameters. Reserve the last
     // two argument registers for the metadata and witness table.
     var forwardWords: Int? {
@@ -911,6 +927,23 @@ extension ProtocolDecl.Requirement {
         guard forwardWords != nil, parameters.count > 1 else { return nil }
         return SwiftSymbol.encode(module: module, enumOwner: nil, name: name, labels: parameters.map(\.label),
                                   parameters: parameters.map(\.type), result: result, instance: true, protocolOwner: owner)
+    }
+}
+
+extension ProtocolDecl {
+    /// The two generic context words follow up to three borrowed Strings.
+    /// Keep extension-only methods separate from the protocol descriptor.
+    func stringSymbol(_ method: Requirement, module: String) -> String? {
+        guard !bases.contains("AnyObject"), method.stringMethod,
+              method.parameters.allSatisfy({ isIdentifier($0.name) && $0.name != "_" && $0.name != "self" }),
+              Set(method.parameters.map(\.name)).count == method.parameters.count else { return nil }
+        let labels = method.parameters.map(\.label)
+        for req in requirements where req.name == method.name && req.parameters.map(\.label) == labels {
+            guard req.stringMethod && req.result == method.result else { return nil }
+        }
+        return SwiftSymbol.encode(module: module, enumOwner: nil, name: method.name, labels: labels,
+                                  parameters: method.parameters.map(\.type), result: method.result,
+                                  instance: true, protocolOwner: name)
     }
 }
 
@@ -1002,17 +1035,18 @@ private extension ProtocolDecl {
             text += "\n"
         }
         text += "}\n"
-        if let ordinals = forwardingMethods {
+        let methods = (forwardingMethods ?? []).map { requirements[$0] } + (stringMethods ?? [])
+        if !methods.isEmpty {
             text += "extension `\(name)` {\n"
-            for ordinal in ordinals {
-                let req = requirements[ordinal]
+            for req in methods {
                 let parameters = req.parameters.map { p in
                     let label = p.label == "_" ? "_" : "`\(p.label)`"
                     let local = p.label == p.name ? "" : " `\(p.name)`"
                     return label + local + ": " + type(p.type)
                 }
                 text += "  " + isolation + "public func `\(req.name)`(" + parameters.joined(separator: ", ") + ")"
-                text += " -> " + type(req.result) + "\n"
+                if req.result != "Void" { text += " -> " + type(req.result) }
+                text += "\n"
             }
             text += "}\n"
         }
@@ -1122,6 +1156,15 @@ extension Index {
                     continue
                 }
                 if let i = protocolIndices[fn.owner] {
+                    if let method = values?.functions[slot].stringExtension?.method {
+                        guard let symbol = protocols[i].stringSymbol(method, module: module.name) else {
+                            throw tree.file.error(fn.offset, "unsupported protocol String method '\(fn.name)'")
+                        }
+                        declarations[slot].linkName = symbol
+                        if protocols[i].stringMethods == nil { protocols[i].stringMethods = [] }
+                        protocols[i].stringMethods?.append(method)
+                        continue
+                    }
                     if let forward = values?.functions[slot].forward {
                         let req = protocols[i].requirements[forward.requirement]
                         guard let symbol = req.forwardSymbol(module: module.name, owner: fn.owner) else {
