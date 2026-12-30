@@ -74,15 +74,30 @@ private struct Adapter: ~Copyable {
                 throw error(modifier, "static class members are unsupported")
             }
             guard let binding = storage.bindings.first,
-                  let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
-                  let type = binding.typeAnnotation?.type.as(IdentifierTypeSyntax.self)?.name,
-                  RootClass.accepts(field), RootClass.accepts(type.text), fields.count < 8,
-                  ["let", "var"].contains(storage.bindingSpecifier.text),
-                  storage.tokens(viewMode: .sourceAccurate).map(\.text) == ["public", storage.bindingSpecifier.text, field, ":", type.text] else {
+                  let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier,
+                  RootClass.accepts(field.text), fields.count < 8,
+                  ["let", "var"].contains(storage.bindingSpecifier.text) else {
                 throw error(member, "expected a public stored property")
             }
-            fields.append(.init(field, type.text, mutable: storage.bindingSpecifier.text == "var"))
-            offsets.append(base + type.offset)
+            let annotation = binding.typeAnnotation?.type.as(IdentifierTypeSyntax.self)?.name
+            var tokens = ["public", storage.bindingSpecifier.text, field.text]
+            if let annotation { tokens += [":", annotation.text] }
+            var initial: RootClass.Initial?
+            if let value = binding.initializer?.value {
+                guard let literal = RootClass.Initial.decimal(value.trimmedDescription) else {
+                    throw error(value, "expected a signed decimal Int default")
+                }
+                initial = literal
+                tokens.append("=")
+                tokens += value.tokens(viewMode: .sourceAccurate).map(\.text)
+            }
+            guard let type = annotation?.text ?? initial?.type, RootClass.accepts(type),
+                  initial == nil || initial?.type == type,
+                  storage.tokens(viewMode: .sourceAccurate).map(\.text) == tokens else {
+                throw error(member, "expected a public stored property")
+            }
+            fields.append(.init(field.text, type, mutable: storage.bindingSpecifier.text == "var", initial: initial))
+            offsets.append(base + (annotation ?? field).offset)
         }
         guard members.count > fields.count,
               let initDecl = members[fields.count].decl.as(InitializerDeclSyntax.self),

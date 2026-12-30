@@ -1908,3 +1908,34 @@ func applicationSources() throws {
         #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(invalid) }
     }
 }
+
+@Test func storedClassDefaults() throws {
+    let source = """
+        @MainActor public final class Counts {
+            public let first = -9223372036854775808
+            public var second: Int = 4
+            public let last: Int
+            public init(last: Int) { self.last = last }
+        }
+        public final class Empty {
+            public var value = 0
+            public init() {}
+        }
+        """
+    let file = SourceFile(name: "Defaults.swift", source: source)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.classFieldOffsets == b.classFieldOffsets)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
+    #expect(native == reference)
+    for (token, replacement) in [("= 4", "= 1 + 1"), ("= 4", "= 9223372036854775808"),
+                                 ("= 4", "= false"), ("Int = 4", "Bool = 4"),
+                                 ("self.last", "self.first"), ("last: Int\n", "last: Int = 2\n")] {
+        let bad = SourceFile(name: file.name, source: source.replacingOccurrences(of: token, with: replacement))
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(bad) }
+        #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
+    }
+}

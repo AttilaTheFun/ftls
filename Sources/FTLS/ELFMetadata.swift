@@ -472,6 +472,12 @@ struct ELFMetadata {
         recordMethod(s.owner + "Ma", accessor, text.count, strings: &strings)
 
         for (i, symbol) in s.fields.enumerated() {
+            if case .integer(let value) = storage[i].initial {
+                let start = text.count
+                loadImmediate(value, register: 0, text: &text)
+                text.words(0xd65f03c0)
+                recordMethod(symbol.property + "pfi", start, text.count, strings: &strings)
+            }
             let strong = storage[i].type != "Int"
             if storage[i].mutable {
                 mutableAccessors(symbol.property, strong: strong, offset: 16 + 8 * i, text: &text, strings: &strings)
@@ -487,24 +493,34 @@ struct ELFMetadata {
 
         // Both entries consume x0...x7 in parameter order. The field map
         // encodes the direct assignments independently of storage order.
+        func defaults(base: Int) {
+            for (slot, field) in storage.enumerated() {
+                if case .integer(let value) = field.initial {
+                    loadImmediate(value, register: 8, text: &text)
+                    text.words(0xf9000008 | (base << 5) | ((2 + slot) << 10))
+                }
+            }
+        }
         let initialize = text.count
+        defaults(base: 20)
         for (reg, arg) in args.enumerated() {
             text.words(0xf9000280 | ((2 + arg.field) << 10) | reg) // str xN, [x20, #offset]
         }
         text.words(0xaa1403e0, 0xd65f03c0)
         recordMethod(s.initializer + "c", initialize, text.count, strings: &strings)
         let allocate = text.count
-        let frame = (8 * (count + 1) + 15) & ~15
+        let frame = (8 * (args.count + 1) + 15) & ~15
         text.words(0xd10003ff | (frame << 10)) // sub sp, sp, #frame
         for reg in args.indices { text.words(0xf90003e0 | (reg << 10) | reg) }
-        text.words(0xf90003fe | (count << 10), 0xaa1403e0) // save LR, metatype to x0
+        text.words(0xf90003fe | (args.count << 10), 0xaa1403e0) // save LR, metatype to x0
         text.words(0xd2800001 | (size << 5), 0xd28000e2)
         classCall("swift_allocObject", at: text.count, strings: &strings)
         text.words(0x94000000)
+        defaults(base: 0)
         for (reg, arg) in args.enumerated() {
             text.words(0xf94003e8 | (reg << 10), 0xf9000008 | ((2 + arg.field) << 10))
         }
-        text.words(0xf94003fe | (count << 10), 0x910003ff | (frame << 10), 0xd65f03c0)
+        text.words(0xf94003fe | (args.count << 10), 0x910003ff | (frame << 10), 0xd65f03c0)
         helpers[s.initializer + "C"] = firstGlobal + globals.count / 24
         recordMethod(s.initializer + "C", allocate, text.count, strings: &strings)
 
@@ -2085,9 +2101,13 @@ extension ELFMetadata {
     }
 
     private func loadImmediate(_ value: Int, register: Int, text: inout Bytes) {
-        text.words(0xd2800000 | ((value & 0xffff) << 5) | register)
+        loadImmediate(Int64(value), register: register, text: &text)
+    }
+
+    private func loadImmediate(_ value: Int64, register: Int, text: inout Bytes) {
+        text.words(0xd2800000 | (Int(value & 0xffff) << 5) | register)
         for part in 1...3 {
-            let bits = (value >> (16 * part)) & 0xffff
+            let bits = Int((value >> (16 * part)) & 0xffff)
             if bits != 0 { text.words(0xf2800000 | (part << 21) | (bits << 5) | register) }
         }
     }

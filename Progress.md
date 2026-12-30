@@ -5902,3 +5902,35 @@ needs default initialization, String and optional storage, restricted
 setters, private fields, NotificationTarget, dictionary operations,
 callbacks and didSet. This standalone check leaves the audited link at
 155 implementations plus four descriptor-only files of 348.
+
+### Stored integer defaults on Linux ARM64
+
+In supported final classes a public stored let or var may specify a
+signed decimal Int literal, including Int.min and Int.max. The type can
+be explicit or inferred. Both parsers check that every other field is
+assigned exactly once from a matching initializer parameter. Explicit
+public init() works when all fields have defaults. A parameter cannot
+replace a default yet. Computed defaults, expressions, unsupported
+literal forms and overflows are refused.
+
+Both initializer entry points use declaration offsets for defaults
+and the parameter map for other fields. Each default also has its Swift
+property initializer symbol. Interface 119 validates this partition
+before lowering. The constructor with no parameters preserves all
+ordinary argument registers for the allocator's use. A default-only
+edit changes the generated object and matches a fresh compile. A
+rejected edit followed by restoring the source restores the object.
+
+At both optimization levels the public symbols matched Swift 6.4.2.
+All 16 combinations of stock and FTLS provider, helper and interface
+passed 4,096 rounds each, including independent allocations, reordered
+reference parameters, extreme literals, mutation and reflection.
+SwiftPM passed 283 compiler tests, ten inventory and 62 differential
+tests including all 159 selected sources. Both Bazel tests, the
+worker and the ARM64 and Wasm checks with both drivers passed.
+
+VisorNotificationHandler still stops at its static shared instance
+at 7:12. It also needs String and optional storage, visibility rules,
+record fields, callbacks, didSet and dictionary access. These are
+compiler probes. The last verified VisorHeadless link remains 155
+implementations and four descriptor-only files out of 348.

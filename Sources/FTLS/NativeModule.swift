@@ -241,6 +241,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if classes?.contains(where: \.hasDefaults) == true { return 119 }
         if classes?.contains(where: { $0.mainActor == true }) == true { return 117 }
         if classes?.contains(where: \.hasLayout) == true { return 116 }
         if exports.contains(where: { $0.classOwner != nil }) { return 115 }

@@ -305,6 +305,71 @@ func verifyMainActorFinalClasses(_ temp: URL, _ driver: String) throws {
     print("MainActor final class checks passed")
 }
 
+func verifyClassDefaults(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("ClassDefaults")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    func write(_ name: String, _ source: String) throws {
+        try source.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", #"""
+        public final class Point {
+            public let origin = -9223372036854775808
+            public var x: Int = 4294967297
+            public let next: Int = 9223372036854775807
+            public init() {}
+            public func update(_ n: Int) { x = n }
+        }
+        public final class Box {
+            public var count = -17
+            public let head: Point
+            public let index: Int
+            public var tail: Point
+            public let bias: Int = 42
+            public init(_ end: Point, index: Int, first: Point) {
+                self.index = index
+                self.tail = end
+                self.head = first
+            }
+        }
+        """#)
+    try write("Access.swift", #"""
+        import Cells
+        public func make(_ i: Int) -> Box {
+            return Box(Point(), index: i, first: Point())
+        }
+        public func bump(_ p: Point) -> Int {
+            p.update(p.x + 1)
+            return p.x
+        }
+        """#)
+    try write("main.swift", #"""
+        import Cells
+        import Access
+        @inline(never) func check(_ i: Int) {
+            let b = make(i)
+            precondition(b.count == -17 && b.index == i && b.bias == 42)
+            precondition(b.head !== b.tail)
+            precondition(b.head.origin == Int.min && b.tail.next == Int.max)
+            precondition(bump(b.tail) == 4294967298 && b.head.x == 4294967297)
+            b.count += 1
+            let p = Point()
+            let other = Box(p, index: i, first: p)
+            precondition(other.head === other.tail && other.count == -17)
+            precondition(b.count == -16 && p.x == 4294967297)
+            if i == 0 {
+                let m = Array(Mirror(reflecting: b).children)
+                precondition(m.map { $0.label } == ["count", "head", "index", "tail", "bias"])
+                precondition(m[0].value as? Int == -16 && (m[1].value as? Point) === b.head)
+            }
+        }
+        for i in 0..<4096 { check(i) }
+        print("4096 default passes")
+        """#)
+    try checkClassModules(dir, driver, sources: ["Cells.swift"], expected: "4096 default passes")
+    print("Class default checks passed")
+}
+
 private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String) throws {
     func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
     let implementations = ["stock", "ftls"]
