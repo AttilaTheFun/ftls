@@ -4427,3 +4427,63 @@ SwiftPM passed 236 compiler, 10 inventory and 42 differential tests.
 Both uncached Bazel targets and the separate FTLS worker test passed.
 Both drivers passed the ARM64 String tests and the integer and
 snapshot checks including independent Wasm execution.
+
+### Optional record fields alongside packed enums on Linux ARM64
+
+At Visor `fb1113e8`, `ServerControlsChange` holds separate optional
+image settings for the Sessions and Admin containers. Its factory
+and JSON conversion must preserve both values independently.
+
+Validate each optional child of a packed payload record. Each must use
+a compact indirect layout with its own spare representation and be absent
+from the initializer parameters. The existing descriptor table carries
+one entry per field. Interface version 82 distinguishes this combination
+from version 76 with just one embedded record.
+
+The interface tests cover a stale size, a duplicate field index, a
+mismatched version, a required child and an explicit child parameter.
+The Linux client compares stock and FTLS offsets, size and stride. Two
+three-string fields flank a four-string field and a packed enum. The
+client copies the record through an array, changes only the fourth string
+and checks both concrete and generic equality before and after clearing
+each child.
+
+FTLS now supplies **140 of 345** linked VisorHeadless implementations,
+up from 138 on the same revision. Only `ServerControlsChange.swift`
+and `ServerControlsChange+JSON.swift` moved to FTLS. VisorProtocol
+reached 124 of 132. The five FTLS objects supply 404 explicit functions,
+2,863 strong text symbols and 15 default argument generators. Stock
+Swift still emits all nine Visor modules.
+
+Stock and mixed each passed 95 uncached tests. The first reads matched
+on 17 of 18 screens. The initial mixed Inspector matched the earlier
+stock read without “Waiting for approval”. The 15 static screens,
+eight named states and six ConnectForm frames matched. The separate
+callers matched stock on 152 outputs and 76 JSON cases. LLDB traced
+96 calls to the image factory, 64 JSON getter calls and 65 JSON
+initializations in the independent caller.
+
+SwiftPM passed 236 compiler tests, 10 inventory tests and 42
+differential tests. Both SwiftPM and Bazel drivers passed the ARM64
+and independent Wasm checks, including snapshot actions and traps.
+Both uncached Bazel test targets and the separate toolchain test
+with the FTLS worker enabled passed.
+
+#### Remaining module blockers at Visor fb1113e8
+
+Standalone replays of the five mixed modules accepted their current
+FTLS inputs. Adding the remaining files exposed these first blockers.
+
+| Module | FTLS files linked | First blocker in the full module |
+| --- | ---: | --- |
+| VisorProtocol | 124/132 | `AgentProgramChoice` needs Codable on its record layout. |
+| VisorServices | 6/20 | `VisorDictationService` declares a main-actor protocol. |
+| MessageCache | 3/10 | `MemoryStorage` is a final class conforming to `MessageStorage`. |
+| VisorClient | 5/69 | `AccountAuthenticator` needs the `AgentServerAuthenticator` conformance. |
+| VisorUI | 2/103 | `AccountSection` declares a main-actor SwiftUI View. |
+
+Smaller probes also stopped at the imported `TranscriptEntry.Role`
+field in MessageCache, the optional labeled tuple result of
+`VisorNotificationID.target(of:)` and the optional dictionary of
+arrays in `ContainerStatus.routes`. These are compilation probes.
+The other four modules account for 11 stock implementations.

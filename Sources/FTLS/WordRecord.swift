@@ -1221,11 +1221,11 @@ struct WordRecord: Codable, Equatable, Sendable {
         if hasPayload {
             // The witness table uses the first optional String's spare
             // object word. All packed values share one inner metadata type.
-            // The optional child uses a compact shape with its own spare
+            // Each optional child has its own compact shape and spare
             // reference. The initializer only receives the explicit fields.
-            if let embedded {
-                guard additionalEmbedded == nil, !embedded.direct, embedded.table == nil,
-                      embedded.required != true, !parameters.contains(embedded.index) else { return false }
+            for field in children {
+                guard !field.direct, field.table == nil, field.required != true,
+                      !parameters.contains(field.index) else { return false }
             }
             guard isNullableString(0), Set(tags.compactMap(\.payload)).count == 1,
                   fields.indices.allSatisfy({ isNullableString($0) || isOptionalBool($0) || tagField($0)?.payload != nil || isEmbedded($0) })

@@ -1023,7 +1023,48 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(api.version == 76)
     let decoded = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
     #expect(try decoded.swiftDeclarations().contains("var `labels`: `Labels`?"))
-    for field in ["public var labels: Labels", "public var labels: Labels?\n    public var more: Labels?"] {
+    let pair = mixed.replacingOccurrences(of: "public var labels: Labels?",
+        with: "public var labels: Labels?\n    public var more: Labels?")
+    session.update(SourceFile(name: "Mixed.swift", source: pair))
+    _ = try session.compile(to: .arm64(.linux))
+    let pairSnapshot = session.moduleInterface
+    let pairAPI = try #require(pairSnapshot)
+    #expect(pairAPI.version == 82)
+    let data = try JSONEncoder().encode(pairAPI)
+    let imported = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try imported.swiftDeclarations()
+    #expect(declarations.contains("var `labels`: `Labels`?"))
+    #expect(declarations.contains("var `more`: `Labels`?"))
+
+    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var older = object
+    older["version"] = 76
+    let mismatched = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: older))
+    #expect(throws: CompilerDiagnostic.self) { try mismatched.swiftDeclarations() }
+
+    // Corrupt only the second embedded shape. The first still matches.
+    let records = try #require(object["wordRecords"] as? [[String: Any]])
+    let i = try #require(records.firstIndex { $0["name"] as? String == "Edit" })
+    let first = try #require(records[i]["embedded"] as? [String: Any])
+    let firstIndex = try #require(first["index"] as? Int)
+    let extra = try #require(records[i]["additionalEmbedded"] as? [[String: Any]])
+    try #require(extra.count == 1)
+    for (key, value) in [("size", 56), ("index", firstIndex)] {
+        var child = extra[0]
+        child[key] = value
+        var changed = records
+        changed[i]["additionalEmbedded"] = [child]
+        var payload = object
+        payload["wordRecords"] = changed
+        let stale = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: payload))
+        #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    }
+
+    let explicitChild = pair.replacingOccurrences(of: "upper: Limit? = nil)", with: "more: Labels? = nil, upper: Limit? = nil)")
+        .replacingOccurrences(of: "self.upper = upper", with: "self.more = more\n        self.upper = upper")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(explicitChild, to: .arm64(.linux)) }
+
+    for field in ["public var labels: Labels", "public var labels: Labels?\n    public var more: Labels"] {
         let invalid = mixed.replacingOccurrences(of: "public var labels: Labels?", with: field)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
     }
