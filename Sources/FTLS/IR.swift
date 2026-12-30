@@ -100,6 +100,7 @@ struct Index: Sendable {
     let target: Target
     var values: ValueIndex?
     var interface: ModuleInterface?
+    var entryPointNotes: [CompilerDiagnostic] = []
     var byteEnums: [EnumDescriptor] = []
 
     init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {

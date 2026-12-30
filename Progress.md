@@ -4383,3 +4383,47 @@ Both Bazel targets passed uncached, as did a separate run of the
 mixed target with the FTLS worker enabled. Both drivers passed the
 whole and split ELF checks. The integer and snapshot suites also
 exercised Wasm execution, traps and recovery.
+
+### Optional String getters on mixed records
+
+The getter `AgentProxyEntryInfo.opens` tests membership in String
+arrays, joins a slice after dropping trailing elements and chooses
+between a String and an optional array endpoint. Mixed records with
+a leading String and supported String, list, Int and Bool fields can
+expose optional String getters in interface format 81.
+
+The joined slice checks an explicit drop count before evaluating the
+separator. The ARM64 probe supplies a negative count and a separator
+that would itself read past the end of its array.
+
+The ABI fixture covers hidden and visible results, four membership
+combinations, empty through multi-element paths and drop counts beyond
+the end. It uses a stock Swift caller and includes heap-backed strings.
+
+On Visor `fb1113e8`, `AgentProxyEntryInfo.swift` moved from stock to
+FTLS. The linked count rose from 137 to **138 of 345** files, including
+122 of 132 in VisorProtocol. All other files kept the same compiler.
+Stock Swift still emits all nine modules. The audit counted 393 explicit
+functions, 2,752 strong text symbols and 15 default argument generators
+across the five FTLS objects.
+
+Both VisorHeadless builds passed 95 uncached tests. First reads matched
+on 17 of 18 screens. Inspector again lacked “Waiting for approval” on
+the first mixed read. The 15 static screens, eight named states and
+six ConnectForm frames matched. All 152 independent caller results and
+76 JSON cases matched. LLDB traced all 64 calls to `opens` in the
+separate Swift caller, including 32 nil results. The headless link
+establishes symbol ownership, with no claim about UI calls to `opens`.
+
+When a payload enum getter or failable initializer stays internal
+because its record layout lacks a Swift entry point, the driver
+reports the member, location and unavailable symbol. The note is
+omitted for type checking and machine-readable metrics. Replaying
+the five FTLS actions with the new driver named `Envelope.json` at
+`Envelope+JSON.swift:109:9` and reproduced all five linked object
+files byte for byte.
+
+SwiftPM passed 236 compiler, 10 inventory and 42 differential tests.
+Both uncached Bazel targets and the separate FTLS worker test passed.
+Both drivers passed the ARM64 String tests and the integer and
+snapshot checks including independent Wasm execution.

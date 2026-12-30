@@ -296,6 +296,12 @@ struct WordRecord: Codable, Equatable, Sendable {
                 if info.function.kind == .getter && info.result == .string { form = .indirectText; return }
                 return nil
             }
+            if owner.optionalTextReceiver, info.function.isPublic, !info.function.isThrowing,
+               info.function.kind == .getter, info.result == .optional(.string) {
+                name = info.function.name
+                form = .optionalText
+                return
+            }
             guard owner.stringLayout || owner.singleString, info.function.isPublic, !info.function.isThrowing,
                   info.parameters.allSatisfy({ $0.defaultValue == nil }) else { return nil }
             let fn = info.function
@@ -305,7 +311,6 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .getter where fn.name != "id" || owner.identity == nil:
                 if info.result == .string { form = owner.singleString ? .directText : .indirectText }
                 else if info.result == .record(owner.name) && owner.indirect { form = .selfValue }
-                else if info.result == .optional(.string) && owner.indirect { form = .optionalText }
                 else if info.result == optionalSelf && owner.indirect { form = .optionalSelf }
                 else { return nil }
             case .typeGetter where owner.indirect && info.result == .string && info.tree.storedGetterOffsets.contains(fn.offset):
@@ -405,7 +410,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .listGetter(let type): return owner.usesTable && owner.indirect && records.contains { $0.name == type }
             case .indirectText: return owner.stringLayout || owner.nestedParser
             case .staticString: return owner.stringLayout || owner.hasRequiredNested
-            case .optionalSelf, .selfValue, .optionalText, .select: return owner.stringLayout
+            case .optionalText: return owner.optionalTextReceiver
+            case .optionalSelf, .selfValue, .select: return owner.stringLayout
             case .staticInt64: return owner.integerLayout
             case .staticIntegers(let words): return owner.integerLayout && words == owner.words
             case .constant: return owner.integerDefault == name
@@ -527,6 +533,14 @@ struct WordRecord: Codable, Equatable, Sendable {
     var hasRequiredNested: Bool {
         embedded?.required == true && embedded?.index == 0 && embedded?.type.hasPrefix(name + ".") == true &&
             usesTable && internalWords <= 240
+    }
+
+    // Optional String getters return three private lanes. The receiver
+    // can include byte-sized flags and words interleaved with Strings.
+    var optionalTextReceiver: Bool {
+        if stringLayout { return true }
+        return indirect && parentName == nil && isString(0) && !isNullableString(0) && internalWords <= 240 &&
+            fields.indices.allSatisfy { isString($0) || isList($0) || isBool($0) || spelling($0) == "Int" }
     }
 
     var stringLayout: Bool {

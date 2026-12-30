@@ -504,6 +504,10 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             guard let marker = part.firstIndex(where: \\.isNumber) else { return String(part) }
             return String(text[first..<marker]) + String(part[marker...].prefix(while: \\.isNumber))
         }
+        public func traceOrderJoin(_ text: String, _ count: Int) -> String {
+            let pieces = text.components(separatedBy: "/")
+            return pieces.dropLast(count).joined(separator: pieces[1])
+        }
         public func traceOrderMeasure(_ text: String, _ key: String) -> Int {
             let components = text.components(separatedBy: key)
             guard let marker = text.range(of: key) else { return components.count }
@@ -860,8 +864,18 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     let host = order.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
         import Foundation
         if let flag = CommandLine.arguments.dropFirst().first {
+            if flag == "drop-count" {
+                // A negative drop count must trap before trying to read
+                // the absent separator element.
+                print(traceOrderJoin("solo", -1))
+                exit(0)
+            }
             print(characterRange("za", flag == "closed"))
             exit(0)
+        }
+        for count in 0...5 {
+            let input = "first/🧭/third/fourth"
+            precondition(traceOrderJoin(input, count) == stockOrderJoin(input, count))
         }
         precondition(characterRange("az", true) && characterRange("az", false))
         precondition(characterRange("aa", true) && !characterRange("aa", false))
@@ -998,7 +1012,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
                  root.appendingPathComponent("Sources/FTLSRuntime/PayloadCells.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
         guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
-        for flag in ["closed", "half-open"] {
+        for flag in ["closed", "half-open", "drop-count"] {
             let probe = Process()
             probe.executableURL = URL(fileURLWithPath: path("app"))
             probe.arguments = [flag]
@@ -1007,7 +1021,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             try probe.run()
             probe.waitUntilExit()
             guard probe.terminationReason == .uncaughtSignal, probe.terminationStatus == SIGTRAP else {
-                throw Failure("reversed \(flag) Character range failed to trap")
+                throw Failure("expected an ARM64 trap for \(flag)")
             }
         }
     }
@@ -1240,6 +1254,31 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             """)
     }
     try write("Kind.swift", """
+        public struct PathSummary: Equatable {
+            public let name: String
+            public let visible: Bool
+            public let groups: [String]
+            public let paths: [String]
+            public init(name: String, visible: Bool, groups: [String], paths: [String]) {
+                self.name = name
+                self.visible = visible
+                self.groups = groups
+                self.paths = paths
+            }
+            public var title: String? {
+                guard visible else { return nil }
+                let prefix = switch (groups.contains("a"), groups.contains("b")) {
+                case (true, true): name + " both"
+                case (false, true): "second"
+                default: "other"
+                }
+                let list = paths.count > 1 ? paths.dropLast().joined(separator: ",") + "/" + paths[paths.count - 1] : paths.first
+                return prefix + ":" + (list ?? "none")
+            }
+        }
+        public func joinedPrefix(_ values: [String], _ count: Int) -> String {
+            values.dropLast(count).joined(separator: "|")
+        }
         public struct Refusal: Error, Sendable, CustomStringConvertible {
             public let reason: String
             public init(_ reason: String) { self.reason = reason }
@@ -3019,6 +3058,19 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         // Full? needs a second byte. Every one-byte pattern is a case.
         guard case .t255? = Full(key: b), case nil = Full(key: bad),
               case nil = Full(key: long) else { fatalError("full failable initializer") }
+        for groups in [["a"], ["b"], ["b", "a"], []] {
+            let prefix = groups.count == 2 ? long + " both" : groups == ["b"] ? "second" : "other"
+            for paths in [[], [long], ["🍎", long], ["one", "two", long, "🇳🇿"]] {
+                let hidden = PathSummary(name: long, visible: false, groups: groups, paths: paths)
+                let shown = PathSummary(name: long, visible: true, groups: groups, paths: paths)
+                var list = paths.first ?? "none"
+                if paths.count > 1 { list = paths.dropLast().joined(separator: ",") + "/" + paths.last! }
+                precondition(hidden.title == nil && shown.title == prefix + ":" + list)
+                for n in 0...(paths.count + 1) {
+                    precondition(joinedPrefix(paths, n) == paths.dropLast(n).joined(separator: "|"))
+                }
+            }
+        }
         precondition(selectLabel("unmarked") == "none")
         precondition(selectLabel("?second/!" + long) == long)
         precondition(selectLabel("?second/other") == "second")

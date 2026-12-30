@@ -673,7 +673,7 @@ extension ValueChecker {
                 try storeCell(target.value, key: nil, item: element, unique: false, at: id)
                 return .void
             }
-            if let target = place(base), target.value.type.isArray, name != "joined" {
+            if ["append", "insert", "removeFirst"].contains(name), let target = place(base), target.value.type.isArray {
                 let element = try arrayMutation(target, at: base)
                 if name == "append", args.count == 1, args[0].label == "_" {
                     let newValue = try require(args[0].value, element.type)
@@ -720,6 +720,31 @@ extension ValueChecker {
                     : zero(.scalar(.nativeInt))
                 stringCall(.splitParts, text, separator, omit, origin)
                 let result = allocate(.splitParts)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
+            if name == "joined", args.isEmpty || args.map(\.label) == ["separator"],
+               tree[base].kind == .invoke, let method = tree.children(base).first,
+               tree[method].kind == .member, tree.text(method) == "dropLast", let source = tree.children(method).first {
+                let drop = arguments(tree.children(base).dropFirst())
+                guard drop.isEmpty || drop.map(\.label) == ["_"] else { throw error(base, "expected a drop count") }
+                let input = try expr(source, expected: .array(.string))
+                let array = input.type == .splitParts ? splitStrings(input) : input
+                guard array.type == .array(.string) else { throw error(source, "expected a sequence of strings") }
+                let count: Value
+                if let arg = drop.first {
+                    count = try require(arg.value, .scalar(.nativeInt))
+                    // The receiver must finish evaluating before joined's
+                    // separator, even when the two operations share a call.
+                    body.code += [.get(count.first), .literal(.nativeInt, 0),
+                                  .binary(.lt, .nativeInt), .branch, .unreachable, .end]
+                } else {
+                    body.code.append(.literal(.nativeInt, 1))
+                    count = scalar(.nativeInt)
+                }
+                let separator = args.isEmpty ? smallString("".utf8) : try require(args[0].value, .string)
+                stringCall(.joinDroppingLast, array, count, separator)
+                let result = allocate(.string)
                 pop(result)
                 return try acceptOwned(result, at: id)
             }

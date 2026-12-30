@@ -327,6 +327,11 @@ public func lastRange(_ text: String, _ key: String) -> (Bool, Int, Int) {
             text.utf8.distance(from: text.startIndex, to: range.upperBound))
 }
 
+@_silgen_name("ftls1_string_joinDroppingLast")
+public func joinDroppingLast(_ values: [String], _ count: Int, _ separator: String) -> String {
+    values.dropLast(count).joined(separator: separator)
+}
+
 @_silgen_name("ftls1_string_joinSuffix")
 public func joinSuffix(_ values: [String], _ index: Int, _ separator: String) -> String {
     values[index...].joined(separator: separator)

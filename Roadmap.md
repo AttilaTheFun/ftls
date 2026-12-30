@@ -24,12 +24,13 @@ while these features are missing.
    FTLS and 140 of 343 across the application. The [new baseline](Progress.md#visorheadless-at-fb1113e8)
    at `fb1113e8` links 113 of 345. The [internal String getter](Progress.md#internal-string-getters-across-swift-primary-files)
    raises this to 114 of 345. [Internal payload enum entry points](Progress.md#internal-payload-enum-entry-points)
-   bring 23 more protocol files across, for 137 of 345. Stock Swift
-   still emits all nine modules. Compare first reads
-   and the same sequence of named states on moving screens. With
+   bring 23 more protocol files across, for 137 of 345.
    [Boolean tuple switches](Progress.md#boolean-tuple-switches-in-local-bindings)
-   parsed, finish the optional String getter in `AgentProxyEntryInfo`.
-   Implement imported conformances and the expanded settings record.
+   and [optional String getters](Progress.md#optional-string-getters-on-mixed-records)
+   let FTLS link `AgentProxyEntryInfo`, reaching 138 of 345. Stock Swift
+   still emits all nine modules. Keep first reads alongside the ordered
+   chat, turn and Inspector states. Next, support the expanded settings
+   record and imported conformances.
    Check default argument calls across primary files when moving a type.
 
    Six VisorServices implementations now exercise Linux Error and

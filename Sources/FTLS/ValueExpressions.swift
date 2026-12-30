@@ -29,6 +29,7 @@ extension ValueChecker {
         case .member:
             if let value = boundProjections[id] { return value.type }
             guard let base = parts.first, let type = hint(base) else { return nil }
+            if case .array(let element) = type, name == "first" || name == "last" { return .optional(element.type) }
             if type == .scalar(.unicode), name == "value" { return .scalar(.u32) }
             return visibleField(name, in: type)?.type ?? getter(name, owner: type, static: false).map { index.functions[$0].result }
         case .invoke:
@@ -582,8 +583,8 @@ extension ValueChecker {
             let firstValue = try expr(thenNode, expected: expected)
             var tail = parts.last!
             while tree[tail].kind == .conditional { tail = tree.children(tail).last! }
-            if expected == nil, tree[tail].kind == .reference, tree.text(tail) == "nil",
-               firstValue.type != .void, firstValue.type.payload == firstValue.type {
+            if expected == nil, firstValue.type != .void, firstValue.type.payload == firstValue.type,
+               (tree[tail].kind == .reference && tree.text(tail) == "nil") || hint(tail) == .optional(firstValue.type) {
                 yes = try coerce(firstValue, to: .optional(firstValue.type), at: thenNode)
             } else { yes = firstValue }
         }

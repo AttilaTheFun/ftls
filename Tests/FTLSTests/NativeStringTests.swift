@@ -1,5 +1,5 @@
 import Foundation
-import FTLS
+@_spi(Driver) import FTLS
 import Testing
 
 @Test func stringGetterVisibilityAcrossEdits() throws {
@@ -56,6 +56,8 @@ import Testing
     for access in ["", "fileprivate ", "private ", ""] {
         session.update(SourceFile(name: "Extension.swift", source: access + extensionSource))
         let artifact = try session.compile(to: .arm64(.linux))
+        let notes = session.entryPointNotes
+        #expect(notes.isEmpty)
         let object = String(decoding: artifact.bytes, as: UTF8.self)
         let snapshot = session.moduleInterface
         let api = try #require(snapshot)
@@ -91,6 +93,47 @@ import Testing
     #expect(object.contains("$sSS7TextKitE6foldedSSvg"))
     #expect(!object.contains("$sSS7TextKitE6hiddenSSvg"))
     #expect(!object.contains("$sSS7TextKitE5otherSSvg"))
+}
+
+@Test func optionalTextFromMixedFields() throws {
+    let source = """
+        public struct PathSummary: Equatable {
+            public let name: String
+            public let visible: Bool
+            public let groups: [String]
+            public let paths: [String]
+            public init(name: String, visible: Bool, groups: [String], paths: [String]) {
+                self.name = name
+                self.visible = visible
+                self.groups = groups
+                self.paths = paths
+            }
+            public var title: String? {
+                guard visible else { return nil }
+                let prefix = switch (groups.contains("a"), groups.contains("b")) {
+                case (true, true): name + " both"
+                case (false, true): "second"
+                default: "other"
+                }
+                let list = paths.count > 1 ? paths.dropLast().joined(separator: ",") + "/" + paths[paths.count - 1] : paths.first
+                return prefix + ":" + (list ?? "none")
+            }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Paths", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Paths.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 81)
+    #expect(try api.swiftDeclarations().contains("var `title`: Swift.String? { get }"))
+    let data = try JSONEncoder().encode(api)
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    object["version"] = 74
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
 }
 
 @Test func foundationSearchVisibility() throws {
@@ -945,6 +988,32 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         """
     let mixed = labels + "\n" + source.replacingOccurrences(of: "public var upper:",
         with: "public var labels: Labels?\n    public var upper:")
+    // The optional leading String already uses the spare representation.
+    // The initializer can be called inside FTLS, but has no Swift wrapper.
+    var local = compiler.makeSession()
+    local.update(SourceFile(name: "Edit.swift", source: mixed))
+    let conversion = """
+        extension Edit {
+            init?(value: Value) {
+                guard case .text(let text) = value else { return nil }
+                self.init(label: text)
+            }
+        }
+        """
+    for access in ["", "private ", ""] {
+        local.update(SourceFile(name: "Conversion.swift", source: access + conversion))
+        let pending = local.entryPointNotes
+        #expect(pending.isEmpty)
+        _ = try local.compile(to: .arm64(.linux))
+        let notes = local.entryPointNotes
+        #expect(notes.count == (access.isEmpty ? 1 : 0))
+        if access.isEmpty {
+            let note = try #require(notes.first)
+            #expect(note.file == "Conversion.swift" && note.line == 2)
+            #expect(note.message.contains("Edit.init(value:) has no Swift entry point"))
+            #expect(note.message.contains("$s7Choices4EditV5value"))
+        }
+    }
     var session = compiler.makeSession()
     session.update(SourceFile(name: "Mixed.swift", source: mixed))
     let artifact = try session.compile(to: .arm64(.linux))
