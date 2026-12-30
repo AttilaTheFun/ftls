@@ -28,6 +28,14 @@ struct WordRecord: Codable, Equatable, Sendable {
         let trueDefaults: UInt128
     }
     var boolPair: BoolPair?
+    // In a direct scalar aggregate, flags following a Double? share
+    // its discriminator register. Private lanes remain independent.
+    struct ScalarFlags: Codable, Equatable, Sendable {
+        let booleans: UInt128
+        let defaults: UInt128
+        let trueDefaults: UInt128
+    }
+    var scalarFlags: ScalarFlags?
 
     struct Member: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
@@ -144,6 +152,12 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         init?(_ info: Callable, record: WordRecord, records: [String: WordRecord]) {
             name = info.function.name
+            if record.scalarFlags != nil {
+                guard info.function.kind == .getter, !info.function.isThrowing,
+                      info.parameters.isEmpty, info.result == .bool else { return nil }
+                form = .recordBool
+                return
+            }
             if info.function.kind == .typeMethod, info.function.isPublic, !info.function.isThrowing,
                info.parameters.count == 1, let arg = info.parameters.first, arg.type == .string,
                arg.label == "_", arg.defaultValue == nil, info.result == .optional(.string) {
@@ -400,6 +414,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return owner.indirect && owner.tags.allSatisfy({ $0.nullable != true }) && records.contains {
                     $0.name == type && $0.usesTable && owner.internalWords + $0.internalWords <= 244
                 }
+            case .recordBool where owner.scalarFlags != nil: return true
             case .recordText, .recordInt, .recordDouble, .recordBool, .predicate:
                 return owner.usesTable && owner.indirect && owner.internalWords <= 248
             case .directText: return owner.singleString
@@ -549,7 +564,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     // Optional String getters return three private lanes. The receiver
     // can include byte-sized flags and words interleaved with Strings.
     var optionalTextReceiver: Bool {
-        if stringLayout { return true }
+        if stringLayout || scalarFlags != nil { return true }
         return indirect && parentName == nil && isString(0) && !isNullableString(0) && internalWords <= 240 &&
             fields.indices.allSatisfy { isString($0) || isList($0) || isBool($0) || spelling($0) == "Int" }
     }
@@ -865,7 +880,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     var listMask: UInt128 { lists.reduce(0) { $0 | (1 << $1.index) } }
     var strings: UInt128 { managed?.strings ?? 0 }
-    var booleans: UInt128 { boolPair == nil ? managed?.booleans ?? 0 : 3 }
+    var booleans: UInt128 { boolPair == nil ? scalarFlags?.booleans ?? managed?.booleans ?? 0 : 3 }
     var nullableStrings: UInt128 { managed?.nullableStrings ?? 0 }
     var hasProjectionSpare: Bool {
         strings & ~nullableStrings != 0 || embeddedField(0)?.required == true ||
@@ -1177,7 +1192,22 @@ struct WordRecord: Codable, Equatable, Sendable {
             ((!directPair && !directStringTag && !directTagList) || labels.count != parameters.count ||
             !labels.allSatisfy(isIdentifier) || labels.allSatisfy({ $0 == "_" })) { return false }
         if let defaultCase, nested?.cases.contains(defaultCase) != true { return false }
-        if let boolPair {
+        if let scalarFlags {
+            // A leading Bool provides the spare values. There may be one
+            // aligned Int before the payload and up to three trailing flags.
+            let payload = optional.trailingZeroBitCount
+            guard (1...2).contains(payload), optional == 1 << payload,
+                  optionalRealMask == optional, (1...3).contains(fields.count - payload - 1),
+                  booleans == (1 | ((1 << fields.count) - (1 << (payload + 1)))),
+                  parentName == nil, parameters == Array(fields.indices), initializerLabels == nil,
+                  boolPair == nil, managed == nil, numeric == nil, realMask == nil, dateMask == nil,
+                  equatable, !hashable, !hasCoders, optionalBooleans == nil, storedDefaults == nil,
+                  nested == nil, additionalTags == nil, list == nil, embedded == nil, errorConformance == nil,
+                  scalarFlags.defaults >> fields.count == 0,
+                  scalarFlags.trueDefaults & ~(booleans & scalarFlags.defaults) == 0,
+                  members?.allSatisfy({ $0.form == .recordBool || $0.form == .optionalText }) != false
+            else { return false }
+        } else if let boolPair {
             guard fields.count == 2, parameters == [0, 1], parentName == nil,
                   initializerLabels == nil, managed == nil, numeric == nil, optional == 0,
                   equatable, !hashable, !hasCoders, optionalBooleans == nil, storedDefaults == nil,
@@ -1335,7 +1365,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                   fields.indices.allSatisfy({ managed.defaults & (1 << $0) == 0 || parameters.contains($0) }),
                   coding.allSatisfy({ (!isString($0.index) && !isBool($0.index)) || ($0.key != nil && !$0.decodeDefault) })
             else { return false }
-        } else if words > 4 && numeric == nil { return false }
+        } else if words > 4 && numeric == nil && scalarFlags == nil { return false }
         if let numeric {
             guard managed == nil, nested == nil, optional == numeric.doubles,
                   (numeric.int64 | numeric.doubles | numeric.defaults) >> fields.count == 0,
@@ -1679,28 +1709,34 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             parameters.append(i)
         }
-        let pair: BoolPair?
+        var pair: BoolPair?
+        var flags: ScalarFlags?
         if strings == 0 && booleans != 0 {
-            guard booleans == 3, fields.count == 2, storedDefaults == 0 else { return nil }
-            pair = BoolPair(defaults: defaults, trueDefaults: trueDefaults)
-        } else { pair = nil }
+            guard storedDefaults == 0 else { return nil }
+            if booleans == 3, fields.count == 2 {
+                pair = BoolPair(defaults: defaults, trueDefaults: trueDefaults)
+            } else {
+                guard doubles != 0, wide == 0 else { return nil }
+                flags = ScalarFlags(booleans: booleans, defaults: defaults, trueDefaults: trueDefaults)
+            }
+        }
         let managed = strings == 0 && arrays.isEmpty ? nil : Managed(strings: strings, booleans: booleans, defaults: defaults,
                                                     trueDefaults: trueDefaults,
                                                     nullableStrings: nullableStrings == 0 ? nil : nullableStrings)
-        let numeric = wide != 0 || (doubles != 0 || defaults != 0) && managed == nil && pair == nil
+        let numeric = wide != 0 || (doubles != 0 || defaults != 0) && managed == nil && pair == nil && flags == nil
             ? Numeric(int64: wide, doubles: doubles, defaults: defaults) : nil
         let namespace = name.split(separator: ".").first.map { tree.publicNamespaces.contains(String($0)) } == true
         let type = Self(name: name, enumParent: namespace ? true : nil, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters, managed: managed,
                         coding: coding, sendable: bases.contains("Sendable"),
                         hashable: bases.contains("Hashable"), equatable: record.equatable,
-                        codable: codable ? nil : false, rawString: raw ? true : nil, boolPair: pair, nested: child,
+                        codable: codable ? nil : false, rawString: raw ? true : nil, boolPair: pair, scalarFlags: flags, nested: child,
                         presenceFlag: presenceFlag, storedDefaults: storedDefaults == 0 || managed == nil ? nil : storedDefaults,
                         optionalBooleans: optionalBooleans == 0 ? nil : optionalBooleans,
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
                         parsingOnly: parsingOnly ? true : nil, internalMemberwise: memberwise ? true : nil,
                         optionalDoubleParameter: optionalDoubleParameter, dateMask: dates == 0 ? nil : dates, realMask: reals == 0 ? nil : reals,
-                        optionalRealMask: strings != 0 && doubles != 0 ? doubles : nil,
+                        optionalRealMask: (strings != 0 || flags != nil) && doubles != 0 ? doubles : nil,
                         optionalInt64Mask: optionalWide == 0 ? nil : optionalWide,
                         unsigned64Mask: unsignedWide == 0 ? nil : unsignedWide, arrayDefault: arrayDefault,
                         integerDefault: integerDefault, defaultCase: defaultCase,
@@ -1777,6 +1813,10 @@ struct WordRecord: Codable, Equatable, Sendable {
             let argument = label == "_" ? "_ value" + String(i) : quoted(label)
             let parameter = argument + ": " + type(i)
             if optionalDoubleParameter == i { return parameter + "? = nil" }
+            if let flags = scalarFlags, flags.defaults & (1 << i) != 0 {
+                if isBool(i) { return parameter + (flags.trueDefaults & (1 << i) != 0 ? " = true" : " = false") }
+                return parameter + (isOptionalDouble(i) ? " = nil" : " = 0")
+            }
             if let boolPair, boolPair.defaults & (1 << i) != 0 {
                 return parameter + (boolPair.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
             }

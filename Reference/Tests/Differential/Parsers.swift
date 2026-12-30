@@ -1280,6 +1280,43 @@ func applicationSources() throws {
     }
 }
 
+@Test func directRecordWithOptionalDouble() throws {
+    let source = #"""
+        public struct Reading: Equatable, Sendable {
+            public var live: Bool
+            public var count: Int
+            public var sample: Double?
+            public var muted: Bool
+            public var ready: Bool
+            public var dirty: Bool
+            public init(live: Bool, count: Int = 0, sample: Double? = nil, muted: Bool = false,
+                        ready: Bool = true, dirty: Bool = false) {
+                self.live = live
+                self.count = count
+                self.sample = sample
+                self.muted = muted
+                self.ready = ready
+                self.dirty = dirty
+            }
+            public var visible: Bool { live && !muted && ready || dirty }
+            public var title: String? {
+                guard visible else { return nil }
+                if dirty { return "Waiting for an update" }
+                return "Showing \(count) sample\(count == 1 ? "" : "s")"
+            }
+        }
+        """#
+    let file = SourceFile(name: "Reading.swift", source: source)
+    let module = NativeModule("Model", runtime: true)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let left = try native.parse(file)
+    let right = try reference.parse(file)
+    #expect(snapshot(left) == snapshot(right))
+    let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}
+
 @Test func storedBooleanRecordConstants() throws {
     let source = """
         public struct Options: Equatable, Sendable {

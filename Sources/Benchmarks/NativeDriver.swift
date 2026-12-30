@@ -1577,13 +1577,13 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
     print("\(kind) Bool witness checks passed in Swift 5 and 6")
 }
 
-private func verifyBoolPair(_ root: URL, _ temp: URL, _ driver: String) throws {
+private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) throws {
     let dir = temp.appendingPathComponent("Pair")
     func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
     for sub in ["stock", "fast"] {
         try FileManager.default.createDirectory(atPath: path(sub), withIntermediateDirectories: true)
     }
-    let source = """
+    let source = #"""
         public struct Options: Equatable, Sendable {
             public var x: Bool
             public var y: Bool
@@ -1596,7 +1596,45 @@ private func verifyBoolPair(_ root: URL, _ temp: URL, _ driver: String) throws {
             public static let both = Options(x: true)
             public static let neither = Options(y: false)
         }
-        """
+
+        public struct Reading: Equatable, Sendable {
+            public var live: Bool
+            public var count: Int
+            public var sample: Double?
+            public var muted: Bool
+            public var ready: Bool
+            public var dirty: Bool
+            public init(live: Bool, count: Int = 0, sample: Double? = nil, muted: Bool = false,
+                        ready: Bool = true, dirty: Bool = false) {
+                self.live = live
+                self.count = count
+                self.sample = sample
+                self.muted = muted
+                self.ready = ready
+                self.dirty = dirty
+            }
+            public var visible: Bool { live && !muted && ready || dirty }
+            public var title: String? {
+                guard visible else { return nil }
+                if dirty { return "Waiting for an update" }
+                return "Showing \(count) sample\(count == 1 ? "" : "s")"
+            }
+        }
+
+        public struct Event: Equatable {
+            public var enabled: Bool
+            public var time: Double?
+            public var first: Bool
+            public var last: Bool
+            public init(enabled: Bool, time: Double?, first: Bool, last: Bool) {
+                self.enabled = enabled
+                self.time = time
+                self.first = first
+                self.last = last
+            }
+            public var active: Bool { enabled && (first || last) }
+        }
+        """#
     let client = #"""
         import Model
 
@@ -1637,6 +1675,50 @@ private func verifyBoolPair(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(Mirror(reflecting: item).children.compactMap { $0.value as? Bool } == [x, y])
         }
         precondition(start.pointee == Options())
+        @inline(never) func check<T: Equatable>(_ x: T, _ y: T, _ expected: Bool) {
+            precondition((x == y) == expected)
+            let values: [T??] = [nil, .some(nil), .some(.some(x)), .some(.some(y))]
+            precondition(values[0] != values[1] && values[1] != values[2])
+            precondition((values[2] == values[3]) == expected)
+            let any: Any = x
+            precondition(((any as! T) == y) == expected)
+        }
+        precondition(MemoryLayout<Reading>.size == 28 && MemoryLayout<Reading>.stride == 32)
+        precondition(MemoryLayout<Reading??>.size == 28 && MemoryLayout<Reading>.alignment == 8)
+        precondition(MemoryLayout<Reading>.offset(of: \.sample) == 16)
+        precondition(MemoryLayout<Reading>.offset(of: \.dirty) == 27)
+        precondition(MemoryLayout<Event>.size == 19 && MemoryLayout<Event??>.stride == 24)
+        precondition(Reading(live: true).title == "Showing 0 samples")
+        for mask in 0..<16 {
+            let a = mask & 1 != 0, b = mask & 2 != 0, c = mask & 4 != 0, d = mask & 8 != 0
+            for sample: Double? in [nil, 0, -0.0, -11.5, .infinity, .nan] {
+                let count = mask - 4
+                let x = Reading(live: a, count: count, sample: sample, muted: b, ready: c, dirty: d)
+                precondition(x.live == a && x.count == count && x.sample?.bitPattern == sample?.bitPattern)
+                precondition(x.muted == b && x.ready == c && x.dirty == d)
+                precondition(x.visible == ((a && !b && c) || d))
+                let title = "Showing \(count) sample\(count == 1 ? "" : "s")"
+                precondition(x.title == (d ? "Waiting for an update" : x.visible ? title : nil))
+                let same = sample?.isNaN != true
+                check(x, x, same)
+                precondition((x == x) == same)
+                var y = x
+                y.sample = sample == 0 ? -(sample!) : sample
+                check(x, y, same)
+                for key in [\Reading.live, \Reading.muted, \Reading.ready, \Reading.dirty] {
+                    y[keyPath: key].toggle()
+                    check(x, y, false)
+                    precondition(y != x)
+                    y[keyPath: key].toggle()
+                }
+                y.sample = sample == nil ? 12 : nil
+                precondition(x != y && y.dirty == d && y.muted == b && y.ready == c)
+                check(x, y, false)
+                let e = Event(enabled: a, time: sample, first: b, last: c)
+                precondition(e.active == (a && (b || c)) && e.time?.bitPattern == sample?.bitPattern)
+                check(e, e, same)
+            }
+        }
         print("packed Bool pairs")
         """#
     try source.write(toFile: path("Options.swift"), atomically: true, encoding: .utf8)
@@ -1665,7 +1747,7 @@ private func verifyBoolPair(_ root: URL, _ temp: URL, _ driver: String) throws {
 }
 
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
-    try verifyBoolPair(root, temp, driver)
+    try verifyScalarRecords(root, temp, driver)
     try verifyBorrowedGetter(temp, driver)
     try verifyIsolatedGetter(temp, driver, classBound: false)
     try verifyIsolatedGetter(temp, driver, classBound: true)
