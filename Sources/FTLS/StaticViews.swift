@@ -868,6 +868,15 @@ struct ViewBody {
         }
     }
 
+    private func viewportBackground(_ id: NodeID) -> (color: NodeID, ignoresSafeArea: Bool)? {
+        if solidColor(id) { return (id, false) }
+        let parts = tree.children(id)
+        guard tree[id].kind == .invoke, parts.count == 1, let method = parts.first,
+              tree[method].kind == .member, tree.text(method) == "ignoresSafeArea",
+              let color = tree.children(method).first, solidColor(color) else { return nil }
+        return (color, true)
+    }
+
     private mutating func viewportFrame(alignment: UInt64) throws {
         try snapshot?.append(23, [1,0,1,0,alignment], components: [
             .init(argument: 1, source: .memory(8704)), .init(argument: 3, source: .memory(8712))
@@ -1050,14 +1059,15 @@ struct ViewBody {
             try beginLayout(callee, row: row)
             guard !children.isEmpty else { throw error(id, "empty view builder") }
             // A solid color and the reader both accept the stack's entire
-            // proposal. No padding, sibling measurement or modifier can
-            // intervene. Never propagate this through general recursion.
+            // proposal. Only the background may paint into safe areas.
+            // Never propagate this through general recursion.
             if snapshot != nil, viewport, name == "ZStack", tree.text(id).isEmpty,
-               children.count == 2, let color = children.first, solidColor(color),
+               children.count == 2, let first = children.first, let background = viewportBackground(first),
                let reader = children.last, tree[reader].kind == .builder,
                let base = tree.children(reader).first, tree.text(base) == "GeometryReader" {
-                try emit(color, depth: depth + 1)
+                try emit(background.color, depth: depth + 1)
                 try viewportFrame(alignment: 0)
+                if background.ignoresSafeArea { try snapshot?.append(48) }
                 try emit(reader, depth: depth + 1, viewport: true)
                 try call(.end)
                 return .stack
@@ -1184,7 +1194,7 @@ struct ViewBody {
     private mutating func applyModifier(_ name: String, member: NodeID, at id: NodeID,
                                         args: ArraySlice<NodeID>, kind: Kind) throws -> Kind {
         if snapshot != nil, try snapshotModifier(name, args: Array(args), kind: kind, at: id) {
-            return name == "foregroundColor" ? .text : .view
+            return name == "foregroundColor" || name == "multilineTextAlignment" ? .text : .view
         }
         if tree.liveView != nil {
             if name == "padding", args.isEmpty {
@@ -1652,6 +1662,14 @@ private extension ViewBody {
             try appendColor(22, args[0])
         case "background" where args.count == 1:
             try appendColor(30, args[0])
+        case "multilineTextAlignment":
+            guard kind == .text, args.count == 1, let arg = args.first, argument(arg).0 == "_" else {
+                throw error(id, "expected multilineTextAlignment(_:) on Text")
+            }
+            let alignment = try tag(arg, ["leading", "center", "trailing"])
+            try snapshot?.append(42, [alignment])
+        case "ignoresSafeArea":
+            throw error(id, "expected ignoresSafeArea() on a solid root background before GeometryReader")
         case "scaleEffect", "opacity":
             guard args.count == 1, let arg = args.first, argument(arg).0 == "_" else {
                 throw error(id, "expected \(name)(_:)")

@@ -497,7 +497,8 @@ Validate both inputs before plan and action calls.
 The compiler accepts a single GeometryReader with a named parameter
 and one child. It may be the root, or the second of exactly two
 direct children of a root ZStack. In the latter case the first child
-must be a solid color with no modifiers. Both children receive the
+must be a solid color. From 3.6 it may carry a single no-argument
+`ignoresSafeArea()`. Both children receive the
 entire viewport proposal. Padding, frames, additional siblings,
 intervening containers and modifiers on the stack or reader prevent
 this proof and are rejected. A reader inside a helper cannot inherit
@@ -508,8 +509,9 @@ Use a stored color, an explicit RGB Color or Color.white, Color.black
 or Color.clear. A full-viewport background additionally gets a centered
 frame (23) using both viewport dimensions. The shape, fill and frame
 share one ID. The reader applies a top-leading frame (23, alignment 5)
-to its own child before the stack ends. No operation extends into the
-safe area. A zero proposal gives both layers zero-sized frames.
+to its own child before the stack ends. A zero proposal gives both
+layers zero-sized frames. From 3.6 a background may paint beyond
+its frame as described below.
 
 Read the reader's size components in fixed frames or offsets. The
 guest resolves the two components into the existing operations. The
@@ -591,8 +593,8 @@ enable any feature. Retain the 3.5 memory, exports, function types,
 limits, tap events and optional viewport pair. The current compiler
 enables the optional Bool, optional enum, bounded set and writable
 size additions, clip, shadow, opacity and scale operations 35, 36, 37
-and 39, and font operations 40 and 41. Dynamic rows and the other
-new view operations are pending.
+and 39, font operations 40 and 41, multiline alignment 42 and
+background safe area coverage 48. Dynamic rows are pending.
 
 **State descriptors.** The following tags extend the 3.5 state types.
 The initial cell and both state banks use the same encoding. Validate
@@ -672,6 +674,19 @@ literal. Refuse custom shadow colors, offsets and explicit antialiasing.
 Both operations require minor 6 in the schema and frame, including
 when the only use occurs in an inactive arm. Reject an unsupported
 operation before replacing the last valid tree.
+
+For `cream.ignoresSafeArea()` in the root ZStack described above,
+append 48 after 28, 29 and 23 on the same background ID. Extend
+only the solid paint to all safe area edges. Keep both layout frames
+and the reader's proposal unchanged. Refuse region or edge arguments,
+other targets and intervening modifiers. A background without 48
+retains its original coverage.
+
+Apply 42 only to Text or a completed text key. For example,
+`Text(message).font(.subheadline).multilineTextAlignment(.center)`
+emits 10 then 42 with index 1 on that text. Apply alignment to lines
+within the text. It does not position the view inside its parent.
+Both 42 and 48 require minor 6 even in an inactive arm.
 
 Use a centered uniform scale and opacity on the completed view.
 The guest resolves both values for each row before writing the frame.
