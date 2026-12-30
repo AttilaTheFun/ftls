@@ -398,6 +398,22 @@ func rejection(_ source: String) {
 
 @Test func protocolRequirements() throws {
     let file = SourceFile(name: "Requirements.swift", source: """
+        @MainActor public protocol Catalog {
+            func read(path: String) -> String
+            func write(path: String, text: String)
+            func cached(path: String) -> String
+        }
+        public extension Catalog {
+            func cached(path key: String) -> String { read(path: "saved/" + key) }
+            func fetch(_ key: String) -> String {
+                let recent: String = cached(path: key)
+                if !recent.isEmpty { return recent }
+                let prior: String = read(path: key)
+                guard !prior.isEmpty else { return "" }
+                write(path: "saved/" + key, text: prior)
+                return prior
+            }
+        }
         public protocol Stream: AnyObject {
             var onChange: (@MainActor () -> Void)? { get set }
             var waiting: (@Sendable (Bool) -> Void)? { get }
@@ -1989,6 +2005,38 @@ func applicationSources() throws {
         let bad = SourceFile(name: file.name, source: text.replacingOccurrences(of: old, with: new))
         #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(bad) }
         #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
+    }
+}
+
+@Test func existentialResultAndSingleStringError() throws {
+    let text = """
+        @MainActor public protocol Loader: AnyObject {
+            func fetch(_ names: [String], keys: [String?]) async throws -> any Reply
+        }
+        @MainActor public protocol Reply: AnyObject {
+            var values: [String] { get }
+            func length(of index: Int) async throws -> Int
+        }
+        public enum Issue: Error, Equatable, Sendable {
+            case cancelled
+            case reason(String)
+            case invalid
+        }
+        """
+    let file = SourceFile(name: "Loader.swift", source: text)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let a = try native.parse(file), b = try reference.parse(file)
+    #expect(snapshot(a) == snapshot(b))
+    #expect(a.protocols == b.protocols)
+    let module = NativeModule("Transport", runtime: true)
+    let config = Configuration(typeChecking: .compatible)
+    let left = try Compiler(configuration: config, parser: native, module: module).compile(text, to: .arm64(.linux))
+    let right = try Compiler(configuration: config, parser: reference, module: module).compile(text, to: .arm64(.linux))
+    #expect(left == right)
+    for invalid in ["enum Issue: Error { case failure }", "public enum Issue: Error, Error { case failure }"] {
+        let bad = SourceFile(name: file.name, source: invalid)
+        #expect(throws: CompilerDiagnostic.self) { try native.parse(bad) }
+        #expect(throws: CompilerDiagnostic.self) { try reference.parse(bad) }
     }
 }
 

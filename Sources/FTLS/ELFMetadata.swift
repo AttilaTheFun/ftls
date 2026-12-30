@@ -135,8 +135,59 @@ struct ELFMetadata {
         return start
     }
 
+    private mutating func stringEnumWitnesses(emptyCount: Int, getTag: Int, storeTag: Int,
+                                              text: inout Bytes, strings: inout Bytes) -> Int {
+        let take = text.count
+        text.words(0xa9400c22, 0xa9000c02, 0xd65f03c0) // ldp / stp the two String words
+        let destroy = text.count
+        tailCall("ftls1_stringEnum_destroy", text: &text, strings: &strings)
+        var entries: [Int] = []
+        for op in ["copy", "assign", "takeAssign"] {
+            entries.append(text.count)
+            tailCall("ftls1_stringEnum_" + op, text: &text, strings: &strings)
+        }
+        // Swift reserves object words 0..<4096. Empty cases occupy the
+        // first emptyCount. The remaining extra inhabitants are numbered
+        // from one. Let the generic runtime handle an outer tag byte.
+        let bias = (emptyCount - 1) << 10
+        let get = text.count
+        text.words(0x10000043)
+        textRelocations.quads(text.count, (getTag << 32) | 282, 0)
+        text.words(0x14000000)
+        // ldr x9,[x0,#8]; cmp x9,#4096; csel w9,w9,wzr,lo
+        // subs w0,w9,#bias; csel w0,w0,wzr,hi
+        text.words(0xf9400409, 0xf140053f, 0x1a9f3129, 0x71000120 | bias, 0x1a9f8000, 0xd65f03c0)
+        let store = text.count
+        text.words(0x10000044)
+        textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
+        text.words(0x14000000, 0x11000021 | bias, 0xf9000401, 0xd65f03c0)
+        // Case zero is a payload. Empty case k has object word k - 1.
+        let tag = text.count
+        text.words(0xf9400409, 0xf140053f, 0x11000529, 0x1a9f3120, 0xd65f03c0)
+        let project = text.count
+        text.words(0xd65f03c0)
+        let inject = text.count
+        text.words(0x34000061, 0x51000421, 0xf9000401, 0xd65f03c0)
+
+        let rw = Section.metadata.rawValue
+        let offset = parts[rw].data.count
+        for address in [entries[0], destroy, entries[0], entries[1], take, entries[2], get, store] {
+            parts[rw].pointer(to: localCount, offset: address, absolute: true)
+        }
+        parts[rw].data.quads(16, 16)
+        parts[rw].data.words(0x2210007, 4096 - emptyCount)
+        for address in [tag, project, inject] {
+            parts[rw].pointer(to: localCount, offset: address, absolute: true)
+        }
+        return offset
+    }
+
     private mutating func unionWitnesses(_ layout: UnionLayout, getTag: Int, storeTag: Int,
                                          text: inout Bytes, strings: inout Bytes) -> Int {
+        if layout.stringError == true {
+            return stringEnumWitnesses(emptyCount: layout.cases.count - 1, getTag: getTag, storeTag: storeTag,
+                                       text: &text, strings: &strings)
+        }
         let take = text.count
         // Copy exactly 17 bytes. Another field may start in the tail padding.
         text.words(0xa9400c22, 0xa9000c02, 0x39404022, 0x39004002)
@@ -207,9 +258,37 @@ struct ELFMetadata {
         return offset
     }
 
+    private mutating func errorConformance(prefix: String, descriptor: Int, text: inout Bytes, strings: inout Bytes) {
+        // Linux Swift uses these three Error witnesses. An Apple target
+        // would also need the _getEmbeddedNSError witness. The defaults
+        // accept the metadata, witness table and indirect self unchanged.
+        var requirements: [Witness] = []
+        for accessor in ["7_domainSSvg", "5_codeSivg", "9_userInfoyXlSgvg"] {
+            let thunk = text.count
+            tailCall("$ss5ErrorPsE" + accessor, text: &text, strings: &strings)
+            requirements.append(Witness("s5ErrorP" + accessor + "Tq", function: thunk))
+        }
+        conformance("s5Error", prefix: prefix, descriptor: descriptor, requirements: requirements, strings: &strings)
+    }
+
     private mutating func unionEquality(_ layout: UnionLayout, module: String, prefix: String, descriptor: Int,
                                        value: Int, text: inout Bytes, strings: inout Bytes) {
         let witness = text.count
+        if layout.stringError == true {
+            // The indirect witness unpacks two pointers. Concrete equality
+            // receives x0...x3 directly. Ignore the first word of empty cases.
+            text.words(0xa9400c22, 0xa9400400)
+            let start = text.count
+            text.words(0xf140043f, 0x54000083, 0xf140047f, 0x54000043)
+            tailCall("ftls1_string_equal", text: &text, strings: &strings)
+            text.words(0xeb03003f, 0x1a9f17e0, 0xd65f03c0)
+            recordMethod(prefix + "21__derived_enum_equalsySbAC_ACtFZ", start, text.count, strings: &strings)
+            conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
+                Witness("SQ2eeoiySbx_xtFZTq", function: witness)
+            ], strings: &strings)
+            errorConformance(prefix: prefix, descriptor: descriptor, text: &text, strings: &strings)
+            return
+        }
         // The indirect Equatable requirement already supplies Self in x2.
         if let type = layout.nestedType, let base = SwiftSymbol.enumContext(module: module, name: type) {
             let offset = cell(base + "N", strings: &strings)
@@ -791,7 +870,7 @@ struct ELFMetadata {
             parts[refs].pointer(to: Section.descriptors.symbol, offset: descriptor)
             parts[refs].data.zeroes(1)
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
-            parts[fields].data.words(0, (12 << 16) | (type.union == nil ? 2 : 3), count)
+            parts[fields].data.words(0, (12 << 16) | (payloads < 2 ? 2 : 3), count)
             let order = type.union?.order ?? Array(type.cases.indices)
             for (tag, index) in order.enumerated() {
                 let item = type.cases[index]
@@ -3076,17 +3155,7 @@ extension ELFMetadata {
             ], strings: &strings)
         }
         if record.errorConformance == true {
-            // Linux Swift uses these three Error witnesses. An Apple target
-            // would also need the _getEmbeddedNSError witness.
-            // The default Error accessors take the same metadata, witness table
-            // and indirect self as the generic protocol call.
-            var requirements: [Witness] = []
-            for accessor in ["7_domainSSvg", "5_codeSivg", "9_userInfoyXlSgvg"] {
-                let thunk = text.count
-                tailCall("$ss5ErrorPsE" + accessor, text: &text, strings: &strings)
-                requirements.append(Witness("s5ErrorP" + accessor + "Tq", function: thunk))
-            }
-            conformance("s5Error", prefix: prefix, descriptor: descriptor, requirements: requirements, strings: &strings)
+            errorConformance(prefix: prefix, descriptor: descriptor, text: &text, strings: &strings)
         }
         if record.customDescription == true {
             guard let descriptionGetter else {

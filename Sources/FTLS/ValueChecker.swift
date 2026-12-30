@@ -32,6 +32,7 @@ final class ValueChecker {
     var body = Body()
     var scopes: [[String: Place]] = [[:]]
     var receiver: Place?
+    var witnessContext: Int?
     var chainInput: Value?
     // A host-supplied projection can have a scalar value without a
     // materialized aggregate (for example a viewport's width).
@@ -253,9 +254,9 @@ final class ValueChecker {
                 try bind(id, input, mutable: false)
             }
         }
-        if info.owner == .fixedInteger {
-            _ = allocate(.scalar(.nativeUInt)) // Self metadata
-            _ = allocate(.scalar(.nativeUInt)) // conformance witness
+        if info.owner == .fixedInteger || info.stringExtension != nil {
+            witnessContext = body.locals.count
+            body.locals += [.nativeUInt, .nativeUInt] // Self metadata and witness table
         }
         if info.initializer {
             let storage = allocate(info.result.payload)

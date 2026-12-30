@@ -31,7 +31,10 @@ extension Body {
         var writes = [Int](repeating: 0, count: locals.count)
         var i = 0
         for (position, op) in code.enumerated() {
-            if case .call = op, target != .wasm { i = position + 1 }
+            switch op {
+            case .call, .witnessBool, .witnessString: if target != .wasm { i = position + 1 }
+            default: break
+            }
             if case .set(let i) = op { writes[i] += 1 }
         }
         var cursor = 0

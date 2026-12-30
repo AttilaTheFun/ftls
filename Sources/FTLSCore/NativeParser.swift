@@ -264,6 +264,7 @@ struct Parser: ~Copyable {
                     hasStrings = true
                 }
                 guard ["String", "Sendable", "CaseIterable", "Equatable", "Hashable", "Codable"].contains(token.text) ||
+                        (token.text == "Error" && owner.isEmpty && isPublic) ||
                         (token.text == "CodingKey" && type.text == "CodingKeys" && !owner.isEmpty && !isPublic) else {
                     throw error("unsupported enum inheritance")
                 }

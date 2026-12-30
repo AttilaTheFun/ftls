@@ -6079,3 +6079,71 @@ Unicode, long values, U+001E and earlier slash-separated identifiers.
 SwiftPM passed 286 compiler, ten inventory and 65 differential tests.
 Both parsers matched all 161 selected sources. Both Bazel tests,
 the persistent worker and ARM64 and Wasm checks with both drivers passed.
+
+### Linked VisorSettingsService
+
+The mixed VisorHeadless build on Linux ARM64 at `a382febf` moved only
+`VisorSettingsService.swift`. FTLS coverage rose from 157 to **158
+implementations plus four descriptor-only files out of 348**. This
+includes twelve implementations and four descriptor-only files in
+VisorServices. Four service primaries and all nine binary Swift
+modules still used stock Swift.
+
+The application link used 191 verified object digests. All 1,428
+Swift inputs matched. The executable and service object contained the
+four protocol extension methods. Relocations in the stock VisorStore,
+AgentServerRecord and VisorAgentServer+SSH objects identified calls
+to both `kept(key:)` and `setKept(key:value:)`. Neither executable
+contained a writable and executable load segment.
+
+The stock and mixed builds each ran and passed 83 tests, skipped 12
+and failed zero. The names, 34 argument rows and [12 skip reasons](#containerbox-in-visorheadless)
+matched. All 18 first reads, 13 static screens and ten named phases
+matched. The real system keychain was outside this check.
+
+Interface 122 supports the synchronous String requirements and
+extension calls used by the settings service. A separate client
+called the unchanged service with a struct using the defaults and
+a class overriding the secret operations. Eight combinations of
+provider, interface and optimization level matched the stock
+client's 2,000 rows each. The cases cover migration, rejected
+writes, Unicode and when the earlier copy is cleared.
+
+SwiftPM passed 287 compiler, ten inventory and 65 differential tests.
+Both parsers matched all 162 selected files. Both Bazel tests and the
+persistent worker passed. Both drivers passed the ARM64 and Wasm
+checks. These results precede integration with the package API.
+
+### VisorSSHService and synthesized error equality
+
+At Visor `a382febf`, the next mixed Linux ARM64 VisorHeadless link
+moved only `VisorSSHService.swift`. Of 348 application files, FTLS
+now supplied 158 with implementations already counted above, **one
+more with synthesized code**, and four descriptor-only files. Of
+20 VisorServices files, twelve had previous implementations, one
+supplied synthesized code and four supplied descriptors alone. The
+three remaining primary inputs were VisorHTTPService, VisorHost and
+VisorNotificationHandler. Stock Swift still emitted all nine binary
+modules and linked the executable.
+
+The SSH source declares two protocols and a public Error enum.
+Its manifest lists no user function bodies. The object and executable
+contained all ten public definitions selected from the stock link,
+including synthesized equality for `VisorSSHError`. The stock
+VisorAgentServer+SSH object referenced its metadata. This verifies
+the boundary. It does not exercise an SSH connection or implement
+the async requirements.
+
+All 1,428 Swift inputs and 190 linked application object digests
+were verified. Each build ran 83 tests, passed 83, skipped 12 and
+failed zero. Names, 34 argument rows and [skip reasons](#containerbox-in-visorheadless)
+matched. So did 18 first reads, 13 static screens and ten named phases.
+Neither executable had a writable and executable load segment.
+
+Interface 125 describes the supported Linux Error layout with
+one String payload case and empty cases. A separate client exercises
+copying, throwing, catching, equality and calls through existential
+protocol results. SwiftPM passed 294 compiler, ten inventory and 66
+differential tests. Both parsers matched 163 of 163 selected files.
+Both Bazel tests, the persistent worker, both correctness drivers
+and the Wasm package checks passed.

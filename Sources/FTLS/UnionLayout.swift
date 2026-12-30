@@ -1,8 +1,8 @@
 import FTLSCore
 
-// ARM64 Linux multi-payload enums whose largest payload is a String.
-// A full-width numeric payload leaves no shared spare bits. The tag is
-// the byte at offset 16. Swift groups empty cases after all payloads.
+// ARM64 Linux enums whose largest payload is a String. Swift groups
+// empty cases after all payloads. Multi-payload layouts use a separate
+// tag at byte 16. Single-String errors use String's extra inhabitants.
 struct UnionLayout: Codable, Equatable, Sendable {
     enum Kind: Int, Codable, Sendable {
         case empty, flag, integer, real, text, list, map, optionalText, nested
@@ -39,14 +39,17 @@ struct UnionLayout: Codable, Equatable, Sendable {
     let kinds: [Kind]
     let labels: [String?]?
     let sendable: Bool
+    let stringError: Bool?
     var nestedType: String?
     var entries: [UnionEntry]?
 
-    init?(name: String, cases: [String], fields: [Field?], labels: [String?]? = nil, sendable: Bool) {
+    init?(name: String, cases: [String], fields: [Field?], labels: [String?]? = nil, sendable: Bool,
+          stringError: Bool = false) {
         self.name = name
         self.cases = cases
         self.labels = labels
         self.sendable = sendable
+        self.stringError = stringError ? true : nil
         var result: [Kind] = []
         for field in fields {
             guard let field else { result.append(.empty); continue }
@@ -76,6 +79,9 @@ struct UnionLayout: Codable, Equatable, Sendable {
                 if let label, kind == .empty || label == "_" || !isIdentifier(label) { return false }
             }
         }
+        if let stringError {
+            guard stringError, nestedType == nil, entries == nil, labels == nil else { return false }
+        }
         if let nestedType {
             let parts = name.split(separator: ".", omittingEmptySubsequences: false)
             return parts.count == 2 && parts.allSatisfy { isIdentifier(String($0)) } && isIdentifier(nestedType) &&
@@ -84,6 +90,9 @@ struct UnionLayout: Codable, Equatable, Sendable {
         guard !kinds.contains(.nested), isIdentifier(name), name != "_",
               kinds.count == cases.count, cases.allSatisfy({ isIdentifier($0) && $0 != "_" }),
               Set(cases).count == cases.count else { return false }
+        if stringError == true {
+            return (2...16).contains(cases.count) && kinds.filter { $0 != .empty } == [.text]
+        }
         if twoPayloads { return true }
         guard (3...16).contains(cases.count) else { return false }
         return optionalTexts || (!kinds.contains(.optionalText) && kinds.contains(.empty) &&
@@ -129,6 +138,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
             return body + "  }\n}\n"
         }
         var s = "@frozen public enum `\(name)` : Swift.Equatable"
+        if stringError == true { s += ", Swift.Error" }
         if sendable { s += ", Swift.Sendable" }
         s += " {\n"
         for i in cases.indices {
@@ -140,7 +150,12 @@ struct UnionLayout: Codable, Equatable, Sendable {
             }
             s += "\n"
         }
-        s += "  public static func == (lhs: `\(name)`, rhs: `\(name)`) -> Swift.Bool\n"
+        if stringError == true {
+            s += "  @_implements(Swift.Equatable, ==(_:_:))\n"
+            s += "  public static func __derived_enum_equals(_ a: `\(name)`, _ b: `\(name)`) -> Swift.Bool\n"
+        } else {
+            s += "  public static func == (lhs: `\(name)`, rhs: `\(name)`) -> Swift.Bool\n"
+        }
         for entry in entries ?? [] where entry.form != .parse { s += entry.declaration(owner: name) }
         s += "}\n"
         for entry in entries ?? [] where entry.form == .parse { s += entry.declaration(owner: name) }

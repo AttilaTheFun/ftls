@@ -551,8 +551,10 @@ private struct Adapter: ~Copyable {
         let inherited = decl.inheritanceClause?.inheritedTypes.map { spelling($0.type) } ?? []
         let codingKeys = !owner.isEmpty && decl.name.text == "CodingKeys" &&
             !decl.modifiers.contains(where: { $0.name.text == "public" })
+        let publicEnum = owner.isEmpty && decl.modifiers.contains(where: { $0.name.text == "public" })
         guard Set(inherited).count == inherited.count,
               inherited.allSatisfy({ ["String", "CaseIterable", "Sendable", "Equatable", "Hashable", "Codable"].contains($0) ||
+                  ($0 == "Error" && publicEnum) ||
                   ($0 == "CodingKey" && codingKeys) }) else {
             throw error(decl, "unsupported enum inheritance")
         }

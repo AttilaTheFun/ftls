@@ -315,11 +315,27 @@ enum BorrowedLayout: Sendable {
     var getterSignature: Signature { Signature(parameters: parameters, result: .bool) }
 }
 
+/// Keep this call site compact. A full Signature would enlarge every
+/// instruction, even in functions that never use witnesses.
+struct StringWitness {
+    let slot: UInt16
+    let count: UInt8
+    let returnsString: Bool
+
+    var parameterWords: Int { 2 * Int(count) + 2 }
+    var signature: Signature {
+        let arguments = Array(repeating: Scalar.u64, count: 2 * Int(count)) + [.nativeUInt, .nativeUInt]
+        return Signature(parameters: arguments, result: returnsString ? .u64 : .void,
+                         moreResults: returnsString ? [.u64] : [], swiftString: returnsString)
+    }
+}
+
 /// Typed stack instructions. Control boundaries carry no live values except
 /// a Boolean produced by a short-circuiting conditional.
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
     case witnessBool(Int, BorrowedLayout)
+    case witnessString(StringWitness)
     case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), absolute(Scalar), not
     case select(Scalar)
     case branch, booleanBranch, alternate, end, loop, test, repeatLoop, breakLoop, continueLoop

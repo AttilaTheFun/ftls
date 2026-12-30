@@ -242,6 +242,13 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if unions?.contains(where: { $0.stringError != nil }) == true ||
+            protocols?.contains(where: { decl in
+                decl.requirements.contains { req in
+                    req.result.hasPrefix("any ") || req.parameters.contains { $0.type.hasSuffix("?]") }
+                }
+            }) == true { return 125 }
+        if protocols?.contains(where: { $0.stringMethods != nil }) == true { return 122 }
         if records?.contains(where: { record in
             record.members?.contains { member in
                 if case .optionalStringPair = member.form { return true }
@@ -513,7 +520,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                         }
                     } else if entry.form == .payloadInitializer {
                         guard let input = unions.first(where: { $0.name == entry.element }),
-                              input.nestedType == nil, !input.optionalTexts else {
+                              input.nestedType == nil, !input.optionalTexts, input.stringError == nil else {
                             throw file.error(0, "invalid payload initializer input")
                         }
                     } else if entry.form == .storedList {
@@ -630,7 +637,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                           symbols.insert(symbol).inserted else { throw file.error(0, "invalid raw record member") }
                 }
                 for entry in record.projections ?? [] {
-                    guard unions?.contains(where: { $0.name == entry.type }) == true,
+                    guard unions?.contains(where: { $0.name == entry.type && $0.stringError == nil }) == true,
                           let symbol = SwiftSymbol.projection(module: name, owner: record.name, entry: entry),
                           symbols.insert(symbol).inserted else { throw file.error(0, "invalid record projection") }
                 }
@@ -668,10 +675,20 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         if let protocols {
             guard platform == .linux, !protocols.isEmpty else { throw file.error(0, "invalid protocol list") }
             let nominalTypes = Set((wordRecords ?? []).map(\.name) + (rawEnums ?? []).map(\.name) + (unions ?? []).map(\.name))
+            let protocolNames = Set(protocols.map(\.name))
             for item in protocols {
-                guard owners.insert(item.name).inserted, item.valid(types: nominalTypes),
+                guard owners.insert(item.name).inserted, item.valid(types: nominalTypes, protocols: protocolNames),
                       SwiftSymbol.protocolContext(module: name, name: item.name) != nil else {
                     throw file.error(0, "unsupported or duplicate protocol '\(item.name)'")
+                }
+                if let methods = item.stringMethods {
+                    guard !methods.isEmpty else { throw file.error(0, "empty protocol String method list") }
+                    for method in methods {
+                        guard let symbol = item.stringSymbol(method, module: name),
+                              symbols.insert(symbol).inserted else {
+                            throw file.error(0, "invalid or duplicate protocol String method")
+                        }
+                    }
                 }
                 if let ordinals = item.forwardingMethods {
                     guard !ordinals.isEmpty, !item.bases.contains("AnyObject") else {
@@ -890,6 +907,12 @@ func isIdentifier(_ name: String) -> Bool {
 }
 
 extension ProtocolDecl.Requirement {
+    var stringMethod: Bool {
+        !getter && !isAsync && !isThrowing && callbackProperty == nil &&
+            (result == "String" || result == "Void") && (1...3).contains(parameters.count) &&
+            parameters.allSatisfy { $0.callback == nil && $0.type == "String" }
+    }
+
     // No stack, indirect, floating or owned parameters. Reserve the last
     // two argument registers for the metadata and witness table.
     var forwardWords: Int? {
@@ -914,6 +937,23 @@ extension ProtocolDecl.Requirement {
     }
 }
 
+extension ProtocolDecl {
+    /// The two generic context words follow up to three borrowed Strings.
+    /// Keep extension-only methods separate from the protocol descriptor.
+    func stringSymbol(_ method: Requirement, module: String) -> String? {
+        guard !bases.contains("AnyObject"), method.stringMethod,
+              method.parameters.allSatisfy({ isIdentifier($0.name) && $0.name != "_" && $0.name != "self" }),
+              Set(method.parameters.map(\.name)).count == method.parameters.count else { return nil }
+        let labels = method.parameters.map(\.label)
+        for req in requirements where req.name == method.name && req.parameters.map(\.label) == labels {
+            guard req.stringMethod && req.result == method.result else { return nil }
+        }
+        return SwiftSymbol.encode(module: module, enumOwner: nil, name: method.name, labels: labels,
+                                  parameters: method.parameters.map(\.type), result: method.result,
+                                  instance: true, protocolOwner: name)
+    }
+}
+
 private extension ProtocolDecl {
     func defaultRequirement(_ method: String) -> Requirement? {
         requirements.first {
@@ -925,18 +965,22 @@ private extension ProtocolDecl {
 
     /// Check decoded interfaces as well as parsed declarations. Only known
     /// types and validated identifiers reach a textual Swift interface.
-    func valid(types: Set<String>) -> Bool {
+    func valid(types: Set<String>, protocols: Set<String>) -> Bool {
         func identifier(_ value: String) -> Bool { value != "_" && isIdentifier(value) }
+        func declared(_ type: String) -> Bool {
+            Self.builtins.contains(type) || (identifier(type) && types.contains(type))
+        }
         func known(_ type: String) -> Bool {
             let base = type.hasSuffix("?") ? String(type.dropLast()) : type
             let element = base.hasPrefix("[") && base.hasSuffix("]") ? String(base.dropFirst().dropLast()) : base
-            return Self.builtins.contains(element) || (identifier(element) && types.contains(element))
+            return declared(element)
         }
         guard identifier(name), !requirements.isEmpty, Set(bases).count == bases.count,
               bases.allSatisfy({ $0 == "Sendable" || $0 == "AnyObject" }) else { return false }
         var signatures = Set<String>()
         for req in requirements {
-            guard identifier(req.name), req.result == "Void" || known(req.result),
+            let existential = req.result.hasPrefix("any ") && protocols.contains(String(req.result.dropFirst(4)))
+            guard identifier(req.name), req.result == "Void" || known(req.result) || existential,
                   !req.getter || (req.parameters.isEmpty && !req.isAsync && !req.isThrowing),
                   Set(req.parameters.map(\.name)).count == req.parameters.count else { return false }
             if let property = req.callbackProperty {
@@ -951,6 +995,8 @@ private extension ProtocolDecl {
                 if let callback = p.callback {
                     guard p.type == "Void", callback.sendable, callback.inputs.allSatisfy(known) else { return false }
                     signature += "(" + callback.inputs.joined(separator: ",") + ")->"
+                } else if p.type.hasPrefix("[") && p.type.hasSuffix("?]") {
+                    guard declared(String(p.type.dropFirst().dropLast(2))) else { return false }
                 } else if p.type != "[String:String]" && !known(p.type) { return false }
                 signature += p.type
             }
@@ -961,6 +1007,7 @@ private extension ProtocolDecl {
 
     var declaration: String {
         func type(_ name: String) -> String {
+            if name.hasPrefix("any ") { return "any `\(name.dropFirst(4))`" }
             if name == "[String:String]" { return "[Swift.String: Swift.String]" }
             if name.hasSuffix("?") { return type(String(name.dropLast())) + "?" }
             if name.first == "[" { return "[" + type(String(name.dropFirst().dropLast())) + "]" }
@@ -1002,17 +1049,18 @@ private extension ProtocolDecl {
             text += "\n"
         }
         text += "}\n"
-        if let ordinals = forwardingMethods {
+        let methods = (forwardingMethods ?? []).map { requirements[$0] } + (stringMethods ?? [])
+        if !methods.isEmpty {
             text += "extension `\(name)` {\n"
-            for ordinal in ordinals {
-                let req = requirements[ordinal]
+            for req in methods {
                 let parameters = req.parameters.map { p in
                     let label = p.label == "_" ? "_" : "`\(p.label)`"
                     let local = p.label == p.name ? "" : " `\(p.name)`"
                     return label + local + ": " + type(p.type)
                 }
                 text += "  " + isolation + "public func `\(req.name)`(" + parameters.joined(separator: ", ") + ")"
-                text += " -> " + type(req.result) + "\n"
+                if req.result != "Void" { text += " -> " + type(req.result) }
+                text += "\n"
             }
             text += "}\n"
         }
@@ -1081,7 +1129,7 @@ extension Index {
                     let cases = tree.children(id)
                     let nested = values?.isNestedFieldType(name) == true
                     let visible = tree.publicNominals.contains(name) && (nested || !name.contains("."))
-                    if visible, let layout = values?.nativeUnions[name]?.layout {
+                    if visible, let layout = values?.nativeUnions[name]?.layout ?? values?.stringErrors[name] {
                         unions.append(layout)
                         byteEnums.append(EnumDescriptor(name: name, cases: layout.cases, source: tree.file.name,
                                                         exported: true, union: layout))
@@ -1122,6 +1170,15 @@ extension Index {
                     continue
                 }
                 if let i = protocolIndices[fn.owner] {
+                    if let method = values?.functions[slot].stringExtension?.method {
+                        guard let symbol = protocols[i].stringSymbol(method, module: module.name) else {
+                            throw tree.file.error(fn.offset, "unsupported protocol String method '\(fn.name)'")
+                        }
+                        declarations[slot].linkName = symbol
+                        if protocols[i].stringMethods == nil { protocols[i].stringMethods = [] }
+                        protocols[i].stringMethods?.append(method)
+                        continue
+                    }
                     if let forward = values?.functions[slot].forward {
                         let req = protocols[i].requirements[forward.requirement]
                         guard let symbol = req.forwardSymbol(module: module.name, owner: fn.owner) else {
@@ -1144,7 +1201,8 @@ extension Index {
                     continue
                 }
                 if fn.name == "==", let info = values?.functions[slot], let type = info.parameters.first?.type,
-                   info.parameters.map(\.type) == [type, type], values?.nativeUnions[type.name] != nil {
+                   info.parameters.map(\.type) == [type, type],
+                   values?.nativeUnions[type.name] != nil || values?.stringErrors[type.name] != nil {
                     throw tree.file.error(fn.offset, "custom equality on a public payload enum is unsupported")
                 }
                 if let callable = values?.functions[slot], callable.owner == .fixedInteger {

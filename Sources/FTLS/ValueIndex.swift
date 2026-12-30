@@ -93,7 +93,28 @@ struct Parameter: Sendable {
     let defaultValue: NodeID?
 }
 
+extension ProtocolDecl {
+    /// Entry zero holds the conformance descriptor. Writable callback
+    /// properties also occupy setter and modify entries.
+    func witnessSlot(_ ordinal: Int) -> Int? {
+        guard requirements.indices.contains(ordinal), ordinal < 4095 else { return nil }
+        let slot = 1 + ordinal + 2 * requirements.prefix(ordinal).count { $0.callbackProperty?.settable == true }
+        return slot < 4096 ? slot : nil
+    }
+}
+
 struct Callable: Sendable {
+    /// Keep the protocol and method signatures out of the common case.
+    final class StringExtension: Sendable {
+        let decl: ProtocolDecl
+        let method: ProtocolDecl.Requirement
+
+        init(_ decl: ProtocolDecl, _ method: ProtocolDecl.Requirement) {
+            self.decl = decl
+            self.method = method
+        }
+    }
+
     let tree: FileTree
     let function: Function
     let owner: ValueType?
@@ -101,6 +122,7 @@ struct Callable: Sendable {
     let result: ValueType
     var borrowedGetter: (slot: Int, layout: BorrowedLayout)?
     var forward: WitnessForward?
+    var stringExtension: StringExtension?
 
     var receiver: ValueType? {
         switch function.kind {
@@ -149,6 +171,9 @@ struct ValueIndex: Sendable {
     private(set) var payloadLabels: [ValueType: [String?]] = [:]
     private var payloadDefinitions: [String: (FileTree, NodeID)] = [:]
     private(set) var nativeUnions: [String: (layout: UnionLayout, accessor: Int)] = [:]
+    // These declarations have two ABI words. Keep them out of the three-
+    // word member and projection lowering used by multi-payload enums.
+    private(set) var stringErrors: [String: UnionLayout] = [:]
     private(set) var enumAccessors: [String: Int] = [:]
     private(set) var enumRead = 0
     private(set) var listReaders: [String: Int] = [:]
@@ -301,6 +326,7 @@ struct ValueIndex: Sendable {
                 }
             }
         }
+        var errorEnums = Set<String>()
         for (fileIndex, tree) in trees.enumerated() {
             if runtime, target == .arm64(.linux), module?.enumBodies == false {
                 for fn in tree.functions where fn.kind == .typeGetter && fn.name == "allCases" &&
@@ -339,6 +365,15 @@ struct ValueIndex: Sendable {
                 }
                 for base in tree.children(inheritance) where ["Hashable", "Codable", "Identifiable", "RawRepresentable", "Error", "CustomStringConvertible"].contains(tree.text(base)) {
                     if tree.text(base) == "Error", wordRecords[tree.text(inheritance)]?.errorConformance == true { continue }
+                    if tree.text(base) == "Error", runtime, target == .arm64(.linux), module?.enumBodies == false {
+                        let name = tree.text(inheritance)
+                        if tree.publicNominals.contains(name), isIdentifier(name),
+                           tree.equatableEnums.contains(where: { tree.text($0) == name }),
+                           Set(tree.children(inheritance).map(tree.text)).isSubset(of: ["Error", "Equatable", "Sendable"]) {
+                            errorEnums.insert(name)
+                            continue
+                        }
+                    }
                     if tree.text(base) == "CustomStringConvertible", wordRecords[tree.text(inheritance)]?.customDescription == true { continue }
                     if tree.text(base) == "RawRepresentable", wordRecords[tree.text(inheritance)]?.rawString == true { continue }
                     if tree.text(base) == "Identifiable", wordRecords[tree.text(inheritance)]?.identity != nil { continue }
@@ -442,6 +477,17 @@ struct ValueIndex: Sendable {
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             try indexClassEntries(trees, module)
             for tree in trees {
+                for inheritance in tree.inheritances where errorEnums.contains(tree.text(inheritance)) {
+                    for base in tree.children(inheritance) {
+                        let name = tree.text(base)
+                        guard protocols[name] == nil, resolve(name, file: tree.file.name) == nil,
+                              !module.dependencies.contains(where: { dep in
+                                  tree.moduleImports.contains { tree.text($0) == dep.name } && dep.declaresType(name)
+                              }) else {
+                            throw tree.file.error(Int(tree[base].offset), "cannot resolve shadowed \(name)")
+                        }
+                    }
+                }
                 for (item, location) in zip(tree.rootClasses, tree.classOffsets) where item.mainActor == true {
                     guard protocols["MainActor"] == nil, resolve("MainActor", file: tree.file.name) == nil,
                           !module.dependencies.contains(where: { dep in
@@ -464,6 +510,9 @@ struct ValueIndex: Sendable {
                 }
             }
             for fn in tree.functions {
+                if errorEnums.contains(fn.owner) {
+                    throw tree.file.error(fn.offset, "custom members of a public Error enum are unsupported")
+                }
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
                 if fn.mainActorOffset != nil, !classes.isEmpty, fn.parameters.contains(where: {
                     tree.text(tree.children($0).first!) == "any Error"
@@ -480,7 +529,9 @@ struct ValueIndex: Sendable {
                 }
                 if let decl = protocols[fn.owner] {
                     if fn.parameters.isEmpty { try declareDefault(tree, fn) }
-                    else { try declareForward(tree, fn, decl) }
+                    else if runtime, target == .arm64(.linux), fn.result == "String" || fn.result == "Void" {
+                        try declareStringExtension(tree, fn, decl)
+                    } else { try declareForward(tree, fn, decl) }
                     continue
                 }
                 try declare(tree, fn)
@@ -490,14 +541,22 @@ struct ValueIndex: Sendable {
             for tree in trees {
                 for id in tree.enumerations where tree.equatableEnums.contains(id) {
                     let name = tree.text(id)
+                    let isError = errorEnums.contains(name)
                     guard tree.publicNominals.contains(name), !name.contains(".") || isNestedFieldType(name),
                           let fields = payloads[.record(name)],
                           let layout = UnionLayout(name: name, cases: tree.children(id).map(tree.text),
                                                    fields: fields, labels: payloadLabels[.record(name)],
                                                    sendable: tree.inheritances.contains(where: {
                                                        tree.text($0) == name && tree.children($0).map(tree.text).contains("Sendable")
-                                                   })),
-                          let prefix = SwiftSymbol.enumContext(module: module.name, name: name) else { continue }
+                                                   }), stringError: isError),
+                          let prefix = SwiftSymbol.enumContext(module: module.name, name: name) else {
+                        if isError { throw tree.file.error(Int(tree[id].offset), "unsupported Error enum layout") }
+                        continue
+                    }
+                    if isError {
+                        stringErrors[name] = layout
+                        continue
+                    }
                     nativeUnions[name] = (layout, imports.count)
                     imports.append(ImportedFunction(payload: prefix + "Ma",
                                                     Signature(parameters: [.nativeUInt], result: .nativeUInt)))
@@ -1026,16 +1085,34 @@ struct ValueIndex: Sendable {
               decl.requirements[ordinal].result == "Bool", ordinal < 4095 else {
             throw unsupported("requirement '\(member)' (expected a synchronous Bool getter)")
         }
-        // Entry zero holds the conformance descriptor. Writable callback
-        // properties also occupy setter and modify entries.
-        let preceding = decl.requirements.prefix(ordinal)
-        let slot = 1 + ordinal + 2 * preceding.count { $0.callbackProperty?.settable == true }
-        guard slot < 4096 else { throw unsupported("witness table offset") }
+        guard let slot = decl.witnessSlot(ordinal) else { throw unsupported("witness table offset") }
         let storage: ValueType = layout == .opaque ? .scalar(.nativeUInt) :
             .tuple(layout.parameters.map { TupleElement(label: nil, type: .scalar($0)) })
         let input = Parameter(label: "_", type: storage, defaultValue: nil)
         functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: [input],
                                   result: .bool, borrowedGetter: (slot, layout)))
+    }
+
+    /// The method is externally callable with a generic context. Keep it
+    /// out of ordinary overload lookup, which has no way to pass that context.
+    private mutating func declareStringExtension(_ tree: FileTree, _ fn: Function, _ decl: ProtocolDecl) throws {
+        func failure() -> CompilerDiagnostic {
+            tree.file.error(fn.offset, "expected a public synchronous protocol method taking one to three Strings")
+        }
+        guard fn.kind == .method, fn.isPublic, !fn.isThrowing, tree.restrictions[fn.offset] == nil,
+              resolve(fn.owner, file: tree.file.name) == nil, resolve("String") == .string,
+              !decl.bases.contains("AnyObject"), (1...3).contains(fn.parameters.count) else { throw failure() }
+        let inputs = try fn.parameters.map { id -> ProtocolDecl.Parameter in
+            let parts = tree.children(id)
+            guard (1...2).contains(parts.count), let type = parts.first, tree.text(type) == "String" else {
+                throw failure()
+            }
+            return .init(label: parts.dropFirst().first.map(tree.text) ?? "_", name: tree.text(id), type: "String")
+        }
+        let method = ProtocolDecl.Requirement(name: fn.name, parameters: inputs, result: fn.result)
+        let parameters = inputs.map { Parameter(label: $0.label, type: .string, defaultValue: nil) }
+        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: parameters,
+                                  result: fn.result == "Void" ? .void : .string, stringExtension: .init(decl, method)))
     }
 
     /// Only an unmodified argument prefix may cross the tail call. There
@@ -1088,8 +1165,7 @@ struct ValueIndex: Sendable {
         let source = try ordinal(labels), destination = try ordinal(given)
         guard let incoming = decl.requirements[source].forwardWords,
               let outgoing = decl.requirements[destination].forwardWords else { throw failure() }
-        let slot = 1 + destination + 2 * decl.requirements.prefix(destination).count { $0.callbackProperty?.settable == true }
-        guard slot < 4096 else { throw failure() }
+        guard let slot = decl.witnessSlot(destination) else { throw failure() }
         let plan = WitnessForward(requirement: source, slot: slot, incoming: incoming, outgoing: outgoing)
         let words = Array(repeating: Parameter(label: "_", type: .scalar(.nativeUInt), defaultValue: nil),
                           count: incoming + 2)
@@ -1240,13 +1316,14 @@ struct ValueIndex: Sendable {
         let info = functions[slot]
         var args = info.receiver.map(lanes) ?? []
         for p in info.parameters { args += lanes(p.type) }
-        if info.owner == .fixedInteger { args += [.nativeUInt, .nativeUInt] }
+        if info.owner == .fixedInteger || info.stringExtension != nil { args += [.nativeUInt, .nativeUInt] }
         let results = (info.mutates ? lanes(info.receiver!) : []) + lanes(info.result)
         guard args.count <= 512, results.count <= 512 else {
             throw info.tree.file.error(info.function.offset, "function exceeds value calling convention limits")
         }
         var signature = Signature(parameters: args, result: results.first ?? .void,
                                   moreResults: Array(results.dropFirst()))
+        if info.stringExtension != nil { signature.swiftString = info.result == .string }
         if info.function.isThrowing && !info.initializer {
             signature.swiftError = true
             signature.moreResults.append(.nativeUInt)

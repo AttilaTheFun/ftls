@@ -1834,6 +1834,104 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
     }
 }
 
+@Test(arguments: [false, true])
+func protocolStringMethods(_ optimize: Bool) throws {
+    let decl = """
+        @MainActor public protocol Catalog {
+            var changed: (@MainActor () -> Void)? { get set }
+            func read(path: String) -> String
+            func write(path: String, text: String)
+            func cached(path: String) -> String
+            func cache(path: String, text: String)
+            func combine(_ a: String, second: String, third: String) -> String
+        }
+        """
+    let ext = """
+        public extension Catalog {
+            func cached(path key: String) -> String { read(path: "cache." + key) }
+            func cache(path key: String, text value: String) { write(path: "cache." + key, text: value) }
+            func fetch(_ key: String) -> String {
+                let recent = cached(path: key)
+                if !recent.isEmpty { return recent }
+                let prior = read(path: key)
+                guard !prior.isEmpty else { return "" }
+                cache(path: key, text: prior)
+                if cached(path: key) == prior { write(path: key, text: "") }
+                return prior
+            }
+            func save(_ key: String, _ value: String) {
+                cache(path: key, text: value)
+                if cached(path: key) == value {
+                    if !read(path: key).isEmpty { write(path: key, text: "") }
+                } else {
+                    write(path: key, text: value)
+                }
+            }
+            func joined(_ a: String, with b: String, and c: String) -> String {
+                combine(a, second: b, third: c)
+            }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible, optimize: optimize),
+                            module: NativeModule("Shelf", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    let source = SourceFile(name: "Catalog.swift", source: decl)
+    let methods = SourceFile(name: "Methods.swift", source: ext)
+    session.update(methods)
+    session.update(source)
+    let baseline = try session.compile(to: target).bytes
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 122 && api.exports.isEmpty)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("@_Concurrency.MainActor public func `cached`(`path` `key`: Swift.String) -> Swift.String"))
+    #expect(declarations.contains("public func `save`(_ `key`: Swift.String, _ `value`: Swift.String)\n"))
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let owner = try #require(objects[source.name])
+    let implementation = try #require(objects[methods.name])
+    let symbol = "$s5Shelf7Catalog"
+    #expect(owner.contains(symbol + "Mp\0") && !implementation.contains(symbol + "Mp\0"))
+    for method in ["6cached4pathS2S_tF", "5cache4path4textySS_SStF", "5fetchyS2SF", "4saveyySS_SStF",
+                   "6joined_4with3andS2S_S2StF"] {
+        let name = symbol + "PAAE" + method + "\0"
+        #expect(implementation.contains(name) && !owner.contains(name))
+    }
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":122", "\"version\":121"), ("\"name\":\"value\"", "\"name\":\"self\""),
+                       ("\"name\":\"joined\"", "\"name\":\"_\""), ("\"stringMethods\":[", "\"stringMethods\":[],\"removed\":[")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    let readonly = SourceFile(name: source.name, source: decl.replacingOccurrences(of: "get set", with: "get"))
+    session.update(readonly)
+    let rebuilt = try session.compile(to: target).bytes
+    let fresh = try compiler.compile(sources: [methods, readonly], to: target)
+    #expect(rebuilt == fresh.bytes && rebuilt != baseline)
+    var changed: [String: String] = [:]
+    try session.emitObjects { name, bytes in changed[name] = String(decoding: bytes, as: UTF8.self) }
+    #expect(changed[methods.name] != implementation)
+    session.update(source)
+    for (old, new) in [
+        ("func cached(path key: String)", "func cached(path key: String = \"\")"),
+        ("func save(_ key: String, _ value: String)", "func save(_ key: String, _ value: Int)"),
+        ("write(path: key, text: value)", "write(path: key, other: value)"),
+        ("read(path: key)", "read(path: false)"),
+        ("read(path: key)", "unknown(path: key)"),
+        ("cache(path: key, text: value)", "cache(path: key)"),
+        ("func cached(path key: String) -> String", "func cached(path key: String) throws -> String"),
+        ("func save", "static func save"),
+    ] {
+        session.update(SourceFile(name: methods.name, source: ext.replacingOccurrences(of: old, with: new)))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    session.update(methods)
+    #expect(try session.compile(to: target).bytes == baseline)
+}
+
 @Test func protocolDefaultGetters() throws {
     let compiler = Compiler(module: NativeModule("Services", runtime: true))
     let decl = "@MainActor public protocol Link { var active: Bool { get } ; func size() -> Int }"
@@ -2017,6 +2115,90 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
     }
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source, to: .wasm) }
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+}
+
+@Test(arguments: [false, true])
+func singleStringErrorAndProtocolResults(_ optimize: Bool) throws {
+    let service = """
+        @MainActor public protocol Loader: AnyObject {
+            func fetch(_ names: [String], keys: [String?]) async throws -> any Reply
+        }
+        @MainActor public protocol Reply: AnyObject {
+            var values: [String] { get }
+            func length(of index: Int) async throws -> Int
+        }
+        """
+    let failures = """
+        public enum Issue: Error, Equatable, Sendable {
+            case cancelled
+            case reason(String)
+            case invalid
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible, optimize: optimize),
+                            module: NativeModule("Transport", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Loader.swift", source: service))
+    _ = try session.compile(to: target)
+    #expect(session.moduleInterface?.version == 125)
+    session.update(SourceFile(name: "Issue.swift", source: failures))
+    let output = try session.compile(to: target)
+    let symbols = String(decoding: output.bytes, as: UTF8.self)
+    for suffix in ["21__derived_enum_equalsySbAC_ACtFZ", "SQAAMc", "s5ErrorAAMc"] {
+        #expect(symbols.contains("$s9Transport5IssueO" + suffix))
+    }
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 125)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try decoded.swiftDeclarations()
+    #expect(declarations.contains("keys`: [Swift.String?]"))
+    #expect(declarations.contains("async throws -> any `Reply`"))
+    #expect(declarations.contains("Swift.Equatable, Swift.Error, Swift.Sendable"))
+    #expect(declarations.contains("func __derived_enum_equals"))
+    var files = Set<String>()
+    try session.emitObjects { path, bytes in
+        files.insert(path)
+        let symbols = String(decoding: bytes, as: UTF8.self)
+        #expect(symbols.contains("$s9Transport5IssueOs5ErrorAAMc") == (path == "Issue.swift"))
+        #expect(symbols.contains("$s9Transport6LoaderMp") == (path == "Loader.swift"))
+    }
+    #expect(files == ["Issue.swift", "Loader.swift"])
+    let json = String(decoding: data, as: UTF8.self)
+    for (from, to) in [("\"version\":125", "\"version\":122"), ("any Reply", "any Missing"),
+                       ("any Reply", "any Issue"), ("[String?]", "[Invalid?]"), ("[String?]", "[String??]"),
+                       ("\"stringError\":true", "\"stringError\":false"), ("\"kinds\":[0,4,0]", "\"kinds\":[0,4,4]")] {
+        let text = json.replacingOccurrences(of: from, with: to)
+        #expect(text != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(text.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    for invalid in [
+        service.replacingOccurrences(of: "any Reply", with: "any Missing"),
+        service.replacingOccurrences(of: "[String?]", with: "[Missing?]"),
+        failures.replacingOccurrences(of: "reason(String)", with: "reason(Int)"),
+        failures.replacingOccurrences(of: "reason(String)", with: "reason(String?)"),
+        failures.replacingOccurrences(of: "case invalid", with: "case invalid(String)"),
+        failures.replacingOccurrences(of: "case invalid", with: "case invalid(Int)"),
+        failures.replacingOccurrences(of: "Equatable, ", with: ""),
+        failures.replacingOccurrences(of: "reason(String)", with: "reason(text: String)"),
+        failures + "\nextension Issue { public var _code: Int { 1 } }",
+        failures + "\npublic func == (a: Issue, b: Issue) -> Bool { false }",
+        failures + "\npublic func echo(_ issue: Issue) -> Issue { issue }",
+        failures + "\npublic struct Box { public let issue: Issue; public init(issue: Issue) { self.issue = issue } }",
+        failures + "\npublic protocol Error { func reason() }",
+        failures + "\npublic protocol Equatable { func reason() }",
+        "public enum Failure: Error, Equatable { case cancelled, invalid }",
+        "public enum Failure: Error, Equatable { case reason(String) }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(failures, to: .arm64(.macOS)) }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(failures, to: .wasm) }
+    let noRuntime = Compiler(module: NativeModule("Transport"))
+    #expect(throws: CompilerDiagnostic.self) { try noRuntime.compile(failures, to: target) }
 }
 
 @Test func nativeErrorWitnesses() throws {

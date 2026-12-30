@@ -151,6 +151,33 @@ extension ValueChecker {
         }
     }
 
+    /// Same-Self requirement calls must dispatch through the conformer's
+    /// witness even if the protocol extension also supplies a default.
+    private func callStringWitness(_ id: NodeID, _ args: [Argument]) throws -> Value {
+        let name = tree.text(id)
+        guard let ext = info.stringExtension, let context = witnessContext, localName == nil, !inDefault else {
+            throw error(id, "unsupported protocol requirement call")
+        }
+        let matches = ext.decl.requirements.indices.filter { i in
+            let req = ext.decl.requirements[i]
+            return req.name == name && req.parameters.map(\.label) == args.map(\.label)
+        }
+        guard matches.count == 1, let ordinal = matches.first, ext.decl.requirements[ordinal].stringMethod else {
+            throw error(id, "expected one synchronous String requirement '\(name)'")
+        }
+        guard let slot = ext.decl.witnessSlot(ordinal) else { throw error(id, "unsupported protocol witness offset") }
+        let inputs = try args.map { try require($0.value, .string) }
+        for value in inputs { push(value) }
+        body.code += [.get(context), .get(context + 1)]
+        let returnsString = ext.decl.requirements[ordinal].result == "String"
+        body.code.append(.witnessString(StringWitness(slot: UInt16(slot), count: UInt8(args.count),
+                                                      returnsString: returnsString)))
+        guard returnsString else { return .void }
+        let result = allocate(.string)
+        pop(result)
+        return try acceptOwned(result, at: id)
+    }
+
     func call(_ id: NodeID, _ context: ValueType?) throws -> Value {
         let parts = tree.children(id)
         let args = arguments(tree[id].kind == .call ? parts : parts.dropFirst())
@@ -165,6 +192,9 @@ extension ValueChecker {
             }
             guard local(name) == nil else { throw error(id, "'\(name)' is not callable") }
             guard localName != name else { throw error(id, "recursive local functions are unsupported") }
+            if info.stringExtension != nil, localFunctions[name] == nil {
+                return try callStringWitness(id, args)
+            }
             if name == "Date", tree.importsFoundation, resolve(name) == .date, let slot = index.dateInitializer,
                args.count == 1, args[0].label == "timeIntervalSince1970" {
                 push(try require(args[0].value, .scalar(.f64)))
