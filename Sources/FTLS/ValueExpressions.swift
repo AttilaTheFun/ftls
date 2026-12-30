@@ -193,10 +193,31 @@ extension ValueChecker {
         }
     }
 
+    private func classField(_ parent: Value, at id: NodeID) throws -> Value {
+        let name = tree.text(id)
+        guard case .object(let owner) = parent.type, let entry = index.classes[owner],
+              entry.item.field == name, let field = resolve(entry.item.type) else {
+            throw error(id, "unknown stored class property '\(name)'")
+        }
+        push(parent)
+        body.code.append(.call(index.functions.count + entry.getter))
+        let result = allocate(field)
+        pop(result)
+        if index.managed(field) { return try acceptOwned(result, at: id) }
+        return result
+    }
+
     private func referenceExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let name = tree.text(id)
         if name == "nil", let expected, case .optional = expected { return zero(expected) }
+        if info.function.kind == .deinitializer, name == "self" {
+            throw error(id, "only stored property access on self is supported during deinit")
+        }
         if let value = local(name) { return try read(value, at: id) }
+        if info.function.kind == .deinitializer, let receiver,
+           index.classes[info.function.owner]?.item.field == name {
+            return try classField(read(receiver, at: id), at: id)
+        }
         if info.function.kind == .typeGetter || info.function.kind == .typeMethod, let owner = info.owner,
            let slot = getter(name, owner: owner, static: true) {
             return try emitCall(slot, nil, [], at: id)
@@ -221,6 +242,10 @@ extension ValueChecker {
         let name = tree.text(id)
         let parts = tree.children(id)
         let first = parts.first
+        if info.function.kind == .deinitializer, let first, tree[first].kind == .reference,
+           tree.text(first) == "self", let receiver {
+            return try classField(read(receiver, at: first), at: id)
+        }
         if let location = place(id) { return try read(location, at: id) }
         if index.runtime, tree.importsFoundation, name == "alphanumerics", let first,
            tree[first].kind == .reference, tree.text(first) == "CharacterSet", local("CharacterSet") == nil,
@@ -285,17 +310,7 @@ extension ValueChecker {
             return scalar(.nativeInt)
         }
         let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
-        if case .object(let owner) = value.type {
-            guard let entry = index.classes[owner], entry.item.field == name, let field = resolve(entry.item.type) else {
-                throw error(id, "unknown stored class property '\(name)'")
-            }
-            push(value)
-            body.code.append(.call(index.functions.count + entry.getter))
-            let result = allocate(field)
-            pop(result)
-            if index.managed(field) { return try acceptOwned(result, at: id) }
-            return result
-        }
+        if case .object = value.type { return try classField(value, at: id) }
         if name == "removingPercentEncoding", value.type == .string, tree.importsFoundation {
             stringCall(.percentDecode, value)
             let result = allocate(.optional(.string))
