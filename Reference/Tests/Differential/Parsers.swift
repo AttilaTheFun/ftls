@@ -1066,6 +1066,34 @@ func applicationSources() throws {
     #expect(try snapshot(NativeParser().parse(file)) == snapshot(SwiftSyntaxParser().parse(file)))
 }
 
+@Test func explicitDecoderKeys() throws {
+    let source = """
+        public struct Row: Codable {
+            public var key: String
+            public var label: String
+            public var items: [String]
+            enum CodingKeys: String, CodingKey { case key, label = "name", items = "list" }
+            public init(key: String, label: String, items: [String]) {
+                self.key = key
+                self.label = label
+                self.items = items
+            }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                key = try c.decode(String.self, forKey: .key)
+                label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+                items = try c.decodeIfPresent([String].self, forKey: .items) ?? []
+            }
+        }
+        """
+    let module = NativeModule("Model", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(source, to: .arm64(.linux))
+    let right = try reference.compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
 @Test func numericScalars() throws {
     try compare([SourceFile(name: "Unicode.swift", source: """
         func render(_ number: UInt32) -> Unicode.Scalar? {

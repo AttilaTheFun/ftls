@@ -1154,7 +1154,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         for entry in coding {
             if entry.fallback == nil && entry.read == nil { continue }
             let i = entry.index
-            guard hasCoders, managed != nil, !entry.decodeDefault, entry.key == fields[i], isMutable(i) else { return false }
+            guard hasCoders, managed != nil, !entry.decodeDefault, entry.key != nil, isMutable(i) else { return false }
             if let read = entry.read {
                 switch read {
                 case .skip, .tolerate:
@@ -2137,8 +2137,15 @@ extension FileTree {
                   fn.result == "Self", let input = coderArgument(fn, "from", "Decoder"),
                   let inheritance = inheritances.first(where: { text($0) == owner }),
                   children(inheritance).contains(where: { text($0) == "Codable" }),
-                  !enumerations.contains(where: { text($0) == owner + ".CodingKeys" }),
                   let defaults = keyedDefaults(record, fn.body, input) else { continue }
+            // Encoding and decoding traverse one table. The custom decoder
+            // reads in field order, so the explicit cases must agree with it.
+            // WordRecord validates the raw strings and CodingKey conformance.
+            let type = owner + ".CodingKeys"
+            if let keys = enumerations.first(where: { text($0) == type }) {
+                guard !publicNominals.contains(type),
+                      children(keys).map(text) == record.fields.map(text) else { continue }
+            }
             keyedDefaultsByOwner[owner] = defaults
             functions.removeAll { $0.owner == owner && $0.isThrowing }
         }

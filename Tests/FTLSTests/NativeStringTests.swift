@@ -654,6 +654,41 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         """
     let compiler = Compiler(module: NativeModule("Values", runtime: true))
     _ = try compiler.compile(code, to: .arm64(.linux))
+    let marker = "public init(from decoder:"
+    let keys = "enum CodingKeys: String, CodingKey { case key, label, items }"
+    let explicit = code.replacingOccurrences(of: marker, with: keys + "\n    " + marker)
+    _ = try compiler.compile(explicit, to: .arm64(.linux))
+    let renamed = explicit.replacingOccurrences(of: "case key, label, items", with: "case key, label = \"name\", items = \"list\"")
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Row.swift", source: renamed))
+    let initial = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 97)
+    _ = try api.swiftDeclarations()
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let old = json.replacingOccurrences(of: "\"version\":97", with: "\"version\":96")
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(old.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    for invalidKeys in [
+        "enum CodingKeys: String, CodingKey { case key, items, label }",
+        "enum CodingKeys: String, CodingKey { case key, label }",
+        "enum CodingKeys: String, CodingKey { case key, label, extra }",
+        "enum CodingKeys: String, CodingKey { case key, label = \"key\", items }",
+        "enum CodingKeys: String { case key, label, items }",
+        "public " + keys,
+    ] {
+        let invalid = explicit.replacingOccurrences(of: keys, with: invalidKeys)
+        session.update(SourceFile(name: "Row.swift", source: invalid))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+    session.update(SourceFile(name: "Row.swift", source: explicit))
+    let edited = try session.compile(to: .arm64(.linux))
+    let clean = try compiler.compile(sources: [SourceFile(name: "Row.swift", source: explicit)], to: .arm64(.linux))
+    #expect(edited.bytes != initial.bytes && edited.bytes == clean.bytes)
+    session.update(SourceFile(name: "Row.swift", source: renamed))
+    let recovered = try session.compile(to: .arm64(.linux))
+    #expect(recovered.bytes == initial.bytes)
     for (from, to) in [
         ("forKey: .key", "forKey: .label"), ("let c =", "let label ="),
         ("[String].self", "[Int].self"), ("CodingKeys.self", "OtherKeys.self"),
@@ -663,6 +698,8 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         let invalid = code.replacingOccurrences(of: from, with: to)
         #expect(invalid != code)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+        let withKeys = renamed.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(withKeys, to: .arm64(.linux)) }
     }
 }
 

@@ -2389,6 +2389,27 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.path = path
             }
         }
+        public struct SavedPaths: Codable, Equatable {
+            public var name: String
+            public var title: String
+            public var paths: [String]
+            private enum CodingKeys: String, CodingKey {
+                case name
+                case title = "label"
+                case paths = "folders"
+            }
+            public init(name: String, title: String, paths: [String]) {
+                self.name = name
+                self.title = title
+                self.paths = paths
+            }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                name = try c.decode(String.self, forKey: .name)
+                title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+                paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? []
+            }
+        }
         public struct Entry: Codable, Hashable {
             public enum Level: String, Codable { case verbose, info, warn }
             public var key: String
@@ -3663,6 +3684,28 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let pairBytes = try JSONEncoder().encode(pair)
         let pairCopy = try JSONDecoder().decode(BundlePair.self, from: pairBytes)
         precondition(pairCopy == pair && Set([pairCopy, pair, edited]).count == 2)
+        for record: [String: Any] in [
+            ["name": long], ["name": long, "label": NSNull(), "folders": NSNull()],
+            ["name": long, "title": "ignored", "paths": [false]],
+            ["name": long, "label": "title", "folders": [long, ""]],
+        ] {
+            let bytes = try JSONSerialization.data(withJSONObject: record)
+            let decoded = try JSONDecoder().decode(SavedPaths.self, from: bytes)
+            let title = record["label"] as? String ?? ""
+            let paths = record["folders"] as? [String] ?? []
+            precondition(decoded == SavedPaths(name: long, title: title, paths: paths))
+            let encoded = try JSONEncoder().encode(decoded)
+            let fields = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+            precondition(fields.count == 3 && fields["name"] as? String == long)
+            precondition(fields["label"] as? String == title && fields["folders"] as? [String] == paths)
+        }
+        let invalidPaths = try JSONSerialization.data(withJSONObject: ["name": long, "label": false, "folders": 2] as [String: Any])
+        do {
+            _ = try JSONDecoder().decode(SavedPaths.self, from: invalidPaths)
+            preconditionFailure("accepted an invalid label")
+        } catch DecodingError.typeMismatch(_, let context) {
+            precondition(context.codingPath.map { $0.stringValue } == ["label"])
+        }
         let sparse = Entry(key: long, level: .info, label: "")
         for record: [String: Any] in [["key": long], ["key": long, "level": NSNull(), "label": NSNull(), "notes": NSNull()]] {
             let bytes = try JSONSerialization.data(withJSONObject: record)
