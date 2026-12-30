@@ -405,6 +405,18 @@ private let lookupSource = #"""
     }
     """#
 
+@Test func snapshotSearchAcrossNestedArms() throws {
+    let source = lookupSource
+        .replacingOccurrences(of: "var selected = 0", with: "var expanded = false")
+        .replacingOccurrences(of: #"Text("Value \(value(at: selected, 2))")"#, with: "if expanded {")
+        .replacingOccurrences(of: #"Text("Won")"#, with: #"Text("Won \(value(at: 1, 2))")"#)
+        .replacingOccurrences(of: #"ForEach(tiles) { tile in Text("Tile \(tile.value)") }"#,
+                              with: #"} else { Text("Hidden") }"#)
+    // The origin lookup follows the outer conditional and always runs.
+    let bytes = try Compiler.snapshotView(configuration: .init(wasmFuel: 8)).compile(source)
+    #expect(bytes.contains(Array("FTS3".utf8) + [2, 0]))
+}
+
 @Test func snapshotRowSearches() throws {
     let compiler = Compiler.snapshotView(configuration: .init(wasmFuel: 512))
     let test = "$0.value >= 2048"

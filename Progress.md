@@ -4127,3 +4127,13 @@ including two buttons calling the same method. Verification is pending.
 
 This is a prerequisite for resetGame. The full method needs further
 work, including calls with arguments and repeated writes to state.
+
+### Record edits and nested searches
+
+A snapshot action can append a checked record or replace one at a
+validated index. Both operations stage the complete vector. Regression
+cases cover capacity, duplicate IDs, invalid indices, late traps and
+recovery. The row-search fixture now also nests two searches inside a
+conditional arm and runs a third after the conditional. It checks
+that a skipped arm consumes no search fuel and the following lookup
+starts from the beginning. Clean verification is pending.

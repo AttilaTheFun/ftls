@@ -824,6 +824,41 @@ struct Probe: View {
                 check(trapped);
                 fill(tight,[a,b],1);
                 check(tight.records().some(r=>r.text==="Won"));
+
+                // A contains search inside an outer arm selects a nested
+                // first search. The following origin search must always
+                // restart at the beginning, even when both arms were skipped.
+                const nested = source
+                    .replace("var selected = 0","var expanded = false")
+                    .replace(String.raw`Text("Value \(value(at: selected, 2))")`, "if expanded {")
+                    .replace('Text("Won")',String.raw`Text("Won \(value(at: 1, 2))")`)
+                    .replace(String.raw`ForEach(tiles) { tile in Text("Tile \(tile.value)") }`,
+                             '} else { Text("Hidden") }');
+                const branches = await snapshot(nested,8);
+                let originID;
+                function verifyNested(v, rows, expanded, expected) {
+                    fill(v,rows,expanded);
+                    const frame=v.records(), ints=frame.filter(r=>r.op===8);
+                    check(ints.map(r=>BigInt.asIntN(32,r.args[0])).join()===expected.join());
+                    check(frame.some(r=>r.text==="Hidden")===!expanded);
+                    const last=ints[ints.length-1].id;
+                    if(originID!==undefined) check(last===originID);
+                    originID=last;
+                }
+                verifyNested(branches,[a,b],1,[2048,2]);
+                verifyNested(branches,[b,a],1,[2048,2]);
+                verifyNested(branches,[c,b],1,[2]);
+                verifyNested(branches,[a,b],0,[2]);
+                verifyNested(branches,[],1,[0]);
+                // Entry + two validated rows + one origin visit. No fuel
+                // remains for either search in the inactive outer arm.
+                const limited=await snapshot(nested,4);
+                verifyNested(limited,[b,a],0,[2]);
+                fill(limited,[b,a],1);
+                let exhausted=false;
+                try { limited.g.ftls_plan3(); } catch(e) { exhausted=e instanceof WebAssembly.RuntimeError; }
+                check(exhausted);
+                verifyNested(limited,[b,a],0,[2]);
             }
 
             async function testTileEffects() {
