@@ -1,7 +1,7 @@
 # Milestone 1 · Swift to WebAssembly
 
 [Milestone PR #1](https://github.com/AttilaTheFun/ftls/pull/1) merged
-on 2026-12-26 after Nimbus verification. The hosted PR and main jobs passed.
+on 2026-12-26 after Nimbus verification. The hosted PR check passed.
 
 - [x] Shared SwiftPM and Bazel targets, library and swiftc executable
 - [x] SwiftSyntax adapter, file-local AST, declaration index and Explicit checker

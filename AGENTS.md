@@ -1,7 +1,9 @@
 # Working on FTLS
 
-- Follow /Volumes/Sources/AGENTS.md on Logan's machines. Build and test only
-  on Nimbus leases and release them promptly. Keep the Studio build-free.
+- Follow /Volumes/Sources/AGENTS.md on Logan's machines. Build and test in
+  the agent container. Keep the host Studio build-free.
+- CI has one pre-merge job and one manually triggered release preparation
+  job. Each runs in one Nimbus container without external leases or VMs.
 - Use the existing checkout, feature branches and PRs. Send Manager the
   tested head SHA for merge. Send workflow patches to Manager separately.
 - Write tools in Swift. Keep SwiftPM and Bazel targets on the same sources.
