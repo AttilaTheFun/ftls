@@ -4339,3 +4339,47 @@ In a separate ARM64 check, a stock caller retained batches of Strings
 from two inferred switch bindings and printed them in reverse order.
 All 256 results matched stock byte for byte in Fast and Compatible,
 with optimization enabled and disabled.
+
+### Internal payload enum entry points
+
+A stock primary can now call a supported internal getter returning a
+payload enum or a failable initializer taking one. Linux ARM64 emits
+the Swift entry point and its FTLS body with hidden visibility. Neither
+enters the public interface. Private members and internal layouts
+without a supported Swift entry point keep their local calling
+convention. A stock reference to a missing entry point fails to link.
+
+In the VisorHeadless build at `fb1113e8`, stock
+`ContainerStatus+JSON.swift` references both members on
+`AgentRouteCatalog` and `ContainerAntigravity`. The link audit checked
+all four undefined references, the hidden definitions in the FTLS
+object and the final executable's definitions.
+
+With those calls resolved, FTLS supplies **137 of 345** linked
+implementations, up from 114 on the same revision. VisorProtocol rose
+from 98 to 121 of 132. All 23 changes went from stock to FTLS. The
+other eight modules kept their previous split. The five FTLS objects
+account for 389 explicit functions, 2,699 strong text symbols and 15
+default argument generators. Stock Swift still emits all nine modules.
+
+Stock and mixed builds each passed 95 uncached tests. All seven
+ordered chat and turn states, six ConnectForm frames and 152 results
+from the previous independent caller matched. A separate stock Swift
+caller exercised the two types through `ContainerStatus`, including
+malformed inputs. All 76 results matched. LLDB hit all four entry
+points in that caller. The link audit alone cannot establish which
+of those paths ran in the headless app.
+
+The first screen reads matched on 17 of 18 screens. The mixed
+Inspector initially lacked “Waiting for approval” above ✋. In six
+additional pairs with the input pipe open, a stock first read had the
+identical omission. All twelve reads at the approval state matched.
+In 24 further pairs, each process received a single request on
+startup. All 48 showed the label. Future comparisons keep the first
+read and also check Inspector at the named approval state.
+
+SwiftPM passed 235 compiler, 10 inventory and 42 differential tests.
+Both Bazel targets passed uncached, as did a separate run of the
+mixed target with the FTLS worker enabled. Both drivers passed the
+whole and split ELF checks. The integer and snapshot suites also
+exercised Wasm execution, traps and recovery.

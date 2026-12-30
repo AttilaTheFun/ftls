@@ -16,8 +16,11 @@ functions from Visor and stateless view bodies from Isomer's Storybook
 alongside stock Swift. An optional native runtime handles String and
 selected Array operations. The worker retains recently edited modules
 and reports which source declarations emitted each linked symbol.
-See the [headless measurements](Documentation/HeadlessResults.md) for
-coverage, tests and timings. FTLS still needs the host toolchain for
+In the [Linux ARM64 VisorHeadless build](Progress.md#internal-payload-enum-entry-points)
+at Visor `fb1113e8`, FTLS supplied 137 of 345 linked implementation
+files. Stock Swift emitted all nine Visor modules. Both builds passed
+the same 95 tests. The [earlier headless measurements](Documentation/HeadlessResults.md)
+cover a different revision. FTLS still needs the host toolchain for
 general Swift modules, application linking and its own bootstrap.
 
 ## Try it

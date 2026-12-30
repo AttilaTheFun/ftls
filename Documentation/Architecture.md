@@ -76,6 +76,10 @@ work. Use an explicit return or a single result expression.
   floating squareRoot and isFinite, single-level
   optionals, nil, optional promotion, forced unwrap and lazy nil coalescing
   with a nonoptional fallback. Chained `??` associates to the right.
+- Fast and Compatible infer a switch binding's result from the first
+  arm. Swift 6.4.2 infers `Int?` for a combination of `Int` and `Int?`
+  in either order. FTLS needs an explicit `Int?` annotation when the
+  first arm produces `Int` and a later arm produces `Int?`.
 - `for i in lower..<upper` accepts integer bounds of the same type.
   Both are evaluated once before binding the immutable loop variable.
   An inverted range traps. An empty range skips the body. Unlabeled

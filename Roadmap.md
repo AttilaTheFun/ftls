@@ -23,9 +23,9 @@ while these features are missing.
    on Visor `0e0ab3e1` linked 125 of 130 protocol files through
    FTLS and 140 of 343 across the application. The [new baseline](Progress.md#visorheadless-at-fb1113e8)
    at `fb1113e8` links 113 of 345. The [internal String getter](Progress.md#internal-string-getters-across-swift-primary-files)
-   raises this to 114 of 345. Internal JSON getters and initializers
-   called from stock primary files block a further 23 protocol files.
-   Check those calls before narrowing the stock partition. Compare first reads
+   raises this to 114 of 345. [Internal payload enum entry points](Progress.md#internal-payload-enum-entry-points)
+   bring 23 more protocol files across, for 137 of 345. Stock Swift
+   still emits all nine modules. Compare first reads
    and the same sequence of named states on moving screens. With
    [Boolean tuple switches](Progress.md#boolean-tuple-switches-in-local-bindings)
    parsed, finish the optional String getter in `AgentProxyEntryInfo`.
