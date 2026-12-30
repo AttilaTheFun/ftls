@@ -112,8 +112,8 @@ struct OutputPlan {
     var interface: String?
 
     init(_ action: NativeAction, sources: [String], interfaces: [String]) throws {
-        guard action.swiftVersion == nil || action.swiftVersion == "6" else {
-            throw ValidationError("only -swift-version 6 is supported")
+        guard action.swiftVersion == nil || action.swiftVersion == "6" || action.swiftVersion == "5" else {
+            throw ValidationError("expected -swift-version 5 or 6")
         }
         guard !(action.unoptimized && action.optimized) else { throw ValidationError("conflicting optimization flags") }
         let stem = URL(fileURLWithPath: sources[0]).deletingPathExtension().lastPathComponent

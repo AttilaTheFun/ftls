@@ -4618,3 +4618,75 @@ Stock and mixed each passed 95 tests. All 18 first reads matched, as
 did 14 static screens, nine named phases across the four dynamic
 screens and six ConnectForm frames. The other clients still matched
 on 152 outputs, 76 JSON cases and 43 box and session cases.
+
+### Correction to the mixed Visor language mode
+
+From [the first mixed services run](#mixed-visorservices-implementations)
+through [six service files](#six-visorservices-files-in-the-linux-overlay),
+[clean verification](#clean-application-verification), the
+[fb1113e8 series](#visorheadless-at-fb1113e8) and the
+[a382febf series](#visorheadless-at-a382febf) including
+[protocol metadata](#protocol-metadata-in-visorheadless), the overlay
+compiled the remaining VisorServices primaries and emitted that module
+in Swift 6 language mode. The original Bazel target at `a382febf`
+uses Swift 5. The toolchain version in both comparisons is Swift 6.4.2.
+
+We checked the stock and mixed action graphs at `a382febf` and read
+each FTLS interface. Before this fix, the split VisorProtocol target
+also used Swift 6 for the two stock actions. The other three mixed
+targets already used Swift 5 there. All five FTLS actions and their
+textual headers used Swift 6.
+
+| Module | Original | Earlier mixed primaries and module | Earlier FTLS action and header | Corrected actions and header |
+| --- | ---: | ---: | ---: | ---: |
+| MessageCache | 5 | 5 | 6 | 5 |
+| VisorClient | 5 | 5 | 6 | 5 |
+| VisorProtocol | 5 | 6 | 6 | 5 |
+| VisorServices | 5 | 6 | 6 | 5 |
+| VisorUI | 5 | 5 | 6 | 5 |
+
+The mixed rule now requires a language mode. A Bazel query omitting
+it failed as expected. The driver preserved both explicit modes in
+separate interfaces. This covers the mode passed to the tools and the
+interface seen by clients. Full Swift 5 and 6 language checking remains
+open.
+
+The corrected Linux ARM64 run at Visor `a382febf` retained **140
+implementation files and two protocol declarations out of 348**.
+The list of 211 direct object paths was unchanged. Stock Swift still emitted
+all nine modules. The protocol records and requirement flags matched.
+Both builds passed 95 tests. We retained all 18 first reads per build.
+We did not rerun the older Visor revisions.
+
+On the first read, **17 of 18** screens matched. Only stock showed
+“Waiting for approval” on `model-refused`. The three previous mixed
+runs at this Visor revision and six at `fb1113e8` matched stock on
+that first read with the text visible. The corrected run preserved
+both first responses. These are additional single launches of the
+same binaries, counting responses **without** the line.
+
+| Launch conditions | Stock | Mixed |
+| --- | ---: | ---: |
+| Alternating, stock first | 0/48 | 2/48 |
+| One CPU | 4/16 | 3/16 |
+| One CPU shared with a busy process | 2/16 | 7/16 |
+| Alternating, mixed first | 0/48 | 4/48 |
+
+Both programs returned exactly the same two states. The fixture sends
+a turn with a pending approval in a task after subscription. Isomer's
+`ls` waits for stable frames or a deadline. It can return before the
+approval line renders. In a separate one-CPU series, one of 16 stock
+processes and seven of 16 mixed processes omitted it on the first
+read. All eight showed it on their second read in the same process,
+without a user action.
+The harness now checks this fixture at the named approval phase and
+keeps the first read separately. All 13 static screens, ten named
+phases and six ConnectForm frames matched. The four clients also
+matched on 152, 76, 43 and four results. These observations establish
+that both states are reachable in both builds. Their frequencies may
+differ.
+
+SwiftPM passed 237 compiler tests. The reference suites passed 10
+inventory and 43 differential tests. Both drivers passed the ARM64
+and independent Wasm checks, including snapshot traps. Both uncached
+Bazel targets and the separate compiler worker test passed.

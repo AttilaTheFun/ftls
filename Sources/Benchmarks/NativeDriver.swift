@@ -26,6 +26,17 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
         @"\(path("files"))"
         """)
     try run([driver, "@" + path("options")])
+    for mode in ["5", "6"] {
+        let output = path("Mode" + mode + ".swiftinterface")
+        try run([driver, "-parse-as-library", "-module-name", "Numbers", "-c",
+                 "-swift-version", mode, "-emit-module-interface-path", output,
+                 "-o", path("Mode" + mode + ".o"), a, b])
+        let flags = try String(contentsOfFile: output, encoding: .utf8)
+            .split(separator: "\n").filter { $0.hasPrefix("// swift-module-flags:") }
+        guard flags.count == 1, flags[0].contains(" -swift-version \(mode) -module-name Numbers") else {
+            throw Failure("native interface lost Swift language mode \(mode)")
+        }
+    }
     let deps = try String(contentsOfFile: path("A.d"), encoding: .utf8)
     struct Manifest: Decodable {
         struct Source: Decodable { let path: String, object: String, lines: Int, symbols: [String] }
