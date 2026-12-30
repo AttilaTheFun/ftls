@@ -610,7 +610,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     // Optional String getters return three private lanes. The receiver
     // can include byte-sized flags and words interleaved with Strings.
     var optionalTextReceiver: Bool {
-        if stringLayout || scalarFlags != nil { return true }
+        if stringLayout || scalarFlags != nil || directStringLists { return true }
         return indirect && parentName == nil && isString(0) && !isNullableString(0) && internalWords <= 240 &&
             fields.indices.allSatisfy { isString($0) || isList($0) || isBool($0) || spelling($0) == "Int" }
     }

@@ -200,6 +200,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { record in
+            record.directStringLists && record.members?.contains(where: { $0.form == .optionalText }) == true
+        }) == true { return 101 }
         if records?.contains(where: { $0.coding.contains(where: { $0.storedFallback != nil }) }) == true { return 100 }
         if records?.contains(where: { $0.storedArguments != nil }) == true { return 99 }
         if records?.contains(where: { $0.directStringLists }) == true { return 98 }
@@ -960,6 +963,13 @@ extension Index {
                         recordMembers[record.name, default: []].append(member)
                         if member.form == .directText {
                             declarations[slot].signature.swiftTuple = true
+                            declarations[slot].linkName = symbol
+                            continue
+                        }
+                        if member.form == .optionalText && record.directStringLists {
+                            // The borrowed receiver already occupies x0...x3 in
+                            // field order. Return nil with a zero object word.
+                            declarations[slot].signature.nullableResult = true
                             declarations[slot].linkName = symbol
                             continue
                         }

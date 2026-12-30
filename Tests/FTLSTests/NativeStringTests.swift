@@ -759,6 +759,47 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(restored.bytes == initial.bytes)
 }
 
+@Test func directListOptionalGetter() throws {
+    let model = """
+        public struct Folder: Codable, Equatable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+            public var hint: String? {
+                if paths.isEmpty { return nil }
+                return label
+            }
+        }
+        """
+    let client = SourceFile(name: "Use.swift", source: """
+        public func testGetter(_ s: String, _ a: [String]) -> String? {
+            Folder(label: s, paths: a).hint
+        }
+        """)
+    var session = Compiler(module: NativeModule("Model", runtime: true)).makeSession()
+    session.update(client)
+    session.update(SourceFile(name: "Paths.swift", source: model))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 101)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("Swift.String? { get }"))
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    for name in ["Paths.swift", "Use.swift"] {
+        let object = try #require(objects[name])
+        #expect(object.contains("$s5Model6FolderV4hintSSSgvg\0"))
+        #expect(!object.contains("4hintSSSgvg_ftls"))
+    }
+    let invalid = model.replacingOccurrences(of: "return label", with: "return paths")
+    session.update(SourceFile(name: "Paths.swift", source: invalid))
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+}
+
 @Test func directStringLists() throws {
     let source = """
         public struct Folder: Codable, Equatable {

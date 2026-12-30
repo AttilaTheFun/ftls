@@ -1130,6 +1130,10 @@ func applicationSources() throws {
                 self.label = label
                 self.paths = paths
             }
+            public var hint: String? {
+                if paths.isEmpty { return nil }
+                return label
+            }
         }
         public struct Group: Codable, Equatable {
             public var paths: [String]
@@ -1139,6 +1143,10 @@ func applicationSources() throws {
                 self.paths = paths
                 self.label = label
                 self.other = other
+            }
+            public var hint: String? {
+                if paths.count == other.count { return nil }
+                return label
             }
         }
         """

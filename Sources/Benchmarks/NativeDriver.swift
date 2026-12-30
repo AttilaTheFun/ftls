@@ -2412,6 +2412,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.label = label
                 self.paths = paths
             }
+            public var hint: String? {
+                if paths.isEmpty { return nil }
+                return label
+            }
         }
         public struct Group: Codable, Equatable {
             public var paths: [String]
@@ -2421,6 +2425,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.paths = paths
                 self.label = label
                 self.other = other
+            }
+            public var hint: String? {
+                if paths.count == other.count { return nil }
+                return label
             }
         }
         public struct SavedPaths: Codable, Equatable {
@@ -3770,12 +3778,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         for items in [[], [long], ["", "é", long, long]] {
             let folder = Folder(label: long, paths: items)
             let group = Group(paths: items, label: long, other: [])
+            let hint = items.isEmpty ? nil : long
+            precondition(folder.hint == hint && group.hint == hint)
+            precondition(folder[keyPath: \Folder.hint] == hint && group[keyPath: \Group.hint] == hint)
             try checkLists(folder)
             try checkLists(group)
             var x = folder
             var y = group
             x[keyPath: \Folder.paths].append("!")
             y[keyPath: \Group.other].append(long)
+            precondition(x.hint == long && y.hint == (items.count == 1 ? nil : long))
             precondition(x != folder && folder.paths == items && x.label == folder.label)
             precondition(y != group && group.other.isEmpty && y.paths == items && group.label == long)
             try checkLists(x)
