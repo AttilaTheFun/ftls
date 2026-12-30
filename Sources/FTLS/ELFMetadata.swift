@@ -988,6 +988,9 @@ extension ELFMetadata {
             for (i, reg) in [0, 1, 2, 8].enumerated() {
                 text.words(0xf90003e0 | ((saved + i) << 10) | reg)
             }
+        } else if let record, record.scalarFlags != nil {
+            guard parameters.count == lanes, spill == 0 else { throw error }
+            scalarArguments(record, packed: true, text: &text)
         } else if let record, borrowReceiver {
             // Before the call the outgoing spill area and the ten result
             // slots are free. Borrow into those slots in private lane order.
@@ -1093,6 +1096,19 @@ extension ELFMetadata {
             }
         }
         if let record, consumes {
+            if record.scalarFlags != nil {
+                guard !infallible else { throw error }
+                // Optional.none uses the first spare value in the leading
+                // Bool. Only read the result lanes when the body succeeded.
+                text.words(0x394003e9, 0x350000a9, 0x52800040) // ldrb w9,[sp] ; cbnz w9,+20 ; mov w0,#2
+                load(30, frame - 1)
+                text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+                scalarResult(record, first: 1, text: &text)
+                load(30, frame - 1)
+                text.words(0x910003ff | (frame << 13), 0xd65f03c0)
+                recordMethod(symbol, start, text.count, hidden: hidden, strings: &strings)
+                return
+            }
             if record.directTagList {
                 // Optional.none uses a null array pointer. The private
                 // initializer returns presence, tag and array via x8.
@@ -1304,6 +1320,7 @@ extension ELFMetadata {
                                 name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
         if owner.scalarFlags != nil {
             let start = text.count
+            text.words(0xd10103ff, 0xf9001ffe, 0x910003e8)
             scalarArguments(owner, packed: true, text: &text)
             textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
             text.words(0x94000000)
@@ -1995,8 +2012,6 @@ extension ELFMetadata {
     private func scalarArguments(_ record: WordRecord, packed: Bool, text: inout Bytes) {
         let payload = record.optional.trailingZeroBitCount
         let tag = payload + 1
-        // Seven result lanes at most, followed by LR.
-        text.words(0xd10103ff, 0xf9001ffe, 0x910003e8)
         text.words(0x12000000, 0x9e670000 | (payload << 5)) // and w0,w0,#1 ; fmov d0,xPayload
         text.words(0x7200001f | (tag << 5), 0x1a9f17e0 | payload) // tst wTag,#1 ; cset wPresence,eq
         if packed {
@@ -2012,24 +2027,31 @@ extension ELFMetadata {
         }
     }
 
+    // The failable initializer has an extra presence lane before the record.
+    private func scalarResult(_ record: WordRecord, first: Int, text: inout Bytes) {
+        let payload = record.optional.trailingZeroBitCount
+        let tag = payload + 1
+        text.words(0x394003e0 | (first << 13))
+        if payload == 2 { text.words(0xf94003e1 | ((first + 1) << 10)) }
+        text.words(0xf94003e0 | ((first + tag) << 10) | payload)
+        text.words(0x394003e0 | ((first + payload) << 13) | tag, 0x52000000 | (tag << 5) | tag)
+        for i in tag..<record.fields.count {
+            let bit = 8 * (i - payload)
+            text.words(0x394003e9 | ((first + i + 1) << 13))
+            text.words(0x2a090000 | (bit << 10) | (tag << 5) | tag)
+        }
+    }
+
     private mutating func recordInitializer(_ record: WordRecord, symbol: Int, name: String,
                                             text: inout Bytes, strings: inout Bytes) {
         let start = text.count
         if record.scalarFlags != nil {
+            // Seven result lanes at most, followed by LR.
+            text.words(0xd10103ff, 0xf9001ffe, 0x910003e8)
             scalarArguments(record, packed: false, text: &text)
             textRelocations.quads(text.count, (symbol << 32) | 283, 0)
             text.words(0x94000000)
-            let payload = record.optional.trailingZeroBitCount
-            let tag = payload + 1
-            text.words(0x394003e0) // ldrb w0,[sp]
-            if payload == 2 { text.words(0xf94007e1) } // ldr x1,[sp,#8]
-            text.words(0xf94003e0 | (tag << 10) | payload)
-            text.words(0x394003e0 | (payload << 13) | tag, 0x52000000 | (tag << 5) | tag)
-            for i in tag..<record.fields.count {
-                let bit = 8 * (i - payload)
-                text.words(0x394003e9 | ((i + 1) << 13)) // ldrb w9,[sp,#lane]
-                text.words(0x2a090000 | (bit << 10) | (tag << 5) | tag) // orr wTag,wTag,w9,lsl #bit
-            }
+            scalarResult(record, first: 0, text: &text)
             text.words(0xf9401ffe, 0x910103ff, 0xd65f03c0)
             recordMethod(name, start, text.count, strings: &strings)
             return

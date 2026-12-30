@@ -200,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.scalarFlags != nil && $0.projections != nil }) == true { return 95 }
         if records?.contains(where: {
             $0.embedded != nil && $0.projections != nil && $0.internalWords > 248
         }) == true { return 94 }
@@ -980,8 +981,7 @@ extension Index {
                         continue
                     }
                     if fn.isPublic || tree.restrictions[fn.offset] == nil,
-                       let info = values?.functions[slot], record.indirect || record.directTagList,
-                       record.managed != nil, record.embedded == nil || record.usesTable,
+                       let info = values?.functions[slot], record.supportsPayloadProjection, !fn.isThrowing,
                        fn.kind == .getter || (fn.kind == .initializer && labels.count == 1 &&
                            (fn.result == "Self?" || (fn.isPublic && fn.result == "Self" && record.usesTable)) &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),

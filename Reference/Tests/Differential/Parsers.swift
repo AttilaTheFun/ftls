@@ -1368,6 +1368,18 @@ func applicationSources() throws {
                 return "Showing \(count) sample\(count == 1 ? "" : "s")"
             }
         }
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension Reading {
+            public var packet: Packet {
+                guard live && !muted && ready && !dirty else { return .empty }
+                if sample != nil { return .count(count) }
+                return .text("Waiting for an update")
+            }
+            public init?(packet: Packet) {
+                guard case .count(let n) = packet else { return nil }
+                self.init(live: n > 0, count: n, sample: -12.5, muted: n < 0, ready: n != 0, dirty: n == 0)
+            }
+        }
         """#
     let file = SourceFile(name: "Reading.swift", source: source)
     let module = NativeModule("Model", runtime: true)

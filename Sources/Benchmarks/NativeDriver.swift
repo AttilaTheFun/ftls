@@ -1719,6 +1719,19 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             }
         }
 
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension Reading {
+            public var packet: Packet {
+                guard live && !muted && ready && !dirty else { return .empty }
+                if sample != nil { return .count(count) }
+                return .text("Waiting for an update")
+            }
+            public init?(packet: Packet) {
+                guard case .count(let n) = packet else { return nil }
+                self.init(live: n > 0, count: n, sample: -12.5, muted: n < 0, ready: n != 0, dirty: n == 0)
+            }
+        }
+
         public struct Event: Equatable {
             public var enabled: Bool
             public var time: Double?
@@ -1731,6 +1744,16 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 self.last = last
             }
             public var active: Bool { enabled && (first || last) }
+        }
+        extension Event {
+            public var packet: Packet {
+                if enabled && first && !last { return .count(17) }
+                return .empty
+            }
+            public init?(packet: Packet) {
+                guard case .text(let s) = packet else { return nil }
+                self.init(enabled: !s.isEmpty, time: nil, first: true, last: false)
+            }
         }
         """#
     let client = #"""
@@ -1805,6 +1828,10 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 precondition(x.visible == ((a && !b && c) || d))
                 let title = "Showing \(count) sample\(count == 1 ? "" : "s")"
                 precondition(x.title == (d ? "Waiting for an update" : x.visible ? title : nil))
+                let packet: Packet = a && !b && c && !d
+                    ? (sample == nil ? .text("Waiting for an update") : .count(count)) : .empty
+                precondition(x.packet == packet)
+                precondition(x[keyPath: \.packet] == packet)
                 let same = sample?.isNaN != true
                 check(x, x, same)
                 precondition((x == x) == same)
@@ -1821,6 +1848,7 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 precondition(x != y && y.dirty == d && y.muted == b && y.ready == c)
                 check(x, y, false)
                 let e = Event(enabled: a, time: sample, first: b, last: c)
+                precondition(e.packet == (a && b && !c ? .count(17) : .empty))
                 precondition(e.active == (a && (b || c)) && e.time?.bitPattern == sample?.bitPattern)
                 check(e, e, same)
             }
@@ -1914,6 +1942,19 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                     precondition(Set([copy, comment]).count == 1)
                 }
             }
+        }
+        for n in [Int.min, -1, 0, 1, Int.max] {
+            let expected = Reading(live: n > 0, count: n, sample: -12.5, muted: n < 0, ready: n != 0, dirty: n == 0)
+            precondition(Reading(packet: .count(n)) == expected)
+            precondition(Event(packet: .count(n)) == nil)
+        }
+        precondition(Reading(packet: .empty) == nil && Event(packet: .empty) == nil)
+        for i in 0..<128 {
+            let s = String(repeating: "é", count: i)
+            let p = Packet.text(s)
+            precondition(Reading(packet: p) == nil)
+            precondition(Event(packet: p) == Event(enabled: i != 0, time: nil, first: true, last: false))
+            precondition(p == .text(s))
         }
         print("packed Bool pairs")
         """#

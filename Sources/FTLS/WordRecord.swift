@@ -931,8 +931,11 @@ struct WordRecord: Codable, Equatable, Sendable {
         return strings.trailingZeroBitCount
     }
 
+    var supportsPayloadProjection: Bool {
+        scalarFlags != nil || ((indirect || directTagList) && managed != nil && (embedded == nil || usesTable))
+    }
     var hasProjectionSpare: Bool {
-        strings & ~nullableStrings != 0 || embeddedField(0)?.required == true ||
+        scalarFlags != nil || strings & ~nullableStrings != 0 || embeddedField(0)?.required == true ||
             lists.contains { $0.nullable != true }
     }
     var extended: Bool { packed || fields.count > 4 || nullableStrings != 0 }
@@ -1408,7 +1411,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             if nullableSpareField != nil && projections.contains(where: { $0.initializer && $0.infallible != true }) {
                 return false
             }
-            guard indirect || directTagList, managed != nil, !projections.isEmpty,
+            guard supportsPayloadProjection, !projections.isEmpty,
+                  scalarFlags == nil || projections.allSatisfy({ $0.infallible == nil }),
                   projections.allSatisfy({ isIdentifier($0.name) && isIdentifier($0.type) &&
                                           $0.name != "_" && $0.type != "_" }) else { return false }
         }

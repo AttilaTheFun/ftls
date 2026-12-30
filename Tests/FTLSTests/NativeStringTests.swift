@@ -2271,6 +2271,63 @@ func payloadGetterWidths(_ width: Int) throws {
     }
 }
 
+@Test func scalarRecordPayloadProjections() throws {
+    let model = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        public struct Metric: Equatable {
+            public var active: Bool
+            public var count: Int
+            public var sample: Double?
+            public var muted: Bool
+            public init(active: Bool, count: Int, sample: Double?, muted: Bool) {
+                self.active = active
+                self.count = count
+                self.sample = sample
+                self.muted = muted
+            }
+        }
+        """
+    let conversion = """
+        extension Metric {
+            public var packet: Packet {
+                if active && !muted { return .count(count) }
+                return .empty
+            }
+            public init?(packet: Packet) {
+                guard case .count(let n) = packet else { return nil }
+                self.init(active: n > 0, count: n, sample: nil, muted: n < 0)
+            }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Metric.swift", source: model))
+    session.update(SourceFile(name: "Conversion.swift", source: conversion))
+    let artifact = try session.compile(to: .arm64(.linux))
+    let object = String(decoding: artifact.bytes, as: UTF8.self)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 95)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public var `packet`: `Packet` { get }"))
+    #expect(declarations.contains("public init?(`packet`: `Packet`)"))
+    for suffix in ["AA6PacketOvg", "AA6PacketOvpMV", "ACSgAA6PacketO_tcfC"] {
+        #expect(object.contains("$s5Model6MetricV6packet" + suffix + "\0"))
+    }
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (from, to) in [("\"version\":95", "\"version\":91"),
+                       ("\"initializer\":true", "\"initializer\":true,\"infallible\":true")] {
+        let invalid = json.replacingOccurrences(of: from, with: to)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    let throwing = conversion.replacingOccurrences(of: "packet: Packet) {", with: "packet: Packet) throws {")
+    session.update(SourceFile(name: "Conversion.swift", source: throwing))
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+}
+
 @Test func packedBooleanDefaultsAndLayout() throws {
     let compiler = Compiler(module: NativeModule("Model", runtime: true))
     let source = """
