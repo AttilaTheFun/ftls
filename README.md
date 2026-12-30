@@ -18,8 +18,9 @@ selected Array operations. The worker retains recently edited modules
 and reports which source declarations emitted each linked symbol.
 In the [Linux ARM64 VisorHeadless build](Progress.md#optional-string-arrays-in-packed-records)
 at Visor `a382febf`, FTLS supplied 140 of 348 linked implementation
-files. Stock Swift emitted all nine Visor modules. Both builds passed
-the same 95 tests. The [earlier headless measurements](Documentation/HeadlessResults.md)
+files. Stock Swift emitted all nine Visor modules. Both test runs
+succeeded. The reported total of 95 includes skipped tests.
+The [earlier headless measurements](Documentation/HeadlessResults.md)
 cover a different revision. FTLS still needs the host toolchain for
 general Swift modules, application linking and its own bootstrap.
 
