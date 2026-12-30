@@ -8,6 +8,7 @@ public struct FunctionPrototype: Sendable {
     public let result: String
     public let symbol: String?
     public let enumOwner: String?
+    public let stored: Bool
 
     public static func parse(_ file: SourceFile) throws -> [Self] {
         var text = file.source
@@ -45,8 +46,7 @@ private struct InterfaceReader: ~Copyable {
         return result
     }
 
-    mutating func type() throws -> String {
-        let array = try take("[")
+    mutating func nominalType() throws -> String {
         // Swift 6.4 prints module-qualified names as Swift::Int.
         // Accept older interfaces and our own spelling as well.
         if try take("Swift"), try !take(".") {
@@ -59,7 +59,14 @@ private struct InterfaceReader: ~Copyable {
             try require("Scalar")
             text += ".Scalar"
         }
-        if array {
+        return text
+    }
+
+    mutating func type() throws -> String {
+        let collection = try take("[")
+        var text = try nominalType()
+        if collection {
+            if try take(":") { text += ":" + (try nominalType()) }
             try require("]")
             text = "[" + text + "]"
         }
@@ -76,7 +83,7 @@ private struct InterfaceReader: ~Copyable {
             let offset = token.offset
             if let current = owner, try take("}") {
                 guard functions.last?.enumOwner == current else {
-                    throw lexer.file.error(offset, "expected a public static method")
+                    throw lexer.file.error(offset, "expected a public static member")
                 }
                 owner = nil
                 continue
@@ -109,22 +116,30 @@ private struct InterfaceReader: ~Copyable {
                 continue
             }
             if owner != nil { try require("static") }
-            try require("func")
-            let function = try name()
-            try require("(")
-            var labels: [String] = [], types: [String] = []
-            if try !take(")") {
-                repeat {
-                    labels.append(try name())
-                    if token.text != ":" { _ = try name() }
-                    try require(":")
-                    types.append(try type())
-                } while try take(",")
-                try require(")")
+            if let owner, symbol == nil, try take("let") {
+                let property = try name()
+                try require(":")
+                let result = try type()
+                functions.append(.init(name: property, offset: offset, labels: [], parameters: [],
+                                       result: result, symbol: nil, enumOwner: owner, stored: true))
+            } else {
+                try require("func")
+                let function = try name()
+                try require("(")
+                var labels: [String] = [], types: [String] = []
+                if try !take(")") {
+                    repeat {
+                        labels.append(try name())
+                        if token.text != ":" { _ = try name() }
+                        try require(":")
+                        types.append(try type())
+                    } while try take(",")
+                    try require(")")
+                }
+                let output = try take("->") ? type() : "Void"
+                functions.append(.init(name: function, offset: offset, labels: labels, parameters: types,
+                                       result: output, symbol: symbol, enumOwner: owner, stored: false))
             }
-            let output = try take("->") ? type() : "Void"
-            functions.append(.init(name: function, offset: offset, labels: labels, parameters: types,
-                                   result: output, symbol: symbol, enumOwner: owner))
             if token.kind != .end && !token.newline && !(owner != nil && token.text == "}") { throw lexer.file.error(token.offset, "unexpected declaration suffix") }
         }
         guard owner == nil else { throw lexer.file.error(token.offset, "unclosed enum in Swift interface") }

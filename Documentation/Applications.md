@@ -172,7 +172,9 @@ either unqualified or as `Numbers.scale(x, plus: y)`. Qualify the call
 when two imported modules supply the same name. A local value or nominal
 type shadows a module of the same name. This does not add namespaced
 access to SDK APIs or nested types. Public free functions can pass supported scalars and, with the runtime
-enabled, String and selected Array types in registers. Stock Swift can import a .swiftinterface or
+enabled, String and selected Array types in registers. Linux ARM64
+also supports [string dictionaries and namespace constants](Architecture.md#namespace-constants-and-string-dictionaries-on-linux-arm64).
+Stock Swift can import a .swiftinterface or
 compile the declarations from `--ftls-declarations` alongside a client.
 Symbols use an explicit Swift calling convention via @_silgen_name.
 The interface carries no bodies. Both approaches require linking the
@@ -380,7 +382,7 @@ do
     case "$path" in
         */NotificationTarget.swift|*/VisorDictationDownload.swift|*/VisorDictationReadiness.swift|\
         */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorDictationService.swift|\
-        */VisorMicrophone.swift|*/VisorNetworkService.swift|*/VisorNotificationService.swift|\
+        */VisorLaunchSettings.swift|*/VisorMicrophone.swift|*/VisorNetworkService.swift|*/VisorNotificationService.swift|\
         */VisorSSHHop.swift|*/VisorSocketService.swift|*/VisorTextCleanup.swift|*/VisorWidgetService.swift)
             set -- "$@" "$path" ;;
         *) set -- "$@" --stock-primary "$path" ;;
@@ -397,7 +399,10 @@ stock actions and the FTLS textual interface. Check all three action
 arguments against the original `SwiftCompile` action. The FTLS driver
 accepts either mode for the supported native subset. A standalone
 invocation without `-swift-version` continues to emit a Swift 6 header.
-FTLS emits one object for six value files and seven protocol files.
+FTLS emits one object for seven value files and seven protocol files.
+For `VisorLaunchSettings`, compare the key list and prefix with a stock
+build. Check that `values(in:prefix:)` filters unknown keys, skips empty
+values and accepts the unprefixed names when the caller passes `""`.
 `VisorDictationService`, `VisorMicrophone`, `VisorNetworkService` and
 `VisorWidgetService` supply descriptors and requirement tables.
 Count these four files separately because they supply no method bodies.
@@ -416,7 +421,7 @@ The default must return that witness's result. Check another conformer
 that overrides the two-argument overload and one getter while
 inheriting the other.
 The registered Swift frontend sees
-all 20 files. Its code generation action selects the remaining seven with
+all 20 files. Its code generation action selects the remaining six with
 `-primary-file`. A separate action writes
 the complete binary Swift module, which rules_swift exposes via
 `swift_import`. All types keep their VisorServices module name. A client

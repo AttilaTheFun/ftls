@@ -3055,3 +3055,115 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
     let recovered = try session.compile(to: target)
     #expect(recovered.bytes == baseline.bytes)
 }
+
+@Test func namespaceStringArraysAndDictionaries() throws {
+    let rules = """
+        public enum Rules {
+            public static let fields = ["region", "tag", "a long tag with spaces", "tag", "é"]
+            public static let empty: [String] = []
+            public static let prefix = "dev."
+            public static func filtered(in source: [String: String], prefix: String) -> [String: String] {
+                var result: [String: String] = [:]
+                for field in fields {
+                    if let text = source[prefix + field], !text.isEmpty { result[field] = text }
+                }
+                return result
+            }
+        }
+        """
+    let relay = """
+        public func fields() -> [String] { Rules.fields }
+        public func choose(_ source: [String: String]) -> [String: String] {
+            Rules.filtered(in: source, prefix: Rules.prefix)
+        }
+        """
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Filters", runtime: true))
+    let output = SourceFile(name: "Rules.swift", source: rules)
+    let input = SourceFile(name: "Relay.swift", source: relay)
+    var session = compiler.makeSession()
+    session.update(input)
+    session.update(output)
+    let baseline = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 118)
+    let interface = try api.swiftDeclarations()
+    #expect(interface.contains("public static let `fields`: [Swift.String]"))
+    #expect(interface.contains("public static let `empty`: [Swift.String]"))
+    #expect(interface.contains("public static let `prefix`: Swift.String"))
+    #expect(interface.contains("public static func `filtered`(`in` p0: [Swift.String: Swift.String], `prefix` p1: Swift.String) -> [Swift.String: Swift.String]"))
+    let header = """
+        // swift-interface-format-version: 1.0
+        // swift-module-flags: -target aarch64-unknown-linux-gnu -module-name Filters
+        import Swift
+
+        """
+    let text = SourceFile(name: "Filters.swiftinterface", source: header + interface)
+    #expect(try ModuleInterface(swiftInterface: text, platform: .linux) == api)
+    let stock = header + """
+        public enum Rules {
+          public static let fields: [Swift::String]
+          public static func filtered(in source: [Swift::String : Swift::String], prefix: Swift::String) -> [Swift::String : Swift::String]
+        }
+        """
+    let stockAPI = try ModuleInterface(swiftInterface: SourceFile(name: text.name, source: stock), platform: .linux)
+    #expect(stockAPI.exports.map(\.symbol) == [
+        "$s7Filters5RulesO6fieldsSaySSGvgZ", "$s7Filters5RulesO8filtered2in6prefixSDyS2SGAG_SStFZ",
+    ])
+    for (old, new) in [("let fields", "var fields"), ("[Swift::String]", "[Swift::Int]"),
+                       ("Swift::String :", "Swift::Int :"), (": Swift::String]", ": Swift::String]?")] {
+        let invalid = SourceFile(name: text.name, source: stock.replacingOccurrences(of: old, with: new))
+        #expect(throws: CompilerDiagnostic.self) { try ModuleInterface(swiftInterface: invalid, platform: .linux) }
+    }
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (from, to) in [("\"version\":118", "\"version\":117"), ("6fieldsSaySSGvgZ", "6fieldsSSvgZ")] {
+        let bad = json.replacingOccurrences(of: from, with: to)
+        let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    }
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let caller = try #require(objects[input.name])
+    let owner = try #require(objects[output.name])
+    let context = "$s7Filters5RulesO"
+    #expect(caller.contains("$s7Filters6chooseySDyS2SGACF\0"))
+    #expect(caller.contains(context + "8filtered2in6prefixSDyS2SGAG_SStFZ\0"))
+    #expect(owner.contains(context + "Ma\0"))
+    #expect(owner.contains("swift_once\0"))
+    for key in ["6fieldsSaySSGv", "6prefixSSv"] {
+        #expect(caller.contains(context + key + "gZ\0"))
+        #expect(!caller.contains(context + key + "gZ_ftls"))
+        for suffix in ["gZ", "gZ_ftls", "au", "pZ", "pZMV"] {
+            #expect(owner.contains(context + key + suffix + "\0"))
+        }
+    }
+    let consumer = Compiler(module: NativeModule("Client", dependencies: [api], runtime: true))
+    let imports = "import Filters\n"
+    _ = try consumer.compile(imports + relay, to: target)
+    _ = try consumer.compile(imports + "public func count() -> Int { Filters.Rules.fields.count }", to: target)
+    _ = try consumer.compile(imports + "public func n() -> Int { choose([:]).count }", to: target)
+    #expect(throws: CompilerDiagnostic.self) { try consumer.compile(relay, to: target) }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(rules, to: .arm64(.macOS)) }
+    let bare = Compiler(module: NativeModule("Filters"))
+    #expect(throws: CompilerDiagnostic.self) { try bare.compile(rules, to: target) }
+    _ = try compiler.compile("public enum Words { public static let list = [\"only\"] }", to: target)
+    for invalid in ["Rules.fields()", "Rules.filtered", "Rules.filtered(in: 1, prefix: \"x\")"] {
+        let code = imports + "public func test() -> Int { " + invalid + ".count }"
+        #expect(throws: CompilerDiagnostic.self) { try consumer.compile(code, to: target) }
+    }
+    for invalid in ["[]", "[1]", "[\"tag\", 2]", "[Rules.prefix]", "[String(1)]"] {
+        let edit = rules.replacingOccurrences(of: "[\"region\", \"tag\", \"a long tag with spaces\", \"tag\", \"é\"]", with: invalid)
+        session.update(SourceFile(name: output.name, source: edit))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    let edit = SourceFile(name: output.name, source: rules.replacingOccurrences(of: "region", with: "city"))
+    session.update(edit)
+    let rebuilt = try session.compile(to: target)
+    let fresh = try compiler.compile(sources: [input, edit], to: target)
+    #expect(rebuilt.bytes == fresh.bytes && rebuilt.bytes != baseline.bytes)
+    session.update(output)
+    let recovered = try session.compile(to: target)
+    #expect(recovered.bytes == baseline.bytes)
+}

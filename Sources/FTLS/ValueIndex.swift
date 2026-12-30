@@ -31,6 +31,11 @@ enum ValueType: Hashable, Sendable {
     static let stringIndex = Self.record("String.Index")
     static let bool = Self.scalar(.bool)
 
+    static func nativeCollection(_ spelling: String) -> Self? {
+        if spelling == "[String:String]" { return .collection("String", keyed: true) }
+        return ArrayElement(rawValue: spelling).map(Self.array)
+    }
+
     var name: String {
         switch self {
         case .string: "String"
@@ -241,6 +246,10 @@ struct ValueIndex: Sendable {
         let wrappers = Set(trees.flatMap(\.singleStringCoders))
         var externalTags: [String: WordRecord.Nested] = [:]
         if runtime, target == .arm64(.linux), module?.enumBodies == false {
+            if trees.contains(where: \.mentionsStringDictionary) ||
+                module?.dependencies.contains(where: { $0.exports.contains(where: \.usesStringDictionary) }) == true {
+                types["[String:String]"] = .collection("String", keyed: true)
+            }
             for tree in trees {
                 for (id, raw) in tree.stringRawValues {
                     let name = tree.text(id)
@@ -353,7 +362,8 @@ struct ValueIndex: Sendable {
                 let names = tree.children(id).map(tree.text)
                 let namespace = names.isEmpty && tree.stringRawValues[id] == nil &&
                     !tree.caseIterableEnums.contains(id) && !tree.equatableEnums.contains(id) &&
-                    tree.functions.contains { $0.owner == name && $0.kind == .typeMethod }
+                    (tree.publicNamespaces.contains(name) ||
+                        tree.functions.contains { $0.owner == name && $0.kind == .typeMethod })
                 guard namespace || (!names.isEmpty && Set(names).count == names.count) else {
                     throw tree.file.error(offset, "expected distinct enum cases")
                 }
@@ -491,7 +501,7 @@ struct ValueIndex: Sendable {
                                                     Signature(parameters: [.nativeUInt], result: .nativeUInt)))
                 }
             }
-            if wordRecords.values.contains(where: { $0.lists.contains { $0.dictionary == true } }) {
+            if types["[String:String]"] != nil {
                 stringMapAccess = imports.count
                 imports.append(ImportedFunction(payload: "ftls1_stringMetadata", Signature(parameters: [], result: .nativeUInt)))
                 imports.append(ImportedFunction(payload: "ftls1_dictionaryGet",
@@ -734,10 +744,6 @@ struct ValueIndex: Sendable {
                 if wordRecords.values.contains(where: { $0.lists.contains { $0.arrayValues && $0.element == element } }) {
                     return .collection(item, keyed: true)
                 }
-            }
-            if keyed && item == "String" && target == .arm64(.linux) &&
-                wordRecords.values.contains(where: { $0.lists.contains { $0.dictionary == true } }) {
-                return .collection(item, keyed: true)
             }
             if !keyed, caseIterableEnums.contains(.record(item)), stringRawValues[.record(item)] != nil,
                target == .arm64(.linux), customCaseOwners.contains(item) {

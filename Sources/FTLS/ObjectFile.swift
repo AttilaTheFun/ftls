@@ -73,7 +73,10 @@ struct ObjectFile {
             let decl = index.declarations[slot]
             let body = bodies[slot]
             let start = table.text.count
-            let builder = decl.recordMember?.storedLiteral == true
+            // Other primaries reference the public getter. Only swift_once
+            // calls the hidden builder that computes the stored value.
+            let builder = decl.recordMember?.storedLiteral == true ||
+                (decl.enumEntry != nil && decl.function.kind == .typeGetter)
             let name = builder ? decl.symbol + "_ftls" : decl.symbol
             let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
             table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol, hidden: builder || decl.hidden))
@@ -136,7 +139,7 @@ struct ObjectFile {
             var owners = index.byteEnums.filter { source == nil || $0.source == source }
             for item in api.exports {
                 guard let owner = item.enumOwner, seen.insert(owner).inserted,
-                      included?.contains(item.storedText == true ? item.symbol + "_ftls" : item.symbol) != false else { continue }
+                      included?.contains(item.symbol) != false else { continue }
                 owners.append(EnumDescriptor(name: owner, cases: []))
             }
             let records = (api.wordRecords ?? []).filter { record in
@@ -279,7 +282,8 @@ struct ObjectFile {
                 }
                 guard let entry = decl.enumEntry else { continue }
                 if decl.function.kind == .typeGetter {
-                    metadata.recordMember(.init(staticString: decl.function.name), name: entry,
+                    metadata.recordMember(.init(staticString: decl.function.name, array: decl.function.result == "[String]"),
+                                          name: entry,
                                           slot: slot - definitions.lowerBound,
                                           text: &table.text, strings: &table.strings)
                     continue

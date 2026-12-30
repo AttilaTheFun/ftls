@@ -5955,3 +5955,40 @@ The unchanged VisorNotificationHandler advances from the shared
 property at 7:12 to private(set) at 10:12. The optional String, setter
 access, notification records, callbacks, didSet and dictionary reads
 still need work. No new application file is counted from this probe.
+
+### VisorLaunchSettings in VisorHeadless
+
+The [mixed services overlay](Documentation/Applications.md#visorservices-with-explicit-primary-files)
+moved only `VisorLaunchSettings.swift` from stock Swift to FTLS.
+At Visor `a382febf`, that raises Linux ARM64 coverage from 155 to
+**156 implementations plus four descriptor-only files out of 348**.
+The FTLS services object covers ten implementations and four
+descriptors. Stock Swift compiled the other six primaries and
+emitted VisorServices from all 20 files. It still emits all nine
+binary modules, including the import of the FTLS VisorProtocol
+interface. All 135 protocol implementations remain in one FTLS object.
+
+All 1,428 inputs matched. The execution log verified the hashes of
+193 application objects passed to the linker. Both executable images,
+the services object and its manifest agree on the keys and prefix
+getters and `values(in:prefix:)`. The stock LaunchSettingsService
+object directly calls the FTLS function. Neither image has a writable
+and executable load segment.
+
+The stock and mixed builds each ran and passed 83 tests, skipped 12
+and failed zero. Names, 34 argument rows and the [12 skip reasons](#containerbox-in-visorheadless)
+matched. Both used Swift 6.4.2 in Swift 5 mode for the five affected
+libraries. All 18 first reads, 13 static screens and ten named phases
+matched with test caching disabled.
+
+Interface 118 adds stored string arrays and string dictionaries
+for the supported Linux ARM64 subset. A stock client called the
+unchanged launch settings source through both interfaces at -Onone
+and -O. All eight combinations of interface, provider and optimization
+level matched across 512 dictionaries each. The checks cover repeated
+reads, copy-on-write, unknown names, empty values, Unicode and four
+prefixes, including the headless client's empty prefix.
+
+SwiftPM passed 285 compiler, ten inventory and 64 differential tests
+with all 160 selected source files matching. Both Bazel tests, the
+persistent worker and ARM64 and Wasm checks with both drivers passed.

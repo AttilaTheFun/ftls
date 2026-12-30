@@ -531,8 +531,15 @@ public struct FileTree: Sendable {
         guard let access else { return }
         for function in functions[first...] { restrictions[function.offset] = access }
     }
-    /// Top-level caseless enums whose public surface consists of static methods.
+    /// Top-level caseless enums with public static methods or constants.
     public var publicNamespaces: Set<String> = []
+    public mutating func recordNamespace(_ name: String, from first: Int) {
+        if functions[first...].contains(where: {
+            $0.owner == name && $0.isPublic && ($0.kind == .typeMethod || storedGetterOffsets.contains($0.offset))
+        }) || staticProperties.contains(where: { $0.owner == name && $0.isPublic }) {
+            publicNamespaces.insert(name)
+        }
+    }
     /// Protocol requirements retained for synthesis and interface emission.
     /// The node carries the type name and its children preserve source order.
     public var inheritances: [NodeID] = []
@@ -547,6 +554,11 @@ public struct FileTree: Sendable {
         var result: Set<String> = []
         for node in nodes where node.kind == .call { result.insert(strings[Int(node.text)]) }
         return result
+    }
+    /// Parameters, fields and local type annotations are interned. A
+    /// function result lives directly on the declaration instead.
+    public var mentionsStringDictionary: Bool {
+        symbols["[String:String]"] != nil || functions.contains { $0.result == "[String:String]" }
     }
     private var nodes: [Node] = []
     private var edges: [NodeID] = []
