@@ -749,6 +749,12 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         func allowed(_ value: Substring) -> Bool {
             value.allSatisfy { isToken($0) || $0 == "-" }
         }
+        public func scalarToken(_ text: String) -> Bool {
+            text.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+        }
+        public func scalarLimit(_ text: String, _ limit: UInt32) -> Bool {
+            text.unicodeScalars.allSatisfy { item in item.value < limit }
+        }
         public func tokenSuffix(_ s: String) -> Bool {
             let suffix = s.dropFirst()
             return allowed(suffix) && suffix.contains { $0.isLetter }
@@ -1043,6 +1049,14 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(traceOrderBase(input) == stockOrderBase(input))
             precondition(traceOrderBack(input) == stockOrderBack(input))
             precondition(traceOrderReslice(input) == stockOrderReslice(input))
+        }
+        for input in ["", "a0-z9", "A", "\0", "é", "e\u{301}", "😀", "\u{10ffff}", "👨‍👧",
+                      "!" + String(repeating: "x", count: 64), String(repeating: "x", count: 64) + "!"] {
+            let valid = input.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+            precondition(scalarToken(input) == valid)
+            for limit: UInt32 in [0, 128, 256, 0x10000, 0x10ffff, 0x110000] {
+                precondition(scalarLimit(input, limit) == input.unicodeScalars.allSatisfy { $0.value < limit })
+            }
         }
         for input in ["", "🎨", "1--", "1a2", "xa9", "1abc8", "xA", "xab-Z", "Éx", "x🍓", "xe\u{301}", "xabz", "x0a",
                       "x" + String(repeating: "abc-0", count: 512)] {

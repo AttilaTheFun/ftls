@@ -1099,6 +1099,9 @@ func applicationSources() throws {
             return rendered
         }
         public func all(_ s: String) -> String { marks(s) }
+        public func plain(_ s: String) -> Bool {
+            s.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+        }
         """#)
     let config = Configuration(typeChecking: .fast)
     let module = NativeModule("Views", runtime: true)
