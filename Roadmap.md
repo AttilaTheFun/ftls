@@ -20,7 +20,8 @@ while these features are missing.
    to bring more of VisorServices across the ABI boundary. The linked
    Linux ARM64 headless build at the earlier pin covers the 126-file
    protocol module. At [the newer revision](Progress.md#string-defaults-in-a-mixed-module),
-   125 of 130 link through FTLS. Restore tuple switches, imported
+   the provisional count is 125 of 130 linked through FTLS. Recheck
+   on a clean machine. Restore tuple switches, imported
    conformances and the expanded settings record. Check default
    argument calls across primary files when moving a type.
    Six VisorServices implementations now exercise Linux Error and

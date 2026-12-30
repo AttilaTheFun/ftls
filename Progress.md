@@ -4075,6 +4075,12 @@ both Chromium builds passed. Native and Worker bytes matched across
 
 ## String defaults in a mixed module
 
+**Verification status.** The development container reported filesystem
+damage after these measurements. Treat the local results in this section
+as provisional until repeated on a clean machine. The repository CI
+covers the mixed toolchain fixture. It does not run VisorHeadless or the
+separate application probes.
+
 ARM64 Linux now emits weak hidden functions for omitted nonoptional
 String arguments of supported record initializers. The parameter's
 position determines its symbol. Its field determines the literal.
