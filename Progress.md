@@ -5214,6 +5214,59 @@ The caller also checked that changing the admin container preserved
 the default container's choices. This exercises the settings subset
 in isolation. It adds no files to the VisorHeadless coverage count.
 
+### ContainerBoxes in the protocol module
+
+The original `ContainerBoxes.swift` at Visor `a382febf` now compiles
+with FTLS on Linux ARM64. Its initializer uses shared static String
+and array defaults. The custom decoder copies a stored default on
+a missing or null key. A type mismatch still throws at the original
+coding path. The generated coding table refers to the once-initialized
+storage by relative address. An older runtime lacks the required
+decoder symbol and fails at link time.
+
+The `refusal` getter uses arrays of strings, including a mapped list, a
+concatenated loop input, a Set count and predicates on a slice
+of split substrings. Standalone tests checked mutation during
+iteration, the original indices after dropping the first element
+and canonical Unicode equivalence.
+
+With Swift 6.4, the first mixed link used 129 FTLS files and six
+stock primary objects. The stock JSON conversion referenced the
+FTLS initializer. A Swift caller compared 72 decoder rows including
+47 expected type mismatches, and 1,786 validation rows including
+291 accepted inputs. It checked duplicate and reserved paths, the
+32-item boundary, copies, key paths and JSON round trips. At both
+`-Onone` and `-O`, the all-stock, mixed and generated-interface
+executables produced identical output.
+
+#### Direct list records and payload enum conversions
+
+VisorProtocol at `a382febf` linked in a separate Linux ARM64
+module check with 130 unchanged files compiled by FTLS and five
+stock Swift 6.4 primaries. The previous 129-file check still
+needed the stock `ContainerBoxes+JSON` object. Removing that
+object left two undefined symbols in stock `ServerControls+JSON`.
+FTLS now supplies both the internal getter and the failable
+initializer as hidden symbols. The stock Settings implementation
+read and wrote boxes in 960 cases at both `-Onone` and `-O`.
+Each matched the all-stock module. The 72 decoding and 1,786
+path-validation cases also matched at both optimization levels
+with stock code, mixed code and FTLS with generated declarations.
+
+The five remaining stock files are ContainerAgentProgram,
+ContainerStatus, ServerControls and the JSON extensions for
+the last two. These checks do not measure VisorHeadless coverage.
+
+SwiftPM ran 263 tests. The inventory suite ran ten and the
+differential suite ran 54. All passed. Both parsers agreed on
+all 135 original source files. ARM64 and Wasm correctness checks
+passed. Checking each of the three remaining primary types
+against the 130-file subset stopped at the Identifiable
+conformance of `ContainerAgentProgram`, the optional dictionary
+of arrays in `ContainerStatus.routes` and the nested public
+record `ServerControls.Settings`, respectively. These are the
+first diagnostics for those inputs. Further issues may follow.
+
 ### AgentProgramChoice in VisorHeadless
 
 At Visor `a382febf` on Linux ARM64 with Swift 6.4.2, the Bazel

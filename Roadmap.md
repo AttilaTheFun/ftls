@@ -70,11 +70,13 @@ while these features are missing.
    The [borrowed Envelope getter](Progress.md#borrowed-envelope-getter-on-linux-arm64)
    is callable from Swift using the mixed application's objects.
    Coverage remains at 146 implementations and four descriptor-only
-   files. The eight
-   remaining VisorProtocol files are `ContainerDisk+JSON`,
-   `ContainerAgentProgram`, and the three pairs of records and JSON
-   extensions for `ContainerBoxes`, `ContainerStatus` and `ServerControls`.
-   Verify all original source paths and
+   files. Verify the application link as each remaining file moves.
+   The [ContainerBoxes checks](Progress.md#containerboxes-in-the-protocol-module)
+   exercise the unchanged validator and both sides of its JSON
+   boundary in a standalone mixed module. Keep this separate from
+   the linked application count. Close the remaining gaps in
+   ContainerAgentProgram, ContainerStatus and ServerControls with
+   their JSON extensions. Verify all original source paths and
    the absence of stock VisorProtocol objects in the final link.
    Reassess VisorServices after that.
 
