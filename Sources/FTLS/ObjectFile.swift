@@ -73,9 +73,10 @@ struct ObjectFile {
             let decl = index.declarations[slot]
             let body = bodies[slot]
             let start = table.text.count
-            let name = decl.symbol
+            let builder = decl.recordMember?.form == .staticStrings
+            let name = builder ? decl.symbol + "_ftls" : decl.symbol
             let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
-            table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol, hidden: decl.hidden))
+            table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol, hidden: builder || decl.hidden))
             for word in body.words { table.text.u32(word) }
             for site in body.calls {
                 table.calls.append(.init(offset: start + site.offset, symbol: site.symbol))
@@ -341,7 +342,8 @@ struct ObjectFile {
         out.append(table.text)
         out.align(8)
         for call in table.calls {
-            out.quads(call.offset, ((call.symbol + firstGlobal) << 32) | 283, 0) // R_AARCH64_CALL26
+            let symbol = metadata.storedGetters[call.symbol] ?? (call.symbol + firstGlobal)
+            out.quads(call.offset, (symbol << 32) | 283, 0) // R_AARCH64_CALL26
         }
         out.append(metadata.textRelocations)
         out.zeroes(24) // STN_UNDEF

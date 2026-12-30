@@ -82,6 +82,7 @@ public enum SwiftSymbol {
             let base = array ? "$sSa" + parent + "AA" + context.dropFirst(parent.count + 2) + "RszlE" + name : stem
             return base + argument + "SSSgSS_tF"
         case .staticString: return stem + "SSvgZ"
+        case .staticStrings: return stem + "SaySSGvgZ"
         case .staticUInt16: return stem + "s6UInt16VvgZ"
         case .renderText: return stem + "SSyF"
         case .factory(let args), .maybeFactory(let args):

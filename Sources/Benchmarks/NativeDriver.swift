@@ -3093,6 +3093,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         """)
     try write("Meter.swift", """
         public struct Meter: Codable, Hashable {
+            public static let units = ["m", "a long unit name with é", "", "m"]
+            public static let empty: [String] = []
             public enum Scale: String, Codable { case low, high }
             public var label: String
             public var level: Double?
@@ -3105,6 +3107,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.scale = scale
             }
         }
+        public func localUnits() -> [String] { Meter.units }
+        """)
+    try write("UnitReaders.swift", """
+        public func remoteUnits() -> [String] { Meter.units }
         """)
     try write("FieldNames.swift", """
         import Foundation
@@ -3346,7 +3352,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Protocols", "BundlePair", "Choices", "Selection", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "UnitReaders", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -3782,6 +3788,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(LinkName("/missing") == nil && LinkName("local/root")?.isLocal == true)
         precondition(LinkName(long)?.name == long)
         precondition(FieldNames.defaultName == "a long static name")
+        let units = remoteUnits()
+        precondition(units == ["m", "a long unit name with é", "", "m"] && Meter.empty.isEmpty)
+        units.withUnsafeBufferPointer { first in
+            for read in [Meter.units, localUnits(), remoteUnits()] {
+                read.withUnsafeBufferPointer { next in precondition(first.baseAddress == next.baseAddress) }
+            }
+        }
+        var changedUnits = remoteUnits()
+        changedUnits[0] = "s"
+        precondition(changedUnits != units && Meter.units == units && localUnits() == units && remoteUnits() == units)
         precondition(FieldNames.accepts(" \nA_b-1") && !FieldNames.accepts("🇨🇦") && !FieldNames.accepts("a b"))
         precondition(FieldNames.covers(["a", "b"], ["b", "b"]) && !FieldNames.covers([], ["b"]))
         let stamp = Date(timeIntervalSince1970: -8.75)

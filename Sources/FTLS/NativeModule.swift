@@ -200,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.members?.contains(where: { $0.form == .staticStrings }) == true }) == true { return 96 }
         if records?.contains(where: { $0.scalarFlags != nil && $0.projections != nil }) == true { return 95 }
         if records?.contains(where: {
             $0.embedded != nil && $0.projections != nil && $0.internalWords > 248
@@ -953,7 +954,11 @@ extension Index {
                        let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
-                        if member.form == .optionalTextTransform {
+                        if member.form == .staticStrings {
+                            // Other primaries call the once-initialized getter.
+                            declarations[slot].linkName = symbol
+                            declarations[slot].recordMember = member
+                        } else if member.form == .optionalTextTransform {
                             declarations[slot].signature.nullableResult = true
                             declarations[slot].linkName = symbol
                         } else if member.wrapsReceiver || member.typeMember || member.form == .staticString {

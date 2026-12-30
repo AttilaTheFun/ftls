@@ -73,6 +73,9 @@ struct ELFMetadata {
     private(set) var locals = Bytes()
     private(set) var globals = Bytes()
     private(set) var textRelocations = Bytes()
+    // Local function slot to ELF symbol. Only the once callback calls
+    // the literal builder directly. Regular callers share its storage.
+    private(set) var storedGetters: [Int: Int] = [:]
     var localCount: Int { locals.count / 24 }
     var sectionCount: Int { parts.count * 2 }
 
@@ -1635,7 +1638,7 @@ extension ELFMetadata {
             text.words(0xf100007f, 0x1a9f07e1) // cmp x3,#0 ; cset w1,ne
             textRelocations.quads(text.count, (symbol << 32) | 282, 0)
             text.words(0x14000000)
-        case .staticUInt16, .value, .list, .constant, .staticString, .staticInt64, .staticIntegers, .staticBoolPair:
+        case .staticUInt16, .value, .list, .constant, .staticString, .staticStrings, .staticInt64, .staticIntegers, .staticBoolPair:
             // A client compiled against static let can call the addressor
             // directly. Publish stable storage and once-initialize the owned
             // value even when the first access comes from a different DSO.
@@ -1690,6 +1693,7 @@ extension ELFMetadata {
                 text.words(0x94000000, 0xaa0003e1, 0xa8c17be0, 0xd65f03c0)
             } else if member.form == .constant || member.staticWords != nil { text.words(0xd65f03c0) }
             else { tailCall(bytes == 8 ? "swift_bridgeObjectRetain" : "ftls1_string_copy", text: &text, strings: &strings) }
+            if member.form == .staticStrings { storedGetters[slot] = firstGlobal + globals.count / 24 }
             recordMethod(name, getter, text.count, strings: &strings)
             return
         case .string:

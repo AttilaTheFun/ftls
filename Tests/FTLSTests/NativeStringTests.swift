@@ -2383,3 +2383,61 @@ func payloadGetterWidths(_ width: Int) throws {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
     }
 }
+
+@Test func storedStringArrayAcrossFiles() throws {
+    let model = """
+        public struct Rule: Equatable {
+            public let label: String
+            public let prefix: String
+            public let suffix: String
+            public init(label: String, prefix: String, suffix: String) {
+                self.label = label
+                self.prefix = prefix
+                self.suffix = suffix
+            }
+            public static let paths = ["/usr", "/etc"]
+            public static let empty: [String] = []
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let client = SourceFile(name: "Use.swift", source: "public func paths() -> [String] { Rule.paths }")
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(client)
+    let file = SourceFile(name: "Rule.swift", source: model)
+    session.update(file)
+    let baseline = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 96)
+    let interface = try api.swiftDeclarations()
+    #expect(interface.contains("public static let `paths`: [Swift.String]"))
+    #expect(interface.contains("public static let `empty`: [Swift.String]"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let bad = json.replacingOccurrences(of: "\"version\":96", with: "\"version\":95")
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    let symbol = "$s5Model4RuleV5pathsSaySSGv"
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let caller = try #require(objects[client.name])
+    let owner = try #require(objects[file.name])
+    #expect(caller.contains(symbol + "gZ\0"))
+    #expect(!caller.contains(symbol + "gZ_ftls"))
+    for suffix in ["gZ", "gZ_ftls", "au", "pZ", "pZMV"] {
+        #expect(owner.contains(symbol + suffix + "\0"))
+    }
+    for invalid in ["[]", "[1]", "[\"one\", 2]", "[Rule.paths[0]]", "[String(1)]"] {
+        let text = model.replacingOccurrences(of: "[\"/usr\", \"/etc\"]", with: invalid)
+        session.update(SourceFile(name: file.name, source: text))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    let edited = SourceFile(name: file.name, source: model.replacingOccurrences(of: "/etc", with: "/opt"))
+    session.update(edited)
+    let rebuilt = try session.compile(to: target)
+    let fresh = try compiler.compile(sources: [client, edited], to: target)
+    #expect(rebuilt.bytes == fresh.bytes && rebuilt.bytes != baseline.bytes)
+    session.update(file)
+    let recovered = try session.compile(to: target)
+    #expect(recovered.bytes == baseline.bytes)
+}

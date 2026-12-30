@@ -1392,6 +1392,33 @@ func applicationSources() throws {
     #expect(a == b)
 }
 
+@Test func storedArrayOfStringLiterals() throws {
+    let source = """
+        public struct Rule: Equatable {
+            public let label: String
+            public let prefix: String
+            public let suffix: String
+            public init(label: String, prefix: String, suffix: String) {
+                self.label = label
+                self.prefix = prefix
+                self.suffix = suffix
+            }
+            public static let paths = ["/usr", "/etc"]
+            public static let empty: [String] = []
+        }
+        public func paths() -> [String] { Rule.paths }
+        """
+    let file = SourceFile(name: "Rule.swift", source: source)
+    let module = NativeModule("Model", runtime: true)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let left = try native.parse(file)
+    let right = try reference.parse(file)
+    #expect(snapshot(left) == snapshot(right))
+    let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}
+
 @Test func storedBooleanRecordConstants() throws {
     let source = """
         public struct Options: Equatable, Sendable {

@@ -45,7 +45,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case recordInt, recordDouble, recordText, recordBool, predicate(String)
             case datedPredicate(first: String, type: String, second: String)
             case recordQuery(first: String, type: String, second: String)
-            case staticText, constant, staticString
+            case staticText, constant, staticString, staticStrings
             case stringFunction(labels: [String], predicate: Bool)
             case staticInt64, staticIntegers(words: Int), staticBoolPair
             case indirectText, directText, optionalSelf, selfValue, optionalText
@@ -153,6 +153,12 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         init?(_ info: Callable, record: WordRecord, records: [String: WordRecord]) {
             name = info.function.name
+            if info.function.kind == .typeGetter, info.result == .array(.string),
+               info.tree.storedGetterOffsets.contains(info.function.offset),
+               record.parentName == nil, record.managed != nil, !record.directTagList {
+                form = .staticStrings
+                return
+            }
             if record.scalarFlags != nil {
                 guard info.function.kind == .getter, !info.function.isThrowing,
                       info.parameters.isEmpty, info.result == .bool else { return nil }
@@ -452,6 +458,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .listGetter(let type): return owner.usesTable && owner.indirect && records.contains { $0.name == type }
             case .indirectText: return owner.stringLayout || owner.nestedParser
             case .staticString: return owner.stringLayout || owner.hasRequiredNested
+            case .staticStrings: return owner.parentName == nil && owner.managed != nil && !owner.directTagList
             case .optionalText: return owner.optionalTextReceiver
             case .optionalSelf, .selfValue, .select: return owner.stringLayout
             case .staticInt64: return owner.integerLayout
@@ -483,7 +490,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         var enumType: String? {
             switch form {
-            case .staticBoolPair, .stringFunction: nil
+            case .staticBoolPair, .staticStrings, .stringFunction: nil
             case .select(_, let type, _), .predicate(let type): type
             case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .nestedText, .textTransform, .optionalTextTransform, .pairInit, .stringLookup, .convert, .indirectText, .directText, .optionalSelf, .selfValue, .optionalText, .staticString, .parse, .staticInt64, .staticIntegers: nil
             case .datedPredicate, .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
@@ -509,6 +516,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .parse("_"): return "  public init?(_ value: Swift.String)\n"
             case .parse(let label): return "  public init?(`\(label)` value: Swift.String)\n"
             case .staticString: return "  public static let \(base): Swift.String\n"
+            case .staticStrings: return "  public static let \(base): [Swift.String]\n"
             case .staticUInt16: return "  public static var \(base): Swift.UInt16 { get }\n"
             case .renderText: return "  public func \(base)() -> Swift.String\n"
             case .factory(let args), .maybeFactory(let args):
@@ -1951,6 +1959,17 @@ extension FileTree {
         var lowered: Set<Int> = []
         for property in staticProperties where property.isPublic {
             let call = property.value
+            if self[call].kind == .array, property.type == "[String]" ||
+                (property.type == nil && !children(call).isEmpty),
+               records.contains(where: { $0.name == property.owner }),
+               children(call).allSatisfy({ self[$0].kind == .string }) {
+                let body = append(.block, at: property.offset, children: [call])
+                functions.append(Function(name: property.name, offset: property.offset, parameters: [],
+                                          result: "[String]", body: body, owner: property.owner, kind: .typeGetter, isPublic: true))
+                storedGetterOffsets.insert(property.offset)
+                lowered.insert(property.offset)
+                continue
+            }
             if self[call].kind == .array, let first = children(call).first,
                enumerations.contains(where: { text($0) == property.owner && equatableEnums.contains($0) }),
                property.type == nil || property.type == "[" + text(first) + "]",
