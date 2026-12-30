@@ -201,6 +201,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
         if records?.contains(where: { record in
+            record.members?.contains { member in
+                if case .integerText = member.form { return true }
+                return false
+            } == true
+        }) == true { return 109 }
+        if records?.contains(where: { record in
             record.children.contains { $0.required == nil && $0.table != nil && $0.type.contains(".") }
         }) == true { return 108 }
         if records?.contains(where: { $0.children.contains { $0.directLists != nil } }) == true { return 107 }
@@ -1006,7 +1012,7 @@ extension Index {
                             declarations[slot].signature.swiftTuple = member.form == .staticString
                             declarations[slot].linkName = symbol
                             declarations[slot].recordMember = member
-                        } else if member.form == .optionalTextTransform {
+                        } else if member.directOptionalText {
                             declarations[slot].signature.nullableResult = true
                             declarations[slot].linkName = symbol
                         } else if member.wrapsReceiver || member.typeMember {

@@ -70,6 +70,18 @@ public enum SwiftSymbol {
             guard let item = words.encode(type) else { return nil }
             return stem + "SayAA" + item + "VGvg"
         case .sliceInit: return context + "yAESgSscfC"
+        case .integerText(let labels):
+            var prefix = stem
+            let unlabeled = labels.allSatisfy { $0 == "_" }
+            if unlabeled { prefix += "y" }
+            else {
+                for label in labels {
+                    if label == "_" { prefix += "_"; continue }
+                    guard valid(label), let part = words.encode(label) else { return nil }
+                    prefix += part
+                }
+            }
+            return prefix + "SSSg" + (labels.count == 2 ? "Si_SitFZ" : unlabeled ? "SiFZ" : "Si_tFZ")
         case .optionalTextTransform: return stem + "ySSSgSSFZ"
         case .textTransform: return stem + "yS2SFZ"
         case .nestedText(let type), .listGetter(let type):
