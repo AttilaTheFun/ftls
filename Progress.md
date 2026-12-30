@@ -4072,3 +4072,37 @@ row updates and action methods remain unsupported. SwiftPM passed
 225 compiler and 50 reference tests. Both uncached Bazel tests and
 both Chromium builds passed. Native and Worker bytes matched across
 39 guests including the previous 36 unchanged.
+
+## String defaults in a mixed module
+
+**Verification status.** The development container reported filesystem
+damage after these measurements. Treat the local results in this section
+as provisional until repeated on a clean machine. The repository CI
+covers the mixed toolchain fixture. It does not run VisorHeadless or the
+separate application probes.
+
+ARM64 Linux now emits weak hidden functions for omitted nonoptional
+String arguments of supported record initializers. The parameter's
+position determines its symbol. Its field determines the literal.
+The mixed toolchain test failed to link three such functions before
+the change. It now passes with empty, short and long strings, reordered
+fields and an explicit override. An incremental edit removes just the
+affected generator. Other argument types still need separate support.
+
+On Visor `0e0ab3e1`, the first complete protocol compile stopped at a
+tuple switch. A private Bazel overlay kept five files on stock Swift,
+then exposed the three missing functions at link time. Keeping the
+type and two dependents on stock established a working baseline of
+137 of 343 unchanged implementations. With the new generators the
+same revision linked 140, including 125 of 130 protocol files. Stock
+still compiles 203 implementations and emits all nine modules. The
+earlier 141 of 339 result describes a different revision.
+
+Both mixed builds and stock passed 95 tests and matched on 18 ordinary
+screen responses. Of 388 explicit FTLS bodies before and 406 after,
+the same 123 in 53 files ran during fixture startup and inspection.
+Six instrumented screens showed different transient states from the
+ordinary runs. A separate caller linked to the same protocol objects
+exercised all three generators and 12 bodies in the recovered files.
+Its output matched stock. SwiftPM passed 226 compiler and 50 reference
+tests. Both uncached Bazel tests and 401 Wasm checks passed.

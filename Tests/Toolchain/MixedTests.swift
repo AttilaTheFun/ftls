@@ -38,4 +38,13 @@ import Testing
     #expect(Set([choice, copy]).count == 2)
     #expect(choice.sessionID == path)
 }
+
+@Test func mixedStringDefaults() {
+    let value = defaultLabels(nil)
+    #expect(value.label == "")
+    #expect(value.detail == "First paragraph, second paragraph")
+    #expect(value.ending == "Done")
+    let detail = String(repeating: "override ", count: 10)
+    #expect(defaultLabels(detail) == Labels(label: "", detail: detail, ending: "Done"))
+}
 #endif

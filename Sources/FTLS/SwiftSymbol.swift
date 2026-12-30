@@ -226,6 +226,13 @@ public enum SwiftSymbol {
         return "$s" + module + owner + "O" + name + "yAC" + result + "VSgSSFZ"
     }
 
+    // Default argument generators name the initializing (cfc) entry,
+    // derived from the allocating (cfC) entry of a value constructor.
+    static func initializerDefault(_ initializer: String, position: Int) -> String {
+        precondition(initializer.hasSuffix("cfC") && position >= 0)
+        return initializer.dropLast() + "cfA" + (position == 0 ? "" : String(position - 1)) + "_"
+    }
+
     static func recordInitializer(module: String, type: WordRecord) -> String? {
         var words = Words()
         guard let context = words.encode(module) else { return nil }

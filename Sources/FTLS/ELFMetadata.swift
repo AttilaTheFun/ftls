@@ -138,12 +138,12 @@ struct ELFMetadata {
         if packed { text.words(0x39404009, 0x12001529, 0x39004009) }
         text.words(0xd65f03c0)
         let destroy = text.count
-        if !packed { recordShape(layout.shape, register: 2, text: &text) }
+        if !packed { loadImmediate(layout.shape, register: 2, text: &text) }
         tailCall(packed ? "ftls1_packed_destroy" : "ftls1_payload_destroy", text: &text, strings: &strings)
         var entries: [Int] = []
         for op in ["copy", "assign", "takeAssign"] {
             entries.append(text.count)
-            if !packed { recordShape(layout.shape, register: 3, text: &text) }
+            if !packed { loadImmediate(layout.shape, register: 3, text: &text) }
             tailCall((packed ? "ftls1_packed_" : "ftls1_payload_") + op, text: &text, strings: &strings)
         }
         // Byte-tagged enums assign extra inhabitants from 255 down.
@@ -209,7 +209,7 @@ struct ELFMetadata {
             text.words(0xf9400042)
             tailCall("ftls1_packed_equal", text: &text, strings: &strings)
         } else {
-            recordShape(layout.shape, register: 3, text: &text)
+            loadImmediate(layout.shape, register: 3, text: &text)
             tailCall("ftls1_payload_equal", text: &text, strings: &strings)
         }
         conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
@@ -392,6 +392,7 @@ struct ELFMetadata {
                       let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
                     throw SourceFile(name: module, source: "").error(0, "missing record initializer")
                 }
+                stringDefaults(record, initializer: name, text: &text, strings: &strings)
                 if record.hasPayload {
                     let args = record.parameters.compactMap { WordRecord.FactoryParameter(field: $0, in: record) }
                     guard args.count == record.parameters.count else {
@@ -1021,7 +1022,7 @@ extension ELFMetadata {
                 else {
                     mov(1, 0)
                     text.words(0x910003e0 | (saved << 13))
-                    recordShape(layout.shape, register: 2, text: &text)
+                    loadImmediate(layout.shape, register: 2, text: &text)
                 }
                 let helper = external(target, strings: &strings)
                 textRelocations.quads(text.count, (helper << 32) | 283, 0)
@@ -1631,7 +1632,7 @@ extension ELFMetadata {
 
     private mutating func recordShape(_ record: WordRecord, register: Int, text: inout Bytes) {
         guard record.usesTable else {
-            recordShape(record.shape, register: register, text: &text)
+            loadImmediate(record.shape, register: register, text: &text)
             return
         }
         recordTable(record.name, words: record.tableWords, register: register, text: &text)
@@ -1639,7 +1640,7 @@ extension ELFMetadata {
 
     private mutating func childShape(_ child: WordRecord.Embedded, storage: Bool, register: Int, text: inout Bytes) {
         guard let table = child.table else {
-            recordShape(storage ? child.optionalShape : child.shape, register: register, text: &text)
+            loadImmediate(storage ? child.optionalShape : child.shape, register: register, text: &text)
             return
         }
         if storage && child.required != true {
@@ -1662,10 +1663,33 @@ extension ELFMetadata {
         text.words(0xaa2003e0 | (register << 16) | register)
     }
 
-    private func recordShape(_ shape: Int, register: Int, text: inout Bytes) {
-        text.words(0xd2800000 | ((shape & 0xffff) << 5) | register)
+    // Other primaries in the same module can call a hidden generator for
+    // each omitted argument. Its ordinal follows the parameter list even
+    // when the stored properties are declared in a different order.
+    private mutating func stringDefaults(_ record: WordRecord, initializer: String,
+                                         text: inout Bytes, strings: inout Bytes) {
+        guard let managed = record.managed else { return }
+        for (position, field) in record.parameters.enumerated() {
+            guard managed.defaults & (1 << field) != 0, record.spelling(field) == "String" else { continue }
+            let value = record.defaultStrings?[field] ?? ""
+            let start = text.count
+            let offset = parts[Section.descriptors.rawValue].data.string(value)
+            address(.descriptors, offset, register: 0, text: &text)
+            loadImmediate(value.utf8.count, register: 1, text: &text)
+            // WordRecord only accepts unescaped printable ASCII defaults.
+            text.words(0x52800022) // mov w2, #1
+            tailCall("$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC",
+                     text: &text, strings: &strings)
+            let symbol = SwiftSymbol.initializerDefault(initializer, position: position)
+            globals.words(strings.string(symbol), 0x00010222) // STB_WEAK, STT_FUNC, STV_HIDDEN
+            globals.quads(start, text.count - start)
+        }
+    }
+
+    private func loadImmediate(_ value: Int, register: Int, text: inout Bytes) {
+        text.words(0xd2800000 | ((value & 0xffff) << 5) | register)
         for part in 1...3 {
-            let bits = (shape >> (16 * part)) & 0xffff
+            let bits = (value >> (16 * part)) & 0xffff
             if bits != 0 { text.words(0xf2800000 | (part << 21) | (bits << 5) | register) }
         }
     }
@@ -1810,7 +1834,7 @@ extension ELFMetadata {
         }
         for group in record.stringFields ?? [] {
             load(0, inputs + record.inputSlot(group.index))
-            recordShape(group.shape, register: 1, text: &text)
+            loadImmediate(group.shape, register: 1, text: &text)
             callHelper("ftls1_record_destroy")
         }
         for i in record.parameters.reversed() where record.isString(i) || record.isList(i) {
@@ -2263,7 +2287,7 @@ extension ELFMetadata {
                 tailCall("ftls1_packed_get", text: &text, strings: &strings)
             } else if let group = record.group(i) {
                 text.words(0xaa0803e0, 0x91000281 | (offset << 10))
-                recordShape(group.shape, register: 2, text: &text)
+                loadImmediate(group.shape, register: 2, text: &text)
                 tailCall("ftls1_record_copy", text: &text, strings: &strings)
             } else if record.embeddedField(i)?.tagList == true {
                 // Optional tag/array pairs use a null array word for nil.
@@ -2329,7 +2353,7 @@ extension ELFMetadata {
                     tailCall("ftls1_packed_set", text: &text, strings: &strings)
                 } else if let group = record.group(i) {
                     text.words(0xaa0003e1, 0x91000280 | (offset << 10))
-                    recordShape(group.shape, register: 2, text: &text)
+                    loadImmediate(group.shape, register: 2, text: &text)
                     tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
                 } else if record.embeddedField(i)?.tagList == true {
                     text.words(0xf9400289 | ((slot + 1) << 10), 0x39000280 | (offset << 10))

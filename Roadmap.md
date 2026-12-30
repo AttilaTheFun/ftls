@@ -1,31 +1,48 @@
 # FTLS roadmap
 
-The [first headless comparison](Documentation/HeadlessResults.md) measured
-partial Storybook and Visor builds. Both improved isolated edit compilation.
-Neither improved whole-application build times. The first priority is to
-compile more of the Swift applications and measure the effect on edits.
-Keep Shaker on the Swift path so it can ship independently of the
-new language frontends.
+The immediate goal is to build and run unchanged Swift applications.
+Prioritize Swift features that block Visor, especially those also used
+by Isomer and Shaker. Defer compiler and generated-code optimization
+while these features are missing.
 
 ## Swift applications and Shaker
 
-1. Repeat the [expanded correctness runs](Documentation/HeadlessResults.md#expanded-headless-verification)
-   on a quiet machine with the [alternating runner](Documentation/Applications.md#paired-application-measurements).
-   Compare QR remainder before and after the ARM64 leaf changes. Separate
-   worker compiler phases, Swift module import, link and Bazel overhead.
-   The quiet comparison pins 14 Storybook and 30 Visor declarations.
-   Later [Storybook checks](Documentation/HeadlessResults.md#storybook-geometry)
-   cover 17 linked declarations and compare three new layouts at two sizes.
-   The [Visor helper checks](Documentation/HeadlessResults.md#visor-client-and-interface-helpers)
-   cover 37 linked declarations, including direct tests of seven new helpers.
-   Increase the number of original function bodies per worker request.
-   Use declaration probes and the actual app actions to select candidates.
-   Recheck the unmodified Swift baseline whenever pins change. Use
-   the linked coverage report to count original declarations separately
-   from projection and forwarding code.
+1. **Build VisorHeadless on Linux ARM64.** Use the pinned Bazel graph
+   and the FTLS toolchain. Record the first failure on each new revision.
+   Choose the next feature from the [module blockers](Progress.md#full-module-blockers-at-visor-cc182ca2)
+   and recheck it on the active pin. Count an implementation only when
+   its object is linked. Audit module emission separately. The goal is
+   for FTLS to emit every Visor-owned implementation and module, with
+   stock SDK and dependency work identified explicitly. Then extend the
+   same checks to the other Visor apps and platform targets.
+
+   Use [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
+   to bring more of VisorServices across the ABI boundary. The linked
+   Linux ARM64 headless build at the earlier pin covers the 126-file
+   protocol module. At [the newer revision](Progress.md#string-defaults-in-a-mixed-module),
+   the provisional count is 125 of 130 linked through FTLS. Recheck
+   on a clean machine. Restore tuple switches, imported
+   conformances and the expanded settings record. Check default
+   argument calls across primary files when moving a type.
+   Six VisorServices implementations now exercise Linux Error and
+   CustomStringConvertible witnesses and shared tags for multiple empty
+   cases. The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
+   now includes five VisorClient implementations, three MessageCache
+   values and the first VisorUI value. Check each expansion against the
+   linked headless app and tests.
+
+   Start with classes and ARC in MessageCache and imported protocol
+   requirements in VisorServices. Check ownership and witness calls
+   against stock Swift. Extend enum payloads to multiple associated
+   values for navigation. For VisorClient and VisorUI, prioritize actor
+   isolation, async and throwing calls, and Observation. Exercise
+   property wrappers, opaque results and view builders in Isomer
+   Storybook and Shaker as well as VisorUI. Keep the existing mixed
+   builds running as each module moves across.
+
 2. Expand the driver and selectable toolchain beyond the current
-   ftls_swift_library boundary. Reuse the same host interface across body
-   edits. Investigate the cost of mandatory whole-program relinks.
+   ftls_swift_library boundary. Verify that clean builds and incremental
+   edits agree on modules, diagnostics and linked behavior.
 3. Grow Swift ABI interoperability in both directions. Test symbols,
    conventions and layout with the official compiler. Extend ownership
    and collections beyond ARM64 byte, integer, Boolean and String arrays.
@@ -63,7 +80,7 @@ new language frontends.
    Apple and Linux ARM64. Test Wasm32 memory layout
    separately from the [internal Swift conventions](Documentation/Architecture.md).
 4. Run Storybook headless and Visor feature-map tests with successively more
-   FTLS code. Compare end-to-end and compiler-only results on matching inputs.
+   FTLS code. Compare behavior with stock Swift on the same inputs.
    Verify the [Bool binding overlay](Documentation/Applications.md#storybook-bool-bindings)
    with real headless toggle interactions, including the disabled switch,
    text updates and state persistence across rerenders.
@@ -117,8 +134,6 @@ new language frontends.
    preview interface. Keep shared guests free of imports. Validate the
    version, memory and operation bounds before replacing a working view.
    Represent host services as explicit requests and responses.
-   Track compressed download sizes and compare startup, peak memory
-   and edit-to-render time.
    Use the [Float batch adapter](Tools/BrowserWorker/README.md#batch-an-ordinary-swift-function)
    for geometry. The [literal modifier interface](Tools/BrowserWorker/README.md#specialize-a-chain-of-value-returning-methods)
    specializes ordinary Swift calls into a versioned command table.
@@ -130,20 +145,23 @@ new language frontends.
    Validate new state layouts before migrating a copy, then commit
    the whole edit or keep the prior version. Evaluate opt-in native
    replacement on hosts that permit executable code.
-   Track each new VisorProtocol revision before compiler changes. Use
-   [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
-   to bring more of VisorServices across the ABI boundary. The linked
-   Linux ARM64 headless build covers the 126-file protocol module.
-   Six VisorServices implementations now exercise Linux Error and
-   CustomStringConvertible witnesses and shared tags for multiple empty
-   cases. Next cover service protocols and actor isolation. Extend
-   single labeled payloads to multiple associated values as needed.
-   Measure the cost of the shared module step. The
-   [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
-   now includes five VisorClient implementations, three MessageCache
-   values and the first VisorUI value. Next handle calls using imported
-   types, payload enums for navigation and actual view bodies. Check
-   each step against the linked headless app and tests.
+## Performance after application compatibility
+
+The [first headless comparison](Documentation/HeadlessResults.md) improved
+isolated edits in partial builds. Neither whole application built faster.
+Keep correctness runs independent of timing windows. When performance
+work resumes, use the [alternating runner](Documentation/Applications.md#paired-application-measurements)
+in a quiet window. The [expanded comparison](Documentation/HeadlessResults.md#expanded-headless-verification)
+pins 14 Storybook and 30 Visor declarations. Later checks cover
+[17 Storybook declarations](Documentation/HeadlessResults.md#storybook-geometry)
+and [37 Visor declarations](Documentation/HeadlessResults.md#visor-client-and-interface-helpers).
+Recheck stock baselines after pin changes and distinguish original bodies
+from projections and forwarding code.
+
+Compare QR remainder before and after the ARM64 leaf changes. Separate
+compiler work, module import and emission, linking and Bazel overhead.
+Record reuse after edits and the cost of relinking. For Shaker, measure
+compressed download size, startup, peak memory and edit-to-render time.
 
 ## C and Objective-C
 
