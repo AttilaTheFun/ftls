@@ -31,9 +31,12 @@ while these features are missing.
    [Optional record fields](Progress.md#optional-record-fields-alongside-packed-enums-on-linux-arm64)
    bring both settings files across, reaching 140 of 345. Stock Swift
    still emits all nine modules. Keep first reads alongside the ordered
-   chat, turn and Inspector states. Audit the box settings on Visor
-   `a382febf` separately. Use the [remaining module blockers](Progress.md#remaining-module-blockers-at-visor-fb1113e8)
-   to prioritize imported types, conformances and reference semantics.
+   chat, turn and Inspector states. The [box settings baseline](Progress.md#visorheadless-at-a382febf)
+   at `a382febf` starts at 138 of 348 with the two changed settings
+   files back on stock. Use the [remaining module blockers](Progress.md#remaining-module-blockers-at-visor-fb1113e8)
+   to prioritize main-actor protocols, callback requirements, default
+   methods and witness calls. Report files supplying only protocol
+   descriptors separately from files supplying method bodies.
    Check default argument calls across primary files when moving a type.
 
    Six VisorServices implementations now exercise Linux Error and
