@@ -2484,6 +2484,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
+    try write("Protocols.swift", """
+        @MainActor public protocol Visitor {
+            func visit(_ text: String)
+        }
+        @MainActor public protocol Source: AnyObject {
+            var name: String { get }
+            func fetch(limit: Int) async throws -> String
+        }
+        public protocol Marker: Sendable {
+            func score(_ value: Double) -> Double
+        }
+        """)
     try write("BundlePair.swift", """
         public struct BundlePair: Codable, Hashable {
             public var name: String
@@ -2500,7 +2512,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         """)
-    let names = ["BundlePair", "Choices", "Selection", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
+    let names = ["Protocols", "BundlePair", "Choices", "Selection", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
                  "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
@@ -2529,6 +2541,56 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     }
     try run(["swiftc", "-frontend", "-compile-module-from-interface", interface, "-module-name", "WireABI",
              "-o", path("WireABI.swiftmodule")])
+    // A stock caller must observe isolation from the FTLS interface,
+    // even when the protocol has no method bodies in this module.
+    try write("OffActor.swift", """
+        import WireABI
+        func publish(_ visitor: any Visitor) {
+            visitor.visit("outside")
+        }
+        """)
+    let offActor = Process()
+    offActor.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    offActor.arguments = ["swiftc", "-swift-version", "6", "-typecheck", "-I", dir.path, path("OffActor.swift")]
+    let errors = Pipe()
+    offActor.standardError = errors
+    try offActor.run()
+    let diagnostic = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    offActor.waitUntilExit()
+    guard offActor.terminationReason == .exit, offActor.terminationStatus == 1,
+          diagnostic.contains("main actor-isolated"), diagnostic.contains("visit") else {
+        throw Failure("expected main actor isolation on Visitor.visit, got \(diagnostic)")
+    }
+    // Escape the entry attribute so SwiftPM sees only the benchmark driver as the entry point.
+    try write("Dispatch.swift", """
+        import WireABI
+        @MainActor final class Client: Visitor, Source {
+            var name = "input"
+            func visit(_ text: String) { name = text }
+            func fetch(limit: Int) async throws -> String {
+                if limit == 0 { throw Refusal(name) }
+                return String(name.prefix(limit))
+            }
+        }
+        struct Plus: Marker { func score(_ value: Double) -> Double { value + 1 } }
+        \u{40}main enum Run {
+            @MainActor @inline(never) static func test(_ object: Any, _ marker: Any) async throws {
+                guard let visitor = object as? any Visitor, let source = object as? any Source,
+                      let plus = marker as? any Marker else { fatalError("protocol cast") }
+                visitor.visit("changed")
+                let output = try await source.fetch(limit: 3)
+                precondition(source.name == "changed" && output == "cha" && plus.score(1) == 2)
+                do {
+                    _ = try await source.fetch(limit: 0)
+                    fatalError("missing throw")
+                } catch let refusal as Refusal { precondition(refusal.reason == "changed") }
+            }
+            @MainActor static func main() async throws {
+                try await test(Client(), Plus())
+                print("ok")
+            }
+        }
+        """)
     try write("main.swift", #"""
         import Foundation
         import WireABI
@@ -3240,6 +3302,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         "-L", dir.path, "-lPair", "-Xlinker", "-rpath", "-Xlinker", dir.path, "-Xlinker", "--export-dynamic",
     ]
     for (mode, link) in [("-Onone", [path("Whole.o")]), ("-O", objects), ("-O", shared)] {
+        try linkNative(["swiftc", mode, "-swift-version", "6", "-parse-as-library", "-I", dir.path, path("Dispatch.swift")]
+                + runtime + link + ["-o", path("dispatch")])
+        guard try run([path("dispatch")]) == "ok" else { throw Failure("protocol dispatch failed") }
         try linkNative(["swiftc", mode, "-I", dir.path, path("main.swift")] + runtime + link + ["-o", path("client")])
         guard try run([path("client"), "t0", "t254", "t255", "unknown"]) == "ok" else {
             throw Failure("public raw enum ABI failed")

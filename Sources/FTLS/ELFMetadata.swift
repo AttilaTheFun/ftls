@@ -21,7 +21,7 @@ struct EnumDescriptor: Sendable {
 /// sections and its relocation table. No target addresses are known here.
 struct ELFMetadata {
     private enum Section: Int, CaseIterable {
-        case descriptors, metadata, typeRefs, fields, registrations, conformances, associations, caches
+        case descriptors, metadata, typeRefs, fields, registrations, conformances, associations, caches, protocols
 
         var name: String {
             switch self {
@@ -33,6 +33,7 @@ struct ELFMetadata {
             case .conformances: "swift5_protocol_conformances"
             case .associations: "swift5_assocty"
             case .caches: ".data"
+            case .protocols: "swift5_protocols"
             }
         }
 
@@ -316,15 +317,58 @@ struct ELFMetadata {
                          rawTable: rawTable, rawGetter: rawGetter, rawInit: rawInit, allCases: allCases, text: &text, strings: &strings)
     }
 
-    mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord],
+    // A non-resilient protocol has one witness slot per requirement.
+    // Its descriptor, registration and reflection records belong to the
+    // defining source even when that source has no function bodies.
+    private mutating func emitProtocol(_ decl: ProtocolDecl, module: String, strings: inout Bytes) throws {
+        guard let prefix = SwiftSymbol.protocolContext(module: module, name: decl.name) else {
+            throw SourceFile(name: module, source: "").error(0, "unsupported protocol symbol")
+        }
+        let ro = Section.descriptors.rawValue
+        let refs = Section.typeRefs.rawValue
+        let fields = Section.fields.rawValue
+        let classOnly = decl.bases.contains("AnyObject")
+        let name = parts[ro].data.string(decl.name)
+        parts[ro].data.align(4)
+        let descriptor = parts[ro].data.count
+        // Context kind Protocol, unique. Bit 16 permits value conformances.
+        parts[ro].data.words(classOnly ? 0x43 : 0x10043)
+        parts[ro].data.u32(UInt32(truncatingIfNeeded: -descriptor - 4))
+        parts[ro].data.u32(UInt32(truncatingIfNeeded: name - descriptor - 8))
+        parts[ro].data.words(classOnly ? 1 : 0, decl.requirements.count, 0)
+        if classOnly {
+            // Generic layout constraint on Self (symbolic reference x).
+            parts[refs].data.align(2)
+            let selfType = parts[refs].data.string("x")
+            parts[ro].data.words(31)
+            parts[ro].pointer(to: Section.typeRefs.symbol, offset: selfType)
+            parts[ro].data.words(0)
+        }
+        let base = parts[ro].data.count - 8
+        for req in decl.requirements {
+            let kind = req.getter ? 3 : 1
+            parts[ro].data.words(kind | 0x10 | (req.isAsync ? 0x20 : 0), 0)
+        }
+        parts[Section.protocols.rawValue].pointer(to: Section.descriptors.symbol, offset: descriptor)
+        parts[refs].data.align(2)
+        let ref = parts[refs].data.string(prefix + "P")
+        parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
+        parts[fields].data.words(0, (12 << 16) | (classOnly ? 5 : 4), 0)
+        for (suffix, offset) in [("Mp", descriptor), ("TL", base)] {
+            globals.words(strings.string(prefix + suffix), (Section.descriptors.index << 16) | 0x311)
+            globals.quads(offset, parts[ro].data.count - offset)
+        }
+    }
+
+    mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord], protocols: [ProtocolDecl],
                        initializers: [String: (Int, Signature)], identityGetters: [String: Int],
                        descriptionGetters: [String: Int], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int, needsRecordTable: Bool) throws {
-        guard needsRecordTable || !owners.isEmpty || !records.isEmpty else {
+        guard needsRecordTable || !owners.isEmpty || !records.isEmpty || !protocols.isEmpty else {
             firstGlobal = 1 + functionCount
             return
         }
-        for section in Section.allCases {
+        for section in Section.allCases where section != .protocols || !protocols.isEmpty {
             parts.append(Part())
             locals.words(0, (section.index << 16) | 3) // STB_LOCAL, STT_SECTION
             locals.quads(0, 0)
@@ -372,6 +416,7 @@ struct ELFMetadata {
         // Module context descriptor. All namespaces in this object share it.
         parts[ro].data.words(0, 0, 4)
         _ = parts[ro].data.string(module)
+        for decl in protocols { try emitProtocol(decl, module: module, strings: &strings) }
         for record in records {
             exported = true
             try emit(record, module: module, getTag: getTag, storeTag: getTag + 1,
@@ -538,7 +583,7 @@ struct ELFMetadata {
     /// Lay out the extra sections before the section-name table.
     func layout(at start: Int, names: inout Bytes, data: inout Bytes, headers: inout Bytes) {
         guard !parts.isEmpty else { return }
-        for section in Section.allCases {
+        for section in Section.allCases.prefix(parts.count) {
             let part = parts[section.rawValue]
             data.zeroes((-(start + data.count)) & (section.alignment - 1))
             let flags = section == .metadata || section == .caches ? 3 : 2

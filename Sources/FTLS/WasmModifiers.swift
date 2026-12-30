@@ -72,7 +72,7 @@ public struct WasmModifierInterface: Sendable {
             throw error(node, "unsupported modifier module '\(tree.text(node))'")
         }
         guard imports.contains(module) else { throw source.error(0, "expected import \(module)") }
-        guard !tree.importsFoundation, tree.records.isEmpty, tree.aliases.isEmpty,
+        guard !tree.importsFoundation, tree.records.isEmpty, tree.aliases.isEmpty, tree.protocols.isEmpty,
               tree.enumerations.isEmpty, tree.operators.isEmpty, tree.directives.isEmpty,
               tree.staticProperties.isEmpty, tree.functions.count == 1,
               let fn = tree.functions.first, fn.kind == .free, fn.name == entry,

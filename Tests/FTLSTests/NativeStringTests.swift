@@ -1134,6 +1134,76 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func publicProtocolDescriptors() throws {
+    let source = """
+        @MainActor public protocol Visitor {
+            func visit(_ text: String)
+        }
+        @MainActor public protocol Source: AnyObject {
+            var name: String { get }
+            func fetch(limit: Int) async throws -> String
+        }
+        public protocol Marker: Sendable {
+            func score(_ value: Double) -> Double
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Services", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Services.swift", source: source))
+    session.update(SourceFile(name: "Extra.swift", source: "public protocol Extra { func run() }"))
+    let artifact = try session.compile(to: .arm64(.linux))
+    let text = String(decoding: artifact.bytes, as: UTF8.self)
+    #expect(text.contains("swift5_protocols"))
+    #expect(text.contains("$s8Services6SourceTL"))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 84)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try decoded.swiftDeclarations()
+    #expect(declarations.contains("@_Concurrency.MainActor public protocol `Source` : AnyObject"))
+    #expect(declarations.contains("async throws -> Swift.String"))
+    #expect(declarations.contains("protocol `Marker` : Swift.Sendable"))
+    var files = Set<String>()
+    try session.emitObjects { path, bytes in
+        files.insert(path)
+        let object = String(decoding: bytes, as: UTF8.self)
+        #expect(object.contains("$s8Services6SourceMp") == (path == "Services.swift"))
+        #expect(object.contains("$s8Services5ExtraMp") == (path == "Extra.swift"))
+    }
+    #expect(files == ["Services.swift", "Extra.swift"])
+    let edit = source.replacingOccurrences(of: "func visit", with: "func deliver")
+    session.update(SourceFile(name: "Services.swift", source: edit))
+    _ = try session.compile(to: .arm64(.linux))
+    let changed = session.moduleInterface
+    #expect(try changed?.swiftDeclarations().contains("func `deliver`") == true)
+    let json = String(decoding: data, as: UTF8.self)
+    for (before, after) in [("\"version\":84", "\"version\":83"), ("\"String\"", "\"Unknown\""),
+                            ("\"Visitor\"", "\"Marker\""), ("\"AnyObject\"", "\"Equatable\"")] {
+        let tampered = json.replacingOccurrences(of: before, with: after)
+        #expect(tampered != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(tampered.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    for invalid in [
+        "public protocol P { func test() {} }",
+        "public protocol P { func test(_ item: Unknown) }",
+        "public protocol P { var a: Int { get set } }",
+        "public protocol P { func test() ; func test() }",
+        "public protocol P: Equatable { func test() }",
+        "public protocol P { func test() }\npublic protocol P { func test() }",
+        "@main public protocol P { func test() }",
+        "@MainActor @MainActor public protocol P { func test() }",
+        "@MainActor public protocol P { func test() }\n@MainActor public func other() -> Int { 1 }",
+        "@MainActor public protocol P { func test() }\n@Observable final class State {}",
+        "@MainActor public struct Example {}",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source, to: .wasm) }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+}
+
 @Test func nativeErrorWitnesses() throws {
     let source = """
         public struct Refusal: Error, Sendable, CustomStringConvertible {

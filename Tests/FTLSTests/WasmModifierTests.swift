@@ -40,6 +40,7 @@ private func chain(_ value: String) -> SourceFile {
         #expect(throws: CompilerDiagnostic.self) { try surface.compile(chain(value)) }
     }
     for source in [
+        chain("item.metallic()").source + "\npublic protocol P { func f() }",
         "import Scene\nfunc finish(_ item: Model) -> Model { item.metallic() }",
         "import Scene\nfunc finish(_ item: Model) -> Other { item }",
         "import Scene\nfunc finish(item: Model) -> Model { item }",
