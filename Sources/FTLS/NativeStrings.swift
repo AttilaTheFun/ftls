@@ -12,7 +12,7 @@ enum StringOperation: String, CaseIterable {
     case unicodeScalars, appendScalar, appendScalars, repeating, signedRadix, unsignedRadix
     case doubleText, parseDouble, roundDouble, truncateDouble, integerDouble
 
-    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitParts, dropping, lastRange, joinSuffix, arrayContains
+    case firstCharacter, lastCharacter, whitespace, newline, dropLast, range, sliceTail, removeFirstSlice, splitParts, dropping, lastRange, joinSuffix, arrayContains, joinDroppingLast
     case dropWhitespace, splitSlice, splitWhitespace, replacing, prefix, subset
     case characterAt, nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
     case percentEncode, percentDecode, replaceOccurrences, limitedSplit, utf8Count
@@ -40,7 +40,7 @@ enum StringOperation: String, CaseIterable {
                              moreResults: [.nativeUInt], swiftTuple: true)
         case .dropWhitespace: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .dropping: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
-        case .joinSuffix: return Signature(parameters: [.nativeUInt, .nativeInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
+        case .joinSuffix, .joinDroppingLast: return Signature(parameters: [.nativeUInt, .nativeInt] + string, result: .u64, moreResults: [.u64], swiftString: true)
         case .range, .lastRange: return Signature(parameters: string + string, result: .bool, moreResults: [.nativeInt, .nativeInt], swiftTuple: true)
         case .firstCharacter, .lastCharacter:
             return Signature(parameters: string, result: .bool, moreResults: string, nullableResult: true)

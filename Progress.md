@@ -4383,3 +4383,16 @@ Both Bazel targets passed uncached, as did a separate run of the
 mixed target with the FTLS worker enabled. Both drivers passed the
 whole and split ELF checks. The integer and snapshot suites also
 exercised Wasm execution, traps and recovery.
+
+### Optional String getters on mixed records
+
+The next part of the same getter uses membership on immutable String
+arrays, joins the result of dropping trailing elements and chooses
+between a String and an optional array endpoint. Mixed records with
+a leading String and supported String, list, Int and Bool fields can
+expose optional String getters in interface format 81.
+
+The ABI fixture covers hidden and visible results, four membership
+combinations, empty through multi-element paths and drop counts beyond
+the end. It uses a stock Swift caller and includes heap-backed strings.
+Clean execution and the application link are still pending.

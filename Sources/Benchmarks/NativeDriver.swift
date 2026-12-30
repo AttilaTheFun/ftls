@@ -1240,6 +1240,31 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             """)
     }
     try write("Kind.swift", """
+        public struct PathSummary: Equatable {
+            public let name: String
+            public let visible: Bool
+            public let groups: [String]
+            public let paths: [String]
+            public init(name: String, visible: Bool, groups: [String], paths: [String]) {
+                self.name = name
+                self.visible = visible
+                self.groups = groups
+                self.paths = paths
+            }
+            public var title: String? {
+                guard visible else { return nil }
+                let prefix = switch (groups.contains("a"), groups.contains("b")) {
+                case (true, true): name + " both"
+                case (false, true): "second"
+                default: "other"
+                }
+                let list = paths.count > 1 ? paths.dropLast().joined(separator: ",") + "/" + paths[paths.count - 1] : paths.first
+                return prefix + ":" + (list ?? "none")
+            }
+        }
+        public func joinedPrefix(_ values: [String], _ count: Int) -> String {
+            values.dropLast(count).joined(separator: "|")
+        }
         public struct Refusal: Error, Sendable, CustomStringConvertible {
             public let reason: String
             public init(_ reason: String) { self.reason = reason }
@@ -3019,6 +3044,19 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         // Full? needs a second byte. Every one-byte pattern is a case.
         guard case .t255? = Full(key: b), case nil = Full(key: bad),
               case nil = Full(key: long) else { fatalError("full failable initializer") }
+        for groups in [["a"], ["b"], ["b", "a"], []] {
+            let prefix = groups.count == 2 ? long + " both" : groups == ["b"] ? "second" : "other"
+            for paths in [[], [long], ["🍎", long], ["one", "two", long, "🇳🇿"]] {
+                let hidden = PathSummary(name: long, visible: false, groups: groups, paths: paths)
+                let shown = PathSummary(name: long, visible: true, groups: groups, paths: paths)
+                var list = paths.first ?? "none"
+                if paths.count > 1 { list = paths.dropLast().joined(separator: ",") + "/" + paths.last! }
+                precondition(hidden.title == nil && shown.title == prefix + ":" + list)
+                for n in 0...(paths.count + 1) {
+                    precondition(joinedPrefix(paths, n) == paths.dropLast(n).joined(separator: "|"))
+                }
+            }
+        }
         precondition(selectLabel("unmarked") == "none")
         precondition(selectLabel("?second/!" + long) == long)
         precondition(selectLabel("?second/other") == "second")
