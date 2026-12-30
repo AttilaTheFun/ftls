@@ -1227,8 +1227,16 @@ struct WordRecord: Codable, Equatable, Sendable {
                 guard !field.direct, field.table == nil, field.required != true,
                       !parameters.contains(field.index) else { return false }
             }
+            // A nullable array uses zero for nil. Unlike a required array
+            // it cannot displace the leading String as the spare field.
+            // Keep the packed initializer restricted to scalar arguments.
+            if let list {
+                guard list.element == "String", list.nullable == true, list.dictionary != true,
+                      additionalLists == nil, !parameters.contains(list.index) else { return false }
+            }
             guard isNullableString(0), Set(tags.compactMap(\.payload)).count == 1,
-                  fields.indices.allSatisfy({ isNullableString($0) || isOptionalBool($0) || tagField($0)?.payload != nil || isEmbedded($0) })
+                  fields.indices.allSatisfy({ isNullableString($0) || isOptionalBool($0) ||
+                      tagField($0)?.payload != nil || isEmbedded($0) || isOptionalList($0) })
             else { return false }
         }
         for nested in tags {
@@ -1239,7 +1247,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             if let payload = nested.payload {
                 guard isIdentifier(payload), nested.plain == true, nested.nullable == true, nested.cases.count == 3,
-                      usesTable, !hasCoders, !hashable, list == nil else { return false }
+                      usesTable, !hasCoders, !hashable else { return false }
             }
             if let flags = nested.flags {
                 guard nested.external != true, nested.plain != true, !flags.isEmpty, Set(flags).count == flags.count,

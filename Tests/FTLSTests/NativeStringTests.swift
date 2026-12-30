@@ -697,6 +697,13 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         }
         """
     _ = try compiler.compile(full, to: .arm64(.linux))
+    // Make the last scalar field in Container one lane narrower (499),
+    // then add a two-lane field to cross the limit by exactly one.
+    let last = try #require(full.range(of: "item43: String?", options: .backwards))
+    let below = full.replacingCharacters(in: last, with: "item43: Int?")
+    _ = try compiler.compile(below, to: .arm64(.linux))
+    let above = below.replacingOccurrences(of: "public var second:", with: "public var extra: Int?\npublic var second:")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(above, to: .arm64(.linux)) }
     let tooWide = full.replacingOccurrences(of: "public var second:", with: "public var extra: Int?\npublic var second:")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(tooWide, to: .arm64(.linux)) }
     // The same result with all parameters explicit exceeds the ARM64
@@ -1063,6 +1070,27 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let explicitChild = pair.replacingOccurrences(of: "upper: Limit? = nil)", with: "more: Labels? = nil, upper: Limit? = nil)")
         .replacingOccurrences(of: "self.upper = upper", with: "self.more = more\n        self.upper = upper")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(explicitChild, to: .arm64(.linux)) }
+
+    let array = pair.replacingOccurrences(of: "public var more:", with: "public var names: [String]?\n    public var more:")
+    session.update(SourceFile(name: "Mixed.swift", source: array))
+    _ = try session.compile(to: .arm64(.linux))
+    let arraySnapshot = session.moduleInterface
+    let arrayAPI = try #require(arraySnapshot)
+    #expect(arrayAPI.version == 83)
+    let arrayData = try JSONEncoder().encode(arrayAPI)
+    let roundTrip = try JSONDecoder().decode(ModuleInterface.self, from: arrayData)
+    #expect(try roundTrip.swiftDeclarations().contains("var `names`: [Swift.String]?"))
+    var old = try #require(JSONSerialization.jsonObject(with: arrayData) as? [String: Any])
+    old["version"] = 82
+    let invalidVersion = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: old))
+    #expect(throws: CompilerDiagnostic.self) { try invalidVersion.swiftDeclarations() }
+    for type in ["[String]", "[String:String]?", "[Labels]?", "[String]?\n    public var other: [String]?"] {
+        let invalid = array.replacingOccurrences(of: "names: [String]?", with: "names: " + type)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+    let explicitArray = array.replacingOccurrences(of: "upper: Limit? = nil)", with: "names: [String]? = nil, upper: Limit? = nil)")
+        .replacingOccurrences(of: "self.upper = upper", with: "self.names = names\n        self.upper = upper")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(explicitArray, to: .arm64(.linux)) }
 
     for field in ["public var labels: Labels", "public var labels: Labels?\n    public var more: Labels"] {
         let invalid = mixed.replacingOccurrences(of: "public var labels: Labels?", with: field)
