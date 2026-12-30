@@ -356,6 +356,12 @@ done
 ```
 
 `ftls_mixed_library` takes two disjoint lists with unique basenames.
+Set `swift_version` explicitly to the original target's language mode
+(`"5"` or `"6"`). The rule requires this argument. It controls both
+stock actions and the FTLS textual interface. Check all three action
+arguments against the original `SwiftCompile` action. The FTLS driver
+accepts either mode for the supported native subset. A standalone
+invocation without `-swift-version` continues to emit a Swift 6 header.
 FTLS emits one object for six value files and two protocol declarations.
 `VisorDictationService` and `VisorWidgetService` supply descriptors and
 requirement tables. Count these two files separately because neither

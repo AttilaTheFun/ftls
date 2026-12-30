@@ -87,7 +87,7 @@ _compile = rule(
         "_timings": attr.label(default = Label("//Toolchain:timings"), providers = [FTLSFlagInfo]),
         "srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
         "module_name": attr.string(mandatory = True),
-        "swift_version": attr.string(default = "6", values = ["5", "6"]),
+        "swift_version": attr.string(mandatory = True, values = ["5", "6"]),
         "view_bodies": attr.bool(),
         "runtime": attr.bool(),
         "enum_bodies": attr.bool(),
@@ -360,16 +360,18 @@ _primary = rule(
         "deps": attr.label_list(providers = [SwiftInfo]),
         "module_name": attr.string(mandatory = True),
         "mixed_imports": attr.string_list(),
-        "swift_version": attr.string(default = "6", values = ["5", "6"]),
+        "swift_version": attr.string(mandatory = True, values = ["5", "6"]),
         "ftls_srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
         "stock_srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
     },
     toolchains = [_TYPE, _SWIFT],
 )
 
-def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = None, tags = [], deps = [], swift_version = "6", imports = [], mixed_imports = []):
+def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, swift_version, visibility = None, tags = [], deps = [], imports = [], mixed_imports = []):
     """One Linux ARM64 Swift module, with explicit implementation ownership.
 
+    Match swift_version to the original swift_library. The same mode
+    governs stock primaries, stock module emission and the FTLS interface.
     List FTLS dependency metadata in imports. For modules imported
     without using any declarations, mixed_imports accepts names checked
     against deps and by the stock module action. Official Swift reads all
