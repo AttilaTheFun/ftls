@@ -65,11 +65,13 @@ while these features are missing.
    [ContainerBox](Progress.md#containerbox-in-visorheadless) brings
    VisorProtocol to 126 of 135 and the app to 145 implementations.
    Compare test names, skips and reasons alongside the failure count.
-   Prioritize the nine remaining VisorProtocol files. Check nested
-   optionals in AgentProgramChoice and the missing `Envelope.json`
-   getter separately before the larger nested records and their JSON
-   extensions. Verify all original source
-   paths and the absence of stock VisorProtocol objects in the final link.
+   Prioritize the nine remaining VisorProtocol files. The
+   [AgentProgramChoice comparison](Progress.md#optional-string-witnesses-on-linux-arm64)
+   checks nested optionals in isolation. Verify its stock callers
+   and object ownership in VisorHeadless. Check the missing
+   `Envelope.json` getter separately before the larger nested records
+   and their JSON extensions. Verify all original source paths and
+   the absence of stock VisorProtocol objects in the final link.
    Reassess VisorServices after that.
 
    Defer async witness forwarding until classes can use it. The Visor

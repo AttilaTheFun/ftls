@@ -5157,3 +5157,37 @@ protocol calls.
 One internal entry point is still missing. FTLS reports that a
 stock caller cannot link to `Envelope.json` for this record layout.
 The current headless link succeeds without that call.
+
+### Optional String witnesses on Linux ARM64
+
+In a standalone check on Linux ARM64 with Swift 6.4, the original
+`AgentProgramChoice.swift` from Visor `a382febf` produced identical
+output in six configurations. A stock Swift caller used stock
+declarations and code, stock declarations with FTLS code, and
+the FTLS interface with FTLS code. Each pair ran at `-Onone` and
+`-O`. The 177 lines cover six layout and tag observations, 162
+combinations of two optional Strings and a Bool, and nine decoding
+cases. The caller also checks equality, independent copies, key path
+mutation, generic array updates, type erasure and nested optionals.
+
+The record uses 33 bytes with a stride of 40 and alignment of eight.
+Its two Strings start at offsets 0 and 16, and the Bool is at 32.
+The object word at byte 8 holds 1, 2 and 3 for the first three
+levels of optional absence. The value witness table reports 4,095
+spare values before wrapping and 4,092 after three levels.
+
+A separate conversion check used an enum and two records differing
+in whether the second String is required. Stock Swift distinguished
+failure from a present record in both layouts. FTLS matched the
+required-String case and diagnosed the unsupported public failable
+initializer in the all-optional String case. A session test checked
+that the internal Swift entry point and the diagnostic change together
+when the field type changes and when the edit is undone.
+
+SwiftPM ran 251 tests, the inventory suite ran ten and the differential
+suite ran 49. All passed with no skips. The native and SwiftSyntax
+parsers agreed on the original source. The SwiftPM driver and library
+checks also passed, including Node execution of generated Wasm.
+Both Bazel test targets passed. The same correctness harness passed
+with the Bazel driver, and the toolchain test passed again with
+`FTLSCompile` using the persistent worker.
