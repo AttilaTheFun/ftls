@@ -416,13 +416,24 @@ struct Parser: ~Copyable {
             guard !fields.contains(where: { $0.name == name.text }) else {
                 throw tree.file.error(name.offset, "duplicate class field '\(name.text)'")
             }
-            try require(":")
-            let type = try className()
-            if ["?", "!", "=", "{"].contains(token.text) {
+            let annotation = try take(":") ? try className() : nil
+            var initial: RootClass.Initial?
+            if try take("=") {
+                let start = token.offset
+                let negative = try take("-")
+                guard token.kind == .integer, !negative || token.offset == start + 1,
+                      let literal = RootClass.Initial.decimal((negative ? "-" : "") + token.text) else {
+                    throw tree.file.error(start, "expected a signed decimal Int default for '\(name.text)'")
+                }
+                initial = literal
+                try advance()
+            }
+            guard let type = annotation?.text ?? initial?.type, initial == nil || initial?.type == type,
+                  !["?", "!", "{"].contains(token.text) else {
                 throw error("unsupported stored class property '\(name.text)' at '\(token.text)'")
             }
-            fields.append(.init(name.text, type.text, mutable: mutable))
-            fieldTypes.append(type.offset)
+            fields.append(.init(name.text, type, mutable: mutable, initial: initial))
+            fieldTypes.append(annotation?.offset ?? name.offset)
             try separator()
         }
         let start = token.offset

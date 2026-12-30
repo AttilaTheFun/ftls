@@ -167,6 +167,7 @@ extension Index {
             }
             for (field, symbols) in zip(item.fields, s.fields) {
                 let name = item.name + "." + field.name
+                if field.initial != nil { result.append((name + ".initial", symbols.property + "pfi")) }
                 result.append((name, symbols.property + "g"))
                 if field.mutable {
                     result.append((name + ".set", symbols.property + "s"))

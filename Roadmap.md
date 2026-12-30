@@ -93,9 +93,10 @@ while these features are missing.
    run before stored fields are released. [Final instance methods](Progress.md#final-instance-methods-on-linux-arm64)
    work across modules, including [multiple fields and labeled initialization](Progress.md#class-storage-and-labeled-initialization-on-linux-arm64).
    [Synchronous MainActor classes](Progress.md#synchronous-mainactor-classes-on-linux-arm64)
-   now check isolation across module boundaries. Follow VisorNotificationHandler
-   through defaults, String and optional storage, restricted setters and the
-   shared instance. Cover nonescaping
+   now check isolation across module boundaries. [Stored integer defaults](Progress.md#stored-integer-defaults-on-linux-arm64)
+   support an explicit zero-argument initializer. Follow VisorNotificationHandler
+   through its shared instance, String and optional storage and restricted
+   setters. Cover nonescaping
    closures before storing escaping callbacks. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add

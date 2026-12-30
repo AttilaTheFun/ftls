@@ -245,10 +245,25 @@ public struct RootClass: Codable, Equatable, Sendable {
     public let mainActor: Bool?
     /// Absent for immutable storage in existing module interfaces.
     public let mutable: Bool?
+    public enum Initial: Codable, Equatable, Sendable {
+        case integer(Int64)
+
+        public var type: String {
+            switch self { case .integer: "Int" }
+        }
+
+        public static func decimal(_ text: String) -> Initial? {
+            let digits = text.utf8.dropFirst(text.hasPrefix("-") ? 1 : 0)
+            guard digits.allSatisfy({ (48...57).contains($0) }), let value = Int64(text) else { return nil }
+            return .integer(value)
+        }
+    }
     public struct Field: Codable, Equatable, Sendable {
         public let name, type: String
         public let mutable: Bool
-        public init(_ name: String, _ type: String, mutable: Bool) {
+        public let initial: Initial?
+        public init(_ name: String, _ type: String, mutable: Bool, initial: Initial? = nil) {
+            self.initial = initial
             self.name = name
             self.type = type
             self.mutable = mutable
@@ -259,25 +274,31 @@ public struct RootClass: Codable, Equatable, Sendable {
         public let field: Int
     }
     // Keep the original single-field wire format for modules 112–115.
+    private let initial: Initial?
     private let additional: [Field]?
     private let initializer: [Parameter]?
-    public var fields: [Field] { [Field(field, type, mutable: mutable == true)] + (additional ?? []) }
+    public var fields: [Field] {
+        [Field(field, type, mutable: mutable == true, initial: initial)] + (additional ?? [])
+    }
+    public var hasDefaults: Bool { initial != nil || additional?.contains { $0.initial != nil } == true }
     public var parameters: [Parameter] { initializer ?? [Parameter(label: "_", field: 0)] }
     public var hasLayout: Bool { additional != nil || initializer != nil }
     public var validLayout: Bool {
         let storage = fields
+        let required = storage.indices.filter { storage[$0].initial == nil }
         guard mainActor != false, mutable != false, additional?.isEmpty != true, storage.count <= 8,
-              Set(storage.map(\.name)).count == storage.count, parameters.count == storage.count,
-              parameters.map(\.field).sorted() == Array(storage.indices),
+              storage.allSatisfy({ $0.initial == nil || $0.initial?.type == $0.type }),
+              Set(storage.map(\.name)).count == storage.count, parameters.count == required.count,
+              parameters.map(\.field).sorted() == required,
               parameters.allSatisfy({ $0.label == "_" || Self.accepts($0.label) }) else { return false }
-        return initializer == nil || storage.count > 1 || parameters[0].label != "_"
+        return initializer == nil || storage.count > 1 || parameters.first?.label != "_"
     }
 
     /// Shared check for the direct assignments recognized by both parsers.
     public init?(name: String, fields: [Field], arguments: [(label: String, name: String, type: String)],
                  assignments: [(field: String, argument: String)], mainActor: Bool = false) {
-        guard let first = fields.first, fields.count <= 8, fields.count == arguments.count,
-              fields.count == assignments.count, Set(arguments.map(\.name)).count == fields.count else { return nil }
+        guard let first = fields.first, fields.count <= 8, arguments.count <= fields.count,
+              arguments.count == assignments.count, Set(arguments.map(\.name)).count == arguments.count else { return nil }
         var order: [Parameter] = []
         for arg in arguments {
             guard let assignment = assignments.first(where: { $0.argument == arg.name }),
@@ -290,8 +311,9 @@ public struct RootClass: Codable, Equatable, Sendable {
         field = first.name
         type = first.type
         mutable = first.mutable ? true : nil
+        initial = first.initial
         additional = fields.count == 1 ? nil : Array(fields.dropFirst())
-        initializer = fields.count == 1 && order[0].label == "_" ? nil : order
+        initializer = fields.count == 1 && order.first?.label == "_" ? nil : order
         guard validLayout else { return nil }
     }
 
@@ -301,6 +323,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         self.type = type
         self.mutable = mutable ? true : nil
         mainActor = nil
+        initial = nil
         additional = nil
         initializer = nil
     }

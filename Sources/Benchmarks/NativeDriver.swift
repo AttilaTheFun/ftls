@@ -1209,6 +1209,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     try verifyFinalMethods(temp, driver)
     try verifyClassFields(temp, driver)
     try verifyMainActorFinalClasses(temp, driver)
+    try verifyClassDefaults(temp, driver)
     try verifyRawEnums(root, temp, driver)
     #endif
 }

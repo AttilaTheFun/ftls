@@ -534,3 +534,54 @@ private let isolatedCounter = """
     let restored = try session.compile(to: target).bytes
     #expect(restored == bytes)
 }
+
+@Test func defaultStoredClassFields() throws {
+    let source = """
+        public final class Point {
+            public let floor = -9223372036854775808
+            public var value: Int = 17
+            public init() {}
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    func file(_ text: String) -> SourceFile { SourceFile(name: "Point.swift", source: text) }
+    session.update(file(source))
+    let original = try session.compile(to: target).bytes
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 119)
+    #expect(try api.swiftDeclarations().contains("public init()"))
+    let symbols = try session.definitions().flatMap { $0 }
+    #expect(symbols.contains("$s5Cells5PointCACycfC"))
+    #expect(symbols.contains("$s5Cells5PointC5floorSivpfi"))
+    #expect(symbols.contains("$s5Cells5PointC5valueSivpfi"))
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    #expect(decoded == api)
+    let use = Compiler(module: NativeModule("Use", dependencies: [decoded], runtime: true))
+    _ = try use.compile("import Cells\npublic func make() -> Point { Point() }", to: target)
+    #expect(throws: CompilerDiagnostic.self) {
+        try use.compile("import Cells\npublic func make() -> Point { Point(1) }", to: target)
+    }
+    let json = String(decoding: data, as: UTF8.self)
+    for invalid in [json.replacingOccurrences(of: "\"version\":119", with: "\"version\":117"),
+                    json.replacingOccurrences(of: "\"initializer\":[]", with: "\"initializer\":[{\"label\":\"_\",\"field\":0}]")] {
+        try #require(invalid != json)
+        let bad = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try bad.swiftDeclarations() }
+    }
+    let edited = source.replacingOccurrences(of: "= 17", with: "= -23")
+    session.update(file(edited))
+    let changed = try session.compile(to: target).bytes
+    #expect(changed != original)
+    #expect(try changed == compiler.compile(sources: [file(edited)], to: target).bytes)
+    for bad in ["", "= 1 + 2", "= 9223372036854775808", "= -9223372036854775809", "= f()", "= false"] {
+        session.update(file(source.replacingOccurrences(of: "= 17", with: bad)))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    session.update(file(source))
+    let restored = try session.compile(to: target).bytes
+    #expect(restored == original)
+}

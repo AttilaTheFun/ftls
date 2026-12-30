@@ -35,6 +35,9 @@ public enum SwiftSymbol {
             }
         }
         let args = item.parameters
+        if args.isEmpty {
+            return ClassSymbols(owner: prefix, initializer: prefix + "ACycf", fields: properties)
+        }
         var symbol = prefix
         if args.allSatisfy({ $0.label == "_" }) { symbol += "y" }
         else {
