@@ -1296,9 +1296,13 @@ private func verifyCallbackModes(_ dir: URL, _ driver: String) throws {
                 try check.run()
                 let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 check.waitUntilExit()
-                let refuses = version == "5" && mode == "6"
-                guard check.terminationReason == .exit, check.terminationStatus == (refuses ? 1 : 0),
-                      !refuses || (message.contains("sendability") && message.contains("onChange")) else {
+                // Swift 6 rejects the conformance against a Swift 5 module.
+                // In the opposite direction the inout swap would write a
+                // non-Sendable callback into a Sendable requirement.
+                let expected: String? = version == mode ? nil :
+                    (mode == "6" ? "sendability of function types" : "converting non-Sendable function value")
+                guard check.terminationReason == .exit, check.terminationStatus == (expected == nil ? 0 : 1),
+                      expected.map({ message.contains("error: " + $0) && message.contains("onChange") }) ?? true else {
                     throw Failure("\(producer) module in Swift \(version), Swift \(mode) client: \(message)")
                 }
             }
