@@ -2372,7 +2372,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         for suffix in ["AA4TreeOvg", "ACSgAA4TreeO_tcfC"] {
             let name = "$s7WireABI5MeterV4tree" + suffix
             for symbol in [name, name + "_ftls"] {
-                let matches = rows.filter { $0.last == symbol }
+                let matches = rows.filter { $0.last == symbol[...] }
                 guard matches.count == (object == "Meter.o" ? 0 : 1),
                       matches.allSatisfy({ $0.count == 8 && $0[3] == "FUNC" && $0[4] == "GLOBAL" &&
                           $0[5] == "HIDDEN" && $0[6] != "UND" }) else {
