@@ -105,6 +105,7 @@ private struct Conditions: ~Copyable {
         while token.kind != .end {
             if token.text != "#" || (!first && !token.newline) {
                 first = false
+                if token.kind == .interpolated { try lexer.skipInterpolations(token) }
                 token = try lexer.next()
                 continue
             }

@@ -51,3 +51,61 @@ func invalidConditions(_ source: String) {
         try parser.parse(SourceFile(name: "Input", source: source))
     }
 }
+
+@Test func stringsInsideConditionalScan() throws {
+    let source = ###"""
+        #if false
+        func discarded() -> String { "\(")") // /* #endif" }
+        let another = #"not " \#("inner \(")")") #if /*"#
+        #else
+        func kept(_ name: String?) -> String {
+            """
+            \(name ?? "the agent")…
+            // ftls: ignored
+            #endif
+            /* #if false
+            \("nested \((")"))")” // /*
+            """
+        }
+        func raw(_ x: String) -> String { #"“\#(x)” // /* #if \n"# }
+        #endif
+        func last() -> Int { 42 }
+        """###
+    let parser = ConditionalParser(os: "Linux", architecture: "arm64")
+    let tree = try parser.parse(SourceFile(name: "Input", source: source))
+    #expect(tree.functions.map(\.name) == ["kept", "raw", "last"])
+    #expect(tree.directives.isEmpty)
+    #expect(tree.functions.last?.offset == source.utf8.count - "last() -> Int { 42 }".utf8.count)
+}
+
+@Test func multilineIndentationAndEscapes() throws {
+    let source = ###"""
+        func text() -> String {
+            """
+            a
+              b\
+            c "d"
+
+            """
+        }
+        """###
+    for newline in ["\n", "\r", "\r\n"] {
+        let input = source.split(separator: "\n", omittingEmptySubsequences: false).joined(separator: newline)
+        let tree = try NativeParser().parse(SourceFile(name: "input", source: input))
+        let body = try #require(tree.functions.first?.body)
+        let string = try #require(tree.children(body).first)
+        #expect(tree.text(string) == #""a\n  bc \"d\"\n""#)
+    }
+}
+
+@Test func malformedDelimitedStrings() {
+    let parser = ConditionalParser(os: "Linux", architecture: "arm64")
+    for literal in ["\"\"\"x\n\"\"\"", "\"\"\"\nx\"\"\"", "\"\"\"\n x\n  \"\"\"",
+                    "\"\"\"\n\tx\n  \"\"\"", "\"\"\"\nx\\\n\"\"\"", "\"\"\"\nabc",
+                    "#\"unclosed\"", "\"\\(\"unterminated\")", "\"\\((1)\""] {
+        let input = "#if true\nfunc bad() -> String { " + literal + " }\n#endif"
+        #expect(throws: CompilerDiagnostic.self) {
+            try parser.parse(SourceFile(name: "bad.swift", source: input))
+        }
+    }
+}
