@@ -18,11 +18,13 @@ enum StringOperation: String, CaseIterable {
     case percentEncode, percentDecode, replaceOccurrences, limitedSplit, utf8Count
     case components, previousCharacter, sliceBounds, splitOmitting
     case characterBounds, dropCharacters
+    case describeError
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
         let string: [Scalar] = [.u64, .u64]
         switch self {
+        case .describeError: return Signature(parameters: [.nativeUInt], result: .u64, moreResults: [.u64], swiftString: true)
         case .sliceTail, .removeFirstSlice: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .limitedSplit: return Signature(parameters: string + string + [.nativeInt], result: .nativeUInt)
         case .splitOmitting: return Signature(parameters: string + string + [.bool], result: .nativeUInt)
@@ -273,6 +275,12 @@ extension ValueChecker {
             return Value(type: .string, first: value.first, count: 2)
         }
         if value.type == .string { return value }
+        if value.type == .borrowedError && !convertingCharacters {
+            stringCall(.describeError, value)
+            let text = allocate(.string)
+            pop(text)
+            return try acceptOwned(text, at: input)
+        }
         guard case .scalar(let source) = value.type, source.integer || source == .bool || source == .f64 else {
             throw error(input, "expected String, integer, Double or Bool")
         }

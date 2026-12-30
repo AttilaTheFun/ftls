@@ -2008,6 +2008,29 @@ func applicationSources() throws {
     }
 }
 
+@Test func protocolErrorDefaults() throws {
+    let source = #"""
+        public protocol Inspection {
+            func message(of issue: Error) -> String?
+            func number(of issue: any Error) -> Int?
+        }
+        public extension Inspection {
+            func message(of problem: Error) -> String? { "Note: \(problem)" }
+            func number(of error: Error) -> Int? { Int("\(error)") }
+        }
+        """#
+    let file = SourceFile(name: "Inspection.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let a = try native.parse(file), b = try reference.parse(file)
+    #expect(snapshot(a) == snapshot(b))
+    #expect(a.protocols == b.protocols)
+    let config = Configuration(typeChecking: .compatible)
+    let module = NativeModule("Formats", runtime: true)
+    let left = try Compiler(configuration: config, parser: native, module: module).compile(source, to: .arm64(.linux))
+    let right = try Compiler(configuration: config, parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
 @Test func characterSliceExpressions() throws {
     let source = #"""
         public func traceOrderToken(_ input: String, _ tag: String) -> String? {

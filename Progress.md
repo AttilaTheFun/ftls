@@ -6147,3 +6147,22 @@ protocol results. SwiftPM passed 294 compiler, ten inventory and 66
 differential tests. Both parsers matched 163 of 163 selected files.
 Both Bazel tests, the persistent worker, both correctness drivers
 and the Wasm package checks passed.
+
+### Character slices and borrowed errors
+
+The Linux ARM64 backend can search an array of Characters for a
+marker, start a slice at an offset, and consume a prefix. ArraySlice
+keeps the original Character indices. Substring uses offsets in UTF-8.
+The two index spaces stay distinct for text containing multibyte or
+combined characters.
+
+Interface 128 admits synchronous protocol defaults taking a borrowed
+`Error` or `any Error` and returning `Int?` or `String?`. Interpolating
+the error uses the runtime's description of the original value.
+The compiler refuses an escaping error value or an unsupported
+requirement. The stock client checks an override as well as calls
+through the default witnesses. These operations prepare the two
+error accessors in VisorHTTPService. Its async default still keeps
+the source on stock Swift at this step. The linked count remains
+159 implementations (one synthesized) plus four descriptor-only
+files of 348.

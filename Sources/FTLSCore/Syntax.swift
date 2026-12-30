@@ -211,6 +211,9 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     /// An extension may supply a requirement or add a new method. Only
     /// requirements occupy witness table entries.
     public var stringMethods: [Requirement]?
+    /// Requirement ordinals with a synchronous implementation accepting
+    /// a borrowed Swift.Error existential.
+    public var errorMethods: [Int]?
 
     public var hasCallbacks: Bool {
         requirements.contains { $0.callbackProperty != nil || $0.parameters.contains { $0.callback != nil } }

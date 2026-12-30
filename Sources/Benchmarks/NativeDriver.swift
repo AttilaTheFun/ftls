@@ -3857,6 +3857,34 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Protocols.swift", """
+        public protocol Inspection: Sendable {
+            func message(of issue: Error) -> String?
+            func number(of issue: any Error) -> Int?
+            func signed(_ issue: Error) -> Int?
+        }
+        public extension Inspection {
+            func message(of fault: Error) -> String? {
+                let text = Array("\\(fault)")
+                let marker = Array("code=")
+                guard text.count >= marker.count else { return nil }
+                for start in 0...(text.count - marker.count) where Array(text[start..<start + marker.count]) == marker {
+                    let rest = text[(start + marker.count)...].drop { $0.isNumber }
+                    guard rest.first == ":" else { return nil }
+                    return String(rest.dropFirst().drop { $0 == " " })
+                }
+                return nil
+            }
+            func number(of error: Error) -> Int? {
+                let text = Array("\\(error)")
+                let marker = Array("code=")
+                guard text.count >= marker.count else { return nil }
+                for start in 0...(text.count - marker.count) where Array(text[start..<start + marker.count]) == marker {
+                    return Int(String(text[(start + marker.count)...].prefix { $0.isNumber }))
+                }
+                return nil
+            }
+            func signed(_ value: any Error) -> Int? { Int("\\(value)") }
+        }
         @MainActor public protocol Loader: AnyObject {
             func fetch(_ names: [String], keys: [String?]) async throws -> any Reply
         }
@@ -3991,6 +4019,36 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Escape the entry attribute so SwiftPM sees only the benchmark driver as the entry point.
     try write("Dispatch.swift", """
         import WireABI
+        struct Inspector: Inspection {}
+        struct OtherInspector: Inspection {
+            func number(of source: any Error) -> Int? { -7 }
+        }
+        struct Note: Error, CustomStringConvertible {
+            let description: String
+        }
+        @inline(never) func describe(_ reader: any Inspection, _ error: any Error) -> (Int?, String?) {
+            (reader.number(of: error), reader.message(of: error))
+        }
+        @inline(never) func checkInspection(_ reader: any Inspection) {
+            let text = String(repeating: "🍓", count: 40)
+            let cases: [(String, Int?, String?)] = [
+                ("", nil, nil), ("no marker", nil, nil), ("code=", nil, nil),
+                ("code=123", 123, nil), ("code=:", nil, ""), ("code=７: seven", nil, "seven"),
+                (text + "code=008:  " + text, 8, text), ("code=2:  code=3: ", 2, "code=3: "),
+                ("code=bad code=4: ok", nil, nil), ("code=41:\\tkeep", 41, "\\tkeep"),
+                ("code=18446744073709551615: overflow", nil, "overflow")
+            ]
+            for (value, number, message) in cases {
+                let error = Note(description: value)
+                let (n, s) = describe(reader, error)
+                precondition(n == number && s == message)
+                precondition(describe(OtherInspector(), error).0 == -7)
+            }
+            for value in [Int.min, Int.max, -1, 0, 1] {
+                precondition(reader.signed(Note(description: String(value))) == value)
+            }
+            precondition(reader.signed(Note(description: "not signed")) == nil)
+        }
         @MainActor final class Output: Reply {
             let values: [String]
             init(_ values: [String]) { self.values = values }
@@ -4109,6 +4167,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 visitor.reset()
                 precondition(visitor.capacity() == 42 && plus.enabled())
                 precondition(!visitor.reconnects && plus.weight == 12)
+                checkInspection(Inspector())
                 let text = String(repeating: "é", count: 150)
                 try await exerciseLoader(LoaderImpl(), text)
                 try await exerciseLoader(LoaderImpl(), "")

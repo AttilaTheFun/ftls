@@ -4,6 +4,9 @@
 @_silgen_name("ftls1_string_copy")
 public func ownedString(_ value: String) -> String { value }
 
+@_silgen_name("ftls1_string_describeError")
+public func describeError(_ error: any Error) -> String { "\(error)" }
+
 @_silgen_name("ftls1_string_equal")
 public func stringsEqual(_ a: String, _ b: String) -> Bool { a == b }
 

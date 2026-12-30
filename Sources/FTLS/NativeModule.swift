@@ -242,6 +242,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if protocols?.contains(where: { $0.errorMethods != nil }) == true { return 128 }
         if unions?.contains(where: { $0.stringError != nil }) == true ||
             protocols?.contains(where: { decl in
                 decl.requirements.contains { req in
@@ -681,6 +682,18 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       SwiftSymbol.protocolContext(module: name, name: item.name) != nil else {
                     throw file.error(0, "unsupported or duplicate protocol '\(item.name)'")
                 }
+                if let methods = item.errorMethods {
+                    guard !methods.isEmpty, !declaresType("Error"), !item.bases.contains("AnyObject") else {
+                        throw file.error(0, "invalid Error method list")
+                    }
+                    for ordinal in methods {
+                        guard item.requirements.indices.contains(ordinal),
+                              let symbol = item.requirements[ordinal].errorSymbol(module: name, owner: item.name),
+                              symbols.insert(symbol).inserted else {
+                            throw file.error(0, "invalid or duplicate protocol Error method")
+                        }
+                    }
+                }
                 if let methods = item.stringMethods {
                     guard !methods.isEmpty else { throw file.error(0, "empty protocol String method list") }
                     for method in methods {
@@ -907,6 +920,18 @@ func isIdentifier(_ name: String) -> Bool {
 }
 
 extension ProtocolDecl.Requirement {
+    var errorMethod: Bool {
+        !getter && !isAsync && !isThrowing && callbackProperty == nil &&
+            (result == "Int?" || result == "String?") && parameters.count == 1 &&
+            parameters[0].callback == nil && (parameters[0].type == "Error" || parameters[0].type == "any Error")
+    }
+
+    func errorSymbol(module: String, owner: String) -> String? {
+        guard errorMethod else { return nil }
+        return SwiftSymbol.encode(module: module, enumOwner: nil, name: name, labels: [parameters[0].label],
+                                  parameters: ["any Error"], result: result, instance: true, protocolOwner: owner)
+    }
+
     var stringMethod: Bool {
         !getter && !isAsync && !isThrowing && callbackProperty == nil &&
             (result == "String" || result == "Void") && (1...3).contains(parameters.count) &&
@@ -997,6 +1022,9 @@ private extension ProtocolDecl {
                     signature += "(" + callback.inputs.joined(separator: ",") + ")->"
                 } else if p.type.hasPrefix("[") && p.type.hasSuffix("?]") {
                     guard declared(String(p.type.dropFirst().dropLast(2))) else { return false }
+                } else if errorMethods != nil && req.errorMethod {
+                    signature += "any Error"
+                    continue
                 } else if p.type != "[String:String]" && !known(p.type) { return false }
                 signature += p.type
             }
@@ -1007,6 +1035,7 @@ private extension ProtocolDecl {
 
     var declaration: String {
         func type(_ name: String) -> String {
+            if errorMethods != nil, name == "Error" || name == "any Error" { return "any Swift.Error" }
             if name.hasPrefix("any ") { return "any `\(name.dropFirst(4))`" }
             if name == "[String:String]" { return "[Swift.String: Swift.String]" }
             if name.hasSuffix("?") { return type(String(name.dropLast())) + "?" }
@@ -1049,7 +1078,8 @@ private extension ProtocolDecl {
             text += "\n"
         }
         text += "}\n"
-        let methods = (forwardingMethods ?? []).map { requirements[$0] } + (stringMethods ?? [])
+        let ordinals = (forwardingMethods ?? []) + (errorMethods ?? [])
+        let methods = ordinals.map { requirements[$0] } + (stringMethods ?? [])
         if !methods.isEmpty {
             text += "extension `\(name)` {\n"
             for req in methods {
@@ -1170,6 +1200,16 @@ extension Index {
                     continue
                 }
                 if let i = protocolIndices[fn.owner] {
+                    if let ordinal = values?.functions[slot].errorRequirement {
+                        let requirement = protocols[i].requirements[ordinal]
+                        guard let symbol = requirement.errorSymbol(module: module.name, owner: fn.owner) else {
+                            throw tree.file.error(fn.offset, "unsupported protocol Error method")
+                        }
+                        declarations[slot].linkName = symbol
+                        if protocols[i].errorMethods == nil { protocols[i].errorMethods = [] }
+                        protocols[i].errorMethods?.append(ordinal)
+                        continue
+                    }
                     if let method = values?.functions[slot].stringExtension?.method {
                         guard let symbol = protocols[i].stringSymbol(method, module: module.name) else {
                             throw tree.file.error(fn.offset, "unsupported protocol String method '\(fn.name)'")

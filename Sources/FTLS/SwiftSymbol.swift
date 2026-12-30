@@ -615,7 +615,8 @@ public enum SwiftSymbol {
                 }
             }
         }
-        if parameters.count == 1, parameters[0].hasPrefix("any "), classes.isEmpty {
+        if parameters.count == 1, parameters[0].hasPrefix("any "), classes.isEmpty,
+           protocolOwner == nil || parameters[0] != "any Error" {
             let protocolName = String(parameters[0].dropFirst(4))
             guard owner == nil, !instance, labels == ["_"], result == "Bool",
                   isIdentifier(protocolName), let type = words.encode(protocolName) else { return nil }
@@ -709,7 +710,7 @@ public enum SwiftSymbol {
                 return true
             }
             switch type {
-            case "any Error" where !classes.isEmpty:
+            case "any Error":
                 guard let encoded = words.encode("Error") else { return false }
                 tokens.append(.literal("s" + encoded + "_p"))
                 next += 1

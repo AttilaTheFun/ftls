@@ -2166,6 +2166,77 @@ func protocolStringMethods(_ optimize: Bool) throws {
 }
 
 @Test(arguments: [false, true])
+func borrowedProtocolErrorDefaults(_ optimize: Bool) throws {
+    let decl = """
+        public protocol Inspection: Sendable {
+            func message(of issue: Error) -> String?
+            func number(of issue: any Error) -> Int?
+            func signed(_ issue: Error) -> Int?
+        }
+        """
+    let methods = #"""
+        public extension Inspection {
+            func message(of fault: Error) -> String? { "Note: \(fault)" }
+            func number(of error: Error) -> Int? { Int("\(error)") }
+            func signed(_ value: any Error) -> Int? { Int("\(value)") }
+        }
+        """#
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible, optimize: optimize),
+                            module: NativeModule("Formats", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Default.swift", source: methods))
+    session.update(SourceFile(name: "Inspection.swift", source: decl))
+    _ = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 128)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try decoded.swiftDeclarations()
+    #expect(declarations.contains("any Swift.Error"))
+    #expect(declarations.contains("-> Swift.Int?"))
+    #expect(declarations.contains("-> Swift.String?"))
+    var files = Set<String>()
+    try session.emitObjects { path, bytes in
+        files.insert(path)
+        let symbols = String(decoding: bytes, as: UTF8.self)
+        let methods = ["7message2ofSSSgs5Error_p_tF", "6number2ofSiSgs5Error_p_tF", "6signedySiSgs5Error_pF"]
+        for suffix in methods {
+            #expect(symbols.contains("$s7Formats10InspectionPAAE" + suffix) == (path == "Default.swift"))
+        }
+        #expect(symbols.contains("$s7Formats10InspectionMp") == (path == "Inspection.swift"))
+    }
+    #expect(files == ["Default.swift", "Inspection.swift"])
+    let json = String(decoding: data, as: UTF8.self)
+    for (from, to) in [("\"version\":128", "\"version\":122"), ("any Error", "any Unknown"),
+                       ("\"errorMethods\":[0,1,2]", "\"errorMethods\":[0,1,3]"),
+                       ("\"errorMethods\":[0,1,2]", "\"errorMethods\":[1,1]"),
+                       ("\"errorMethods\":[0,1,2]", "\"errorMethods\":[]"),
+                       ("Int?", "Int"), ("String?", "String")] {
+        let text = json.replacingOccurrences(of: from, with: to)
+        #expect(text != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(text.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let source = decl + "\n" + methods
+    for invalid in [
+        source.replacingOccurrences(of: "fault: Error", with: "fault: Int"),
+        source.replacingOccurrences(of: "of fault", with: "on fault"),
+        source.replacingOccurrences(of: "signed(_ value", with: "missing(_ value"),
+        source.replacingOccurrences(of: "of fault: Error) ->", with: "of fault: Error) throws ->"),
+        source.replacingOccurrences(of: "Int?", with: "UInt?"),
+        source.replacingOccurrences(of: "Sendable", with: "AnyObject"),
+        source + "\npublic protocol Error { func code() }",
+        source + "\n" + methods,
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler(module: NativeModule("Formats")).compile(source, to: target) }
+}
+
+@Test(arguments: [false, true])
 func singleStringErrorAndProtocolResults(_ optimize: Bool) throws {
     let service = """
         @MainActor public protocol Loader: AnyObject {

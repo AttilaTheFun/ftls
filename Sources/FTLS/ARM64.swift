@@ -490,13 +490,14 @@ struct ARM64: ~Copyable {
                 push(type)
             }
         } else if callee.swiftOptional {
-            // Swift's single-payload Optional<UInt8/16/32> returns the
-            // payload in the low bytes followed by a discriminator byte.
+            // Swift returns a discriminator byte after the payload. For
+            // a full-width Int that byte occupies a second register.
             // FTLS uses a separate true-for-some lane before the payload.
             let payload = callee.moreResults[0]
             let tag = register(first, .bool)
             let shift = UInt32(payload.bits)
-            code.rr(0xd3400000 | shift << 16 | shift << 10, tag, 0) // ubfx #shift,#1
+            if shift == 64 { code.rr(0x12000000, tag, 1) } // and wTag,w1,#1
+            else { code.rr(0xd3400000 | shift << 16 | shift << 10, tag, 0) } // ubfx #shift,#1
             code.rr(0x52000000, tag, tag) // eor wTag,wTag,#1
             push(.bool)
             let value = register(first + 1, payload)
@@ -773,8 +774,13 @@ struct ARM64: ~Copyable {
                     let some = pop()
                     let shift = UInt32(signature.moreResults[0].bits)
                     code.rr(0x52000000, 16, some) // eor w16,wSome,#1
-                    code.move(0, payload, .u32)
-                    code.rrr(0xaa000000 | shift << 10, 0, 0, 16) // orr x0,x0,x16,lsl #shift
+                    if shift == 64 {
+                        code.move(0, payload, .u64)
+                        code.move(1, 16, .u32)
+                    } else {
+                        code.move(0, payload, .u32)
+                        code.rrr(0xaa000000 | shift << 10, 0, 0, 16) // orr x0,x0,x16,lsl #shift
+                    }
                 } else if signature.resultCount > 1 {
                     if let saved = frame.savedResultPointer { code.access(8, .u64, saved, load: true) }
                     for i in (0..<signature.resultCount).reversed() {
