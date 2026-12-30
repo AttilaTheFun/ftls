@@ -5191,3 +5191,25 @@ checks also passed, including Node execution of generated Wasm.
 Both Bazel test targets passed. The same correctness harness passed
 with the Bazel driver, and the toolchain test passed again with
 `FTLSCompile` using the persistent worker.
+
+#### VisorServer settings client
+
+At the same Visor pin, `ContainerSettings.swift` stores a dictionary
+of `AgentProgramChoice` values. A separate Linux ARM64 link used the
+same stock Swift objects for eight unchanged VisorServer source files
+and the original `ContainerSettingsTests.swift` suite. One executable
+linked all 135 VisorProtocol files from stock Swift. The other used
+127 from FTLS and eight stock primary objects. Both used the stock
+module declaration. The FTLS object defined all five symbols that
+the server object references for the choice type, including its
+Equatable, Encodable and Decodable conformances.
+
+Both executables ran eight tests, skipped zero and failed zero.
+The suite covers general settings. A separate caller exercised the
+program dictionary through `ServerSettings`. At both `-Onone` and
+`-O` it compared 98 combinations of current and previous versions
+and the keep flag, eight empty or malformed dictionary inputs and
+two settings formats. All 108 encoded outputs matched byte for byte.
+The caller also checked that changing the admin container preserved
+the default container's choices. This exercises the settings subset
+in isolation. It adds no files to the VisorHeadless coverage count.
