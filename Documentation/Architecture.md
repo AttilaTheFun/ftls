@@ -119,6 +119,30 @@ properties, property observers and general pattern matching. The compiler
 does not implement Swift's complete initialization, exclusivity or access
 control analysis.
 
+### Borrowing a Swift protocol value on Linux ARM64
+
+Interface 87 can export a public function that returns a synchronous
+Bool requirement from one unlabeled `any P` parameter. The protocol
+must be local to the native module, nonisolated and free of class
+constraints. An individual class can conform. The body must be a
+single getter read, optionally preceded by `return`. The input cannot
+be copied, captured, returned or passed on. These readers stay out
+of ordinary scalar overload resolution.
+
+The checked instruction carries the witness slot. The conformance
+descriptor occupies slot zero. Each method or getter contributes one
+slot, and a writable callback property contributes two more for its
+setter and modify accessor. A protocol edit invalidates the cached
+body even if the getter expression is unchanged.
+
+Swift passes the opaque existential indirectly. Three buffer words
+precede the dynamic type metadata and the witness table. The value
+witness flags say whether to borrow the inline storage or project
+the payload past an aligned heap header. This distinction depends on
+alignment as well as size. The call preserves x20, uses it for Swift
+self, passes the metadata and witness table in x0 and x1, and reads
+the low bit of the result. Ownership stays with the caller.
+
 ### Bounded arrays in standalone functions
 
 Standalone ARM64 and Wasm code accepts `[Int]`, arrays of plain

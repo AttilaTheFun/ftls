@@ -236,12 +236,17 @@ private struct Adapter: ~Copyable {
 
     mutating func typeNode(_ type: TypeSyntax) -> NodeID {
         let name = spelling(type)
-        if name.contains("<") || name.hasSuffix("?") || name.contains(".") || name.first == "(" { tree.needsValues = true }
+        if name.hasPrefix("any ") || name.contains("<") || name.hasSuffix("?") || name.contains(".") || name.first == "(" {
+            tree.needsValues = true
+        }
         return tree.append(.reference, at: base + type.offset, text: name)
     }
 
     func spelling(_ type: some SyntaxProtocol) -> String {
-        type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
+        if let erased = type.as(SomeOrAnyTypeSyntax.self), erased.someOrAnySpecifier.text == "any" {
+            return "any " + erased.constraint.tokens(viewMode: .sourceAccurate).map(\.text).joined()
+        }
+        return type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
     }
 
     func protocolCallback(_ type: AttributedTypeSyntax, parameter: Bool) throws -> (ProtocolDecl.Callback, String) {

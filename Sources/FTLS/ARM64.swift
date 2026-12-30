@@ -69,6 +69,7 @@ private struct Frame {
             case .alternate: if controls.last == true { depth -= 1 }
             case .end: controls.removeLast()
             case .exit: depth -= signature.resultCount
+            case .witnessBool: savesLink = true // one address in, one Bool out
             case .call(let slot):
                 savesLink = true
                 let callee = index.signature(slot)
@@ -323,8 +324,33 @@ struct ARM64: ~Copyable {
         code.emit(0xd65f03c0) // ret
     }
 
-    private mutating func call(_ slot: Int) {
-        let callee = index.signature(slot)
+    /// Swift opaque existential with one witness table, borrowed in x0.
+    /// The metadata's value witnesses determine storage even for values
+    /// whose size fits the three-word buffer but whose alignment does not.
+    private mutating func witnessBool(_ slot: Int) {
+        code.adjustStack(16, allocate: true)
+        code.access(20, .nativeUInt, 0, load: false)
+        code.move(20, 0, .nativeUInt) // Swift self, initially the inline buffer
+        code.access(0, .nativeUInt, 24, load: true, base: 20) // type metadata
+        code.access(1, .nativeUInt, 32, load: true, base: 20) // witness table
+        code.emit(0xf85f8008) // ldur x8,[x0,#-8]  value witness table
+        code.emit(0xb9405108) // ldr w8,[x8,#80]   flags
+        code.emit(0x368800c8) // tbz w8,#17,+24    inline unless IsNonInline
+        // Project past the two-word heap header, rounded up using the
+        // alignment mask. Reading the box does not consume its reference.
+        code.emit(0xf9400294) // ldr x20,[x20]
+        code.emit(0x92401d08) // and x8,x8,#255
+        code.emit(0x91004109) // add x9,x8,#16
+        code.emit(0x8a280129) // bic x9,x9,x8
+        code.emit(0x8b090294) // add x20,x20,x9
+        code.access(8, .nativeUInt, slot * 8, load: true, base: 1)
+        code.emit(0xd63f0100) // blr x8
+        code.access(20, .nativeUInt, 0, load: true)
+        code.adjustStack(16, allocate: false)
+    }
+
+    private mutating func call(_ slot: Int, witness: Bool = false) {
+        let callee = witness ? Signature(parameters: [.nativeUInt], result: .bool) : index.signature(slot)
         let arguments = Arguments(callee, platform)
         let first = stack.count - callee.parameters.count
         let live = min(first, Frame.registers)
@@ -377,8 +403,12 @@ struct ARM64: ~Copyable {
                 }
             }
         }
-        code.calls.append(.init(offset: code.words.count * 4, symbol: slot))
-        code.emit(0x94000000)
+        if witness {
+            witnessBool(slot)
+        } else {
+            code.calls.append(.init(offset: code.words.count * 4, symbol: slot))
+            code.emit(0x94000000)
+        }
         for i in 0..<live {
             code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
         }
@@ -509,7 +539,7 @@ struct ARM64: ~Copyable {
         var candidates: [Int] = []
         scan: for op in body.code[start...] {
             switch op {
-            case .call, .loop: return
+            case .call, .witnessBool, .loop: return
             case .repeatLoop: break scan
             case .set(let i): writes.insert(i)
             case .packed(let p):
@@ -637,6 +667,7 @@ struct ARM64: ~Copyable {
                 else { code.access(reg, type, frame.local(i), load: false) }
             case .packed(let op): packed(op, body)
             case .call(let slot): call(slot)
+            case .witnessBool(let slot): call(slot, witness: true)
             case .exit:
                 if signature.nullableResult {
                     // Nil is created with a zero payload. An incoming nil

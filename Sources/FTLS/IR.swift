@@ -229,6 +229,7 @@ enum Binary: String {
 /// a Boolean produced by a short-circuiting conditional.
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
+    case witnessBool(Int)
     case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), absolute(Scalar), not
     case select(Scalar)
     case branch, booleanBranch, alternate, end, loop, test, repeatLoop, breakLoop, continueLoop

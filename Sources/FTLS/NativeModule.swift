@@ -40,7 +40,17 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             self.symbol = symbol
         }
 
+        var borrowedProtocol: String? {
+            guard parameters.count == 1, parameters[0].hasPrefix("any ") else { return nil }
+            return String(parameters[0].dropFirst(4))
+        }
+
         func signature(on platform: ARM64Platform) -> Signature? {
+            if borrowedProtocol != nil {
+                guard platform == .linux, labels == ["_"], result == "Bool", enumOwner == nil,
+                      name != "_", isIdentifier(name) else { return nil }
+                return Signature(parameters: [.nativeUInt], result: .bool)
+            }
             let target = Target.arm64(platform)
             let optional = result.hasSuffix("?")
             let payload = optional ? String(result.dropLast()) : result
@@ -188,6 +198,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if exports.contains(where: { $0.borrowedProtocol != nil }) { return 87 }
         if let protocols {
             if protocols.contains(where: { $0.defaultMethods != nil }) { return 86 }
             return protocols.contains(where: \.hasCallbacks) ? 85 : 84
@@ -532,6 +543,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
         }
         for fn in exports {
+            if let owner = fn.borrowedProtocol {
+                guard let decl = protocols?.first(where: { $0.name == owner }),
+                      !decl.mainActor, !decl.bases.contains("AnyObject"),
+                      decl.requirements.contains(where: { $0.getter && $0.result == "Bool" }),
+                      SwiftSymbol.function(module: name, name: fn.name, labels: fn.labels,
+                                           parameters: fn.parameters, result: fn.result) == fn.symbol else {
+                    throw file.error(0, "invalid borrowed protocol export '\(fn.name)'")
+                }
+            }
             if let stored = fn.storedText {
                 guard stored, let owner = fn.enumOwner, fn.parameters.isEmpty, fn.labels.isEmpty, fn.result == "String",
                       let stem = SwiftSymbol.enumProperty(module: name, name: owner, property: fn.name),
@@ -550,6 +570,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     public func swiftDeclarations() throws -> String {
         try validate()
         func spelling(_ type: String) -> String {
+            if type.hasPrefix("any ") { return "any `\(type.dropFirst(4))`" }
             if let (first, second) = SwiftSymbol.optionalStringPair(type) {
                 return "(`\(first)`: Swift.String, `\(second)`: Swift.String)?"
             }
@@ -562,7 +583,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }
-        if protocols?.contains(where: { $0.mainActor || $0.hasCallbacks }) == true { text += "import _Concurrency\n" }
+        if protocols?.contains(where: { $0.mainActor || $0.hasCallbacks || $0.requirements.contains(where: \.isAsync) }) == true {
+            text += "import _Concurrency\n"
+        }
         for item in protocols ?? [] { text += item.declaration }
         for item in unions ?? [] { text += item.declarations }
         for record in wordRecords ?? [] {

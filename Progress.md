@@ -4827,3 +4827,46 @@ it, with no evidence that the app itself called it.
 SwiftPM passed 239 tests and the reference suites passed 10 and 43.
 Both uncached Bazel targets, the separate worker test and the
 Linux ARM64 and independent Wasm checks with both drivers passed.
+
+### Borrowed protocol getters
+
+In Linux ARM64 native modules, a public function can read a Bool
+getter through a borrowed `any P` value. This first [calling
+convention](Documentation/Architecture.md#borrowing-a-swift-protocol-value-on-linux-arm64)
+requires a local protocol and a single direct read. It excludes
+actor-isolated and class-bound protocols, method calls and escaping
+the input. A class may conform to an unconstrained protocol. The
+textual interface imports `_Concurrency` for async requirements even
+when there are no callback or global actor annotations. The previous
+emitter could omit that import from standalone modules as far back
+as #164. None of the service interfaces used in #164–167 hit this case.
+Every protocol in those partitions was annotated `@MainActor`.
+
+A stock Swift client called two FTLS readers, which dispatched into
+stock conformances from another module. The tests cover a three-word
+value, a four-word value and a class. They check both getter slots,
+mutation between calls, unchanged reference count across the calls
+and deallocation at scope exit. The stock control showed why both
+reference counts must be measured outside the assertion. Its
+autoclosure can capture the object.
+
+At Visor `a382febf`, an independent client combined the unchanged
+`VisorTextCleanup.swift` with a separate FTLS function reading
+`isAvailable`. A stock provider supplied both answers. Another 960
+results exercised `VisorCleanupCheck.accepts` around both length limits,
+including whitespace, newlines and multibyte graphemes. All 962 outputs
+matched in each of three module/object combinations at `-Onone` and
+`-O`. This is a standalone check. Linked coverage stays at **141
+implementations and four declaration-only files out of 348**.
+
+The getter occurs in `WhisperDictationService.swift` outside the
+headless application. The full caller also needs optional binding,
+stored services and async calls. In `AgentServerConnection.swift`,
+`network.hasVPN` uses the class-bound main-actor `VisorNetworkService`.
+The isolated call still produces a diagnostic. Exercising that
+requirement also needs a class-bound witness layout.
+
+SwiftPM passed 240 tests. The reference suites passed 10 and 44.
+The two uncached Bazel targets and separate worker test passed.
+Both drivers passed the cross-module calls at `-Onone` and `-O`,
+the other Linux ARM64 checks and independent Wasm execution.

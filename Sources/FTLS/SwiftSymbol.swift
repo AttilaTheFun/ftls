@@ -507,6 +507,12 @@ public enum SwiftSymbol {
                 }
             }
         }
+        if parameters.count == 1, parameters[0].hasPrefix("any ") {
+            let protocolName = String(parameters[0].dropFirst(4))
+            guard enumOwner == nil, !instance, labels == ["_"], result == "Bool",
+                  isIdentifier(protocolName), let type = words.encode(protocolName) else { return nil }
+            return text + "SbAA" + type + "_pF"
+        }
         var encoder = Types(words: words, next: words.seen.count + (enumOwner == nil ? 0 : 1))
         if let (first, second) = optionalStringPair(result) {
             guard parameters == ["String"], labels == ["_"], let a = words.encode(first),

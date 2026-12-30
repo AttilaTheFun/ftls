@@ -48,11 +48,12 @@ while these features are missing.
    FTLS for 140 implementations and two protocol declarations out of 348 files.
    [Callback requirements](Progress.md#visorservices-callback-requirements)
    add two more declarations. [Protocol extension defaults](Progress.md#protocol-extension-defaults-in-visorservices)
-   let a stock conformer use a default emitted by FTLS. Next, call
-   a synchronous requirement through a borrowed protocol value from
-   FTLS. Check inline, boxed and class conformers. Before accepting
-   asynchronous callbacks, verify ownership across suspension on
-   normal return, error and cancellation.
+   let a stock conformer use a default emitted by FTLS. The
+   [borrowed getter](Progress.md#borrowed-protocol-getters) exercises
+   the opposite call direction on inline, boxed and class conformers.
+   Next, preserve actor isolation and support class-bound protocols.
+   Before accepting asynchronous callbacks, verify ownership across
+   suspension on normal return, error and cancellation.
    For each new pin, [compare language modes](Progress.md#correction-to-the-mixed-visor-language-mode)
    across the original target, both mixed Swift actions, the FTLS action
    and its generated interface before comparing results.

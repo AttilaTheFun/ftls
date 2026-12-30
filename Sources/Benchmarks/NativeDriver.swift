@@ -1310,7 +1310,106 @@ private func verifyCallbackModes(_ dir: URL, _ driver: String) throws {
     }
 }
 
+/// A stock client calls an FTLS reader. The reader must call back into
+/// a stock conformance from a different module without taking ownership.
+private func verifyBorrowedGetter(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("Borrowed")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    func write(_ name: String, _ source: String) throws {
+        try source.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    try write("API.swift", """
+        // An async requirement alone requires _Concurrency in the interface.
+        public protocol Remote { func fetch() async throws -> Bool }
+        public protocol Availability {
+            var inverted: Bool { get }
+            var isAvailable: Bool { get }
+        }
+        """)
+    try write("Calls.swift", """
+        public func available(_ candidate: any Availability) -> Bool { candidate.isAvailable }
+        public func inverted(_ candidate: any Availability) -> Bool { return candidate.inverted }
+        """)
+    try write("Models.swift", """
+        import Gates
+        public struct Inline: Availability {
+            let a, b, c: Int
+            public init(_ flag: Bool) { a = -5; b = 7; c = flag ? 3 : 4 }
+            public var isAvailable: Bool { a + b + c == 5 }
+            public var inverted: Bool { !isAvailable }
+        }
+        public struct Box: Availability {
+            let a, b, c, d: Int
+            public init(_ flag: Bool) { a = -5; b = 7; c = 3; d = flag ? 11 : 12 }
+            public var isAvailable: Bool { a + b + c + d == 16 }
+            public var inverted: Bool { !isAvailable }
+        }
+        public final class Reference: Availability {
+            public var isAvailable: Bool
+            public var inverted: Bool { !isAvailable }
+            public init(_ flag: Bool) { isAvailable = flag }
+        }
+        """)
+    try write("Use.swift", """
+        import Gates
+        import Models
+        @inline(never) func verify(_ candidate: any Availability, _ expected: Bool) {
+            for _ in 0..<64 {
+                precondition(available(candidate) == expected)
+                precondition(inverted(candidate) != expected)
+            }
+        }
+        precondition(MemoryLayout<Inline>.size == 3 * MemoryLayout<Int>.size)
+        precondition(MemoryLayout<Box>.size == 4 * MemoryLayout<Int>.size)
+        for flag in [true, false] {
+            verify(Inline(flag), flag)
+            verify(Box(flag), flag)
+            weak var weakRef: Reference?
+            do {
+                let object = Reference(flag)
+                weakRef = object
+                withExtendedLifetime(object) {
+                    let before = _getRetainCount(object)
+                    verify(object, flag)
+                    // Do not measure from inside the assertion's autoclosure.
+                    let after = _getRetainCount(object)
+                    precondition(after == before)
+                    object.isAvailable.toggle()
+                    verify(object, !flag)
+                }
+            }
+            precondition(weakRef == nil)
+        }
+        print("borrowed")
+        """)
+    let flags = ["-swift-version", "6", "-parse-as-library", "-module-name", "Gates"]
+    let inputs = [path("API.swift"), path("Calls.swift")]
+    let stock = path("stock"), ftls = path("ftls")
+    for folder in [stock, ftls] { try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false) }
+    try run(["swiftc"] + flags + ["-whole-module-optimization", "-emit-module", "-emit-module-path",
+            stock + "/Gates.swiftmodule", "-c"] + inputs + ["-o", stock + "/Gates.o"])
+    try run([driver, "--compatible", "--ftls-runtime"] + flags + ["-emit-module-interface-path",
+            ftls + "/Gates.swiftinterface", "-c"] + inputs + ["-o", ftls + "/Gates.o"])
+    try run(["swiftc", "-frontend", "-compile-module-from-interface", ftls + "/Gates.swiftinterface",
+             "-module-name", "Gates", "-o", ftls + "/Gates.swiftmodule"])
+    for headers in [stock, ftls] {
+        try run(["swiftc", "-swift-version", "6", "-parse-as-library", "-module-name", "Models",
+                 "-I", headers, "-emit-module", "-emit-module-path", headers + "/Models.swiftmodule",
+                 "-c", path("Models.swift"), "-o", headers + "/Models.o"])
+        for object in [stock, ftls] where headers == stock || object == ftls {
+            for opt in ["-Onone", "-O"] {
+                try run(["swiftc", "-swift-version", "6", "-use-ld=bfd", "-Xlinker", "-z", "-Xlinker", "separate-code",
+                         opt, "-I", headers, path("Use.swift"), headers + "/Models.o", object + "/Gates.o", "-o", path("use")])
+                guard try run([path("use")]) == "borrowed" else { throw Failure("borrowed protocol getter") }
+            }
+        }
+    }
+    print("Borrowed Bool witness checks passed")
+}
+
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
+    try verifyBorrowedGetter(temp, driver)
     let dir = temp.appendingPathComponent("WireABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }

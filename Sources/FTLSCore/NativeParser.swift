@@ -575,6 +575,10 @@ struct Parser: ~Copyable {
 
     mutating func typeName(depth: Int = 0) throws -> String {
         guard depth < 32 else { throw error("type exceeds 32 levels") }
+        if try take("any") {
+            tree.needsValues = true
+            return "any " + (try name().text)
+        }
         if try take("@") {
             if token.text == "escaping" { throw error("escaping closures are unsupported") }
             throw error("unsupported type attribute")
