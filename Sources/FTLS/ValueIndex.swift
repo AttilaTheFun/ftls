@@ -387,6 +387,9 @@ struct ValueIndex: Sendable {
             imports.append(ImportedFunction(payload: prefix + "Sdvg", signature))
         }
         for tree in trees {
+            for (item, location) in zip(tree.rootClasses, tree.classOffsets) {
+                try reserve(item.name, tree.file, location.name)
+            }
             for name in tree.privateNominals where types[name] != nil || aliases[name] != nil {
                 throw tree.file.error(0, "shadowing a module type with a file-local type is unsupported")
             }

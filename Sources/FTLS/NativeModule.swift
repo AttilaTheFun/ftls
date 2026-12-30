@@ -174,6 +174,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     let unions: [UnionLayout]?
     let protocols: [ProtocolDecl]?
     let integerLabels: [String]?
+    let rootClasses: [RootClass]?
 
     public let version: Int
     public let name: String
@@ -185,13 +186,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
 
     init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = [],
-         integerLabels: [String] = [], unions: [UnionLayout] = [], protocols: [ProtocolDecl] = []) {
+         integerLabels: [String] = [], unions: [UnionLayout] = [], protocols: [ProtocolDecl] = [],
+         rootClasses: [RootClass] = []) {
+        self.rootClasses = rootClasses.isEmpty ? nil : rootClasses
         self.protocols = protocols.isEmpty ? nil : protocols
         self.unions = unions.isEmpty ? nil : unions
         self.integerLabels = integerLabels.isEmpty ? nil : integerLabels
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords,
+        self.version = !rootClasses.isEmpty ? 112 : Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords,
                                    integers: self.integerLabels, unions: self.unions, protocols: self.protocols)
         self.name = name
         self.platform = platform
@@ -409,7 +412,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 throw file.error(0, "invalid nested layout")
             }
         }
-        let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords,
+        let expected = rootClasses != nil ? 112 : Self.format(exports: exports, enums: rawEnums, records: wordRecords,
                                    integers: integerLabels, unions: unions, protocols: protocols)
         if let integerLabels {
             guard platform == .linux, !integerLabels.isEmpty, Set(integerLabels).count == integerLabels.count,
@@ -422,6 +425,18 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
         var names = Set<String>(), symbols = Set<String>()
         var owners = Set(exports.compactMap(\.enumOwner))
+        if let rootClasses {
+            let classes = Set(rootClasses.map(\.name))
+            guard platform == .linux, !classes.isEmpty, classes.count == rootClasses.count else {
+                throw file.error(0, "invalid class list")
+            }
+            for item in rootClasses {
+                guard owners.insert(item.name).inserted, item.type == "Int" || classes.contains(item.type),
+                      SwiftSymbol.rootClass(module: name, item.name, field: item.field, type: item.type) != nil else {
+                    throw file.error(0, "invalid final class '\(item.name)'")
+                }
+            }
+        }
         if let unions {
             guard platform == .linux, !unions.isEmpty else { throw file.error(0, "invalid payload enum interface") }
             for item in unions {
@@ -679,6 +694,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             text += "import _Concurrency\n"
         }
         for item in protocols ?? [] { text += item.declaration }
+        for item in rootClasses ?? [] {
+            let type = item.type == "Int" ? "Swift.Int" : "`\(item.type)`"
+            text += "final public class `\(item.name)` {\n"
+            text += "  final public let `\(item.field)`: \(type)\n"
+            text += "  public init(_ value: \(type))\n  deinit\n}\n"
+        }
         for item in unions ?? [] { text += item.declarations }
         for record in wordRecords ?? [] {
             text += record.declarations
@@ -1425,7 +1446,7 @@ extension Index {
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports,
                                      rawEnums: rawEnums, wordRecords: wordRecords,
                                      integerLabels: values?.integerInitializers.keys.sorted() ?? [], unions: unions,
-                                     protocols: protocols)
+                                     protocols: protocols, rootClasses: trees.flatMap(\.rootClasses))
         try result.validate()
         if let values {
             let localSymbols = Set(declarations.map(\.symbol))

@@ -439,6 +439,34 @@ func rejection(_ source: String) {
     #expect(native == reference)
 }
 
+@Test func immutableRootClasses() throws {
+    let source = """
+        public final class Box {
+            public let item: Point
+            public init(_ input: Point) { self.item = input; }
+        }
+        public final class Point {
+            public let value: Int; public init(_ value: Int) { self.value = value }
+        }
+        """
+    let file = SourceFile(name: "Cells.swift", source: source)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.classOffsets.map(\.fieldType) == b.classOffsets.map(\.fieldType))
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
+    #expect(native == reference)
+    for (token, replacement) in [("let item", "var item"), ("_ input", "input"),
+                                 ("self.item = input", "self.item = input; log()"),
+                                 ("class Box", "class Box: Parent"), ("_ input: Point", "_ input: Int")] {
+        let bad = SourceFile(name: file.name, source: source.replacingOccurrences(of: token, with: replacement))
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(bad) }
+        #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
+    }
+}
+
 @Test func errorConformances() throws {
     let file = SourceFile(name: "Refusal.swift", source: """
         public struct Refusal: Error, Sendable, CustomStringConvertible {
@@ -1048,7 +1076,7 @@ func applicationSources() throws {
         do {
             let lhs = try native.parse(file)
             let rhs = try reference.parse(file)
-            guard lhs.protocols == rhs.protocols else {
+            guard lhs.protocols == rhs.protocols, lhs.rootClasses == rhs.rootClasses else {
                 Issue.record("\(name) protocol requirements differ")
                 continue
             }

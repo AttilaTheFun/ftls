@@ -1,7 +1,28 @@
+import FTLSCore
+
 /// A subset of the Swift 5 stable mangling grammar for ordinary global
 /// functions. A nil result means the symbol must be supplied explicitly.
 /// See swiftlang/swift docs/ABI/Mangling.rst, Identifiers and Entities.
 public enum SwiftSymbol {
+    static func rootClass(module: String, _ name: String, field: String, type: String)
+        -> (owner: String, property: String, initializer: String, fieldType: String)? {
+        var words = Words()
+        guard isIdentifier(name), isIdentifier(field), isIdentifier(type), module != "Swift",
+              RootClass.accepts(name), RootClass.accepts(field), RootClass.accepts(type),
+              Scalar.resolve(name, .arm64(.linux)) == nil,
+              !["Swift", "String", "Optional", "Array", "Dictionary", "SIMD2", "SIMD3", "SIMD4"].contains(name),
+              name != module, name != type,
+              let context = words.encode(module), let owner = words.encode(name) else { return nil }
+        let prefix = "$s" + context + owner + "C"
+        var getter = words
+        guard let property = getter.encode(field) else { return nil }
+        if type == "Int" { return (prefix, prefix + property + "Siv", prefix + "yACSicf", "Si") }
+        var typeWords = Words()
+        guard let ref = getter.encode(type), let param = words.encode(type),
+              let mod = typeWords.encode(module), let child = typeWords.encode(type) else { return nil }
+        return (prefix, prefix + property + "AA" + ref + "Cv", prefix + "yAcA" + param + "Ccf", "$s" + mod + child + "C")
+    }
+
     public static func function(module: String, name: String, labels: [String],
                                 parameters: [String], result: String) -> String? {
         encode(module: module, enumOwner: nil, name: name, labels: labels, parameters: parameters, result: result)

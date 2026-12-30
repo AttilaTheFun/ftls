@@ -62,6 +62,9 @@ public struct WasmModifierInterface: Sendable {
                         parser: any SourceParser = NativeParser()) throws -> [UInt8] {
         let tree = try parser.parse(source)
         try tree.checkDeclarationSupport()
+        if let first = tree.classOffsets.first {
+            throw tree.file.error(first.name, "classes are unsupported in Wasm modifiers")
+        }
         func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
             source.error(Int(tree[id].offset), message)
         }

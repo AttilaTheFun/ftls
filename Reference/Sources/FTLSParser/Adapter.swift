@@ -60,6 +60,40 @@ private struct Adapter: ~Copyable {
 
     var operators = OperatorTable.standardOperators
 
+    mutating func rootClass(_ decl: ClassDeclSyntax) throws {
+        guard decl.modifiers.map(\.trimmedDescription) == ["public", "final"],
+              decl.genericParameterClause == nil, decl.genericWhereClause == nil,
+              decl.inheritanceClause == nil, RootClass.accepts(decl.name.text) else {
+            throw error(decl.classKeyword, "expected a public final root class")
+        }
+        let members = Array(decl.memberBlock.members)
+        guard members.count >= 2 else { throw error(decl.name, "expected one stored let and an initializer") }
+        if members.count > 2 { throw error(members[2], "unsupported additional class member") }
+        guard let storage = members[0].decl.as(VariableDeclSyntax.self),
+              let binding = storage.bindings.first,
+              let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+              let type = binding.typeAnnotation?.type.as(IdentifierTypeSyntax.self)?.name,
+              RootClass.accepts(field), RootClass.accepts(type.text),
+              storage.tokens(viewMode: .sourceAccurate).map(\.text) == ["public", "let", field, ":", type.text] else {
+            throw error(members[0], "unsupported class storage, expected one public let")
+        }
+        guard let initDecl = members[1].decl.as(InitializerDeclSyntax.self),
+              let parameter = initDecl.signature.parameterClause.parameters.first?.secondName?.text,
+              RootClass.accepts(parameter), let body = initDecl.body, body.statements.count == 1 else {
+            throw error(members[1], "expected a single-assignment class initializer")
+        }
+        // Require the complete header and assignment, including labels and
+        // punctuation. Neither attributes nor extra effects may disappear.
+        var tokens = initDecl.tokens(viewMode: .sourceAccurate).map(\.text)
+        if body.statements.first?.semicolon != nil { tokens.remove(at: tokens.count - 2) }
+        guard tokens == ["public", "init", "(", "_", parameter, ":", type.text, ")", "{",
+                         "self", ".", field, "=", parameter, "}"] else {
+            throw error(initDecl, "unsupported class initializer")
+        }
+        tree.recordClass(RootClass(name: decl.name.text, field: field, type: type.text),
+                         at: base + decl.name.offset, fieldType: base + type.offset)
+    }
+
     mutating func observationClass(_ decl: ClassDeclSyntax) throws {
         let keyword = decl.classKeyword.offset
         let owner = decl.name.text
@@ -133,7 +167,8 @@ private struct Adapter: ~Copyable {
 
     mutating func declaration(_ item: CodeBlockItemSyntax) throws {
         if let decl = item.item.as(ClassDeclSyntax.self) {
-            try observationClass(decl)
+            if decl.attributes.isEmpty { try rootClass(decl) }
+            else { try observationClass(decl) }
             return
         }
         if item.item.is(MacroDeclSyntax.self) {

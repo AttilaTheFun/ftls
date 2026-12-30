@@ -118,6 +118,7 @@ struct Index: Sendable {
     var entryPointNotes: [CompilerDiagnostic] = []
     var byteEnums: [EnumDescriptor] = []
     var protocolSources: [String: String] = [:]
+    var classSources: [String: String] = [:]
 
     init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
         for tree in trees {
@@ -155,8 +156,51 @@ struct Index: Sendable {
         throw entry.file.error(entry.offset, "@main entry point emission is not yet supported")
     }
 
+    private mutating func indexClasses(_ trees: [FileTree], _ module: NativeModule?) throws {
+        // Collect all names before resolving a strong field, even across files.
+        let protocols = Set(trees.flatMap { $0.protocols.map(\.name) })
+        for tree in trees where !tree.rootClasses.isEmpty {
+            guard target == .arm64(.linux), let module, !module.enumBodies else {
+                throw tree.file.error(tree.classOffsets[0].name, "final classes require a Linux ARM64 native module")
+            }
+            for (item, location) in zip(tree.rootClasses, tree.classOffsets) {
+                if protocols.contains(item.name) || protocols.contains("Int") {
+                    throw tree.file.error(location.name, "protocol conflicts with class layout for '\(item.name)'")
+                }
+                guard classSources.updateValue(tree.file.name, forKey: item.name) == nil else {
+                    throw tree.file.error(location.name, "duplicate class '\(item.name)'")
+                }
+                guard SwiftSymbol.rootClass(module: module.name, item.name, field: item.field, type: item.type) != nil else {
+                    throw tree.file.error(location.name, "unsupported class or property name '\(item.name).\(item.field)'")
+                }
+            }
+        }
+        for tree in trees {
+            for (item, location) in zip(tree.rootClasses, tree.classOffsets) {
+                guard item.type == "Int" || classSources[item.type] != nil else {
+                    throw tree.file.error(location.fieldType, "unsupported stored class field type '\(item.type)'")
+                }
+            }
+            for alias in tree.aliases where tree.text(alias) == "Int" || classSources[tree.text(alias)] != nil {
+                throw tree.file.error(Int(tree[alias].offset), "typealias conflicts with class layout")
+            }
+            for record in tree.records where record.name == "Int" || classSources[record.name] != nil {
+                throw tree.file.error(record.offset, "unsupported redeclaration or extension of '\(record.name)'")
+            }
+            for node in tree.enumerations where tree.text(node) == "Int" || classSources[tree.text(node)] != nil {
+                throw tree.file.error(Int(tree[node].offset), "enum conflicts with class layout")
+            }
+            for fn in tree.functions where classSources[fn.owner] != nil {
+                throw tree.file.error(fn.offset, "unsupported extension member '\(fn.owner).\(fn.name)'")
+            }
+        }
+    }
+
     private init(_ trees: [FileTree], for target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
         self.target = target
+        if trees.contains(where: { !$0.rootClasses.isEmpty }) {
+            try indexClasses(trees, module)
+        }
         for tree in trees where !tree.protocols.isEmpty {
             guard target == .arm64(.linux), module?.enumBodies == false else {
                 throw tree.file.error(0, "public protocols require a Linux ARM64 native module")

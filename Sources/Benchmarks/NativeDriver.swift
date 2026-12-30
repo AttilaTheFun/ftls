@@ -1202,11 +1202,195 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     print("String ABI, Unicode and owned return checks passed")
     #if os(Linux)
     try verifyEnumWitnesses(root, temp, driver)
+    try verifyRootClasses(temp, driver)
     try verifyRawEnums(root, temp, driver)
     #endif
 }
 
 #if os(Linux)
+/// Count actual calls out of both object implementations. The client
+/// owns control flow, weak references and threads. Only the provider
+/// supplies the class metadata, initialization, access and destruction.
+private func verifyRootClasses(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("Classes")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    func write(_ name: String, _ source: String) throws {
+        try source.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    try write("Point.swift", """
+        public final class Point {
+            public let value: Int
+            public init(_ value: Int) { self.value = value }
+        }
+        """)
+    try write("Box.swift", """
+        public final class Box {
+            public let item: Point
+            public init(_ item: Point) { self.item = item }
+        }
+        """)
+    try write("Probe.c", """
+        #include <stdatomic.h>
+        #include <stdint.h>
+        #include <stddef.h>
+        extern char point __asm__("$s5Cells5PointCN");
+        extern char box __asm__("$s5Cells3BoxCN");
+        static _Atomic intptr_t points, boxes;
+        void __real_swift_deallocClassInstance(void *, size_t, size_t);
+        void __wrap_swift_deallocClassInstance(void *object, size_t size, size_t mask) {
+            void *metadata = *(void **)object;
+            if (metadata == &point || metadata == &box) {
+                if (size != 24 || mask != 7) __builtin_trap();
+                atomic_fetch_add(metadata == &point ? &points : &boxes, 1);
+            }
+            __real_swift_deallocClassInstance(object, size, mask);
+        }
+        int counts(intptr_t p, intptr_t b) { return p == points && b == boxes; }
+        """)
+    try write("Client.swift", #"""
+        import Cells
+        import Glibc
+
+        @inline(never) func makePoint(_ value: Int) -> Point { Point(value) }
+        @inline(never) func wrap(_ point: Point) -> Box { Box(point) }
+        @inline(never) func project(_ any: Any) -> Point {
+            precondition(!(any is Point))
+            let box = any as! Box
+            let point = box.item
+            precondition(point === box[keyPath: \Box.item])
+            precondition(point.value == point[keyPath: \Point.value])
+            return point
+        }
+        @inline(never) func test(_ i: Int) {
+            weak var tracked: Point?
+            weak var container: Box?
+            do {
+                var box: Box? = wrap(makePoint(i))
+                container = box
+                tracked = box!.item
+                let escaped = project(box!)
+                box = nil
+                precondition(container == nil)
+                precondition(tracked === escaped && escaped.value == i)
+                if i == 0 {
+                    let fields = Mirror(reflecting: escaped).children
+                    precondition(fields.count == 1 && fields.first?.label == "value" && fields.first?.value as? Int == 0)
+                    let other = wrap(escaped)
+                    let outer = Mirror(reflecting: other).children
+                    precondition(outer.count == 1 && outer.first?.label == "item" && outer.first?.value as? Point === escaped)
+                    print(String(reflecting: type(of: other)), String(reflecting: type(of: escaped)), escaped.value)
+                }
+            }
+            precondition(tracked == nil)
+        }
+
+        enum Stop: Error { case requested }
+        @inline(never) func branch(_ i: Int) throws -> Point? {
+            let a = wrap(makePoint(i))
+            guard i % 5 != 0 else { return nil }
+            if i % 5 == 1 { return a.item }
+            if i % 5 == 2 { throw Stop.requested }
+            let b = wrap(makePoint(-i))
+            if i % 5 == 3 { return b.item }
+            withExtendedLifetime((a, b)) {}
+            throw Stop.requested
+        }
+        @inline(never) func exerciseExits() {
+            for i in 0..<10_000 {
+                do {
+                    let result = try branch(i)
+                    switch i % 5 {
+                    case 0: precondition(result == nil)
+                    case 1: precondition(result?.value == i)
+                    case 3: precondition(result?.value == -i)
+                    default: preconditionFailure()
+                    }
+                } catch Stop.requested {
+                    precondition(i % 5 == 2 || i % 5 == 4)
+                } catch { preconditionFailure() }
+            }
+            for i in 0..<100 {
+                let box = wrap(makePoint(i))
+                if i == 32 { break }
+                if i % 2 == 0 { continue }
+                precondition(box.item.value == i)
+            }
+        }
+
+        // A stock client can load final fields directly. Bind both getter
+        // entry points explicitly to exercise the owned result convention.
+        extension Box {
+            @_silgen_name("$s5Cells3BoxC4itemAA5PointCvg") func loadPoint() -> Point
+        }
+        extension Point {
+            @_silgen_name("$s5Cells5PointC5valueSivg") func loadValue() -> Int
+        }
+        // Otherwise the optimizer can hoist the immutable reads out of
+        // the loop and even replace getter calls with direct loads.
+        @_optimize(none) func reader(_ raw: UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {
+            let box = Unmanaged<Box>.fromOpaque(raw!).takeRetainedValue()
+            for _ in 0..<10_000 {
+                precondition(box.loadPoint().loadValue() == -42)
+            }
+            return nil
+        }
+        @inline(never) func concurrentReads() {
+            let shared = wrap(makePoint(-42))
+            var a = pthread_t(), b = pthread_t()
+            let first = pthread_create(&a, nil, reader, Unmanaged.passRetained(shared).toOpaque())
+            let second = pthread_create(&b, nil, reader, Unmanaged.passRetained(shared).toOpaque())
+            precondition(first == 0 && second == 0)
+            let joined = pthread_join(a, nil)
+            let done = pthread_join(b, nil)
+            precondition(joined == 0 && done == 0)
+        }
+
+        @_silgen_name("counts") func counts(_ points: Int, _ boxes: Int) -> Int32
+        \#u{40}main struct Run {
+            static func main() {
+                for i in -128...128 { test(i) }
+                precondition(counts(257, 258) == 1)
+                exerciseExits()
+                precondition(counts(257 + 14_033, 258 + 14_033) == 1)
+                concurrentReads()
+                precondition(counts(14_291, 14_292) == 1)
+                print("14291 Points and 14292 Boxes released")
+            }
+        }
+        """#)
+    try run(["clang", "-c", path("Probe.c"), "-o", path("Probe.o")])
+    let source = [path("Box.swift"), path("Point.swift")]
+    let options = ["-swift-version", "6", "-parse-as-library", "-module-name", "Cells"]
+    let stock = path("stock"), ftls = path("ftls")
+    for folder in [stock, ftls] {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+    }
+    try run(["swiftc"] + options + ["-whole-module-optimization", "-emit-module", "-emit-module-path",
+             stock + "/Cells.swiftmodule", "-c"] + source + ["-o", stock + "/Cells.o"])
+    let objects = [path("Box.o"), path("Point.o")]
+    let outputs = Dictionary(uniqueKeysWithValues: zip(source, objects).map { ($0, ["object": $1]) })
+    try JSONEncoder().encode(outputs).write(to: dir.appendingPathComponent("outputs.json"))
+    try run([driver, "--compatible", "--ftls-runtime"] + options + ["-emit-module-interface-path",
+             ftls + "/Cells.swiftinterface", "-output-file-map", path("outputs.json"), "-c"] + source)
+    try run(["swiftc", "-frontend", "-compile-module-from-interface", ftls + "/Cells.swiftinterface",
+             "-module-name", "Cells", "-o", ftls + "/Cells.swiftmodule"])
+    for headers in [stock, ftls] {
+        for provider in [[stock + "/Cells.o"], objects] {
+            for opt in ["-Onone", "-O"] {
+                let flags = ["swiftc", "-swift-version", "6", "-parse-as-library", "-use-ld=bfd",
+                             "-Xlinker", "-z", "-Xlinker", "separate-code",
+                             "-Xlinker", "--wrap=swift_deallocClassInstance", opt, "-I", headers]
+                try run(flags + [path("Client.swift"), path("Probe.o")] + provider + ["-o", path("use")])
+                guard try run([path("use")]) == "Cells.Box Cells.Point 0\n14291 Points and 14292 Boxes released" else {
+                    throw Failure("root class ownership or metadata mismatch")
+                }
+            }
+        }
+    }
+    print("Root class ownership checks passed")
+}
+
 /// Use the official compiler for an internal declaration module and a
 /// consumer. No reference implementation object participates in the link.
 private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) throws {

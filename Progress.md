@@ -5602,3 +5602,60 @@ until the host committed the candidate. The three snapshots showed
 counts 0, 1 and 2. This checks the Wasm guest independently of Shaker’s
 renderer. All 271 compiler tests passed, including order, collision
 and incremental recovery cases.
+
+### Immutable root classes on Linux ARM64
+
+The first class provider supports a public final root class with
+one public `let`, either an `Int` or a strong reference to a second
+class in the same module. Its public initializer consumes one
+unlabeled argument and assigns it to the field. FTLS emits native
+metadata, an initializer pair, a getter and both destruction entries.
+A strong getter returns an owned reference through `swift_retain`.
+The destructor calls `swift_release` exactly once for that field.
+
+In the Linux ARM64 test, the two classes are in separate source files
+and the owner comes first. A Swift 6 client links against the two
+FTLS objects or a stock provider. Each provider works with either
+compiler’s declarations at both `-Onone` and `-O`. The test checks
+identity, weak references, key paths, dynamic casts and both field
+descriptors through Mirror. A child survives the last release of
+its owner. Guard, return, throw, break and continue take different
+paths through object creation in the **stock client**. The provider
+supplies the ownership operations at the call boundary.
+
+The linker wraps `swift_deallocClassInstance` and counts by metadata
+address. Each run released exactly 14,291 points and 14,292 boxes.
+Two threads each read a shared box 10,000 times. The client binds
+the getter symbols explicitly and disables optimization in that loop
+so direct loads cannot bypass the generated code. Disassembly confirmed
+both getter calls at both optimization levels.
+
+With Swift 6.4.2, eight more client runs passed across the two providers,
+two optimization levels and separate address and thread sanitizers.
+The controls detected a deliberate use after free and a data race.
+Instrumentation covered the clients and the stock provider. The raw
+FTLS instructions rely on the ABI checks and lifetime counts.
+
+Class-bearing interfaces use version 112. The edit tests check
+per-file symbols, interface validation, a removed dependency and
+recovery. Mutable storage, user deinitializers, inheritance and
+class-valued expressions in FTLS function bodies remain unsupported.
+VisorNotificationHandler still needs mutable storage, isolation
+and callbacks. This is standalone evidence.
+The last measured VisorHeadless link remains at 155 implementations
+and four descriptor-only files out of 348.
+
+SwiftPM passed 273 compiler tests, ten inventory tests and 55
+differential tests, including matches on all 159 selected original
+sources. Both Bazel targets passed and the toolchain test passed
+again with the persistent worker. The SwiftPM and Bazel drivers
+passed the ARM64 and independent Wasm checks. Both also passed the
+explicit getter test with all eight combinations of declarations,
+provider objects and optimization level.
+
+A separate three-level ownership probe matched all 34 exported
+symbols. Each of the eight combinations verified 1,025 chains by
+weak reference, keeping the leaf alive after both owners died.
+In a stock mutable-field control at both optimization levels,
+overlapping writes across modules trapped. Sequential writes after
+a thrown edit succeeded. FTLS refused the mutable field at line 2.
