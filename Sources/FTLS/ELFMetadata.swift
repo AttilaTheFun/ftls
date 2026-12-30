@@ -972,33 +972,38 @@ extension ELFMetadata {
         let spill = consumes ? 0 : max(0, lanes - 7) & ~1
         let saved = consumes ? lanes + 1 : spill + 10
         let packedInput = entry?.form == .getter && entry?.element != nil
-        let scratch = packedInput ? 14 : !consumes && (record?.embedded != nil || record?.hasPayload == true) ? lanes : 0
+        let borrowReceiver = !consumes && (record?.embedded != nil || record?.hasPayload == true)
         let ownsArgument = consumes || input != nil
-        let frame = (saved + scratch + (ownsArgument ? 6 : 2)) & ~1
+        let frame = (saved + (packedInput ? 14 : 0) + (ownsArgument ? 6 : 2)) & ~1
         guard frame <= 510 else { throw error }
         text.words(0xd10003ff | (frame << 13), 0xf90003fe | ((frame - 1) << 10))
         if ownsArgument {
             for (i, reg) in [0, 1, 2, 8].enumerated() {
                 text.words(0xf90003e0 | ((saved + i) << 10) | reg)
             }
-        } else if let record, scratch != 0 {
-            guard parameters.count == lanes else { throw error }
+        } else if let record, borrowReceiver {
+            // Before the call the outgoing spill area and the ten result
+            // slots are free. Borrow into those slots in private lane order.
+            guard !packedInput, parameters.count == lanes, lanes <= saved else { throw error }
             mov(0, 20)
             recordShape(record, register: 1, text: &text)
-            text.words(0x910003e2 | (saved << 13))
+            text.words(0x910003e2) // mov x2, sp
             let helper = external("ftls1_record_borrow", strings: &strings)
             textRelocations.quads(text.count, (helper << 32) | 283, 0)
             text.words(0x94000000)
             var gp = 0, fp = 0, stack = 0
             for (i, scalar) in parameters.enumerated() {
                 if scalar.floating && fp < 8 {
-                    text.words(0xfd4003e0 | ((saved + i) << 10) | fp)
+                    text.words(0xfd4003e0 | (i << 10) | fp)
                     fp += 1
                 } else if !scalar.floating && gp < 8 {
-                    load(gp, saved + i)
+                    load(gp, i)
                     gp += 1
                 } else {
-                    load(9, saved + i)
+                    // After loading i, a spill must be below the next
+                    // unread lane i + 1 and outside the result area.
+                    guard stack <= i, stack < spill else { throw error }
+                    load(9, i)
                     text.words(0xf90003e9 | (stack << 10))
                     stack += 1
                 }

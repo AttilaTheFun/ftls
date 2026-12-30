@@ -1215,8 +1215,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                   (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) || ($0.required == true && optionalRealMask == nil && children.count == 1 && ($0.floatingLanes?.count ?? 0) + (realMask ?? 0).nonzeroBitCount <= 8) }),
                   simpleMembers || optional == 0,
                   simpleMembers || !tags.contains(where: { $0.nullable == true }),
-                  projections == nil || (usesTable && internalWords <= 248) else { return false }
+                  projections == nil || usesTable else { return false }
             if let projections {
+                // Only getters reuse the outgoing stack space. Preserve
+                // the existing limit on converting initializers.
+                guard internalWords <= 248 || projections.allSatisfy({ !$0.initializer }) else { return false }
                 // Packed records use a nullable leading string. Its zero
                 // reference cannot also represent a failed initialization.
                 guard hasProjectionSpare || (hasPayload && projections.allSatisfy({ !$0.initializer || $0.infallible == true })) else { return false }

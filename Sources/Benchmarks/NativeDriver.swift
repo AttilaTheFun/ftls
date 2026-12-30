@@ -1942,6 +1942,74 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
     print("Packed Bool pair checks passed")
 }
 
+// Each optional BundlePart contributes presence and three String pairs.
+// Vary the Double? count so the last lane belongs to the last String.
+private func projectionFixture(_ width: Int) -> (definition: String, client: String) {
+    let floats = (1...7).first { (width - 2 - 2 * $0).isMultiple(of: 7) }!
+    let parts = (width - 2 - 2 * floats) / 7
+    let name = "Batch\(width)"
+    var fields = "", reads = "", writes = ""
+    for i in 0..<floats {
+        fields += "public var sample\(i): Double?\n"
+        reads += "if let n = sample\(i) { items.append(.number(n)) } else { items.append(.empty) }\n"
+        writes += """
+            if keep(\(i)) {
+                batch.sample\(i) = -\(i + 1).25
+                expected.append(.number(-\(i + 1).25))
+            } else { expected.append(.empty) }
+
+            """
+    }
+    for i in 0..<parts {
+        fields += "public var part\(i): BundlePart?\n"
+        reads += """
+            if let p = part\(i) {
+                items.append(.text(p.label))
+                items.append(.text(p.source))
+                items.append(.text(p.text))
+            } else { items.append(.empty) }
+
+            """
+        writes += "add(&batch.part\(i), \(i))\n"
+    }
+    let definition = """
+        public struct \(name): Codable {
+            public var name: String
+            \(fields)
+            public init(name: String) { self.name = name }
+            public var snapshot: Tree {
+                var items: [Tree] = [.text(name)]
+                \(reads)
+                return .children(items)
+            }
+        }
+
+        """
+    let client = """
+        func check\(name)() {
+            for pattern in 0..<4 {
+                func keep(_ i: Int) -> Bool { pattern == 0 || pattern == 1 + i % 2 }
+                var batch = \(name)(name: "start")
+                var expected: [Tree] = [.text("start")]
+                func add(_ slot: inout BundlePart?, _ i: Int) {
+                    guard keep(i) else { expected.append(.empty); return }
+                    let a = "label-" + String(i)
+                    let b = "source-" + String(i)
+                    let c = long + String(i)
+                    slot = BundlePart(label: a, source: b, text: c)
+                    expected += [.text(a), .text(b), .text(c)]
+                }
+                \(writes)
+                precondition(batch.snapshot == .children(expected))
+                precondition(batch[keyPath: \\.snapshot] == .children(expected))
+            }
+        }
+        check\(name)()
+
+        """
+    return (definition, client)
+}
+
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try verifyScalarRecords(root, temp, driver)
     try verifyBorrowedGetter(temp, driver)
@@ -2006,6 +2074,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
 
                 """
         }
+    }
+    // Cross the former getter limit, a large nested layout, and the
+    // upper bound for a record. Exercise whole and split-object calls.
+    for width in [247, 248, 249, 455, 499, 500] {
+        let fixture = projectionFixture(width)
+        edges += fixture.definition
+        calls += fixture.client
     }
     try write("Spills.swift", edges)
     // Exercise a high mask bit, scattered ARC fields, outgoing spills,
