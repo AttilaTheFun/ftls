@@ -214,7 +214,7 @@ extension ValueChecker {
             throw error(id, "only stored property access on self is supported during deinit")
         }
         if let value = local(name) { return try read(value, at: id) }
-        if info.function.kind == .deinitializer, let receiver,
+        if let receiver,
            index.classes[info.function.owner]?.item.field == name {
             return try classField(read(receiver, at: id), at: id)
         }

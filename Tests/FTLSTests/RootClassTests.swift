@@ -222,6 +222,77 @@ private let box = """
     #expect(restored.bytes == initial.bytes)
 }
 
+@Test func finalInstanceMethods() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let input = """
+        public final class Point {
+            public var value: Int
+            public init(_ value: Int) { self.value = value }
+            public func write(_ value: Int) { self.value = value }
+            public final func read() -> Int { value }
+            public func pick(_ other: Point, first: Bool) -> Point {
+                if first { return self }
+                return other
+            }
+        }
+        """
+    var session = compiler.makeSession()
+    func file(_ text: String) -> SourceFile { SourceFile(name: "Point.swift", source: text) }
+    session.update(file(input))
+    let original = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let module = try #require(snapshot)
+    #expect(module.version == 115)
+    let names = module.exports.map(\.symbol)
+    #expect(names == ["$s5Cells5PointC5writeyySiF", "$s5Cells5PointC4readSiyF",
+                      "$s5Cells5PointC4pick_5firstA2C_SbtF"])
+    let api = try module.swiftDeclarations()
+    #expect(api.contains("public final func `read`"))
+    #expect(!api.contains("@_silgen_name"))
+    let json = String(decoding: try JSONEncoder().encode(module), as: UTF8.self)
+    for bad in [json.replacingOccurrences(of: "115", with: "114"),
+                json.replacingOccurrences(of: "\"classOwner\":\"Point\"", with: "\"classOwner\":\"Other\""),
+                json.replacingOccurrences(of: "readSiyF", with: "readSiyFZ")] {
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let caller = Compiler(module: NativeModule("Access", dependencies: [module], runtime: true))
+    let call = """
+        import Cells
+        public func check(_ a: Point, _ b: Point) -> Int {
+            a.write(1)
+            return a.pick(b, first: true).read()
+        }
+        """
+    let object = String(decoding: try caller.compile(call, to: target), as: UTF8.self)
+    for name in names { #expect(object.contains(name)) }
+    for replacement in ["write(1)", "Point.write(1)", "a.write(true)", "a.write(value: 1)", "a.absent()"] {
+        #expect(throws: CompilerDiagnostic.self) {
+            try caller.compile(call.replacingOccurrences(of: "a.write(1)", with: replacement), to: target)
+        }
+    }
+    let edit = file(input.replacingOccurrences(of: "{ value }", with: "{ value + 2 }"))
+    session.update(edit)
+    let changed = try session.compile(to: target)
+    #expect(changed.bytes != original.bytes)
+    #expect(try changed.bytes == compiler.compile(sources: [edit], to: target).bytes)
+    for replacement in ["public static func read()", "public func read() throws", "public func read() async",
+                        "public func value()", "public func read(_ i: Int = 0)", "@MainActor public func read()"] {
+        session.update(file(input.replacingOccurrences(of: "public final func read()", with: replacement)))
+        do {
+            _ = try session.compile(to: target)
+            Issue.record("accepted \(replacement)")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.line == 5, "\(error)")
+        }
+        #expect(session.moduleInterface == nil)
+    }
+    session.update(file(input))
+    let restored = try session.compile(to: target)
+    #expect(restored.bytes == original.bytes)
+}
+
 @Test func borrowedClassArguments() throws {
     let target = Target.arm64(.linux)
     let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Cells", runtime: true))

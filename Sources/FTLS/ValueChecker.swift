@@ -909,7 +909,7 @@ final class ValueChecker {
     }
 
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
-        let implicit = info.function.kind == .deinitializer && tree[lhs].kind == .reference
+        let implicit = receiver != nil && tree[lhs].kind == .reference
             && local(tree.text(lhs)) == nil && index.classes[info.function.owner]?.item.field == tree.text(lhs)
         let base = tree.children(lhs).first
         let parent = implicit ? receiver?.value : base.flatMap { id in

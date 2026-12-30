@@ -71,7 +71,7 @@ public struct Record: Sendable {
 
 public struct Function: Sendable {
     public enum Kind: Sendable {
-        case free, method, mutatingMethod, typeMethod, initializer, deinitializer, getter, typeGetter, subscriptGetter
+        case free, method, mutatingMethod, typeMethod, finalMethod, initializer, deinitializer, getter, typeGetter, subscriptGetter
     }
     public let owner: String
     public let isPublic: Bool

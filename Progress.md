@@ -5803,3 +5803,35 @@ SwiftPM passed 276 compiler tests, ten inventory tests and 58
 differential tests including all 159 selected files. Both Bazel tests,
 the persistent worker and independent ARM64 and Wasm checks using
 both drivers passed.
+
+### Final instance methods on Linux ARM64
+
+The compiler accepts public synchronous instance methods in a final
+root class after the initializer. A method can use implicit or explicit
+self, update stored fields and return an owned class reference. Both
+parsers agree. Module interface version 115 ties a method to its
+declaring class. Stock clients derive its symbol from the declaration.
+
+Each method receives borrowed self in x20, leaving x0 through x7 for
+ordinary integer arguments. The caller preserves its own x20 around
+the call. A separate ARM64 caller verified that a sentinel survived
+a nested call and that a leaf method received all eight arguments.
+All eight combinations of helper, provider and optimization level
+passed. The public method symbols matched Swift 6.4.2.
+
+Two module interfaces, two helper implementations, two providers and
+two optimization levels gave 16 combinations. Each ran 4,096 rounds
+covering labels, Void and Bool, nested calls, returning self or another
+object, replacing a strong field, aliases and weak lifetime checks.
+SwiftPM passed 277 compiler tests, ten inventory tests and 59 differential
+tests including all 159 selected original files. Both Bazel tests and
+the persistent worker passed. Both drivers passed the ARM64 and
+independent Wasm checks.
+
+At Visor a382febf, SwiftSyntax found 28 final classes in 27 declaration
+files. Including same-module extensions, 27 classes have instance methods,
+22 have multiple stored fields and 21 have both. Six have one field, but
+none uses the current Int or same-module strong field layout. This leaves
+the linked count at 155 implementations plus four descriptor-only files
+out of 348. Labeled initialization and multiple fields come next.
+Overloaded or throwing methods, isolation and async remain unsupported.

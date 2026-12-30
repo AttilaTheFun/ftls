@@ -533,18 +533,19 @@ public enum SwiftSymbol {
 
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
                        parameters: [String], result: String, instance: Bool = false, recordOwner: String? = nil,
-                       protocolOwner: String? = nil, classes: [String: String] = [:], throwing: Bool = false) -> String? {
+                       protocolOwner: String? = nil, classes: [String: String] = [:], throwing: Bool = false,
+                       classOwner: String? = nil) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
               labels.allSatisfy(isIdentifier) else { return nil }
         var words = Words()
         guard let context = words.encode(module) else { return nil }
         var text = "$s" + context
-        let owner = enumOwner ?? recordOwner ?? protocolOwner
+        let owner = enumOwner ?? recordOwner ?? protocolOwner ?? classOwner
         if let owner {
-            guard [enumOwner, recordOwner, protocolOwner].compactMap({ $0 }).count == 1,
+            guard [enumOwner, recordOwner, protocolOwner, classOwner].compactMap({ $0 }).count == 1,
                   isIdentifier(owner), let type = words.encode(owner) else { return nil }
-            text += type + (protocolOwner != nil ? "PAAE" : recordOwner == nil ? "O" : "V")
+            text += type + (classOwner != nil ? "C" : protocolOwner != nil ? "PAAE" : recordOwner == nil ? "O" : "V")
         }
         guard let identifier = words.encode(name) else { return nil }
         text += identifier
@@ -568,6 +569,9 @@ public enum SwiftSymbol {
         if !classes.isEmpty {
             encoder.classes = classes
             encoder.modules[module] = 0
+            // The context already introduced the class after its module
+            // and identifier. Reuse the nominal substitution for self.
+            if let classOwner { encoder.positions[classOwner] = 2 }
         }
         if let (first, second) = optionalStringPair(result) {
             guard parameters == ["String"], labels == ["_"], let a = words.encode(first),

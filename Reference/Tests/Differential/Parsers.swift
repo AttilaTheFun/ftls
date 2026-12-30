@@ -467,6 +467,30 @@ func rejection(_ source: String) {
     }
 }
 
+@Test func finalClassMethods() throws {
+    let source = """
+        public final class Meter {
+            public var amount: Int
+            public init(_ input: Int) { self.amount = input }
+            public func reset() { amount = 0 }
+            deinit { reset() }
+            public final func raise(by step: Int) -> Int {
+                self.amount = amount + step
+                return self.amount
+            }
+        }
+        """
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
+    #expect(native == reference)
+    for prefix in ["@MainActor public", "public static", "public mutating", "private", "public override"] {
+        let file = SourceFile(name: "Input.swift", source: source.replacingOccurrences(of: "public func", with: prefix + " func"))
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(file) }
+        #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(file) }
+    }
+}
+
 @Test func deinitializerBodies() throws {
     let source = """
         public final class Point {

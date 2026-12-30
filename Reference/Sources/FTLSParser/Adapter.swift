@@ -90,13 +90,22 @@ private struct Adapter: ~Copyable {
                          "self", ".", field, "=", parameter, "}"] else {
             throw error(initDecl, "unsupported class initializer")
         }
-        if members.count > 2 {
-            guard let destructor = members[2].decl.as(DeinitializerDeclSyntax.self),
+        var destroyed = false
+        for member in members.dropFirst(2) {
+            if let method = member.decl.as(FunctionDeclSyntax.self) {
+                let modifiers = method.modifiers.map(\.trimmedDescription)
+                guard modifiers == ["public"] || modifiers == ["public", "final"] else {
+                    throw error(method, "expected a public instance method")
+                }
+                try function(method, owner: decl.name.text, finalMethod: true)
+                continue
+            }
+            guard !destroyed, let destructor = member.decl.as(DeinitializerDeclSyntax.self),
                   destructor.attributes.isEmpty, destructor.modifiers.isEmpty,
                   destructor.effectSpecifiers == nil, let body = destructor.body else {
-                throw error(members[2], "expected a synchronous deinitializer")
+                throw error(member, "expected a synchronous deinitializer or public instance method")
             }
-            if members.count > 3 { throw error(members[3], "unsupported additional class member") }
+            destroyed = true
             let code = try block(body)
             tree.functions.append(Function(name: "deinit.body", offset: destructor.deinitKeyword.offset, parameters: [],
                                            result: "Void", body: code, owner: decl.name.text, kind: .deinitializer,
@@ -655,16 +664,18 @@ private struct Adapter: ~Copyable {
         return true
     }
 
-    mutating func function(_ fn: FunctionDeclSyntax, owner: String, mainActorOffset: Int? = nil, publicDefault: Bool = false) throws {
+    mutating func function(_ fn: FunctionDeclSyntax, owner: String, mainActorOffset: Int? = nil,
+                           publicDefault: Bool = false, finalMethod: Bool = false) throws {
         guard let body = fn.body, fn.genericParameterClause == nil,
               fn.genericWhereClause == nil, mainActorOffset != nil || fn.attributes.isEmpty,
-              fn.modifiers.allSatisfy({ ["public", "private", "fileprivate", "static", "mutating"].contains($0.name.text) }) else {
+              finalMethod || fn.modifiers.allSatisfy({ ["public", "private", "fileprivate", "static", "mutating"].contains($0.name.text) }) else {
             throw error(fn, "expected a synchronous function definition")
         }
         if fn.signature.effectSpecifiers != nil { tree.needsValues = true }
         let binary = fn.name.tokenKind != .identifier(fn.name.text)
         let kind: Function.Kind
         if owner.isEmpty { kind = .free }
+        else if finalMethod { kind = .finalMethod }
         else if fn.modifiers.contains(where: { $0.name.text == "static" }) { kind = .typeMethod }
         else if fn.modifiers.contains(where: { $0.name.text == "mutating" }) { kind = .mutatingMethod }
         else { kind = .method }
