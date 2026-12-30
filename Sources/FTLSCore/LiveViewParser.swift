@@ -220,6 +220,7 @@ extension Parser {
                                      modifiers: modifiers, colors: colors, slots: properties)
         live.helpers = helpers
         live.dimensions = dimensions
+        var actionCalls = 0
         var stack = [body]
         while let node = stack.popLast() {
             let parts = tree.children(node)
@@ -228,7 +229,8 @@ extension Parser {
                 let slot = live.actions.count
                 guard slot < 64 else { throw tree.file.error(Int(tree[node].offset), "too many live actions") }
                 let start = live.targets.count
-                let mutations = Array(tree.children(closure))
+                let mutations = try actionStatements(closure, helpers: helpers, calls: &actionCalls,
+                                                     used: &live.usedActionBodies)
                 guard !mutations.isEmpty, snapshot || mutations.count == 1,
                       start + mutations.count <= 128 else {
                     throw tree.file.error(Int(tree[closure].offset), "unsupported number of state updates")
@@ -257,8 +259,42 @@ extension Parser {
         tree.liveView = live
     }
 
-    // Reuse ordinary function parameters and stored field nodes. A helper
-    // body is a builder expression, not a guest entry point or state owner.
+    // Resolve direct calls after parsing the whole screen, including
+    // forward references. Keep each mutation's original node and offset
+    // so the ordinary checks see the same sequence as an inline action.
+    private func actionStatements(_ closure: NodeID, helpers: [String: FileTree.LiveView.Helper],
+                                  calls: inout Int, used: inout Set<NodeID>) throws -> [NodeID] {
+        var frames: [(body: NodeID, remaining: ArraySlice<NodeID>)] = [(closure, tree.children(closure))]
+        var statements: [NodeID] = []
+        while var frame = frames.popLast() {
+            guard let node = frame.remaining.popFirst() else { continue }
+            frames.append(frame)
+            let offset = Int(tree[node].offset)
+            if tree[node].kind == .call, let helper = helpers[tree.text(node)], helper.result == .action {
+                guard tree.children(node).isEmpty else {
+                    throw tree.file.error(offset, "expected an action call without arguments")
+                }
+                guard !frames.contains(where: { $0.body == helper.body }) else {
+                    throw tree.file.error(offset, "recursive action method")
+                }
+                guard frames.count <= 32, calls < 1024 else {
+                    throw tree.file.error(offset, "action method expansion limit exceeded")
+                }
+                calls += 1
+                used.insert(helper.body)
+                frames.append((helper.body, tree.children(helper.body)))
+            } else {
+                guard statements.count < 128 else {
+                    throw tree.file.error(offset, "unsupported number of state updates")
+                }
+                statements.append(node)
+            }
+        }
+        return statements
+    }
+
+    // Reuse ordinary function parameters and stored field nodes. Helpers
+    // never add guest entry points or own state.
     private mutating func viewHelper(_ helpers: inout [String: FileTree.LiveView.Helper],
                                      reserved: Set<String>, child: Bool) throws {
         let kind: FileTree.LiveView.Helper.Kind
@@ -274,10 +310,18 @@ extension Parser {
         switch kind {
         case .method:
             inputs = try parameterList(key, kind: .method)
-            try require("->")
-            if try take("CGFloat") { result = .dimension }
-            else if try take("Int") { result = .integer }
-            else { try expect("some", "View") }
+            if try take("->") {
+                if try take("CGFloat") { result = .dimension }
+                else if try take("Int") { result = .integer }
+                else if try take("Void") { result = .action }
+                else { try expect("some", "View") }
+            } else {
+                guard token.text == "{" else { throw error("expected a method body or return type") }
+                result = .action
+            }
+            if result == .action, !inputs.isEmpty {
+                throw tree.file.error(key.offset, "action method parameters are unsupported")
+            }
         case .getter: try expect(":", "some", "View")
         case .view:
             try expect(":", "View", "{")

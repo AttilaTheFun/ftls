@@ -3,6 +3,7 @@ import FTLS
 
 /// Only the test oracle invokes swiftc. FTLS consumes the same files in memory.
 func verify(_ root: URL, _ temp: URL, driver: String?, nativeOnly: Bool) throws {
+    if !nativeOnly { try verifySnapshotActions(temp) }
     try verifyIntegerOperations(temp, nativeOnly: nativeOnly)
     try verifyLinks(temp, driver)
     try verifyProofs(root.appendingPathComponent("Tests/Proofs"), temp, driver)
@@ -305,4 +306,69 @@ private func verifyWasmFuel(_ temp: URL, driver: String?) throws {
         try run(["node", "-e", test] + paths)
     }
     print("Wasm instance limits passed for loops, calls and recursion")
+}
+
+
+/// Execute the native compiler's snapshot guests in CI without a browser.
+/// A failed 3.5 action must leave the entire page, including scratch, alone.
+private func verifySnapshotActions(_ temp: URL) throws {
+    func guest(_ statements: String, fuel: UInt32) throws -> String {
+        let source = #"""
+            import SwiftUI
+            import Isomer
+            import Observation
+
+            struct Entry: Identifiable {
+                let id: Int
+                var points: Int
+            }
+            struct Standings: View {
+                @State private var round = 0
+                @State private var results: [Entry] = []
+                var body: some View {
+                    VStack {
+                        Text("Round \(round)")
+                        ForEach(results) { row in Text("Points \(row.points)") }
+                        Button("Next") { advance() }
+                    }
+                }
+                private func advance() { \#(statements) }
+            }
+            """#
+        let compiler = Compiler.snapshotView(configuration: .init(wasmFuel: fuel))
+        let path = temp.appendingPathComponent(UUID().uuidString + ".wasm")
+        try Data(compiler.compile(source)).write(to: path)
+        return path.path
+    }
+    let script = """
+        const assert = require("node:assert/strict");
+        function load(index, round, ids) {
+            const bytes = require("fs").readFileSync(process.argv[index]);
+            const g = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports;
+            const page = Buffer.from(g.memory.buffer);
+            for (const start of [8192,8448]) {
+                page.writeUInt32LE(round, start);
+                page.writeUInt32LE(ids.length, start + 8);
+            }
+            for (const start of [9216,12800]) ids.forEach((id,i)=>page.writeUInt32LE(id,start+64*i));
+            return {page, act:g.ftls_action3_0, cell:p=>page.readBigUInt64LE(p)};
+        }
+        function refuse({page,act}) {
+            const before = Buffer.from(page);
+            assert.throws(act, WebAssembly.RuntimeError);
+            assert.ok(page.equals(before), "rejected action changed memory");
+        }
+        refuse(load(1, 8, [7]));
+        refuse(load(2, 2147483647, [7]));
+        const reset = load(2, 8, [7]);
+        assert.equal(reset.act(),3);
+        assert.equal(reset.cell(8192),8n);
+        assert.equal(reset.cell(9216),7n);
+        assert.equal(reset.cell(8448),9n);
+        assert.equal(reset.cell(8456),0n);
+        assert.equal(reset.cell(12800),0n);
+        """
+    let reset = "results = []; round += 1"
+    try run(["node", "-e", script, guest(reset, fuel: 2), guest(reset, fuel: 512)])
+    print("Snapshot action state and trap checks passed")
 }

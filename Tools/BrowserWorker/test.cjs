@@ -1964,6 +1964,25 @@ struct Probe: View {
                     try { v.g["ftls_action3_"+index](); } catch(e) { trapped = e instanceof WebAssembly.RuntimeError; }
                     check(trapped && bytes.every((x,i)=>x===before[i]));
                 }
+                // 3.5 keeps even the private candidate bank intact if
+                // the second statement of a called method fails.
+                const resetMethod = source.replace("results = []; round = 0", "restart()")
+                    .replace(/}\s*$/, `
+                        private func restart() { results = []; round += 1 }
+                    }`);
+                const shortCall = await snapshot(resetMethod,2);
+                shortCall.put(8200,1); shortCall.put(8456,1);
+                shortCall.put(9216,7); shortCall.put(12800,7);
+                refuse(shortCall,2);
+                const lateTrap = await snapshot(resetMethod,512);
+                lateTrap.put(8192,2147483647); lateTrap.put(8448,2147483647);
+                lateTrap.put(8200,1); lateTrap.put(8456,1);
+                lateTrap.put(9216,7); lateTrap.put(12800,7);
+                refuse(lateTrap,2);
+                lateTrap.put(8192,8); lateTrap.put(8448,8);
+                check(lateTrap.g.ftls_action3_2()===3);
+                check(lateTrap.cell(8448)===9n && lateTrap.cell(8456)===0n);
+                check(lateTrap.cell(8200)===1n && lateTrap.cell(9216)===7n);
                 const overflow = await snapshot(source.replace("round = 1","round += 1"));
                 overflow.put(8192,2147483647);
                 overflow.put(8448,2147483647);
@@ -2360,6 +2379,26 @@ struct Probe: View {
                 check(g.ftls_action3_0() === 3 && cell(8448) === 2n && cell(8456) === 0n);
                 const edited = await compile(source.replace("Next","Advance"));
                 check(edited.render()[0] === before[0]);
+                const methods = source.replace("count += 1; ready = !ready", "advance()")
+                    .replace(/}\s*$/, `
+    private func advance() { bump(); ready = !ready }
+    private func bump() { count += 1 }
+}`);
+                // A 3.0 host dispatches on a private copy. The first
+                // assignment may reach scratch before the next one traps.
+                const privateCall = await compile(methods,2);
+                let failedCall = false;
+                try { privateCall.g.ftls_action3_0(); }
+                catch (e) { failedCall = e instanceof WebAssembly.RuntimeError; }
+                check(failedCall && privateCall.cell(8192)===0n && privateCall.cell(8200)===0n);
+                check(privateCall.cell(8448)===1n && privateCall.cell(8456)===0n);
+                // Discard that copy and retry on a fresh instance.
+                const delegated = await compile(methods);
+                check(delegated.render()[0] === before[0]);
+                check(delegated.g.ftls_action3_0() === 3);
+                check(delegated.cell(8448) === 1n && delegated.cell(8456) === 1n);
+                const cycle = await compiler.compile(methods.replace("bump();", "advance();"), {sharedView:3});
+                check(cycle.diagnostic && delegated.render()[0] === before[0]);
                 const low = await compile(source,2);
                 let trapped = false;
                 try { low.g.ftls_action3_0(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }

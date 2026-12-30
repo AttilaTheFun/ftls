@@ -204,6 +204,7 @@ struct ViewBody {
         }
         _ = try emit(view, depth: 0, viewport: true)
         if let live = tree.liveView {
+            usedHelpers.formUnion(live.usedActionBodies)
             if let unused = live.helpers.values.filter({ !usedHelpers.contains($0.body) }).min(by: {
                 tree[$0.body].offset < tree[$1.body].offset
             }) { throw error(unused.body, "unreferenced view helper cannot be checked") }
