@@ -755,6 +755,9 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func scalarLimit(_ text: String, _ limit: UInt32) -> Bool {
             text.unicodeScalars.allSatisfy { item in item.value < limit }
         }
+        public func scalarQuotients(_ text: String, _ numerator: UInt32) -> Bool {
+            text.unicodeScalars.allSatisfy { numerator / $0.value == 1 }
+        }
         public func tokenSuffix(_ s: String) -> Bool {
             let suffix = s.dropFirst()
             return allowed(suffix) && suffix.contains { $0.isLetter }
@@ -1017,6 +1020,11 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(traceOrderRaw(raw).utf8.elementsEqual(stockOrderRaw(raw).utf8))
         }
         if let flag = CommandLine.arguments.dropFirst().first {
+            if flag == "scalar-zero" {
+                // A passes, so the following NUL must reach the division.
+                print(scalarQuotients("A\0", 100))
+                exit(0)
+            }
             if flag == "drop-count" {
                 // A negative drop count must trap before trying to read
                 // the absent separator element.
@@ -1049,6 +1057,11 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(traceOrderBase(input) == stockOrderBase(input))
             precondition(traceOrderBack(input) == stockOrderBack(input))
             precondition(traceOrderReslice(input) == stockOrderReslice(input))
+        }
+        // A failed predicate must stop the loop before the zero divisor.
+        for input in ["", "ABC", "!\0", "A!\0", "🌱\0"] {
+            let expected = input.unicodeScalars.allSatisfy { 100 / $0.value == 1 }
+            precondition(scalarQuotients(input, 100) == expected)
         }
         for input in ["", "a0-z9", "A", "\0", "é", "e\u{301}", "😀", "\u{10ffff}", "👨‍👧",
                       "!" + String(repeating: "x", count: 64), String(repeating: "x", count: 64) + "!"] {
@@ -1173,7 +1186,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
                  root.appendingPathComponent("Sources/FTLSRuntime/PayloadCells.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
         guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
-        for flag in ["closed", "half-open", "drop-count"] {
+        for flag in ["closed", "half-open", "drop-count", "scalar-zero"] {
             let probe = Process()
             probe.executableURL = URL(fileURLWithPath: path("app"))
             probe.arguments = [flag]
@@ -1663,6 +1676,8 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 return path
             }
             public static func path(group: String, label: String) -> String { group + "/" + label }
+            public static func copy(text: String) -> String { text }
+            public static func matches(_ text: String, label: String) -> Bool { text == label }
             public static func accepts(_ text: String) -> Bool {
                 (1...12).contains(text.utf8.count) && plain(text)
             }
@@ -1795,6 +1810,10 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             let expected = (1...12).contains(label.utf8.count) &&
                 label.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "-" }
             precondition(Endpoint.accepts(label) == expected)
+            let copied = Endpoint.copy(text: label)
+            precondition(copied.utf8.elementsEqual(label.utf8))
+            precondition(Endpoint.matches(copied, label: label))
+            precondition(!Endpoint.matches(copied + "x", label: label))
             let result = delayedPath(label)
             precondition(result.utf8.elementsEqual((String(repeating: "λ", count: 20) + label).utf8))
         }
