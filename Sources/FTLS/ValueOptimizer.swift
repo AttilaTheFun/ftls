@@ -67,6 +67,9 @@ struct ValueOptimizer {
     }
 
     mutating func optimize(_ input: consuming Body, parameters: Int, slot: Int, target: Target) -> Body {
+        // A tail-forwarding thunk owns its register mapping. It has
+        // neither stack IR nor local copies of its incoming arguments.
+        if input.forward != nil { return input }
         var result = Body(optimizeSelection: true)
         result.locals = input.locals
         result.code.reserveCapacity(input.code.count)

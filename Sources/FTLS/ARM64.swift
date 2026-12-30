@@ -595,6 +595,22 @@ struct ARM64: ~Copyable {
     }
 
     mutating func generate(_ body: borrowing Body) throws -> MachineFunction {
+        if let forward = body.forward {
+            guard platform == .linux, (1...6).contains(forward.incoming),
+                  (0..<forward.incoming).contains(forward.outgoing),
+                  (1...4095).contains(forward.slot), body.code.isEmpty else {
+                throw file.error(offset, "unsupported witness forwarding layout")
+            }
+            // Both calls borrow Self in x20. Move its metadata and witness
+            // table down over the unused arguments without clobbering
+            // either source. The witness returns to our original caller.
+            let from = Reg(forward.incoming), to = Reg(forward.outgoing)
+            code.move(to, from, .nativeUInt)
+            code.move(to + 1, from + 1, .nativeUInt)
+            code.access(16, .nativeUInt, 8 * forward.slot, load: true, base: to + 1)
+            code.emit(0xd61f0200) // br x16
+            return code
+        }
         code.words.reserveCapacity(body.code.count * 2)
         prologue()
         var selection: Condition?

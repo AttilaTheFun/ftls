@@ -200,6 +200,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if protocols?.contains(where: { decl in
+            decl.forwardingMethods != nil || decl.requirements.contains { req in
+                req.parameters.contains { $0.type == "[String:String]" }
+            }
+        }) == true { return 111 }
+        if protocols?.contains(where: { decl in
+            decl.defaultMethods?.contains { decl.defaultRequirement($0)?.getter == true } == true
+        }) == true { return 110 }
         if records?.contains(where: { record in
             record.members?.contains { member in
                 if case .integerText = member.form { return true }
@@ -593,12 +601,24 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       SwiftSymbol.protocolContext(module: name, name: item.name) != nil else {
                     throw file.error(0, "unsupported or duplicate protocol '\(item.name)'")
                 }
+                if let ordinals = item.forwardingMethods {
+                    guard !ordinals.isEmpty, !item.bases.contains("AnyObject") else {
+                        throw file.error(0, "invalid protocol forwarding defaults")
+                    }
+                    for ordinal in ordinals {
+                        guard item.requirements.indices.contains(ordinal),
+                              let symbol = item.requirements[ordinal].forwardSymbol(module: name, owner: item.name),
+                              symbols.insert(symbol).inserted else {
+                            throw file.error(0, "invalid or duplicate protocol forwarding default")
+                        }
+                    }
+                }
                 if let methods = item.defaultMethods {
                     guard !methods.isEmpty else { throw file.error(0, "empty protocol default list") }
                     for method in methods {
                         guard let req = item.defaultRequirement(method),
                               let symbol = SwiftSymbol.protocolDefault(module: name, owner: item.name,
-                                                                      method: method, result: req.result),
+                                                                      method: method, result: req.result, getter: req.getter),
                               symbols.insert(symbol).inserted else {
                             throw file.error(0, "invalid or duplicate protocol default '\(method)'")
                         }
@@ -742,10 +762,35 @@ func isIdentifier(_ name: String) -> Bool {
     return name.utf8.allSatisfy(isNameByte)
 }
 
+extension ProtocolDecl.Requirement {
+    // No stack, indirect, floating or owned parameters. Reserve the last
+    // two argument registers for the metadata and witness table.
+    var forwardWords: Int? {
+        guard !getter, !isAsync, !isThrowing, !parameters.isEmpty,
+              ["Int", "Bool", "Int32"].contains(result) else { return nil }
+        var words = 0
+        for p in parameters {
+            guard p.callback == nil else { return nil }
+            switch p.type {
+            case "String": words += 2
+            case "Int", "Bool", "[String:String]": words += 1
+            default: return nil
+            }
+        }
+        return words <= 6 ? words : nil
+    }
+
+    func forwardSymbol(module: String, owner: String) -> String? {
+        guard forwardWords != nil, parameters.count > 1 else { return nil }
+        return SwiftSymbol.encode(module: module, enumOwner: nil, name: name, labels: parameters.map(\.label),
+                                  parameters: parameters.map(\.type), result: result, instance: true, protocolOwner: owner)
+    }
+}
+
 private extension ProtocolDecl {
     func defaultRequirement(_ method: String) -> Requirement? {
         requirements.first {
-            $0.name == method && $0.parameters.isEmpty && !$0.getter && !$0.isAsync && !$0.isThrowing
+            $0.name == method && $0.parameters.isEmpty && $0.callbackProperty == nil && !$0.isAsync && !$0.isThrowing
         }
     }
 
@@ -779,7 +824,7 @@ private extension ProtocolDecl {
                 if let callback = p.callback {
                     guard p.type == "Void", callback.sendable, callback.inputs.allSatisfy(known) else { return false }
                     signature += "(" + callback.inputs.joined(separator: ",") + ")->"
-                } else if !known(p.type) { return false }
+                } else if p.type != "[String:String]" && !known(p.type) { return false }
                 signature += p.type
             }
             guard signatures.insert(signature).inserted else { return false }
@@ -789,6 +834,7 @@ private extension ProtocolDecl {
 
     var declaration: String {
         func type(_ name: String) -> String {
+            if name == "[String:String]" { return "[Swift.String: Swift.String]" }
             if name.hasSuffix("?") { return type(String(name.dropLast())) + "?" }
             if name.first == "[" { return "[" + type(String(name.dropFirst().dropLast())) + "]" }
             return Self.builtins.contains(name) ? "Swift." + name : "`\(name)`"
@@ -829,10 +875,28 @@ private extension ProtocolDecl {
             text += "\n"
         }
         text += "}\n"
+        if let ordinals = forwardingMethods {
+            text += "extension `\(name)` {\n"
+            for ordinal in ordinals {
+                let req = requirements[ordinal]
+                let parameters = req.parameters.map { p in
+                    let label = p.label == "_" ? "_" : "`\(p.label)`"
+                    let local = p.label == p.name ? "" : " `\(p.name)`"
+                    return label + local + ": " + type(p.type)
+                }
+                text += "  " + isolation + "public func `\(req.name)`(" + parameters.joined(separator: ", ") + ")"
+                text += " -> " + type(req.result) + "\n"
+            }
+            text += "}\n"
+        }
         if let methods = defaultMethods {
             text += "extension `\(name)` {\n"
             for method in methods {
                 guard let req = defaultRequirement(method) else { continue }
+                if req.getter {
+                    text += "  " + isolation + "public var `\(method)`: \(type(req.result)) { get }\n"
+                    continue
+                }
                 text += "  " + isolation + "public func `\(method)`()"
                 if req.result != "Void" { text += " -> " + type(req.result) }
                 text += "\n"
@@ -926,9 +990,20 @@ extension Index {
             for fn in tree.functions {
                 defer { slot += 1 }
                 if let i = protocolIndices[fn.owner] {
-                    guard protocols[i].defaultRequirement(fn.name)?.result == fn.result,
+                    if let forward = values?.functions[slot].forward {
+                        let req = protocols[i].requirements[forward.requirement]
+                        guard let symbol = req.forwardSymbol(module: module.name, owner: fn.owner) else {
+                            throw tree.file.error(fn.offset, "unsupported protocol forwarding symbol")
+                        }
+                        declarations[slot].linkName = symbol
+                        if protocols[i].forwardingMethods == nil { protocols[i].forwardingMethods = [] }
+                        protocols[i].forwardingMethods?.append(forward.requirement)
+                        continue
+                    }
+                    guard let requirement = protocols[i].defaultRequirement(fn.name),
+                          requirement.result == fn.result, requirement.getter == (fn.kind == .getter),
                           let symbol = SwiftSymbol.protocolDefault(module: module.name, owner: fn.owner,
-                                                                  method: fn.name, result: fn.result) else {
+                                                                  method: fn.name, result: fn.result, getter: requirement.getter) else {
                         throw tree.file.error(fn.offset, "unsupported or unmatched protocol default '\(fn.name)'")
                     }
                     declarations[slot].linkName = symbol

@@ -410,7 +410,7 @@ public enum SwiftSymbol {
         return "$s" + owner + identifier
     }
 
-    static func protocolDefault(module: String, owner: String, method: String, result: String) -> String? {
+    static func protocolDefault(module: String, owner: String, method: String, result: String, getter: Bool) -> String? {
         var words = Words()
         guard let context = words.encode(module), let type = words.encode(owner),
               let name = words.encode(method) else { return nil }
@@ -420,7 +420,7 @@ public enum SwiftSymbol {
         case "Bool", "Int": suffix = "S" + standard(result)!
         default: return nil
         }
-        return "$s" + context + type + "PAAE" + name + suffix + "yF"
+        return "$s" + context + type + "PAAE" + name + suffix + (getter ? "vg" : "yF")
     }
 
     static func enumContext(module: String, name: String) -> String? {
@@ -511,17 +511,19 @@ public enum SwiftSymbol {
     }
 
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
-                       parameters: [String], result: String, instance: Bool = false, recordOwner: String? = nil) -> String? {
+                       parameters: [String], result: String, instance: Bool = false, recordOwner: String? = nil,
+                       protocolOwner: String? = nil) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
               labels.allSatisfy(isIdentifier) else { return nil }
         var words = Words()
         guard let context = words.encode(module) else { return nil }
         var text = "$s" + context
-        let owner = enumOwner ?? recordOwner
+        let owner = enumOwner ?? recordOwner ?? protocolOwner
         if let owner {
-            guard enumOwner == nil || recordOwner == nil, isIdentifier(owner), let type = words.encode(owner) else { return nil }
-            text += type + (recordOwner == nil ? "O" : "V")
+            guard [enumOwner, recordOwner, protocolOwner].compactMap({ $0 }).count == 1,
+                  isIdentifier(owner), let type = words.encode(owner) else { return nil }
+            text += type + (protocolOwner != nil ? "PAAE" : recordOwner == nil ? "O" : "V")
         }
         guard let identifier = words.encode(name) else { return nil }
         text += identifier

@@ -185,6 +185,7 @@ final class ValueChecker {
 
     func check() throws -> Body {
         let fn = info.function
+        if let forward = info.forward { return Body(forward: forward) }
         if let (slot, layout) = info.borrowedGetter {
             let locals = layout.parameters
             return Body(locals: locals, code: locals.indices.map(Instruction.get) + [.witnessBool(slot, layout), .exit])

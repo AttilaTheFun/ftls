@@ -161,6 +161,29 @@ inline buffer or box projection on this path. The symbol alone cannot
 distinguish the layouts. The reader's recorded layout must match the
 protocol constraint, including after an edit in another file.
 
+### Protocol extension getters and forwarding on Linux ARM64
+
+Interface 110 distinguishes a default getter from a nullary method
+using its requirement kind. Interface 111 adds string dictionary
+arguments and records the requirement indices of forwarding defaults.
+An overload's name alone cannot identify its witness. The extension
+and requirement must agree on argument labels, types and result.
+
+The supported forwarder is a synchronous, nonthrowing return of
+a same-name overload on the same receiver. It passes a nonempty,
+unchanged prefix of its arguments. Only Bool, Int, String and
+`[String: String]` inputs fit this path, in at most six general
+purpose registers. Results can be Bool, Int or Int32. Class-bound
+protocols require a different calling convention.
+
+The generated tail call preserves borrowed Self in x20. It moves
+metadata and the witness table toward x0 in that order so a shift
+of one register preserves both values. The table starts with a
+conformance descriptor. Each preceding requirement contributes one
+slot, plus two more for a writable callback's setter and modify
+accessor. A branch through the selected slot returns directly to
+the caller. No argument is copied into owned storage.
+
 ### Two Boolean fields on Linux ARM64
 
 Interface 90 describes a top-level Equatable struct with two public

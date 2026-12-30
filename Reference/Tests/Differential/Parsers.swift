@@ -409,10 +409,17 @@ func rejection(_ source: String) {
             func visit(_ text: String)
             func reset()
             func ready() -> Bool
+            var reconnects: Bool { get }
+            var weight: Int { get }
+            func join(name: String) -> Int32
+            func join(name: String, tags: [String: String]) -> Int32
         }
         public extension Visitor {
             func reset() {}
             func ready() -> Bool { true }
+            var reconnects: Bool { false }
+            var weight: Int { get { 4 * 3 } }
+            func join(name local: String, tags: [String: String]) -> Int32 { join(name: local) }
         }
         @MainActor public protocol Source: AnyObject {
             var name: String { get }
@@ -425,6 +432,7 @@ func rejection(_ source: String) {
     let a = try NativeParser().parse(file)
     let b = try SwiftSyntaxParser().parse(file)
     #expect(a.protocols == b.protocols)
+    #expect(snapshot(a) == snapshot(b))
     let module = NativeModule("Services", runtime: true)
     let native = try Compiler(module: module).compile(file.source, to: .arm64(.linux))
     let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(file.source, to: .arm64(.linux))
@@ -1038,8 +1046,14 @@ func applicationSources() throws {
     for name in names {
         let file = SourceFile(name: name, source: try String(contentsOfFile: folder + "/" + name, encoding: .utf8))
         do {
-            let a = snapshot(try native.parse(file))
-            let b = snapshot(try reference.parse(file))
+            let lhs = try native.parse(file)
+            let rhs = try reference.parse(file)
+            guard lhs.protocols == rhs.protocols else {
+                Issue.record("\(name) protocol requirements differ")
+                continue
+            }
+            let a = snapshot(lhs)
+            let b = snapshot(rhs)
             if a == b { matched += 1 }
             else {
                 let first = zip(a, b).first { $0 != $1 }

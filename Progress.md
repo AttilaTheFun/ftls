@@ -5534,3 +5534,53 @@ the sources. These probes add no linked coverage.
 | VisorHTTPService | Async default method | Throwing witness calls, closures and slices |
 | VisorNotificationHandler | Main-actor class | ARC, observers and stored closures |
 | VisorHost | Stored static property | Optional existentials and replacement of shared services |
+
+### Socket protocol defaults
+
+Both parsers accept read-only computed properties in public protocol
+extensions. A default must match a local requirement. The Linux ARM64
+backend can also forward a shorter argument list to a witness, as in
+`VisorSocketService.open(url:headers:)`. It checks that the overload
+passes an unchanged prefix and returns the witness result. The
+[interface and calling convention](Documentation/Architecture.md#protocol-extension-getters-and-forwarding-on-linux-arm64)
+exclude arbitrary receiver calls and async bodies.
+
+A separate Swift 6.4.2 client called through protocol values with
+100 URL lengths, alternating empty and populated header dictionaries.
+A value conformer inherited both getters and the forwarding method.
+A class overrode one getter and the two-argument overload. The
+unchanged headless `OfflineSocketService` returned successive IDs
+from 1 through 100. Stock and mixed modules agreed on all three
+results under both `-Onone` and `-O` client builds. The two synthetic
+conformers also agreed through the standalone FTLS textual interface.
+This exercise opens no network connection.
+
+In the Linux ARM64 VisorHeadless comparison at `a382febf`, the
+[mixed services overlay](Documentation/Applications.md#visorservices-with-explicit-primary-files)
+changed the compiler for `VisorSocketService.swift` alone. FTLS went
+from 154 to **155 implementations plus four descriptor-only files
+out of 348**. It supplied one object for 13 VisorServices files.
+Stock Swift compiled seven primaries and emitted the full services
+module from all 20 sources. VisorProtocol retained its one FTLS
+object and stock interface import. All 1,428 input hashes matched.
+
+The audit checked the digests of 194 direct application objects
+against the linker inputs. The manifest, FTLS object, both executables
+and three call relocations from the stock `OfflineSocketService` object
+agreed on the two getter symbols and `open(url:headers:)`. These
+are static call sites. The separate client exercised the calls.
+
+Both Bazel builds used Swift 6.4.2 in Swift 5 mode for the five
+affected libraries. Each ran and passed 83 tests, skipped 12 and
+failed zero, with test result caching off. Test names, 34 argument
+rows and [skip reasons](#containerbox-in-visorheadless) matched.
+The 18 first screen reads, 13 static screens and ten named phases
+all matched. Neither executable had a writable and executable load
+segment.
+
+SwiftPM passed 268 compiler tests, ten inventory tests and 54
+differential tests. The parser comparison included protocol
+requirements and matched all 159 selected input files. Both Bazel
+test targets passed. The SwiftPM and Bazel drivers passed the ARM64
+and independent Wasm correctness checks. The toolchain test also
+passed with the FTLS persistent worker enabled.

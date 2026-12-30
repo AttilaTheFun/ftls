@@ -94,6 +94,7 @@ struct Callable: Sendable {
     let parameters: [Parameter]
     let result: ValueType
     var borrowedGetter: (slot: Int, layout: BorrowedLayout)?
+    var forward: WitnessForward?
 
     var receiver: ValueType? {
         switch function.kind {
@@ -423,8 +424,9 @@ struct ValueIndex: Sendable {
                     try declareReader(tree, fn, param, name, protocols[name])
                     continue
                 }
-                if protocols[fn.owner] != nil {
-                    try declareDefault(tree, fn)
+                if let decl = protocols[fn.owner] {
+                    if fn.parameters.isEmpty { try declareDefault(tree, fn) }
+                    else { try declareForward(tree, fn, decl) }
                     continue
                 }
                 try declare(tree, fn)
@@ -908,11 +910,70 @@ struct ValueIndex: Sendable {
                                   result: .bool, borrowedGetter: (slot, layout)))
     }
 
+    /// Only an unmodified argument prefix may cross the tail call. There
+    /// must be a unique matching overload at both ends of the call.
+    private mutating func declareForward(_ tree: FileTree, _ fn: Function, _ decl: ProtocolDecl) throws {
+        func failure() -> CompilerDiagnostic {
+            tree.file.error(fn.offset, "expected a synchronous protocol default forwarding an argument prefix")
+        }
+        guard fn.kind == .method, fn.isPublic, !fn.isThrowing, tree.restrictions[fn.offset] == nil,
+              resolve(fn.owner, file: tree.file.name) == nil, !decl.bases.contains("AnyObject"),
+              let result = Scalar.resolve(fn.result, target), tree[fn.body].kind == .block,
+              tree.children(fn.body).count == 1, var call = tree.children(fn.body).first else { throw failure() }
+        if tree[call].kind == .exit {
+            guard tree.children(call).count == 1, let inner = tree.children(call).first else { throw failure() }
+            call = inner
+        }
+        let args = Array(tree.children(call))
+        guard tree[call].kind == .call, tree.text(call) == fn.name, !args.isEmpty,
+              args.count < fn.parameters.count else { throw failure() }
+        var names = Set<String>()
+        var labels: [String] = [], types: [String] = []
+        for parameter in fn.parameters {
+            let parts = Array(tree.children(parameter))
+            let local = tree.text(parameter)
+            guard local != fn.name, names.insert(local).inserted, (1...2).contains(parts.count) else { throw failure() }
+            labels.append(parts.count == 2 ? tree.text(parts[1]) : "_")
+            types.append(tree.text(parts[0]))
+        }
+        var given: [String] = []
+        for (argument, parameter) in zip(args, fn.parameters) {
+            var ref = argument
+            if tree[argument].kind == .argument {
+                guard let value = tree.children(argument).first else { throw failure() }
+                ref = value
+                given.append(tree.text(argument))
+            } else { given.append("_") }
+            guard tree[ref].kind == .reference, tree.text(ref) == tree.text(parameter) else { throw failure() }
+        }
+        func ordinal(_ labels: [String]) throws -> Int {
+            let candidates = decl.requirements.indices.filter { i in
+                let req = decl.requirements[i]
+                return req.name == fn.name && req.parameters.map(\.label) == labels
+                    && req.parameters.map(\.type).elementsEqual(types.prefix(labels.count))
+            }
+            guard candidates.count == 1, let index = candidates.first else { throw failure() }
+            let req = decl.requirements[index]
+            guard req.result == fn.result, req.forwardWords != nil else { throw failure() }
+            return index
+        }
+        let source = try ordinal(labels), destination = try ordinal(given)
+        guard let incoming = decl.requirements[source].forwardWords,
+              let outgoing = decl.requirements[destination].forwardWords else { throw failure() }
+        let slot = 1 + destination + 2 * decl.requirements.prefix(destination).count { $0.callbackProperty?.settable == true }
+        guard slot < 4096 else { throw failure() }
+        let plan = WitnessForward(requirement: source, slot: slot, incoming: incoming, outgoing: outgoing)
+        let words = Array(repeating: Parameter(label: "_", type: .scalar(.nativeUInt), defaultValue: nil),
+                          count: incoming + 2)
+        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: words,
+                                  result: .scalar(result), forward: plan))
+    }
+
     /// Self and the generic context are borrowed and unused. Leave these
     /// functions out of overload lookup until we can pass that context.
     private mutating func declareDefault(_ tree: FileTree, _ fn: Function) throws {
         guard resolve(fn.owner, file: tree.file.name) == nil,
-              fn.kind == .method, fn.isPublic, tree.restrictions[fn.offset] == nil,
+              fn.kind == .method || fn.kind == .getter, fn.isPublic, tree.restrictions[fn.offset] == nil,
               fn.parameters.isEmpty, !fn.isThrowing,
               let result = Scalar.resolve(fn.result, target) else {
             throw tree.file.error(fn.offset, "expected a public synchronous nullary protocol default")

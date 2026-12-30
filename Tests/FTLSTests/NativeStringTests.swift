@@ -1774,6 +1774,108 @@ func payloadGetterWidths(_ width: Int) throws {
     }
 }
 
+@Test(arguments: [false, true])
+func protocolArgumentForwarding(_ optimize: Bool) throws {
+    let compiler = Compiler(configuration: .init(optimize: optimize),
+                            module: NativeModule("Network", runtime: true))
+    let target = Target.arm64(.linux)
+    let decl = """
+        @MainActor public protocol Channel {
+            var changed: (@MainActor () -> Void)? { get set }
+            func join(name: String) -> Int32
+            func join(name: String, tags: [String: String]) -> Int32
+        }
+        """
+    let ext = """
+        public extension Channel {
+            func join(name local: String, tags: [String: String]) -> Int32 {
+                return join(name: local)
+            }
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Channel.swift", source: decl))
+    session.update(SourceFile(name: "Defaults.swift", source: ext))
+    let original = try session.compile(to: target).bytes
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 111)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("[Swift.String: Swift.String]"))
+    let symbol = "$s7Network7ChannelPAAE4join4name4tagss5Int32VSS_SDyS2SGtF"
+    #expect(String(decoding: original, as: UTF8.self).contains(symbol + "\0"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for invalid in ["[]", "[-1]", "[0]", "[1]", "[2,2]", "[3]"] {
+        let changed = json.replacingOccurrences(of: "\"forwardingMethods\":[2]", with: "\"forwardingMethods\":" + invalid)
+        #expect(changed != json)
+        let broken = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try broken.swiftDeclarations() }
+    }
+    let fewer = decl.replacingOccurrences(of: "get set", with: "get")
+    session.update(SourceFile(name: "Channel.swift", source: fewer))
+    let edited = try session.compile(to: target).bytes
+    let fresh = try compiler.compile(sources: [SourceFile(name: "Channel.swift", source: fewer),
+                                               SourceFile(name: "Defaults.swift", source: ext)], to: target)
+    #expect(edited != original)
+    #expect(edited == fresh.bytes)
+    for (from, to) in [
+        ("join(name: local)", "join(name: tags)"),
+        ("join(name: local)", "join(name: local, tags: tags)"),
+        ("join(name: local)", "join(other: local)"),
+        ("join(name: local)", "join(name: local + local)"),
+        ("join(name: local)", "join(name: local) + 1"),
+        ("join(name: local)", "other(name: local)"),
+        ("tags: [String: String]", "tags: [String: String] = [:]"),
+        ("tags: [String: String]", "tags: String"),
+        ("-> Int32", "-> Int"),
+    ] {
+        let source = decl + "\n" + ext.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: target) }
+    }
+}
+
+@Test func protocolDefaultGetters() throws {
+    let compiler = Compiler(module: NativeModule("Services", runtime: true))
+    let decl = "@MainActor public protocol Link { var active: Bool { get } ; func size() -> Int }"
+    let ext = "public extension Link { var active: Bool { false } }"
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Defaults.swift", source: ext))
+    session.update(SourceFile(name: "Link.swift", source: decl))
+    let target = Target.arm64(.linux)
+    let bytes = try session.compile(to: target).bytes
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 110)
+    let text = try api.swiftDeclarations()
+    #expect(text.contains("@_Concurrency.MainActor public var `active`: Swift.Bool { get }"))
+    let symbol = "$s8Services4LinkPAAE6activeSbvg"
+    #expect(String(decoding: bytes, as: UTF8.self).contains(symbol + "\0"))
+    try session.emitObjects { path, object in
+        #expect(String(decoding: object, as: UTF8.self).contains(symbol + "\0") == (path == "Defaults.swift"))
+    }
+    let changed = ext.replacingOccurrences(of: "false", with: "get { true }")
+    session.update(SourceFile(name: "Defaults.swift", source: changed))
+    let edited = try session.compile(to: target).bytes
+    let fresh = try compiler.compile(sources: [SourceFile(name: "Defaults.swift", source: changed),
+                                               SourceFile(name: "Link.swift", source: decl)], to: target)
+    #expect(edited != bytes)
+    #expect(edited == fresh.bytes)
+    for invalid in [
+        "func active() -> Bool { true }",
+        "var size: Int { 8 }",
+        "var active: Int { 0 }",
+        "var active: Bool { self.active }",
+        "var active: Bool { get { false } set {} }",
+        "var active: Bool = true",
+        "var active: Bool { true } ; var active: Bool { false }",
+        "static var active: Bool { true }",
+        "private var active: Bool { true }",
+    ] {
+        let source = decl + "\npublic extension Link { " + invalid + " }"
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: target) }
+    }
+}
+
 @Test func protocolDefaultBodies() throws {
     let compiler = Compiler(module: NativeModule("Services", runtime: true))
     let decl = "@MainActor public protocol Sink { func flush() ; func capacity() -> Int }"
