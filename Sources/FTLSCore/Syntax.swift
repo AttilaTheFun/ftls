@@ -204,6 +204,8 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     /// Public extension implementations, populated when the module joins
     /// declarations across files. Only nullary requirements are eligible.
     public var defaultMethods: [String]?
+    /// Indices distinguish default implementations of overloaded requirements.
+    public var forwardingMethods: [Int]?
 
     public var hasCallbacks: Bool {
         requirements.contains { $0.callbackProperty != nil || $0.parameters.contains { $0.callback != nil } }

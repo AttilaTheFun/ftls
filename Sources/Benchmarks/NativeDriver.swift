@@ -3594,10 +3594,15 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             func deliver()
             func reset()
             func capacity() -> Int
+            var reconnects: Bool { get }
+            func join(name: String) -> Int32
+            func join(name: String, tags: [String: String]) -> Int32
         }
         public extension Visitor {
             func reset() {}
             func capacity() -> Int { 6 * 7 }
+            var reconnects: Bool { false }
+            func join(name text: String, tags: [String: String]) -> Int32 { join(name: text) }
         }
         @MainActor public protocol Source: AnyObject {
             var name: String { get }
@@ -3607,8 +3612,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         public protocol Marker: Sendable {
             func score(_ value: Double) -> Double
             func enabled() -> Bool
+            var weight: Int { get }
         }
-        public extension Marker { func enabled() -> Bool { true } }
+        public extension Marker {
+            func enabled() -> Bool { true }
+            var weight: Int { get { 4 * 3 } }
+        }
         """)
     try verifyCallbackModes(dir, driver)
     try write("BundlePair.swift", """
@@ -3662,6 +3671,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         func publish(_ visitor: any Visitor) {
             visitor.visit("outside")
             visitor.reset()
+            _ = visitor.reconnects
         }
         """)
     let offActor = Process()
@@ -3673,7 +3683,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     let diagnostic = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     offActor.waitUntilExit()
     guard offActor.terminationReason == .exit, offActor.terminationStatus == 1,
-          diagnostic.contains("main actor-isolated"), diagnostic.contains("visit"), diagnostic.contains("reset") else {
+          diagnostic.contains("main actor-isolated"), diagnostic.contains("visit"), diagnostic.contains("reset"),
+          diagnostic.contains("reconnects") else {
         throw Failure("expected main actor isolation on Visitor.visit and reset, got \(diagnostic)")
     }
     // Escape the entry attribute so SwiftPM sees only the benchmark driver as the entry point.
@@ -3685,6 +3696,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             private var samples: (@Sendable ([Float]) -> Void)?
             private var level: (@MainActor @Sendable (Double) -> Void)?
             func visit(_ text: String) { name = text }
+            func join(name: String) -> Int32 { Int32(name.utf8.count) }
             func subscribe(samples: @escaping @Sendable ([Float]) -> Void,
                            level: @escaping @MainActor @Sendable (Double) -> Void) async throws {
                 self.samples = samples
@@ -3703,7 +3715,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         struct Disabled: Marker {
             func score(_ value: Double) -> Double { value }
             func enabled() -> Bool { false }
+            var weight: Int { 7 }
         }
+        @inline(never) func weight(_ marker: any Marker) -> Int { marker.weight }
         @inline(never) func isEnabled(_ marker: any Marker) -> Bool { marker.enabled() }
         \u{40}main enum Run {
             @MainActor @inline(never) static func test(_ object: Any, _ marker: Any) async throws {
@@ -3712,7 +3726,11 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 visitor.visit("changed")
                 visitor.reset()
                 precondition(visitor.capacity() == 42 && plus.enabled())
+                precondition(!visitor.reconnects && plus.weight == 12)
+                let text = String(repeating: "é", count: 150)
+                precondition(visitor.join(name: text, tags: ["key": text]) == 300)
                 let enabled = Plus(), disabled = Disabled()
+                precondition(weight(enabled) == 12 && weight(disabled) == 7)
                 precondition(enabled.enabled() && !disabled.enabled())
                 precondition(isEnabled(enabled) && !isEnabled(disabled))
                 var received = 0.0

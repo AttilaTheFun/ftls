@@ -206,6 +206,22 @@ private struct Adapter: ~Copyable {
                 }
                 tree.publicExtensions.append((owner, ext.extendedType.offset))
                 for member in ext.memberBlock.members {
+                    if let property = member.decl.as(VariableDeclSyntax.self) {
+                        guard property.attributes.isEmpty, property.bindingSpecifier.text == "var",
+                              property.modifiers.allSatisfy({ $0.name.text == "public" && $0.detail == nil }),
+                              property.bindings.count == 1, let binding = property.bindings.first,
+                              let name = binding.pattern.as(IdentifierPatternSyntax.self),
+                              binding.initializer == nil, let annotation = binding.typeAnnotation,
+                              let accessor = binding.accessorBlock else {
+                            throw error(property, "expected a public protocol extension getter")
+                        }
+                        let type = typeNode(annotation.type)
+                        let body = try getter(accessor)
+                        tree.functions.append(Function(name: name.identifier.text, offset: name.offset, parameters: [],
+                            result: tree.text(type), body: body, owner: owner, kind: .getter,
+                            endOffset: accessor.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset, isPublic: true))
+                        continue
+                    }
                     guard let fn = member.decl.as(FunctionDeclSyntax.self),
                           fn.modifiers.allSatisfy({ $0.name.text == "public" }) else {
                         throw error(member, "expected a public protocol extension method")

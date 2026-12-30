@@ -264,7 +264,17 @@ enum Instruction {
     case exit, drop, unreachable, packed(PackedOperation)
 }
 
+/// A protocol extension method forwarding a prefix of its register
+/// arguments to another synchronous requirement of the same Self.
+struct WitnessForward: Sendable {
+    let requirement: Int
+    let slot: Int
+    let incoming: Int
+    let outgoing: Int
+}
+
 struct Body {
+    var forward: WitnessForward?
     var optimizeSelection = false
     var locals: [Scalar] = []
     var code: [Instruction] = []

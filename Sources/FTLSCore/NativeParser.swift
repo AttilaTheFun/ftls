@@ -426,8 +426,18 @@ struct Parser: ~Copyable {
             tree.publicExtensions.append((owner, type.offset))
             while try !take("}") {
                 _ = try take("public")
-                guard token.text == "func" else { throw error("expected a public protocol extension method") }
-                try function(owner: owner, kind: .method, isPublic: true)
+                if try take("var") {
+                    let property = try name()
+                    try require(":")
+                    let result = try typeNode()
+                    let body = try block(property: true)
+                    tree.functions.append(Function(name: property.text, offset: property.offset, parameters: [],
+                        result: tree.text(result), body: body, owner: owner, kind: .getter,
+                        endOffset: blockEnd, isPublic: true))
+                } else {
+                    guard token.text == "func" else { throw error("expected a public protocol method or getter") }
+                    try function(owner: owner, kind: .method, isPublic: true)
+                }
                 try separator()
             }
             return

@@ -81,10 +81,19 @@ while these features are missing.
    includes all 135 original protocol files in one FTLS object
    and reaches 154 implementations plus four descriptor-only files.
    Stock Swift still imports the FTLS interface as a binary module.
-   Next, use the [eight VisorServices probes](Progress.md#remaining-visorservices-files-at-a382febf)
-   to prioritize protocol extension getters, overload forwarding
-   and parameterized defaults. Recheck the live application link
-   and affected stock conformers as each file moves.
+   The [eight VisorServices probes](Progress.md#remaining-visorservices-files-at-a382febf)
+   led to [default getters and forwarding](Progress.md#socket-protocol-defaults).
+   The application now links 155 implementations plus four descriptor-only
+   files out of 348. Next, establish class
+   layout and ownership across the Swift boundary, including stored
+   properties, initialization, destruction and final and virtual
+   calls. Cover nonescaping closures before storing escaping callbacks.
+   Test with address and thread sanitizers where supported. Then add
+   main-actor isolation, followed by suspended calls in VisorAgentServer
+   and AgentServerConnection. Specify the ownership of task contexts
+   before implementing suspension. Follow with Observation and imported
+   View conformances, builders and property wrappers. Recheck the
+   application link and affected stock conformers as each file moves.
 
    Defer async witness forwarding until classes can use it. The Visor
    census found that 11 of 14 first async refusals depend on stock class

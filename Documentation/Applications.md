@@ -381,7 +381,7 @@ do
         */NotificationTarget.swift|*/VisorDictationDownload.swift|*/VisorDictationReadiness.swift|\
         */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorDictationService.swift|\
         */VisorMicrophone.swift|*/VisorNetworkService.swift|*/VisorNotificationService.swift|\
-        */VisorSSHHop.swift|*/VisorTextCleanup.swift|*/VisorWidgetService.swift)
+        */VisorSSHHop.swift|*/VisorSocketService.swift|*/VisorTextCleanup.swift|*/VisorWidgetService.swift)
             set -- "$@" "$path" ;;
         *) set -- "$@" --stock-primary "$path" ;;
     esac
@@ -397,7 +397,7 @@ stock actions and the FTLS textual interface. Check all three action
 arguments against the original `SwiftCompile` action. The FTLS driver
 accepts either mode for the supported native subset. A standalone
 invocation without `-swift-version` continues to emit a Swift 6 header.
-FTLS emits one object for six value files and six protocol files.
+FTLS emits one object for six value files and seven protocol files.
 `VisorDictationService`, `VisorMicrophone`, `VisorNetworkService` and
 `VisorWidgetService` supply descriptors and requirement tables.
 Count these four files separately because they supply no method bodies.
@@ -409,8 +409,14 @@ The sixth, `VisorTextCleanup`, supplies both a protocol descriptor
 and the implementation of `VisorCleanupCheck.accepts(_:for:)`.
 Check the acceptance threshold on both sides of the crossover
 between a fixed 40-character allowance and a 30 percent allowance.
+The seventh, `VisorSocketService`, supplies both default getters and
+the two-argument `open` implementation. Check calls through a protocol
+value with a conformer that supplies only the single-argument overload.
+The default must return that witness's result. Check another conformer
+that overrides the two-argument overload and one getter while
+inheriting the other.
 The registered Swift frontend sees
-all 20 files. Its code generation action selects the remaining eight with
+all 20 files. Its code generation action selects the remaining seven with
 `-primary-file`. A separate action writes
 the complete binary Swift module, which rules_swift exposes via
 `swift_import`. All types keep their VisorServices module name. A client
