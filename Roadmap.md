@@ -19,11 +19,14 @@ while these features are missing.
    Use [explicit primary files](Documentation/Applications.md#visorservices-with-explicit-primary-files)
    to bring more of VisorServices across the ABI boundary. The linked
    Linux ARM64 headless build at the earlier pin covers the 126-file
-   protocol module. At [the newer revision](Progress.md#string-defaults-in-a-mixed-module),
-   the provisional count is 125 of 130 linked through FTLS. Recheck
-   on a clean machine. Restore tuple switches, imported
-   conformances and the expanded settings record. Check default
-   argument calls across primary files when moving a type.
+   protocol module. The [clean run](Progress.md#clean-application-verification)
+   on Visor `0e0ab3e1` linked 125 of 130 protocol files through
+   FTLS and 140 of 343 across the application. Measure the new
+   baseline separately when the revision changes. Compare first reads
+   and the same sequence of named states on moving screens. Implement
+   tuple switches, imported conformances and the expanded settings
+   record. Check default argument calls across primary files when
+   moving a type.
    Six VisorServices implementations now exercise Linux Error and
    CustomStringConvertible witnesses and shared tags for multiple empty
    cases. The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
@@ -122,9 +125,12 @@ while these features are missing.
    Extend the snapshot protocol with Shaker handling layout. Minor 6
    supports rounded board clips, card shadows, tile scale and opacity,
    safe area coverage and multiline alignment. Read-only searches use
-   the existing record bank. Compare independent row edits and calls
-   between game helpers with stock Swift. Stage state changes before
-   committing a redraw.
+   the existing record bank. Independent row edits now match stock
+   Swift. A reset fixture stages a clear and two appends before a
+   redraw. Compile the original spawn helper with typed arguments,
+   searches that see earlier writes and local control flow. Support
+   the labeled tuple result of `plan(_:)` and compare the game rules
+   with stock Swift.
    Agree on input, lifecycle and animation operations with the host
    before implementing minor 7.
    Require deterministic move replay and a working host before calling
