@@ -590,9 +590,9 @@ unsupported features before installation. A minor alone does not
 enable any feature. Retain the 3.5 memory, exports, function types,
 limits, tap events and optional viewport pair. The current compiler
 enables the optional Bool, optional enum, bounded set and writable
-size additions, rounded clip and shadow operations 35 and 36, and
-font operations 40 and 41. Dynamic rows and
-the other new view operations are pending.
+size additions, clip, shadow, opacity and scale operations 35, 36, 37
+and 39, and font operations 40 and 41. Dynamic rows and the other
+new view operations are pending.
 
 **State descriptors.** The following tags extend the 3.5 state types.
 The initial cell and both state banks use the same encoding. Validate
@@ -672,6 +672,24 @@ literal. Refuse custom shadow colors, offsets and explicit antialiasing.
 Both operations require minor 6 in the schema and frame, including
 when the only use occurs in an inactive arm. Reject an unsupported
 operation before replacing the last valid tree.
+
+Use a centered uniform scale and opacity on the completed view.
+The guest resolves both values for each row before writing the frame.
+
+```swift
+TileFace(value: tile.value, size: tileSize, width: width, height: height)
+    .scaleEffect(tile.entering == nil ? 1 : 0.6)
+    .opacity(tile.entering == nil ? 1 : 0.4)
+    .offset(x: x, y: y)
+```
+
+Apply 39, 37 and 38 in that order to the same ID. A nil tag emits
+1.0 for both effects. Any valid nonzero tag emits 0.6 and 0.4 here.
+Keep the layout size unchanged. Scale around the center before applying
+the offset. View opacity affects the whole subtree. Color opacity
+continues to multiply only that color's alpha. Both effects require
+minor 6 even for an empty collection or an inactive arm. Refuse anchors,
+per-axis scales and out-of-range values in either arm.
 
 For example, `.font(.caption2.weight(.bold))` emits 10 with index 10
 then 40 with index 1. A separate `.fontWeight(.regular)` emits 40
@@ -835,9 +853,10 @@ including once per row in a ForEach. Each use emits a normal RGBA
 record. No new host operation or minimum minor is required. These
 getters share the layout instruction and local limits.
 
-System font sizes and foreground, fill and background colors can
-use ternaries up to eight levels deep. Each test compares a signed
-Int input with a signed Int literal using `==`, `!=`, `<`, `<=`,
+Scale, opacity, system font sizes and foreground, fill and background
+colors can use ternaries up to eight levels deep. Compare an optional
+enum field of the current row with `nil` using `==` or `!=`.
+Alternatively compare a signed Int input with a signed Int literal using `==`, `!=`, `<`, `<=`,
 `>` or `>=`. Both arms must be valid even for a constant test.
 Size leaves are finite literals in 0...65536. Color leaves can
 also use computed child colors or contextual `.white`, `.black`

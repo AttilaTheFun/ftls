@@ -3989,3 +3989,18 @@ and card Wasm as before.
 SwiftPM passed 221 compiler and 50 reference tests. Both uncached Bazel
 tests passed. Debug and optimized Chromium checks passed. The native
 compiler and optimized Worker emitted identical Wasm for 32 fixtures.
+
+## Tile entry scale and opacity
+
+The previous compiler stopped at 81:14 on `scaleEffect` in the tile
+probe. The guest now compares an optional enum field with nil and
+selects a checked scale and opacity before the offset. The host centers
+the transform and applies opacity to the whole tile. The unchanged
+Game2048 source still stops at 242:30 on `resetGame()`.
+
+The guest matched stock Swift exactly on all six values for 7,500 cases.
+The 32-row reorder kept 96 IDs. Duplicate keys and an invalid enum tag
+trapped without changing memory. Valid draws recovered. Debug and
+optimized Chromium checks passed. Native and Worker bytes matched on
+33 fixtures including the previous 32 unchanged. SwiftPM passed 222
+compiler and 50 reference tests. Both uncached Bazel tests passed.

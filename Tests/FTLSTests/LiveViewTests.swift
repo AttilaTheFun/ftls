@@ -313,6 +313,37 @@ private let board = #"""
     }
     """#
 
+@Test func snapshotTileEffects() throws {
+    let compiler = Compiler.snapshotView()
+    func tile(_ modifiers: String) -> String {
+        board.replacingOccurrences(of: #"Text("Tile \(tile.id)")"#, with: #"Text("Tile")"# + modifiers)
+    }
+    for valid in [
+        ".scaleEffect(0).opacity(1)", ".opacity(0).scaleEffect(16)",
+        ".scaleEffect(tile.entering == nil ? 1 : 0.6).opacity(tile.entering == nil ? 1 : 0.4)",
+        ".opacity(tile.entering != nil ? 0.25 : (tile.value < 4 ? 1 : 0.8))"
+    ] {
+        let bytes = try compiler.compile(tile(valid))
+        #expect(bytes.contains(Array("FTS3".utf8) + [6, 0]))
+    }
+    for bad in [
+        ".scaleEffect()", ".scaleEffect(x: 1, y: 2)", ".scaleEffect(1, anchor: .top)",
+        ".opacity(value: 0)", ".opacity(1, 0)", ".scaleEffect(16.01)", ".opacity(1.01)",
+        ".opacity(tile.entering < nil ? 0 : 1)", ".opacity(tile.entering == 0 ? 0 : 1)",
+        ".opacity(tile.merging == nil ? 0 : 1)", ".scaleEffect(tile.value != nil ? 1 : 0)",
+        ".scaleEffect(tile.entering == nil ? 17 : 1)", ".opacity(tile.entering != nil ? 0 : 1.1)"
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "\(bad)") { try compiler.compile(tile(bad)) }
+    }
+    for value in ["-0.01", ".infinity", ".nan", "1e999", "tile.value", "false"] {
+        for name in ["scaleEffect", "opacity"] {
+            #expect(throws: CompilerDiagnostic.self, "\(name) \(value)") {
+                try compiler.compile(tile(".\(name)(\(value))"))
+            }
+        }
+    }
+}
+
 @Test func snapshotRecordArray() throws {
     let compiler = Compiler.snapshotView()
     _ = try compiler.compile(board)
