@@ -4106,3 +4106,14 @@ ordinary runs. A separate caller linked to the same protocol objects
 exercised all three generators and 12 bodies in the recovered files.
 Its output matched stock. SwiftPM passed 226 compiler and 50 reference
 tests. Both uncached Bazel tests and 401 Wasm checks passed.
+
+### Bounded tuple arrays
+
+Standalone functions can store scalar tuples in a bounded array.
+The new stock comparison exercises 544 selections across empty,
+partial and full grids and 32 copy and update cases with labeled
+components. The two Wasm refusal cases cover a read from an empty
+array and an append beyond capacity. Clean verification is pending.
+
+This covers the shape of the free-cell list used by Game2048. The
+standalone probe does not run the view's spawn method or reset action.

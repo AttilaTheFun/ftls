@@ -116,8 +116,12 @@ control analysis.
 
 ### Bounded arrays in standalone functions
 
-Standalone ARM64 and Wasm code accepts `[Int]` and arrays of plain
-records with one to eight scalar fields. An empty literal needs a type.
+Standalone ARM64 and Wasm code accepts `[Int]`, arrays of plain
+records with one to eight scalar fields and arrays of flat tuples
+with two to eight scalar components. A declaration such as
+`var free: [(Int, Int)] = []` supplies the expected type for
+`free.append((row, col))`. Tuple components support numeric and
+named projections. An empty literal needs a type.
 Supported operations include `count`, `isEmpty`, `append`, indexed
 reads, element replacement and direct writes to mutable element fields.
 Bindings, parameters and return values have independent value semantics.

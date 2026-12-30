@@ -575,9 +575,17 @@ struct ValueIndex: Sendable {
         if standalone, name.first == "[", name.last == "]" {
             let item = String(name.dropFirst().dropLast())
             if item == "Int" { return .inlineArray(.scalar(integer)) }
-            guard !item.contains("["), !item.contains("("), depth < 32,
-                  let type = resolve(item, owner: owner, file: file, depth: depth + 1),
-                  case .record(let key) = type, records[key] != nil, let layout = layouts[type],
+            guard !item.contains("["), depth < 32,
+                  let type = resolve(item, owner: owner, file: file, depth: depth + 1) else { return nil }
+            if case .tuple(let parts) = type {
+                // The same width bound as a plain record. Preserve labels
+                // and component types for projections and indexed writes.
+                guard parts.count <= 8, parts.allSatisfy({
+                    if case .scalar = $0.type { true } else { false }
+                }) else { return nil }
+                return .inlineArray(type)
+            }
+            guard case .record(let key) = type, records[key] != nil, let layout = layouts[type],
                   (1...8).contains(layout.fields.count),
                   layout.fields.allSatisfy({ if case .scalar = $0.type { true } else { false } })
             else { return nil }

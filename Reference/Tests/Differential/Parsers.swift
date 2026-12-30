@@ -825,6 +825,22 @@ func rejection(_ source: String) {
         """)], configuration: .init(typeChecking: .fast))
 }
 
+@Test func boundedPairArraySyntax() throws {
+    try compare([SourceFile(name: "Cells.swift", source: """
+        func select(_ occupied: Int, _ turn: Int) -> Int {
+            var free: [(Int, Int)] = []
+            for row in 0..<4 {
+                for col in 0..<4 where row * 4 + col >= occupied {
+                    free.append((row, col))
+                }
+            }
+            guard !free.isEmpty else { return -1 }
+            let picked = free[turn % free.count]
+            return picked.0 * 4 + picked.1
+        }
+        """)], configuration: .init(typeChecking: .fast))
+}
+
 @Test func tupleAndClosureSyntax() throws {
     let source = SourceFile(name: "Route.swift", source: """
         extension Array where Element == Pair {
