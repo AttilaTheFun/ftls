@@ -2033,7 +2033,11 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let file = SourceFile(name: "Reading.swift", source: edited)
     session.update(file)
     let changed = try session.compile(to: target)
-    #expect(changed.bytes != baseline.bytes)
+    // No call in this module consumes the default. Only clients see it.
+    let after = session.moduleInterface
+    let updated = try #require(after)
+    #expect(try updated.swiftDeclarations() != declarations)
+    #expect(changed.bytes == baseline.bytes)
     let fresh = try compiler.compile(sources: [file], to: target)
     #expect(changed.bytes == fresh.bytes)
     for (from, to) in [("Double?", "Int?"), ("Equatable", "Hashable"), ("Equatable", "Equatable, Codable"),
