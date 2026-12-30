@@ -582,6 +582,48 @@ struct ELFMetadata {
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: fieldRef)
             parts[fields].pointer(to: Section.descriptors.symbol, offset: names[i])
         }
+        for property in s.instances {
+            emitStaticInstance(property, metadata: metadata, allocate: allocate, text: &text, strings: &strings)
+        }
+    }
+
+    /// One once token and one permanently owned reference per static let.
+    /// Swift clients may call the addressor directly instead of the getter.
+    private mutating func emitStaticInstance(_ symbol: String, metadata: Int, allocate: Int,
+                                             text: inout Bytes, strings: inout Bytes) {
+        let data = Section.caches.rawValue, ro = Section.descriptors.rawValue
+        parts[data].data.align(8)
+        let token = parts[data].data.count
+        parts[data].data.zeroes(16)
+        globals.words(strings.string(symbol + "pZ"), (Section.caches.index << 16) | 0x311)
+        globals.quads(token + 8, 8)
+        parts[ro].data.align(4)
+        globals.words(strings.string(symbol + "pZMV"), (Section.descriptors.index << 16) | 0x311)
+        globals.quads(parts[ro].data.count, 4)
+        parts[ro].data.words(0)
+
+        let addressor = text.count
+        address(.caches, token, register: 0, text: &text)
+        text.words(0x91002002, 0xa9bf7be2) // x2 = destination, save it and LR
+        text.words(0x10000081) // adr x1, callback (+16)
+        classCall("swift_once", at: text.count, strings: &strings)
+        text.words(0x94000000, 0xa8c17be0, 0xd65f03c0)
+        recordMethod(symbol + "au", addressor, text.count, strings: &strings)
+
+        // The once callback receives the destination in x0. Call init()
+        // with the class metatype in x20 and transfer its owned result.
+        text.words(0xa9bf7bf4, 0xa9bf7fe0) // save x20, LR and destination
+        address(.caches, metadata, register: 20, text: &text)
+        text.words(0x94000000 | (((allocate - text.count) / 4) & 0x03ffffff))
+        text.words(0xa8c17fe9, 0xf9000120, 0xa8c17bf4, 0xd65f03c0)
+
+        let getter = text.count
+        text.words(0xa9bf7bf4)
+        text.words(0x94000000 | (((addressor - text.count) / 4) & 0x03ffffff))
+        text.words(0xf9400000, 0xa8c17bf4)
+        tailCall("swift_retain", text: &text, strings: &strings)
+        helpers[symbol + "gZ"] = firstGlobal + globals.count / 24
+        recordMethod(symbol + "gZ", getter, text.count, strings: &strings)
     }
 
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord], protocols: [ProtocolDecl],

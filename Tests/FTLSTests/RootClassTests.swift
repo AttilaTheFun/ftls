@@ -491,12 +491,12 @@ private let isolatedCounter = """
     } catch let error as CompilerDiagnostic {
         #expect(error.message.contains("shadowed @MainActor"))
     }
-    let shared = "@MainActor public final class Shared { public static let shared = Shared() }"
+    let shared = "@MainActor public final class Shared { public static var shared = Shared() }"
     do {
         _ = try client.compile(shared, to: target)
-        Issue.record("accepted static class storage")
+        Issue.record("accepted mutable static class storage")
     } catch let error as CompilerDiagnostic {
-        #expect(error.message.contains("static class members"))
+        #expect(error.message.contains("expected 'let'"))
     }
 }
 
@@ -584,4 +584,57 @@ private let isolatedCounter = """
     session.update(file(source))
     let restored = try session.compile(to: target).bytes
     #expect(restored == original)
+}
+
+@Test func isolatedStaticClassInstances() throws {
+    let source = """
+        @MainActor public final class Handler {
+            public static let shared = Handler()
+            public static let second: Handler = Handler()
+            public var value = 0
+            public init() {}
+            public func current() -> Handler { Handler.shared }
+        }
+        """
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Handler.swift", source: source))
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 120)
+    let symbols = try session.definitions().flatMap { $0 }
+    #expect(symbols.contains("$s5Cells7HandlerC6sharedACvgZ"))
+    #expect(symbols.contains("$s5Cells7HandlerC6sharedACvau"))
+    #expect(try api.swiftDeclarations().contains("public static let " + "`shared`: `Handler`"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for changed in [json.replacingOccurrences(of: "\"version\":120", with: "\"version\":119"),
+                    json.replacingOccurrences(of: "\"second\"", with: "\"shared\""),
+                    json.replacingOccurrences(of: "\"mainActor\":true", with: "\"mainActor\":null")] {
+        try #require(changed != json)
+        let bad = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try bad.swiftDeclarations() }
+    }
+    let client = Compiler(module: NativeModule("Access", dependencies: [api], runtime: true))
+    for name in ["Handler.shared", ".shared"] {
+        let getter = "public func bad() -> Handler { \(name) }"
+        for imported in [true, false] {
+            do {
+                let driver = imported ? client : compiler
+                _ = try driver.compile((imported ? "import Cells" : source) + "\n" + getter, to: target)
+                Issue.record("nonisolated read of \(name)")
+            } catch let error as CompilerDiagnostic {
+                #expect(error.message.contains("@MainActor"), "\(error)")
+            }
+        }
+    }
+    for wrong in ["public static var shared = Handler()", "public static let shared = Other()",
+                  "public static let shared = Handler(1)", "public static let shared = Handler.shared",
+                  "public static let shared: Int = Handler()"] {
+        let bad = source.replacingOccurrences(of: "public static let shared = Handler()", with: wrong)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: target) }
+    }
+    let plain = source.replacingOccurrences(of: "@MainActor ", with: "")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(plain, to: target) }
 }

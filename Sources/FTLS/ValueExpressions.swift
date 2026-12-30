@@ -256,6 +256,15 @@ extension ValueChecker {
         }
         let type = first.map { staticBase($0) } ?? expected?.payload
         if let type {
+            if case .object(let owner) = type, let entry = index.classes[owner],
+               let getter = entry.instances[name] {
+                try checkIsolation(entry, at: id)
+                let offset = index.functions.count
+                body.code += [.literal(.nativeUInt, 0), .call(offset + entry.metadata), .call(offset + getter)]
+                let result = allocate(type)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if let tag = index.cases[type]?.firstIndex(of: name) {
                 guard index.payloads[type]?[tag] == nil else { throw error(id, "missing associated value") }
                 let result = index.payloads[type] == nil ? allocate(type) : zero(type)

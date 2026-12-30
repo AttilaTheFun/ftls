@@ -241,6 +241,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if classes?.contains(where: { $0.staticInstances != nil }) == true { return 120 }
         if classes?.contains(where: \.hasDefaults) == true { return 119 }
         if classes?.contains(where: { $0.mainActor == true }) == true { return 117 }
         if classes?.contains(where: \.hasLayout) == true { return 116 }
@@ -692,6 +693,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             if let classes = fn.classModules {
                 if let owner = fn.classOwner {
                     guard let item = rootClasses?.first(where: { $0.name == owner }),
+                          item.staticInstances?.contains(fn.name) != true,
                           !item.fields.contains(where: { $0.name == fn.name }),
                           classes[owner] == name, RootClass.accepts(fn.name) else {
                         throw file.error(0, "invalid class method '\(fn.qualifiedName)'")
@@ -775,6 +777,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             let storage = item.fields
             let types = storage.map { $0.type == "Int" ? "Swift.Int" : "`\($0.type)`" }
             text += "final public class `\(item.name)` {\n"
+            for name in item.staticInstances ?? [] {
+                text += "  public static let `\(name)`: `\(item.name)`\n"
+            }
             for (i, field) in storage.enumerated() {
                 let binding = field.mutable ? "var" : "let"
                 text += "  final public \(binding) `\(field.name)`: \(types[i])\n"
@@ -1482,7 +1487,8 @@ extension Index {
                 var classes: [String: String] = [:]
                 if let classOwner {
                     guard let entry = values?.classes[classOwner], entry.module == module.name,
-                          entry.fields[name] == nil, RootClass.accepts(name) else {
+                          entry.fields[name] == nil, entry.item.staticInstances?.contains(name) != true,
+                          RootClass.accepts(name) else {
                         throw tree.file.error(fn.offset, "invalid class method '\(fn.name)'")
                     }
                     classes[classOwner] = module.name

@@ -404,11 +404,24 @@ struct Parser: ~Copyable {
         let owner = try className()
         guard token.text == "{" else { throw error("unsupported class header at '\(token.text)'") }
         try require("{")
-        var fields: [RootClass.Field] = [], fieldTypes: [Int] = []
+        var fields: [RootClass.Field] = [], fieldTypes: [Int] = [], instances: [String] = []
         while true {
             guard try take("public") else { throw error("expected public class member, found '\(token.text)'") }
             if token.text == "init" { break }
-            if token.text == "static" { throw error("static class members are unsupported") }
+            if token.text == "static" {
+                guard mainActor, instances.count < 8 else { throw error("expected a static let on a @MainActor class") }
+                try advance()
+                try require("let")
+                let property = try className()
+                if try take(":") { try require(owner.text) }
+                try require("=")
+                try require(owner.text)
+                try require("(")
+                try require(")")
+                try separator()
+                instances.append(property.text)
+                continue
+            }
             guard fields.count < 8 else { throw error("expected at most eight stored class fields") }
             let mutable = try take("var")
             if !mutable { try require("let") }
@@ -466,7 +479,8 @@ struct Parser: ~Copyable {
         }
         try require("}")
         guard let item = RootClass(name: owner.text, fields: fields, arguments: args,
-                                   assignments: assignments, mainActor: mainActor) else {
+                                   assignments: assignments, mainActor: mainActor,
+                                   staticInstances: instances) else {
             throw tree.file.error(start, "initializer must assign one matching parameter per stored field")
         }
         try separator()
