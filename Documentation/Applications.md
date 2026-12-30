@@ -450,7 +450,7 @@ audit_partition() {
     for path in "libraries/$folder"/Sources/*.swift
     do
         case "$path" in
-            */message_cache/Sources/SourceNode.swift|*/message_cache/Sources/SourceState.swift|*/message_cache/Sources/SyncState.swift|*/visor_ui/Sources/SessionSelection.swift)
+            */message_cache/Sources/SourceNode.swift|*/message_cache/Sources/SourceState.swift|*/message_cache/Sources/SyncState.swift|*/visor_ui/Sources/SessionSelection.swift|*/visor_ui/Sources/String+Trimmed.swift)
                 set -- "$@" "$path" ;;
             *) set -- "$@" --stock-primary "$path" ;;
         esac
@@ -464,7 +464,7 @@ audit_partition VisorUI visor_ui VisorHeadless
 
 The `imports` attribute supplies FTLS interfaces to the worker.
 MessageCache receives VisorProtocol. VisorUI receives VisorProtocol and
-the FTLS subset of VisorClient. These four files do not call any APIs
+the FTLS subset of VisorClient. These five files do not call any APIs
 from those imports. VisorUI also lists AgentUI, NavigationUI and SwiftUI
 in `mixed_imports`. Bazel checks the names against the Swift modules
 available to the official frontend, including SwiftPM product groups.
@@ -473,12 +473,20 @@ declarations from a name alone. The same limitation applies to the Linux
 toolchain's Synchronization import. The audit compares the ordered paths
 and mixed import names in the command line and worker receipt.
 
+The String extension contributes an internal getter. Stock Swift
+reads its declaration during module emission and calls the getter in
+the FTLS object. Check the hidden definition and its linked symbol.
+
 `SessionSelection` uses an internal synthesized initializer. Check its
 hidden symbol in the object alongside the client link, since the
 manifest lists source functions and omits synthesized methods.
 
 ```sh
-readelf -Ws "$bin/libraries/visor_ui/visor_ui_native/VisorUI.o" | swift-demangle | grep 'VisorUI.SessionSelection.init('
+ui="$bin/libraries/visor_ui/visor_ui_native/VisorUI.o"
+getter='$sSS7VisorUIE7trimmedSSvg'
+readelf -Ws "$ui" | awk -v sym="$getter" '$8 == sym && $4 == "FUNC" && $6 == "HIDDEN" && $7 != "UND" {n++} END {exit n != 1}'
+nm --defined-only "$bin/applications/visor_headless/visor_headless" | grep -F "$getter"
+readelf -Ws "$ui" | swift-demangle | grep 'VisorUI.SessionSelection.init('
 nm "$bin/applications/visor_headless/visor_headless" | swift-demangle | grep -E 'VisorUI.SessionSelection.init|MessageCache.(SourceState|SourceNode|SyncState).init'
 ```
 

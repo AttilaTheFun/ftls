@@ -17,6 +17,7 @@ struct ObjectFile {
         var offset: Int
         var size: Int
         var name: Int
+        var hidden = false
     }
 
     private struct Table {
@@ -74,7 +75,7 @@ struct ObjectFile {
             let start = table.text.count
             let name = decl.symbol
             let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
-            table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol))
+            table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol, hidden: decl.hidden))
             for word in body.words { table.text.u32(word) }
             for site in body.calls {
                 table.calls.append(.init(offset: start + site.offset, symbol: site.symbol))
@@ -98,7 +99,8 @@ struct ObjectFile {
                     let name = call.symbol < bodies.count ? index.declarations[call.symbol].symbol
                         : imports[call.symbol - bodies.count].symbol
                     let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
-                    table.entries.append(Entry(offset: 0, size: 0, name: symbol))
+                    let hidden = call.symbol < bodies.count && index.declarations[call.symbol].hidden
+                    table.entries.append(Entry(offset: 0, size: 0, name: symbol, hidden: hidden))
                 }
                 table.calls[i] = .init(offset: call.offset, symbol: slot)
             }
@@ -344,7 +346,10 @@ struct ObjectFile {
         out.zeroes(24) // STN_UNDEF
         out.append(metadata.locals)
         for (slot, entry) in table.entries.enumerated() {
-            out.words(entry.name, slot < table.definitions ? 0x00010012 : 0x12) // STB_GLOBAL, STT_FUNC
+            // STB_GLOBAL and STT_FUNC allow linking across primaries. Use
+            // STV_HIDDEN for module-internal symbols on both sides of a call.
+            let info = slot < table.definitions ? 0x00010012 : 0x12
+            out.words(entry.name, info | (entry.hidden ? 0x200 : 0))
             out.quads(entry.offset, entry.size)
         }
         out.append(metadata.globals)

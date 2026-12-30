@@ -71,6 +71,7 @@ struct Declaration: Sendable {
     let function: Function
     var signature: Signature
     var linkName: String?
+    var hidden = false
     var recordFlag: String?
     var recordMember: WordRecord.Member?
     var projection: WordRecord.Projection?

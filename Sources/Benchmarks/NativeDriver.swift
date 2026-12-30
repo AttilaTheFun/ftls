@@ -1032,6 +1032,9 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
     try write("First.swift", """
         enum Status: String, CaseIterable { case idle, ready, running, stopped = "arrêt de service 📱", noRoute = "no-route" }
         enum Other { case up, down }
+        extension String {
+            var foldedLabel: String { self.lowercased() }
+        }
         public enum EnumTools {
             public static func name() -> String { Status.noRoute.rawValue }
         }
@@ -1041,6 +1044,7 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
         enum AlmostFull { case \(tags(255)) }
         enum Full { case \(tags(256)) }
         public func identify() -> Int { 42 }
+        public func foldLabel(_ text: String) -> String { text.foldedLabel }
         """)
     let sources = [path("First.swift"), path("Second.swift")]
     let flags = ["-parse-as-library", "-module-name", "EnumLab"]
@@ -1062,6 +1066,12 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(Mirror(reflecting: copy).displayStyle == .enum)
         }
         let expected = ["idle", "ready", "running", "arrêt de service 📱", "no-route"]
+        // The stock compiler sees this internal extension via @testable.
+        // Only the FTLS object supplies the getter.
+        for label in ["", "ABC", String(repeating: "É🪐AZ", count: 32)] {
+            precondition(label.foldedLabel == label.lowercased())
+            precondition(foldLabel(label) == label.lowercased())
+        }
         var cases = Status.allCases
         precondition(cases.map { $0.rawValue } == expected)
         let saved = cases
@@ -1089,6 +1099,17 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
     let compile = [driver] + flags + ["--ftls-runtime", "--fast", "-c"]
     try run(compile + ["-o", path("All.o")] + sources)
     try run(compile + ["-output-file-map", path("split.json")] + sources)
+    // The whole object and First.o define the getter. Second.o calls
+    // it from the same module, so its undefined symbol must be hidden too.
+    for object in [path("All.o")] + split {
+        let symbols = try run(["LC_ALL=C", "readelf", "--wide", "--symbols", object])
+        let rows = symbols.split(separator: "\n").map { $0.split(whereSeparator: \.isWhitespace) }
+            .filter { $0.last == "$sSS7EnumLabE11foldedLabelSSvg" }
+        guard rows.count == 1, let row = rows.first, row.count == 8, row[3] == "FUNC",
+              row[4] == "GLOBAL", row[5] == "HIDDEN", (row[6] == "UND") == (object == split[1]) else {
+            throw Failure("invalid String getter visibility in \(object)")
+        }
+    }
     for objects in [[path("All.o")], split] {
         let runtime = ["Arrays", "Strings"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
         try linkNative(["swiftc", "-I", dir.path, path("main.swift")] + runtime + objects + ["-o", path("client")])

@@ -4075,11 +4075,11 @@ both Chromium builds passed. Native and Worker bytes matched across
 
 ## String defaults in a mixed module
 
-**Verification status.** The development container reported filesystem
-damage after these measurements. Treat the local results in this section
-as provisional until repeated on a clean machine. The repository CI
-covers the mixed toolchain fixture. It does not run VisorHeadless or the
-separate application probes.
+The development container reported filesystem damage after the original
+measurements. The [clean rerun](#clean-application-verification) checked
+the 140-file link and ordinary application behavior. The earlier
+137-file build, debugger traces and separate protocol caller remain
+provisional. Repository CI covers the mixed toolchain fixture.
 
 ARM64 Linux now emits weak hidden functions for omitted nonoptional
 String arguments of supported record initializers. The parameter's
@@ -4107,13 +4107,62 @@ exercised all three generators and 12 bodies in the recovered files.
 Its output matched stock. SwiftPM passed 226 compiler and 50 reference
 tests. Both uncached Bazel tests and 401 Wasm checks passed.
 
+## Clean application verification
+
+On Linux ARM64 with Swift 6.4.2, Bazel 9.4.0 and Node 22.24.0, a clean
+build at FTLS `a581a785` reproduced the VisorHeadless link on Visor
+`0e0ab3e1`. Both builds used the same Swift sources. The audit matched
+each object to a compile action, a link input and a linker argument.
+The FTLS file list, source ownership, direct object list and default
+generator names matched the earlier digests.
+
+| Visor module | FTLS implementations | Stock implementations |
+| --- | ---: | ---: |
+| VisorProtocol | 125 | 5 |
+| VisorServices | 6 | 14 |
+| MessageCache | 3 | 7 |
+| VisorClient | 5 | 64 |
+| VisorUI | 1 | 102 |
+| VisorHeadless, VisorCamera, VisorPasteboard, VisorSpeechModels | 0 | 11 |
+| Total | 140 | 203 |
+
+The mixed executable linked five FTLS objects containing 406 explicit
+functions. All 2,870 strong text symbols and 15 weak default argument
+generators were present. Stock emitted all nine modules. Neither
+executable had a writable executable load segment.
+
+Stock and mixed each passed 95 uncached tests. Three comparisons of
+whole screen responses used the same executables and sorted JSON keys.
+
+1. The first stopped at chat. Only mixed showed “Waiting for approval”.
+   Eight more launches of each build in alternating order all matched
+   the first mixed response. Stock alone produced both states.
+2. The second matched 17 of 18 screens. On turn, stock showed a disabled
+   Send button. Mixed showed Stop and “Thinking…”.
+3. The third matched all 18. For chat and turn, each process supplied
+   three observations. The check selected the first showing “Waiting
+   for approval” and “Thinking…” respectively. Both builds reached
+   each requested state on the first read. The other 16 screens also
+   matched on their first read.
+
+Three other checks reproduced their earlier results on this machine.
+
+- FTLS `a581a785` stopped on the unchanged Game2048 project from Shaker
+  `4d71793f` at 242:30, expecting `->` at the body of `resetGame()`.
+- At `b9e6fd97`, 4,095 row edits matched stock Swift with full memory
+  checks and successful redraws. All 19 traps preserved memory and
+  the same reduced-fuel instance recovered.
+- At `f954a88c`, all 4,554 search results matched byte for byte across
+  stock Swift on ARM64 and WASI and FTLS on ARM64 and Wasm with
+  optimization enabled and disabled.
+
 ### Bounded tuple arrays
 
 Standalone functions can store scalar tuples in a bounded array.
 The new stock comparison exercises 544 selections across empty,
 partial and full grids and 32 copy and update cases with labeled
 components. The two Wasm refusal cases cover a read from an empty
-array and an append beyond capacity. Clean verification is pending.
+array and an append beyond capacity.
 
 This covers the shape of the free-cell list used by Game2048. The
 standalone probe does not run the view's spawn method or reset action.
@@ -4123,7 +4172,7 @@ standalone probe does not run the view's spawn method or reset action.
 A root button can call a parameterless screen method. Calls expand
 before state-write checks, with source locations retained for errors.
 The regression cases compare the resulting Wasm with inline actions,
-including two buttons calling the same method. Verification is pending.
+including two buttons calling the same method.
 
 This is a prerequisite for resetGame. The full method needs further
 work, including calls with arguments and repeated writes to state.
@@ -4136,7 +4185,7 @@ cases cover capacity, duplicate IDs, invalid indices, late traps and
 recovery. The row-search fixture now also nests two searches inside a
 conditional arm and runs a third after the conditional. It checks
 that a skipped arm consumes no search fuel and the following lookup
-starts from the beginning. Clean verification is pending.
+starts from the beginning.
 
 ### Reading an earlier write in a row action
 
@@ -4148,7 +4197,7 @@ An append or indexed replacement can read the result of an earlier
 scalar assignment in the same action. The guest retains that value
 in a local until the complete row passes validation. Regression cases
 cover computed IDs and indices, malformed input cells and recovery
-after a duplicate key. Execution on a clean machine is pending.
+after a duplicate key.
 
 ### Sequential snapshot writes
 
@@ -4160,7 +4209,7 @@ values at its position in the sequence.
 
 Regression cases cover the 128-assignment limit, an overflow before
 an overwrite, fuel exhaustion, repeated toggles and scalar writes
-on both sides of an append. Execution on a clean machine is pending.
+on both sides of an append.
 
 ### Sequential record edits
 
@@ -4176,5 +4225,86 @@ cells. This uses the existing 3.6 representation.
 
 Regression cases cover key reuse, a duplicate before a clear, an invalid
 second index, exhaustion of capacity or fuel and a reset on a full bank.
-Execution on a clean machine is pending. The original Game2048 spawn
-method still needs argument passing, searches and local control flow.
+The [PR 157 check](https://github.com/AttilaTheFun/ftls/actions/runs/52665902303/job/162985307493)
+ran the same tree as `a848851a`. SwiftPM passed 231 compiler tests,
+10 inventory tests and 41 differential tests. The snapshot action and
+trap checks passed with both the SwiftPM and Bazel builds.
+
+The clean browser Worker at that revision passed 11 input cases,
+including eight traps. After a late failure the same guest committed
+32 successive resets with 64 distinct row IDs. The unchanged Game2048
+source now stops at 262:50 on the labeled tuple returned by `plan(_:)`.
+The reset fixture exercises the storage operations. The game's own
+spawn method still needs arguments, searches and local control flow.
+
+## VisorHeadless at fb1113e8
+
+The Linux ARM64 baseline at FTLS `a848851a` links **113 of 345**
+unchanged Visor implementations. The earlier 140 of 343 run used a
+different Visor revision. Both runs used Swift 6.4.2. A disposable
+Bazel overlay assigns primary files without editing the Swift sources.
+The overlay here uses a separate protocol file list from the older
+`--whole-protocol` example in Applications.md.
+
+| Module | Linked through FTLS | Total | First obstacle in a whole-module replay |
+| --- | ---: | ---: | --- |
+| VisorProtocol | 98 | 132 | Tuple switch in `AgentProxyEntryInfo.opens` |
+| VisorServices | 6 | 20 | `@MainActor` on `VisorDictationService` |
+| MessageCache | 3 | 10 | The `MemoryStorage` class |
+| VisorClient | 5 | 69 | `AccountAuthenticator` conformance to `AgentServerAuthenticator` |
+| VisorUI | 1 | 103 | `AccountSection` conformance to `View` |
+| Headless, Camera, Pasteboard, SpeechModels | 0 | 11 | Stock only, no standalone replay |
+
+The first split compiled 121 protocol files through FTLS but failed
+to link. The stock `ContainerStatus+JSON.swift` object needs the
+internal `json` getter and `init(json:)` on both `AgentRouteCatalog`
+and `ContainerAntigravity`. Moving those definitions and their
+dependencies to stock required 23 additional stock primary files.
+The failed split earns no linked coverage.
+
+The successful split links five FTLS objects. The audit traced sources
+through Bazel actions, inputs and linker arguments. It found all 280
+explicit function bodies, 2,121 strong text symbols and 15 weak default
+argument generators. Stock Swift emits all nine modules. Neither
+executable has a writable executable segment.
+
+Both executables passed 95 uncached tests. All 18 first screen reads
+matched. A separate comparison checked the full JSON at approval in
+chat and six ordered states in turn, including both visits to the
+responding state. All seven matched. Six ConnectForm responses and
+152 results from a separately linked Swift caller also matched.
+These checks exercise part of the linked code. The caller and
+standalone compiler replays contribute no files to the total.
+
+### Internal String getters across Swift primary files
+
+Linux ARM64 uses the Swift name and return convention for an internal
+String extension getter returning String. Split objects use hidden
+visibility on its definition and on references from the same module.
+Private and fileprivate members retain local names. The public Swift
+interface excludes the internal member.
+
+The mixed Bazel test calls a trimming getter from a stock primary.
+The native fixture checks ELF symbols and clients of whole and split
+objects. The VisorUI overlay now also selects `String+Trimmed.swift`.
+It has the same blob at Visor `9087f9d6`, `0e0ab3e1` and `fb1113e8`.
+
+At `fb1113e8` that file alone changed compiler. The linked count rose
+from 113 to **114 of 345**, including two of 103 VisorUI files. The
+five FTLS objects now supply 281 explicit functions and 2,122 strong
+text symbols. Stock still emits all nine modules.
+
+Twelve stock VisorUI objects reference the hidden getter. LLDB traced
+the getter during the same six ConnectForm frames before and after the
+change. Each trace recorded 60 calls in the same order, including 22
+from ConnectForm. The traced responses matched the untraced ones.
+Stock and mixed each passed all 95 uncached tests. Their 18 first
+reads, seven named states and 152 separate caller results matched.
+Adding `AgentProxyEntryInfo.swift` in a standalone replay still stops at
+45:19 on the tuple switch.
+
+SwiftPM passed 233 compiler, 10 inventory and 41 differential tests.
+Both Bazel test targets passed uncached. The mixed toolchain test also
+passed with the FTLS worker enabled. The native String checks passed
+with both drivers. Integer and snapshot checks exercised ARM64 and
+Node's Wasm engine, including traps and recovery.

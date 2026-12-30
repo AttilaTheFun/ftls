@@ -14,6 +14,13 @@ public enum SwiftSymbol {
         return "$s" + parent + function + "yAA" + type + "OSgSSF"
     }
 
+    static func stringGetter(module: String, name: String) -> String? {
+        var words = Words()
+        guard isIdentifier(module), isIdentifier(name), name != "_",
+              let parent = words.encode(module), let property = words.encode(name) else { return nil }
+        return "$sSS" + parent + "E" + property + "SSvg"
+    }
+
     static func integerInitializer(module: String, label: String) -> String? {
         var words = Words()
         guard isIdentifier(module), isIdentifier(label), label != "_",
