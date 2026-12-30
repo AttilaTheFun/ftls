@@ -90,7 +90,7 @@ private let box = """
         ("Int) {", "Int) throws {", 3, "throws"),
         ("_ value:", "_ self:", 3, "self"),
         ("final class", "class", 1, "final"), ("class Point", "class Point: Base", 1, "header"),
-        ("public final", "@MainActor public final", 1, "@MainActor"),
+        ("public final", "@MainActor(unsafe) public final", 1, "@MainActor"),
         ("_ value: Int", "_ value: Bool", 3, "initializer"),
         ("self.value = value", "self.value = value; work()", 3, "work"),
         ("self.value = value", "self.value = 42", 3, "value"),
@@ -419,4 +419,118 @@ private let box = """
     let method = "\n    public func right() -> Int { 0 }\n}"
     let clash = String(source.dropLast()) + method
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(clash, to: target) }
+}
+
+private let isolatedCounter = """
+    @MainActor public final class Counter {
+        public let start: Int
+        public var value: Int
+        public init(start: Int, value: Int) { self.start = start; self.value = value }
+        public func increment() -> Int { value = value + 1; return value }
+    }
+    """
+
+@Test func isolatedClassBoundaries() throws {
+    let target = Target.arm64(.linux)
+    let provider = Compiler(module: NativeModule("Cells", runtime: true))
+    var session = provider.makeSession()
+    let cells = SourceFile(name: "Cells.swift", source: isolatedCounter)
+    session.update(cells)
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 117)
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for invalid in [json.replacingOccurrences(of: "\"version\":117", with: "\"version\":116"),
+                    json.replacingOccurrences(of: "\"mainActor\":true", with: "\"mainActor\":false")] {
+        let bad = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try bad.swiftDeclarations() }
+    }
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(json.utf8))
+    #expect(try decoded.swiftDeclarations().contains("@_Concurrency.MainActor final public class"))
+    let client = Compiler(module: NativeModule("Access", dependencies: [decoded], runtime: true))
+    let read = "public func read(_ p: Counter) -> Int { p.start }"
+    _ = try provider.compile(sources: [cells, SourceFile(name: "Use.swift", source: read)], to: target)
+    for source in [
+        "public func make() -> Counter { Counter(start: 0, value: 1) }",
+        "public func get(_ p: Counter) -> Int { p.value }",
+        "public func set(_ p: Counter) -> Int { p.value = 1; return 0 }",
+        "public func run(_ p: Counter) -> Int { p.increment() }", read
+    ] {
+        for imported in [false, true] where imported || source != read {
+            let compiler = imported ? client : provider
+            do {
+                _ = try compiler.compile((imported ? "import Cells" : isolatedCounter) + "\n" + source, to: target)
+                Issue.record("accepted \(source), imported: \(imported)")
+            } catch let error as CompilerDiagnostic {
+                #expect(error.message.contains("@MainActor"), "\(error)")
+            }
+        }
+    }
+    let ext = "import Cells\nextension Counter { func bypass() -> Int { 1 } }"
+    #expect(throws: CompilerDiagnostic.self) { try client.compile(ext, to: target) }
+    for bad in ["@MainActor " + isolatedCounter, "typealias MainActor = Int\n" + isolatedCounter,
+                isolatedCounter.replacingOccurrences(of: "return value }", with: "return value }\n    deinit {}")] {
+        #expect(throws: CompilerDiagnostic.self) { try provider.compile(bad, to: target) }
+    }
+}
+
+@Test func shadowedClassIsolation() throws {
+    let target = Target.arm64(.linux)
+    var session = Compiler(module: NativeModule("Aliases", runtime: true)).makeSession()
+    let source = "public enum MainActor { public static func number() -> Int { 3 } }"
+    session.update(SourceFile(name: "Aliases.swift", source: source))
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let module = try #require(snapshot)
+    let client = Compiler(module: NativeModule("Cells", dependencies: [module], runtime: true))
+    _ = try client.compile(isolatedCounter, to: target)
+    do {
+        _ = try client.compile("import Aliases\n" + isolatedCounter, to: target)
+        Issue.record("accepted a shadowed attribute")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.message.contains("shadowed @MainActor"))
+    }
+    let shared = "@MainActor public final class Shared { public static let shared = Shared() }"
+    do {
+        _ = try client.compile(shared, to: target)
+        Issue.record("accepted static class storage")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.message.contains("static class members"))
+    }
+}
+
+@Test func isolatedStoredReferences() throws {
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let target = Target.arm64(.linux)
+    let types = point + "\n" + isolatedCounter + "\n" + """
+        @MainActor public final class Box {
+            public let plain: Point
+            public let other: Counter
+            public init(_ plain: Point, _ other: Counter) { self.plain = plain; self.other = other }
+            public func update() -> Int { other.increment() }
+        }
+        """ + "\n"
+    _ = try compiler.compile(types + "public func read(_ b: Box) -> Counter { b.other }", to: target)
+    for body in ["b.plain.value", "b.other.value", "b.other.increment()", "b.update()"] {
+        let source = types + "public func read(_ b: Box) -> Int { \(body) }"
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: target) }
+    }
+}
+
+@Test func addingClassIsolationInvalidatesClient() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    var session = compiler.makeSession()
+    let plain = SourceFile(name: "Class.swift", source: isolatedCounter.replacingOccurrences(of: "@MainActor ", with: ""))
+    session.update(plain)
+    session.update(SourceFile(name: "Use.swift", source: "public func read(_ p: Counter) -> Int { p.value }"))
+    _ = try session.typeCheck(for: target)
+    let bytes = try session.compile(to: target).bytes
+    session.update(SourceFile(name: plain.name, source: isolatedCounter))
+    #expect(throws: CompilerDiagnostic.self) { try session.typeCheck(for: target) }
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    session.update(plain)
+    let restored = try session.compile(to: target).bytes
+    #expect(restored == bytes)
 }

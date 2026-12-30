@@ -92,9 +92,10 @@ while these features are missing.
    support dynamic exclusivity across modules. [User deinitializers](Progress.md#user-deinitializers-on-linux-arm64)
    run before stored fields are released. [Final instance methods](Progress.md#final-instance-methods-on-linux-arm64)
    work across modules, including [multiple fields and labeled initialization](Progress.md#class-storage-and-labeled-initialization-on-linux-arm64).
-   Follow VisorNotificationHandler through synchronous MainActor classes,
-   defaults, String and optional storage, then restricted setters. Check
-   isolation at calls across module boundaries. Cover nonescaping
+   [Synchronous MainActor classes](Progress.md#synchronous-mainactor-classes-on-linux-arm64)
+   now check isolation across module boundaries. Follow VisorNotificationHandler
+   through defaults, String and optional storage, restricted setters and the
+   shared instance. Cover nonescaping
    closures before storing escaping callbacks. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add

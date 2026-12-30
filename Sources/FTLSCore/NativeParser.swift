@@ -105,7 +105,7 @@ struct Parser: ~Copyable {
             if let entry, token.text != "struct" && token.text != "enum" {
                 throw tree.file.error(entry, "@main requires a supported top-level struct or enum")
             }
-            if let mainActor, token.text != "protocol" {
+            if let mainActor, token.text != "protocol", token.text != "final" {
                 guard ["func", "struct", "enum", "extension"].contains(token.text) else {
                     throw error("unsupported @MainActor declaration")
                 }
@@ -115,7 +115,7 @@ struct Parser: ~Copyable {
                 guard isPublic && token.text == "final" else {
                     throw error("expected a public final root class")
                 }
-                try rootClass()
+                try rootClass(mainActor: mainActor != nil)
                 try separator(atTopLevel: true)
                 continue
             }
@@ -398,7 +398,7 @@ struct Parser: ~Copyable {
         return try name()
     }
 
-    private mutating func rootClass() throws {
+    private mutating func rootClass(mainActor: Bool) throws {
         try require("final")
         try require("class")
         let owner = try className()
@@ -408,6 +408,7 @@ struct Parser: ~Copyable {
         while true {
             guard try take("public") else { throw error("expected public class member, found '\(token.text)'") }
             if token.text == "init" { break }
+            if token.text == "static" { throw error("static class members are unsupported") }
             guard fields.count < 8 else { throw error("expected at most eight stored class fields") }
             let mutable = try take("var")
             if !mutable { try require("let") }
@@ -453,7 +454,8 @@ struct Parser: ~Copyable {
             try separator()
         }
         try require("}")
-        guard let item = RootClass(name: owner.text, fields: fields, arguments: args, assignments: assignments) else {
+        guard let item = RootClass(name: owner.text, fields: fields, arguments: args,
+                                   assignments: assignments, mainActor: mainActor) else {
             throw tree.file.error(start, "initializer must assign one matching parameter per stored field")
         }
         try separator()
@@ -469,6 +471,7 @@ struct Parser: ~Copyable {
             guard !destroyed, token.text == "deinit" else {
                 throw error("unsupported additional class member '\(token.text)'")
             }
+            guard !mainActor else { throw error("user deinit on a @MainActor class is unsupported") }
             destroyed = true
             let start = token.offset
             try advance()

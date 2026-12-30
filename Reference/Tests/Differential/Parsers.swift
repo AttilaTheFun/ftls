@@ -1883,3 +1883,28 @@ func applicationSources() throws {
         #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
     }
 }
+
+@Test func isolatedFinalClasses() throws {
+    let source = """
+        @MainActor public final class Counter {
+            public var value: Int
+            public init(_ value: Int) { self.value = value }
+            public func increment() -> Int { value = value + 1; return value }
+        }
+        """
+    let file = SourceFile(name: "Cells.swift", source: source)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses.first?.mainActor == true)
+    #expect(a.rootClasses == b.rootClasses)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
+    #expect(native == reference)
+    for bad in ["@MainActor " + source, source.replacingOccurrences(of: "@MainActor", with: "@MainActor(unsafe)"),
+                source.replacingOccurrences(of: "return value }", with: "return value }\n    deinit {}")] {
+        let invalid = SourceFile(name: "Bad.swift", source: bad)
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(invalid) }
+        #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(invalid) }
+    }
+}

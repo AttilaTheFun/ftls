@@ -60,7 +60,7 @@ private struct Adapter: ~Copyable {
 
     var operators = OperatorTable.standardOperators
 
-    mutating func rootClass(_ decl: ClassDeclSyntax) throws {
+    mutating func rootClass(_ decl: ClassDeclSyntax, mainActor: Bool) throws {
         guard decl.modifiers.map(\.trimmedDescription) == ["public", "final"],
               decl.genericParameterClause == nil, decl.genericWhereClause == nil,
               decl.inheritanceClause == nil, RootClass.accepts(decl.name.text) else {
@@ -70,6 +70,9 @@ private struct Adapter: ~Copyable {
         var fields: [RootClass.Field] = [], offsets: [Int] = []
         for member in members {
             guard let storage = member.decl.as(VariableDeclSyntax.self) else { break }
+            if let modifier = storage.modifiers.first(where: { $0.name.text == "static" }) {
+                throw error(modifier, "static class members are unsupported")
+            }
             guard let binding = storage.bindings.first,
                   let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
                   let type = binding.typeAnnotation?.type.as(IdentifierTypeSyntax.self)?.name,
@@ -111,7 +114,8 @@ private struct Adapter: ~Copyable {
         }
         header.append("}")
         guard initDecl.tokens(viewMode: .sourceAccurate).map(\.text) == header,
-              let item = RootClass(name: decl.name.text, fields: fields, arguments: args, assignments: assignments) else {
+              let item = RootClass(name: decl.name.text, fields: fields, arguments: args,
+                                   assignments: assignments, mainActor: mainActor) else {
             throw error(initDecl, "expected one matching initializer parameter per stored field")
         }
         var destroyed = false
@@ -129,6 +133,7 @@ private struct Adapter: ~Copyable {
                   destructor.effectSpecifiers == nil, let body = destructor.body else {
                 throw error(member, "expected a synchronous deinitializer or public instance method")
             }
+            guard !mainActor else { throw error(member, "user deinit on a @MainActor class is unsupported") }
             destroyed = true
             let code = try block(body)
             tree.functions.append(Function(name: "deinit.body", offset: destructor.deinitKeyword.offset, parameters: [],
@@ -211,8 +216,9 @@ private struct Adapter: ~Copyable {
 
     mutating func declaration(_ item: CodeBlockItemSyntax) throws {
         if let decl = item.item.as(ClassDeclSyntax.self) {
-            if decl.attributes.isEmpty { try rootClass(decl) }
-            else { try observationClass(decl) }
+            if decl.attributes.isEmpty || spelling(decl.attributes) == "@MainActor" {
+                try rootClass(decl, mainActor: !decl.attributes.isEmpty)
+            } else { try observationClass(decl) }
             return
         }
         if item.item.is(MacroDeclSyntax.self) {
