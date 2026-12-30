@@ -107,7 +107,87 @@ private let box = """
         }
     }
     for extra in [point, "struct Point {}", "typealias Int = Bool", "public protocol Point {}",
-                  "func build() -> Point { Point(2) }", "extension Point { func read() -> Int { value } }"] {
+                  "func build() -> Point { Point(value: 2) }", "extension Point { func read() -> Int { value } }"] {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(point + "\n" + extra, to: .arm64(.linux)) }
     }
+}
+
+@Test func borrowedClassArguments() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Cells", runtime: true))
+    let types = SourceFile(name: "Types.swift", source: point + "\n" + box)
+    let functions = SourceFile(name: "Helpers.swift", source: """
+        public func checked(_ p: Point, _ fail: Bool, _ error: any Error) throws -> Point {
+            let first = Box(p)
+            if fail { throw error }
+            return first.item
+        }
+        public func chosen(_ box: Box, _ existing: Bool) -> Point {
+            guard existing else { return Point(0) }
+            return box.item
+        }
+        """)
+    var session = compiler.makeSession()
+    session.update(functions)
+    session.update(types)
+    let initial = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 113)
+    #expect(api.exports.map(\.symbol) == ["$s5Cells7checkedyAA5PointCAD_Sbs5Error_ptKF", "$s5Cells6chosenyAA5PointCAA3BoxC_SbtF"])
+    let bytes = try JSONEncoder().encode(api)
+    let restored = try JSONDecoder().decode(ModuleInterface.self, from: bytes)
+    #expect(restored == api)
+    #expect(try restored.swiftDeclarations().contains(" throws -> "))
+    for (from, to) in [("113", "112"), ("_ptKF", "_ptF"), ("\"throwing\":true", "\"throwing\":false"),
+                       ("\"Point\":\"Cells\"", "\"Point\":\"Other\"")] {
+        let raw = String(decoding: bytes, as: UTF8.self)
+        let changed = raw.replacingOccurrences(of: from, with: to)
+        #expect(changed != raw)
+        let forged = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try forged.swiftDeclarations() }
+    }
+    var objects: [String: String] = [:]
+    try session.emitObjects { file, bytes in objects[file] = String(decoding: bytes, as: UTF8.self) }
+    let code = try #require(objects[functions.name])
+    for symbol in ["swift_retain", "swift_release", "swift_willThrow", "$s5Cells3BoxC4itemAA5PointCvg"] {
+        #expect(code.contains(symbol))
+    }
+    let changed = SourceFile(name: functions.name, source: functions.source.replacingOccurrences(of: "Point(0)", with: "Point(42)"))
+    session.update(changed)
+    let edited = try session.compile(to: target)
+    #expect(try edited.bytes == compiler.compile(sources: [changed, types], to: target).bytes)
+    #expect(edited.bytes != initial.bytes)
+    session.update(SourceFile(name: functions.name, source: functions.source.replacingOccurrences(of: "throws ", with: "")))
+    do {
+        _ = try session.compile(to: target)
+        Issue.record("throw in nonthrowing function")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.line == 3 && error.message.contains("throw"))
+    }
+    #expect(session.moduleInterface == nil)
+    session.update(functions)
+    let recovered = try session.compile(to: target)
+    #expect(recovered.bytes == initial.bytes)
+
+    let caller = Compiler(configuration: .init(typeChecking: .compatible),
+                          module: NativeModule("API", dependencies: [restored], runtime: true))
+    let source = """
+        import Cells
+        public func fetch(_ box: Box, _ fail: Bool, _ error: any Error) throws -> Point {
+            let copy = Box(box.item)
+            return try checked(copy.item, fail, error)
+        }
+        """
+    let data = try caller.compile(source, to: target)
+    #expect(String(decoding: data, as: UTF8.self).contains("$s3API5fetchy5Cells5PointCAC3BoxC_Sbs5Error_ptKF"))
+    for (token, replacement) in [("try checked", "checked"), ("try checked", "try? checked"),
+                                 ("copy.item", "copy.missing"), ("copy.item", "copy"),
+                                 ("import Cells", ""), ("throw", "rethrow")] {
+        let bad = source.replacingOccurrences(of: token, with: replacement)
+        #expect(throws: CompilerDiagnostic.self) { try caller.compile(bad, to: target) }
+    }
+    let sibling = SourceFile(name: "Other.swift", source: "import Cells")
+    let missing = SourceFile(name: "Missing.swift", source: "func leak(_ p: Point) -> Point { p }")
+    #expect(throws: CompilerDiagnostic.self) { try caller.compile(sources: [sibling, missing], to: target) }
 }

@@ -533,7 +533,7 @@ public enum SwiftSymbol {
 
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
                        parameters: [String], result: String, instance: Bool = false, recordOwner: String? = nil,
-                       protocolOwner: String? = nil) -> String? {
+                       protocolOwner: String? = nil, classes: [String: String] = [:], throwing: Bool = false) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
               labels.allSatisfy(isIdentifier) else { return nil }
@@ -558,13 +558,17 @@ public enum SwiftSymbol {
                 }
             }
         }
-        if parameters.count == 1, parameters[0].hasPrefix("any ") {
+        if parameters.count == 1, parameters[0].hasPrefix("any "), classes.isEmpty {
             let protocolName = String(parameters[0].dropFirst(4))
             guard owner == nil, !instance, labels == ["_"], result == "Bool",
                   isIdentifier(protocolName), let type = words.encode(protocolName) else { return nil }
             return text + "SbAA" + type + "_pF"
         }
         var encoder = Types(words: words, next: words.seen.count + (owner == nil ? 0 : 1))
+        if !classes.isEmpty {
+            encoder.classes = classes
+            encoder.modules[module] = 0
+        }
         if let (first, second) = optionalStringPair(result) {
             guard parameters == ["String"], labels == ["_"], let a = words.encode(first),
                   let b = words.encode(second) else { return nil }
@@ -583,7 +587,7 @@ public enum SwiftSymbol {
                 encoder.tokens.append(.literal("t"))
             }
         } else { encoder.tokens.append(.literal("y")) }
-        return text + encoder.render() + (owner == nil || instance ? "F" : "FZ")
+        return text + encoder.render() + (throwing ? "K" : "") + (owner == nil || instance ? "F" : "FZ")
     }
 
     private static func standard(_ type: String) -> String? {
@@ -610,6 +614,8 @@ public enum SwiftSymbol {
         var next: Int
         var positions: [String: Int] = [:]
         var tokens: [Token] = []
+        var classes: [String: String] = [:]
+        var modules: [String: Int] = [:]
 
         mutating func append(_ type: String) -> Bool {
             if let code = standard(type) {
@@ -625,7 +631,27 @@ public enum SwiftSymbol {
                 }
                 return true
             }
+            if let module = classes[type] {
+                if let index = modules[module] {
+                    guard index < 26 else { return false }
+                    tokens.append(.reference(index))
+                } else {
+                    guard let encoded = words.encode(module) else { return false }
+                    tokens.append(.literal(encoded))
+                    modules[module] = next
+                    next += 1
+                }
+                guard let encoded = words.encode(type) else { return false }
+                tokens.append(.literal(encoded + "C"))
+                positions[type] = next + 1
+                next += 2
+                return true
+            }
             switch type {
+            case "any Error" where !classes.isEmpty:
+                guard let encoded = words.encode("Error") else { return false }
+                tokens.append(.literal("s" + encoded + "_p"))
+                next += 1
             case "Date":
                 guard let module = words.encode("FoundationEssentials"), let date = words.encode("Date") else { return false }
                 tokens.append(.literal(module + date + "V"))

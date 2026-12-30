@@ -30,6 +30,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         var storedText: Bool?
         var mainActor: Bool?
         var classBound: Bool?
+        var classModules: [String: String]?
+        var throwing: Bool?
         var qualifiedName: String { enumOwner.map { $0 + "." + name } ?? name }
 
         public init(name: String, labels: [String], parameters: [String], result: String, symbol: String,
@@ -43,11 +45,27 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
 
         var borrowedProtocol: String? {
-            guard parameters.count == 1, parameters[0].hasPrefix("any ") else { return nil }
+            guard classModules == nil, parameters.count == 1, parameters[0].hasPrefix("any ") else { return nil }
             return String(parameters[0].dropFirst(4))
         }
 
         func signature(on platform: ARM64Platform) -> Signature? {
+            if let classes = classModules {
+                guard platform == .linux, !classes.isEmpty, enumOwner == nil, labels.count == parameters.count,
+                      parameters.count <= 8, throwing != false, throwing == nil || classes[result] != nil,
+                      result != "any Error", parameters.count(where: { $0 == "any Error" }) <= 1 else { return nil }
+                func lane(_ type: String) -> Scalar? {
+                    if classes[type] != nil || type == "any Error" { return .nativeUInt }
+                    if type == "Bool" { return .bool }
+                    if type == "Int" { return .nativeInt }
+                    return nil
+                }
+                let inputs = parameters.compactMap(lane)
+                guard inputs.count == parameters.count, let output = lane(result) else { return nil }
+                return Signature(parameters: inputs, result: output, moreResults: throwing == true ? [.nativeUInt] : [],
+                                 swiftError: throwing == true)
+            }
+            guard throwing == nil else { return nil }
             if borrowedProtocol != nil {
                 guard platform == .linux, labels == ["_"], result == "Bool", enumOwner == nil,
                       name != "_", isIdentifier(name) else { return nil }
@@ -194,15 +212,19 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         self.integerLabels = integerLabels.isEmpty ? nil : integerLabels
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
-        self.version = !rootClasses.isEmpty ? 112 : Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords,
-                                   integers: self.integerLabels, unions: self.unions, protocols: self.protocols)
+        self.version = Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords,
+                                   integers: self.integerLabels, unions: self.unions, protocols: self.protocols,
+                                   classes: self.rootClasses)
         self.name = name
         self.platform = platform
         self.exports = exports
     }
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
-                               integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+                               integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
+                               classes: [RootClass]?) -> Int {
+        if exports.contains(where: { $0.classModules != nil }) { return 113 }
+        if classes != nil { return 112 }
         if protocols?.contains(where: { decl in
             decl.forwardingMethods != nil || decl.requirements.contains { req in
                 req.parameters.contains { $0.type == "[String:String]" }
@@ -412,8 +434,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 throw file.error(0, "invalid nested layout")
             }
         }
-        let expected = rootClasses != nil ? 112 : Self.format(exports: exports, enums: rawEnums, records: wordRecords,
-                                   integers: integerLabels, unions: unions, protocols: protocols)
+        let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords,
+                                   integers: integerLabels, unions: unions, protocols: protocols, classes: rootClasses)
         if let integerLabels {
             guard platform == .linux, !integerLabels.isEmpty, Set(integerLabels).count == integerLabels.count,
                   integerLabels.allSatisfy({ $0 != "exactly" && SwiftSymbol.integerInitializer(module: name, label: $0) != nil }) else {
@@ -641,7 +663,24 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
             }
         }
+        var classOrigins = Dictionary(uniqueKeysWithValues: (rootClasses ?? []).map { ($0.name, name) })
         for fn in exports {
+            if let classes = fn.classModules {
+                for (type, origin) in classes {
+                    guard isIdentifier(origin), isIdentifier(type), origin != "Swift", origin != "_", origin != type,
+                          !["String", "Optional", "Array", "Dictionary", "Swift"].contains(type),
+                          RootClass.accepts(type), Scalar.resolve(type, .arm64(.linux)) == nil,
+                          fn.parameters.contains(type) || fn.result == type,
+                          classOrigins[type] == origin || (origin != name && classOrigins[type] == nil && !owners.contains(type))
+                    else { throw file.error(0, "invalid class origin '\(type)'") }
+                    classOrigins[type] = origin
+                }
+                guard SwiftSymbol.encode(module: name, enumOwner: nil, name: fn.name, labels: fn.labels,
+                                         parameters: fn.parameters, result: fn.result, classes: classes,
+                                         throwing: fn.throwing == true) == fn.symbol else {
+                    throw file.error(0, "invalid class function symbol '\(fn.name)'")
+                }
+            }
             if let bound = fn.classBound, !bound || fn.borrowedProtocol == nil {
                 throw file.error(0, "invalid class-bound export '\(fn.name)'")
             }
@@ -675,7 +714,10 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     /// is generated by that compiler. Calls resolve to the FTLS object.
     public func swiftDeclarations() throws -> String {
         try validate()
+        let classes = Set(exports.flatMap { $0.classModules?.keys.map { $0 } ?? [] })
         func spelling(_ type: String) -> String {
+            if type == "any Error" && !classes.isEmpty { return "any Swift.Error" }
+            if classes.contains(type) { return "`\(type)`" }
             if type.hasPrefix("any ") { return "any `\(type.dropFirst(4))`" }
             if let (first, second) = SwiftSymbol.optionalStringPair(type) {
                 return "(`\(first)`: Swift.String, `\(second)`: Swift.String)?"
@@ -685,6 +727,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             return "Swift." + type
         }
         var text = "// FTLS scalar declarations for \(name)\n"
+        let origins = Set(exports.flatMap { $0.classModules?.values.map { $0 } ?? [] })
+        for origin in origins.sorted() where origin != name { text += "import \(origin)\n" }
         if wordRecords?.contains(where: { $0.dateMask != nil }) == true { text += "import FoundationEssentials\n" }
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
@@ -757,8 +801,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             let prefix = member ? "  " : ""
             let modifier = member ? "static " : ""
             let isolation = fn.mainActor == true ? "@_Concurrency.MainActor " : ""
+            let effect = fn.throwing == true ? " throws" : ""
             return prefix + "@_silgen_name(\"\(fn.symbol)\")\n" +
-                prefix + isolation + "public \(modifier)func `\(fn.name)`(\(args)) -> \(spelling(fn.result))\n"
+                prefix + isolation + "public \(modifier)func `\(fn.name)`(\(args))\(effect) -> \(spelling(fn.result))\n"
         }
         for fn in exports {
             if let owner = fn.enumOwner {
@@ -1383,8 +1428,13 @@ extension Index {
                     continue
                 }
                 let owner = fn.kind == .typeMethod && namespaces.contains(fn.owner) ? fn.owner : nil
+                var classes: [String: String] = [:]
+                for type in types + [fn.result] {
+                    if let entry = values?.classes[type] { classes[type] = entry.module }
+                }
                 let mangled = SwiftSymbol.encode(module: module.name, enumOwner: owner, name: name,
-                                                 labels: labels, parameters: types, result: fn.result)
+                                                 labels: labels, parameters: types, result: fn.result,
+                                                 classes: classes, throwing: fn.isThrowing)
                 if owner != nil && mangled == nil {
                     throw tree.file.error(fn.offset, "unsupported Swift static method symbol")
                 }
@@ -1392,6 +1442,11 @@ extension Index {
                 var item = ModuleInterface.Export(name: name, labels: labels, parameters: types,
                                                   result: fn.result, symbol: symbol, enumOwner: owner)
                 if fn.mainActorOffset != nil { item.mainActor = true }
+                if !classes.isEmpty {
+                    guard mangled != nil else { throw tree.file.error(fn.offset, "unsupported class function name") }
+                    item.classModules = classes
+                    item.throwing = fn.isThrowing ? true : nil
+                }
                 if values?.functions[slot].borrowedGetter?.layout == .classBound { item.classBound = true }
                 let managed = (types + [fn.result]).contains { $0 == "String" || $0 == "String?" || $0.first == "[" }
                 guard module.runtime || !managed,
@@ -1459,6 +1514,7 @@ extension Index {
 }
 
 struct ImportedFunction: Sendable {
+    var referenceAPI: ModuleInterface.Export?
     let module: String
     let name: String
     let symbol: String
@@ -1479,6 +1535,7 @@ struct ImportedFunction: Sendable {
 
     init(module: String, export: ModuleInterface.Export, signature: Signature) {
         self.module = module
+        if export.classModules != nil { referenceAPI = export }
         stringParameters = Set(export.parameters.indices.filter { ["String", "String?"].contains(export.parameters[$0]) })
         for (i, type) in export.parameters.enumerated() {
             arrayParameters[i] = ArrayElement(rawValue: type.hasSuffix("?") ? String(type.dropLast()) : type)

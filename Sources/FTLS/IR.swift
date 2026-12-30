@@ -49,6 +49,11 @@ struct Signature: Hashable, Sendable {
     var swiftOptional = false
     var swiftString = false
     var swiftTuple = false
+    // The last logical operand of a class entry is Swift self (x20).
+    // A throwing call carries a second result through swifterror (x21).
+    enum Context: Hashable, Sendable { case instance, willThrow }
+    var context: Context?
+    var swiftError = false
     // A native record array operation passes a contiguous slice of the
     // evaluation stack to a generic Swift helper, before type metadata.
     enum RecordBuffer: Hashable, Sendable { case read, append }
@@ -60,7 +65,7 @@ struct Signature: Hashable, Sendable {
     // FTLS keeps an explicit tag, including inside a private Swift function.
     var nullableTags: UInt32 = 0
     var nullableResult = false
-    var indirectResult: Bool { resultCount > 1 && !swiftOptional && !swiftString && !swiftTuple && !nullableResult }
+    var indirectResult: Bool { resultCount > 1 && !swiftOptional && !swiftString && !swiftTuple && !swiftError && !nullableResult }
 
     var resultCount: Int { result == .void ? 0 : 1 + moreResults.count }
 

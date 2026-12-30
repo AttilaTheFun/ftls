@@ -86,8 +86,9 @@ while these features are missing.
    The application now links 155 implementations plus four descriptor-only
    files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
    exercise one-word storage, strong fields and destruction in a
-   stock client. Next, check cleanup on every exit from generated
-   class-valued code. Enforce exclusive access before enabling mutable
+   stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)
+   check borrowed and owned returns, cleanup across control flow and
+   propagation of thrown errors. Enforce exclusive access before enabling mutable
    properties. Add user initialization and destruction, then final and
    virtual calls. Cover nonescaping closures before storing escaping callbacks.
    Test with address and thread sanitizers where supported. Then add

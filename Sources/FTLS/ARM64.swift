@@ -419,13 +419,32 @@ struct ARM64: ~Copyable {
         if let witness {
             witnessBool(slot, layout: witness)
         } else {
+            if callee.context == .instance {
+                // Only a getter or single-argument allocator. No stack arguments.
+                code.adjustStack(16, allocate: true)
+                code.access(20, .nativeUInt, 0, load: false)
+                code.move(20, Reg(callee.parameters.count - 1), .nativeUInt)
+            }
+            if callee.context == .willThrow { code.move(21, 0, .nativeUInt) }
+            if callee.swiftError { code.emit(0xaa1f03f5) } // mov x21, xzr
             code.calls.append(.init(offset: code.words.count * 4, symbol: slot))
             code.emit(0x94000000)
+            if callee.context == .willThrow { code.emit(0xaa1f03f5) }
+            if callee.context == .instance {
+                code.access(20, .nativeUInt, 0, load: true)
+                code.adjustStack(16, allocate: false)
+            }
         }
         for i in 0..<live {
             code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
         }
-        if callee.nullableResult {
+        if callee.swiftError {
+            code.move(register(first, callee.result), 0, callee.result)
+            push(callee.result)
+            code.move(register(first + 1, .nativeUInt), 21, .nativeUInt)
+            push(.nativeUInt)
+            code.emit(0xaa1f03f5)
+        } else if callee.nullableResult {
             // A pair of Strings uses the first object word for Optional.none.
             let object = Reg(min(1, callee.moreResults.count - 1))
             let flag = code.compare(.ne, .u64, object, 31)
@@ -698,7 +717,12 @@ struct ARM64: ~Copyable {
             case .call(let slot): call(slot)
             case .witnessBool(let slot, let layout): call(slot, witness: layout)
             case .exit:
-                if signature.nullableResult {
+                if signature.swiftError {
+                    let error = pop()
+                    code.move(21, error, .nativeUInt)
+                    let result = pop()
+                    code.move(0, result, signature.result)
+                } else if signature.nullableResult {
                     // Nil is created with a zero payload. An incoming nil
                     // may have unspecified count bits, but its object word
                     // remains null through copies and forwarding.

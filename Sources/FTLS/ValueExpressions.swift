@@ -181,7 +181,14 @@ extension ValueChecker {
         case .conditional: return try conditionalExpr(id, expected)
         case .selection: return try selectionExpr(id, expected)
         case .tryExpr where info.function.isThrowing:
-            throw error(id, "only the first String decode may throw in an enum initializer")
+            guard !info.initializer else { throw error(id, "only the first String decode may throw in an enum initializer") }
+            guard name.isEmpty, localName == nil, !inDefault, let inner = tree.children(id).first else {
+                throw error(id, "unsupported try expression")
+            }
+            let previous = trying
+            trying = true
+            defer { trying = previous }
+            return try expr(inner, expected: expected)
         default: throw error(id, "expected a value expression")
         }
     }
@@ -278,6 +285,17 @@ extension ValueChecker {
             return scalar(.nativeInt)
         }
         let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
+        if case .object(let owner) = value.type {
+            guard let entry = index.classes[owner], entry.item.field == name, let field = resolve(entry.item.type) else {
+                throw error(id, "unknown stored class property '\(name)'")
+            }
+            push(value)
+            body.code.append(.call(index.functions.count + entry.getter))
+            let result = allocate(field)
+            pop(result)
+            if index.managed(field) { return try acceptOwned(result, at: id) }
+            return result
+        }
         if name == "removingPercentEncoding", value.type == .string, tree.importsFoundation {
             stringCall(.percentDecode, value)
             let result = allocate(.optional(.string))
@@ -648,6 +666,7 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .object: throw error(id, "class equality requires a supported Equatable conformance")
         case .collection(let item, let keyed):
             let custom = index.overloads["=="]?.contains {
                 index.functions[$0].parameters.map(\.type) == [.record(item), .record(item)]

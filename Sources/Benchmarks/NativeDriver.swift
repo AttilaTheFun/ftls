@@ -1203,6 +1203,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     #if os(Linux)
     try verifyEnumWitnesses(root, temp, driver)
     try verifyRootClasses(temp, driver)
+    try verifyReferenceCalls(temp, driver)
     try verifyRawEnums(root, temp, driver)
     #endif
 }

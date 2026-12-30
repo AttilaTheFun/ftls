@@ -83,7 +83,21 @@ struct ObjectFile {
             }
         }
         let imports = index.values?.imports ?? []
-        if range != nil {
+        let classOperations = index.values?.classOperations ?? 0..<0
+        var classCalls: [(offset: Int, symbol: String)] = []
+        if !classOperations.isEmpty {
+            // The metadata writer also defines initializers and accessors.
+            // Resolve these calls there so a whole object never imports its
+            // own definitions or publishes unused class operations.
+            let count = bodies.count
+            table.calls.removeAll { site in
+                let slot = site.symbol - count
+                guard classOperations.contains(slot) else { return false }
+                classCalls.append((site.offset, imports[slot].symbol))
+                return true
+            }
+        }
+        if range != nil || !classOperations.isEmpty {
             // Calls use module-wide indices. A file defines only its own
             // range and has undefined entries for other symbols it uses.
             var external: [Int: Int] = [:]
@@ -112,7 +126,7 @@ struct ObjectFile {
             }
         }
         var metadata = ELFMetadata()
-        if platform == .linux, let api = index.interface, api.version >= 2 || !index.byteEnums.isEmpty {
+        if platform == .linux, let api = index.interface, api.version >= 2 || !index.byteEnums.isEmpty || !classCalls.isEmpty {
             // Emit one descriptor per namespace, including for split-object
             // builds. The file defining the first exported method owns it.
             let included = range.map { slots in Set(slots.map { index.declarations[$0].symbol }) }
@@ -270,6 +284,9 @@ struct ObjectFile {
                                     optional: decl.function.result == "Int?",
                                     text: &table.text, strings: &table.strings)
             }
+        }
+        for site in classCalls {
+            metadata.classCall(site.symbol, at: site.offset, strings: &table.strings)
         }
         guard metadata.pendingFallbacks.isEmpty else {
             throw SourceFile(name: "<module>", source: "").error(0, "missing static decoding addressor")

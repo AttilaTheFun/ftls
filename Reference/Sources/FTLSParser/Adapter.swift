@@ -738,6 +738,10 @@ private struct Adapter: ~Copyable {
                 }
                 parts.append(try block(g.body))
                 items.append(tree.append(.guardStmt, at: base + g.offset, children: parts))
+            } else if let statement = item.item.as(ThrowStmtSyntax.self) {
+                tree.needsValues = true
+                let value = try expr(statement.expression)
+                items.append(tree.append(.throwStmt, at: base + statement.offset, children: [value]))
             } else if let r = item.item.as(ReturnStmtSyntax.self) {
                 var values: [NodeID] = []
                 if let e = r.expression { values.append(try expr(e)) }

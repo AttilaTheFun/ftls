@@ -908,6 +908,11 @@ struct Parser: ~Copyable {
             }
             try require("}")
             return tree.switchNode(at: first.offset, subject: subject, arms: arms)
+        case "throw":
+            tree.needsValues = true
+            try advance()
+            let error = try expression().id
+            return tree.append(.throwStmt, at: first.offset, children: [error])
         case "return":
             try advance()
             if token.text == "switch" {

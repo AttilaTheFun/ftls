@@ -45,6 +45,7 @@ final class ValueChecker {
     private var loopSteps: [(step: [Instruction], mark: Int, breaks: Bool)] = []
     var owners: [Value] = []
     var temporaries: [Value] = []
+    var trying = false
     var discardedExpression: NodeID?
     // Immutable induction slots with nonnegative literal bounds.
     var loopMaximum: [Int: UInt64] = [:]
@@ -211,7 +212,7 @@ final class ValueChecker {
             receiver = Place(value: allocate(owner), mutable: info.mutates)
         }
         for (id, parameter) in zip(fn.parameters, info.parameters) {
-            if fn.isThrowing {
+            if fn.isThrowing && info.initializer {
                 // The throwing entry consumes Decoder and passes the decoded
                 // String into this body. Accept exactly that first binding.
                 let nodes = tree.children(fn.body)
@@ -353,6 +354,7 @@ final class ValueChecker {
             else { push(result) }
         }
         releaseOwners()
+        if info.function.isThrowing && !info.initializer { body.code.append(.literal(.nativeUInt, 0)) }
         body.code.append(.exit)
     }
 
@@ -566,7 +568,7 @@ final class ValueChecker {
             scopes.removeLast()
             localFunctions = visible
         }
-        let statements = tree.children(block).dropFirst(info.function.isThrowing && block == info.function.body ? 1 : 0)
+        let statements = tree.children(block).dropFirst(info.initializer && info.function.isThrowing && block == info.function.body ? 1 : 0)
         var returned = false
         var skippedResult = false
         for id in statements {
@@ -665,6 +667,16 @@ final class ValueChecker {
                 try bind(id, binding(value, at: id), mutable: tree[id].kind == .variable)
             case .assign:
                 try assign(first!, tree.text(id), parts.last!)
+            case .throwStmt:
+                guard info.function.isThrowing, !info.initializer, localName == nil, let first else {
+                    throw error(id, "throw requires a supported throwing function")
+                }
+                let value = try require(first, .object("any Error"))
+                let owned = consumeTemporary(value) ? value : ownedCopy(value)
+                push(owned)
+                body.code.append(.call(index.functions.count + index.willThrow))
+                propagate(owned)
+                returned = true
             case .exit:
                 try finish(first, at: id)
                 returned = true
