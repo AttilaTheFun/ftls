@@ -2670,6 +2670,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             func score(_ value: Double) -> Double { value }
             func enabled() -> Bool { false }
         }
+        @inline(never) func isEnabled(_ marker: any Marker) -> Bool { marker.enabled() }
         \u{40}main enum Run {
             @MainActor @inline(never) static func test(_ object: Any, _ marker: Any) async throws {
                 guard let visitor = object as? any Visitor, let source = object as? any Source,
@@ -2677,8 +2678,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 visitor.visit("changed")
                 visitor.reset()
                 precondition(visitor.capacity() == 42 && plus.enabled())
-                let disabled: any Marker = Disabled()
-                precondition(!disabled.enabled())
+                let enabled = Plus(), disabled = Disabled()
+                precondition(enabled.enabled() && !disabled.enabled())
+                precondition(isEnabled(enabled) && !isEnabled(disabled))
                 var received = 0.0
                 try await visitor.subscribe(samples: { precondition($0 == [0.25, 0.5]) },
                                             level: { received = $0 })
