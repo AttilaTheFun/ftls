@@ -842,6 +842,10 @@ struct WordRecord: Codable, Equatable, Sendable {
     var strings: UInt128 { managed?.strings ?? 0 }
     var booleans: UInt128 { managed?.booleans ?? 0 }
     var nullableStrings: UInt128 { managed?.nullableStrings ?? 0 }
+    var hasProjectionSpare: Bool {
+        strings & ~nullableStrings != 0 || embeddedField(0)?.required == true ||
+            lists.contains { $0.nullable != true }
+    }
     var extended: Bool { packed || fields.count > 4 || nullableStrings != 0 }
     var hasPayload: Bool { tags.contains { $0.payload != nil } }
     func payloadWords(_ i: Int) -> Int {
@@ -1126,9 +1130,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             if let projections {
                 // Packed records use a nullable leading string. Its zero
                 // reference cannot also represent a failed initialization.
-                let spare = strings & ~nullableStrings != 0 || embeddedField(0)?.required == true ||
-                    lists.contains { $0.nullable != true }
-                guard spare || (hasPayload && projections.allSatisfy({ !$0.initializer || $0.infallible == true })) else { return false }
+                guard hasProjectionSpare || (hasPayload && projections.allSatisfy({ !$0.initializer || $0.infallible == true })) else { return false }
             }
         }
         if errorConformance == false || customDescription == false { return false }

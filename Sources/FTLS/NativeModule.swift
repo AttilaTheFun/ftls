@@ -783,6 +783,38 @@ extension Index {
                         }
                         continue
                     }
+                    if fn.isPublic || tree.restrictions[fn.offset] == nil,
+                       let info = values?.functions[slot], record.indirect || record.directTagList,
+                       record.managed != nil, record.embedded == nil || record.usesTable,
+                       fn.kind == .getter || (fn.kind == .initializer && labels.count == 1 &&
+                           (fn.result == "Self?" || (fn.isPublic && fn.result == "Self" && record.usesTable)) &&
+                           labels[0] != "_" && info.parameters[0].defaultValue == nil),
+                       case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,
+                       values?.nativeUnions[type] != nil {
+                        let entry = WordRecord.Projection(name: fn.kind == .getter ? fn.name : labels[0],
+                                                          type: type, initializer: fn.kind == .initializer,
+                                                          infallible: fn.kind == .initializer && fn.result == "Self" ? true : nil)
+                        guard let symbol = SwiftSymbol.projection(module: module.name, owner: fn.owner, entry: entry) else {
+                            throw tree.file.error(fn.offset, "unsupported enum projection symbol")
+                        }
+                        if fn.isPublic {
+                            projections[fn.owner, default: []].append(entry)
+                        } else {
+                            // Stock primaries need a Swift entry point, but the
+                            // member must stay out of the public interface. Check
+                            // the wrapper's layout just as for an exported member.
+                            var candidate = record
+                            candidate.projections = [entry]
+                            guard candidate.valid(module: module.name),
+                                  !entry.initializer || record.hasProjectionSpare else {
+                                throw tree.file.error(fn.offset, "unsupported internal enum projection layout")
+                            }
+                            declarations[slot].hidden = true
+                        }
+                        declarations[slot].linkName = symbol + "_ftls"
+                        declarations[slot].projection = entry
+                        continue
+                    }
                     // Nonpublic members use the module's calling convention. The
                     // value checker enforces private and fileprivate access.
                     if !fn.isPublic && (fn.kind == .getter || fn.kind == .typeGetter || fn.kind == .typeMethod ||
@@ -798,22 +830,6 @@ extension Index {
                             declarations[slot].linkName = base + "Sbvg_ftls"
                         }
                         flagGetters[fn.owner, default: []].append(fn.name)
-                        continue
-                    }
-                    if fn.isPublic, let info = values?.functions[slot], record.indirect || record.directTagList, record.managed != nil, record.embedded == nil || record.usesTable,
-                       fn.kind == .getter || (fn.kind == .initializer && (fn.result == "Self?" || (fn.result == "Self" && record.usesTable)) && labels.count == 1 &&
-                           labels[0] != "_" && info.parameters[0].defaultValue == nil),
-                       case .record(let type) = fn.kind == .getter ? info.result : info.parameters[0].type,
-                       values?.nativeUnions[type] != nil {
-                        let entry = WordRecord.Projection(name: fn.kind == .getter ? fn.name : labels[0],
-                                                          type: type, initializer: fn.kind == .initializer,
-                                                          infallible: fn.kind == .initializer && fn.result == "Self" ? true : nil)
-                        guard let symbol = SwiftSymbol.projection(module: module.name, owner: fn.owner, entry: entry) else {
-                            throw tree.file.error(fn.offset, "unsupported enum projection symbol")
-                        }
-                        declarations[slot].linkName = symbol + "_ftls"
-                        declarations[slot].projection = entry
-                        projections[fn.owner, default: []].append(entry)
                         continue
                     }
                     if record.identity == .computed, fn.kind == .getter, fn.isPublic,

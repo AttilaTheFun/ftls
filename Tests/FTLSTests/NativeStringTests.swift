@@ -26,6 +26,49 @@ import Testing
     }
 }
 
+@Test func internalPayloadProjections() throws {
+    let model = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        public struct Message: Equatable {
+            public let title: String
+            public let body: String
+            public let author: String
+            public init(title: String, body: String, author: String) {
+                self.title = title
+                self.body = body
+                self.author = author
+            }
+        }
+        """
+    let extensionSource = """
+        extension Message {
+            var packet: Packet { .text(body) }
+            init?(packet: Packet) {
+                guard case .text(let text) = packet else { return nil }
+                self.init(title: "", body: text, author: "")
+            }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Mail", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Model.swift", source: model))
+    for access in ["", "fileprivate ", "private ", ""] {
+        session.update(SourceFile(name: "Extension.swift", source: access + extensionSource))
+        let artifact = try session.compile(to: .arm64(.linux))
+        let object = String(decoding: artifact.bytes, as: UTF8.self)
+        let snapshot = session.moduleInterface
+        let api = try #require(snapshot)
+        let text = try api.swiftDeclarations()
+        #expect(!text.contains("`packet`"))
+        #expect(!object.contains("$s4Mail7MessageV6packetAA6PacketOvpMV"))
+        for symbol in ["$s4Mail7MessageV6packetAA6PacketOvg", "$s4Mail7MessageV6packetACSgAA6PacketO_tcfC"] {
+            #expect(object.contains(symbol + "\0") == access.isEmpty)
+            #expect(object.contains(symbol + "_ftls\0") == access.isEmpty)
+        }
+    }
+}
+
 @Test func internalStringProperty() throws {
     let compiler = Compiler(module: NativeModule("TextKit", runtime: true))
     var session = compiler.makeSession()
