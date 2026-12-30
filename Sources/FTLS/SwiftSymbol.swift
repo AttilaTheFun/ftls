@@ -148,6 +148,9 @@ public enum SwiftSymbol {
             }
             return prefix + "SSSg" + (labels.count == 2 ? "Si_SitFZ" : unlabeled ? "SiFZ" : "Si_tFZ")
         case .optionalTextTransform: return stem + "ySSSgSSFZ"
+        case .optionalStringPair(let label, let first, let second):
+            return encode(module: module, enumOwner: nil, name: member.name, labels: [label], parameters: ["String"],
+                          result: "(\(first):String,\(second):String)?", recordOwner: owner)
         case .textTransform: return stem + "yS2SFZ"
         case .nestedText(let type), .listGetter(let type):
             guard type.hasPrefix(owner + "."), let leaf = words.encode(String(type.dropFirst(owner.count + 1))) else { return nil }
@@ -627,9 +630,10 @@ public enum SwiftSymbol {
             if let classOwner { encoder.positions[classOwner] = 2 }
         }
         if let (first, second) = optionalStringPair(result) {
-            guard parameters == ["String"], labels == ["_"], let a = words.encode(first),
+            guard parameters == ["String"], let a = words.encode(first),
                   let b = words.encode(second) else { return nil }
-            return text + "SS" + a + "_SS" + b + "tSgSSF" + (owner == nil ? "" : "Z")
+            let argument = labels[0] == "_" ? "SS" : "SS_t"
+            return text + "SS" + a + "_SS" + b + "tSg" + argument + (owner == nil ? "F" : "FZ")
         }
         if result == "Void" { text += "y" }
         else if !encoder.append(result) { return nil }

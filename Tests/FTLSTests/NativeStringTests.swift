@@ -2072,7 +2072,15 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
             }
         }
         """
-    _ = try compiler.compile(source, to: .arm64(.linux))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Endpoint.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    let text = try api.swiftDeclarations()
+    #expect(text.contains("Swift.RawRepresentable"))
+    #expect(!text.contains("func ==") && !text.contains("__derived_struct_equals"))
+    #expect(!text.contains("func hash(") && !text.contains("var hashValue"))
     for (from, to) in [
         ("self.rawValue = rawValue", "self.rawValue = rawValue.uppercased()"),
         ("decode(String.self)", "decode(Int.self)"),
@@ -2097,12 +2105,17 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
     let compiler = Compiler(module: NativeModule("Values", runtime: true))
     var session = compiler.makeSession()
     session.update(SourceFile(name: "Handle.swift", source: source))
-    _ = try session.compile(to: .arm64(.linux))
+    let object = String(decoding: try session.compile(to: .arm64(.linux)).bytes, as: UTF8.self)
     let snapshot = session.moduleInterface
     let api = try #require(snapshot)
     let declarations = try api.swiftDeclarations()
     #expect(api.version == 21)
     #expect(declarations.contains("Swift.Hashable"))
+    #expect(declarations.contains("@_implements(Swift.Equatable, ==(_:_:)) public static func __derived_struct_equals"))
+    #expect(!declarations.contains("func =="))
+    for name in ["23__derived_struct_equals", "2eeoi"] {
+        #expect(object.contains("$s6Values6HandleV" + name + "ySbAC_ACtFZ\0"))
+    }
     #expect(!declarations.contains("Codable"))
     #expect(!declarations.contains("Decoder"))
     #expect(!declarations.contains("Encoder"))
@@ -2996,6 +3009,88 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
         let invalid = source.replacingOccurrences(of: from, with: to)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
     }
+}
+
+@Test func recordStaticOptionalStringPair() throws {
+    let model = #"""
+        import Foundation
+        public struct Address: Equatable, Sendable {
+            public static let delimiter = "\u{1E}"
+            public let city: String
+            public let street: String
+            public let number: String
+            public init(city: String, street: String, number: String) {
+                self.city = city
+                self.street = street
+                self.number = number
+            }
+            public var line: String { [city, street, number].joined(separator: Self.delimiter) }
+            public static func parse(from input: String) -> (city: String, street: String)? {
+                if input.contains(delimiter) {
+                    let fields = input.components(separatedBy: delimiter)
+                    guard fields.count >= 2, !fields[0].isEmpty, !fields[1].isEmpty else { return nil }
+                    return (fields[0], fields[1])
+                }
+                let fields = input.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+                guard fields.count > 2 else { return nil }
+                let city = fields.dropLast(2).joined(separator: "-")
+                let street = fields[fields.count - 2]
+                guard !city.isEmpty, !street.isEmpty else { return nil }
+                return (city, street)
+            }
+        }
+        """#
+    let client = SourceFile(name: "Relay.swift", source: """
+        public func street(_ input: String) -> String? {
+            guard let fields = Address.parse(from: input) else { return nil }
+            return fields.street
+        }
+        """)
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Locations", runtime: true))
+    var session = compiler.makeSession()
+    let source = SourceFile(name: "Address.swift", source: model)
+    session.update(client)
+    session.update(source)
+    let target = Target.arm64(.linux)
+    let baseline = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 121)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public static func `parse`(`from` value: Swift.String) -> (`city`: Swift.String, `street`: Swift.String)?"))
+    let symbol = "$s9Locations7AddressV5parse4fromSS4city_SS6streettSgSS_tFZ"
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let owner = try #require(objects[source.name])
+    let caller = try #require(objects[client.name])
+    #expect(owner.contains(symbol + "\0") && caller.contains(symbol + "\0"))
+    #expect(owner.contains("ftls1_string_splitOmitting\0"))
+    #expect(!owner.contains("ftls1_string_splitParts\0"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":121", "\"version\":120"), ("\"second\":\"street\"", "\"second\":\"city\""),
+                       ("\"first\":\"city\"", "\"first\":\"_\"")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    for (old, new) in [("from input: String)", "from input: String = \"\")"),
+                       ("omittingEmptySubsequences: false", "omittingEmptySubsequences: 0"),
+                       ("omittingEmptySubsequences: false", "maxSplits: 1"),
+                       ("(city: String, street: String)?", "(city: String, street: Int)?"),
+                       ("(city: String, street: String)?", "(String, String)?")] {
+        session.update(SourceFile(name: source.name, source: model.replacingOccurrences(of: old, with: new)))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    let edited = SourceFile(name: source.name, source: model.replacingOccurrences(of: "false", with: "true"))
+    session.update(edited)
+    let rebuilt = try session.compile(to: target)
+    let fresh = try compiler.compile(sources: [client, edited], to: target)
+    #expect(rebuilt.bytes == fresh.bytes && rebuilt.bytes != baseline.bytes)
+    session.update(source)
+    let restored = try session.compile(to: target)
+    #expect(restored.bytes == baseline.bytes)
 }
 
 @Test func storedStringArrayAcrossFiles() throws {

@@ -47,6 +47,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case recordQuery(first: String, type: String, second: String)
             case staticText, constant, staticString, staticStrings
             case stringFunction(labels: [String], predicate: Bool)
+            case optionalStringPair(label: String, first: String, second: String)
             case staticInt64, staticIntegers(words: Int), staticBoolPair
             case indirectText, directText, optionalSelf, selfValue, optionalText
             case select(label: String, type: String, text: Bool)
@@ -186,9 +187,15 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             if info.function.kind == .typeMethod, info.function.isPublic, !info.function.isThrowing,
                info.parameters.count == 1, let arg = info.parameters.first, arg.type == .string,
-               arg.label == "_", arg.defaultValue == nil, info.result == .optional(.string) {
-                form = .optionalTextTransform
-                return
+               arg.defaultValue == nil {
+                if arg.label == "_", info.result == .optional(.string) {
+                    form = .optionalTextTransform
+                    return
+                }
+                if record.parentName == nil, let (first, second) = SwiftSymbol.optionalStringPair(info.result.name) {
+                    form = .optionalStringPair(label: arg.label, first: first, second: second)
+                    return
+                }
             }
             if info.function.kind == .typeMethod, info.function.isPublic, !info.function.isThrowing,
                (1...2).contains(info.parameters.count), info.result == .optional(.string),
@@ -410,7 +417,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         var directOptionalText: Bool {
             switch form {
-            case .optionalTextTransform, .integerText: true
+            case .optionalTextTransform, .integerText, .optionalStringPair: true
             default: false
             }
         }
@@ -470,6 +477,9 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .parse: return owner.stringLayout || owner.singleString || owner.hasRequiredNested
             case .sliceInit: return owner.nestedParser
             case .optionalTextTransform: return true
+            case .optionalStringPair(let label, let first, let second):
+                return owner.parentName == nil && isIdentifier(label) && first != second &&
+                    [first, second].allSatisfy { isIdentifier($0) && $0 != "_" }
             case .integerText(let labels): return (1...2).contains(labels.count) && labels.allSatisfy(isIdentifier)
             case .textTransform: return owner.hasRequiredNested
             case .nestedText(let child): return owner.hasRequiredNested && owner.embedded?.type == child &&
@@ -516,7 +526,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         var enumType: String? {
             switch form {
-            case .staticBoolPair, .staticStrings, .stringFunction: nil
+            case .staticBoolPair, .staticStrings, .stringFunction, .optionalStringPair: nil
             case .select(_, let type, _), .predicate(let type): type
             case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .nestedText, .textTransform, .optionalTextTransform, .integerText, .pairInit, .stringLookup, .convert, .indirectText, .directText, .optionalSelf, .selfValue, .optionalText, .staticString, .parse, .staticInt64, .staticIntegers: nil
             case .datedPredicate, .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
@@ -541,6 +551,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                 }
                 return "  public static func \(base)(" + arguments.joined(separator: ", ") + ") -> Swift.String?\n"
             case .optionalTextTransform: return "  public static func \(base)(_ value: Swift.String) -> Swift.String?\n"
+            case .optionalStringPair(let label, let first, let second):
+                let argument = label == "_" ? "_" : "`\(label)`"
+                return "  public static func \(base)(\(argument) value: Swift.String) -> " +
+                    "(`\(first)`: Swift.String, `\(second)`: Swift.String)?\n"
             case .textTransform: return "  public static func \(base)(_ value: Swift.String) -> Swift.String\n"
             case .pairInit: return "  public init(_ value: Swift.String)\n"
             case .stringLookup(let label, _): return "  public func \(base)(`\(label)` value: Swift.String) -> Swift.String?\n"
@@ -2057,10 +2071,15 @@ struct WordRecord: Codable, Equatable, Sendable {
             source += "  public init(from decoder: any Swift.Decoder) throws\n"
             source += "  public func encode(to encoder: any Swift.Encoder) throws\n"
         }
-        if equatable {
-            source += "  public static func == (a: \(quoted(leafName)), b: \(quoted(leafName))) -> Swift.Bool\n"
+        // String-backed RawRepresentable records inherit the standard
+        // library's generic equality and hashing implementations.
+        if equatable && rawString != true {
+            // The synthesized witness has a different symbol from an
+            // explicit operator declaration in a textual interface.
+            source += "  @_implements(Swift.Equatable, ==(_:_:)) public static func __derived_struct_equals"
+            source += "(_ a: \(quoted(leafName)), _ b: \(quoted(leafName))) -> Swift.Bool\n"
         }
-        if hashable {
+        if hashable && rawString != true {
             source += "  public var hashValue: Swift.Int { get }\n"
             source += "  public func hash(into hasher: inout Swift.Hasher)\n"
         }

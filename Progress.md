@@ -6032,3 +6032,50 @@ and one at an enum declaration. Two of the 47 FTLS files stopped
 at CompilerPlugin conformances. Isolated checks omit sibling
 declarations. Use them to locate syntax and type-checking work,
 then verify progress with whole modules.
+
+### Record equality with a stock Swift provider
+
+A reverse link check reproduced an existing failure on the compiler
+sources from `43311bd5`. At both -Onone and -O, a stock Swift consumer
+of an FTLS interface asked for an explicit equality operator when
+the provider had synthesized a different entry point. Both links
+failed. The interface now names the synthesized witness for ordinary
+records. For the supported String-backed RawRepresentable case it
+leaves equality and hashing to the standard library.
+
+Stock Swift 5 and 6 language modes exercised both providers and
+both interfaces at both optimization levels. The checks include
+direct and indirect records, generic dispatch, hashing, set
+membership and the original notification identifier. The interface
+fix left its emitted object byte-identical in both modes.
+
+### VisorNotificationID in VisorHeadless
+
+The [mixed services overlay](Documentation/Applications.md#visorservices-with-explicit-primary-files)
+moved only `VisorNotificationID.swift` from stock Swift to FTLS.
+Linux ARM64 VisorHeadless at `a382febf` now links **157 implementations
+plus four descriptor-only files out of 348**, up from 156 plus four.
+VisorServices has eleven FTLS implementations, four descriptor-only
+files and five stock primaries. Stock Swift still emits all nine binary
+modules. All 135 VisorProtocol implementations remain in one FTLS object.
+
+All 1,428 source files matched and the execution log confirmed the
+hashes of 192 application objects. Two relocations from the stock
+AgentServerConnection object reach the initializer and raw value getter.
+Disassembly linked each ABI entry point to its FTLS implementation.
+Neither image has a writable and executable load segment.
+
+The stock and mixed builds each ran and passed 83 tests, skipped 12
+and failed zero. Names, 34 argument rows and [all skip reasons](#containerbox-in-visorheadless)
+matched. All 18 first reads, 13 static screens and ten named phases
+matched. These checks alone do not exercise notification delivery.
+
+Interface 121 supports the optional named pair of Strings returned
+by the parser. A separate stock client exercised the unchanged ID
+source with both interfaces and providers at -Onone and -O. All eight
+combinations matched 960 rows each, including empty components, URLs,
+Unicode, long values, U+001E and earlier slash-separated identifiers.
+
+SwiftPM passed 286 compiler, ten inventory and 65 differential tests.
+Both parsers matched all 161 selected sources. Both Bazel tests,
+the persistent worker and ARM64 and Wasm checks with both drivers passed.
