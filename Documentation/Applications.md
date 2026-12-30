@@ -345,7 +345,8 @@ for path in libraries/visor_services/Sources/*.swift
 do
     case "$path" in
         */NotificationTarget.swift|*/VisorDictationDownload.swift|*/VisorDictationReadiness.swift|\
-        */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorSSHHop.swift)
+        */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorDictationService.swift|\
+        */VisorSSHHop.swift|*/VisorWidgetService.swift)
             set -- "$@" "$path" ;;
         *) set -- "$@" --stock-primary "$path" ;;
     esac
@@ -355,9 +356,12 @@ done
 ```
 
 `ftls_mixed_library` takes two disjoint lists with unique basenames.
-FTLS emits one object for six self-contained value files. The
-registered Swift frontend sees all 20 files. Its code generation action
-selects the remaining 14 with `-primary-file`. A separate action writes
+FTLS emits one object for six value files and two protocol declarations.
+`VisorDictationService` and `VisorWidgetService` supply descriptors and
+requirement tables. Count these two files separately because neither
+contains method bodies. The registered Swift frontend sees all 20 files.
+Its code generation action selects the remaining 12 with
+`-primary-file`. A separate action writes
 the complete binary Swift module, which rules_swift exposes via
 `swift_import`. All types keep their VisorServices module name. A client
 cannot import the partial interface in place of the full module.
