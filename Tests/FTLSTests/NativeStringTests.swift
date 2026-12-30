@@ -1089,6 +1089,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     var overlap = try #require(JSONSerialization.jsonObject(with: arrayData) as? [String: Any])
     var entries = try #require(overlap["wordRecords"] as? [[String: Any]])
     let edit = try #require(entries.firstIndex { $0["name"] as? String == "Edit" })
+    let original = entries
     let list = try #require(entries[edit]["list"] as? [String: Any])
     var tag = try #require(entries[edit]["nested"] as? [String: Any])
     tag["index"] = try #require(list["index"] as? Int)
@@ -1098,6 +1099,25 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     overlap["wordRecords"] = entries
     let malformed = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: overlap))
     #expect(throws: CompilerDiagnostic.self) { try malformed.swiftDeclarations() }
+
+    // Keep all legitimate fields covered. Insert one extra child at
+    // the array or enum slot, as either the first or the last child.
+    let primary = try #require(original[edit]["embedded"] as? [String: Any])
+    let others = try #require(original[edit]["additionalEmbedded"] as? [[String: Any]])
+    let payload = try #require(original[edit]["nested"] as? [String: Any])
+    for occupied in [list, payload] {
+        var duplicate = primary
+        duplicate["index"] = try #require(occupied["index"] as? Int)
+        for children in [[duplicate, primary] + others, [primary] + others + [duplicate]] {
+            var changed = original
+            changed[edit]["embedded"] = children[0]
+            changed[edit]["additionalEmbedded"] = Array(children.dropFirst())
+            overlap["wordRecords"] = changed
+            let bytes = try JSONSerialization.data(withJSONObject: overlap)
+            let decoded = try JSONDecoder().decode(ModuleInterface.self, from: bytes)
+            #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+        }
+    }
 
     for type in ["[String]", "[String:String]?", "[Labels]?", "[String]?\n    public var other: [String]?"] {
         let invalid = array.replacingOccurrences(of: "names: [String]?", with: "names: " + type)
@@ -1132,6 +1152,76 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     for source in [head + op + "\n}", head + "}\nextension Tree { " + op + " }"] {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
     }
+}
+
+@Test func publicProtocolDescriptors() throws {
+    let source = """
+        @MainActor public protocol Visitor {
+            func visit(_ text: String)
+        }
+        @MainActor public protocol Source: AnyObject {
+            var name: String { get }
+            func fetch(limit: Int) async throws -> String
+        }
+        public protocol Marker: Sendable {
+            func score(_ value: Double) -> Double
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Services", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Services.swift", source: source))
+    session.update(SourceFile(name: "Extra.swift", source: "public protocol Extra { func run() }"))
+    let artifact = try session.compile(to: .arm64(.linux))
+    let text = String(decoding: artifact.bytes, as: UTF8.self)
+    #expect(text.contains("swift5_protocols"))
+    #expect(text.contains("$s8Services6SourceTL"))
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 84)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try decoded.swiftDeclarations()
+    #expect(declarations.contains("@_Concurrency.MainActor public protocol `Source` : AnyObject"))
+    #expect(declarations.contains("async throws -> Swift.String"))
+    #expect(declarations.contains("protocol `Marker` : Swift.Sendable"))
+    var files = Set<String>()
+    try session.emitObjects { path, bytes in
+        files.insert(path)
+        let object = String(decoding: bytes, as: UTF8.self)
+        #expect(object.contains("$s8Services6SourceMp") == (path == "Services.swift"))
+        #expect(object.contains("$s8Services5ExtraMp") == (path == "Extra.swift"))
+    }
+    #expect(files == ["Services.swift", "Extra.swift"])
+    let edit = source.replacingOccurrences(of: "func visit", with: "func deliver")
+    session.update(SourceFile(name: "Services.swift", source: edit))
+    _ = try session.compile(to: .arm64(.linux))
+    let changed = session.moduleInterface
+    #expect(try changed?.swiftDeclarations().contains("func `deliver`") == true)
+    let json = String(decoding: data, as: UTF8.self)
+    for (before, after) in [("\"version\":84", "\"version\":83"), ("\"String\"", "\"Unknown\""),
+                            ("\"Visitor\"", "\"Marker\""), ("\"AnyObject\"", "\"Equatable\"")] {
+        let tampered = json.replacingOccurrences(of: before, with: after)
+        #expect(tampered != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(tampered.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    for invalid in [
+        "public protocol P { func test() {} }",
+        "public protocol P { func test(_ item: Unknown) }",
+        "public protocol P { var a: Int { get set } }",
+        "public protocol P { func test() ; func test() }",
+        "public protocol P: Equatable { func test() }",
+        "public protocol P { func test() }\npublic protocol P { func test() }",
+        "@main public protocol P { func test() }",
+        "@MainActor @MainActor public protocol P { func test() }",
+        "@MainActor public protocol P { func test() }\n@MainActor public func other() -> Int { 1 }",
+        "@MainActor public protocol P { func test() }\n@Observable final class State {}",
+        "@MainActor public struct Example {}",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source, to: .wasm) }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
 }
 
 @Test func nativeErrorWitnesses() throws {

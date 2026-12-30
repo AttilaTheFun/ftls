@@ -152,7 +152,8 @@ struct ObjectFile {
                     decl.recordMember?.wrapsReceiver == true || decl.recordMember?.typeMember == true ||
                     (decl.projection != nil && index.values?.wordRecords[decl.function.owner]?.usesTable == true)
             }
-            try metadata.emit(module: api.name, owners: owners, records: records,
+            let protocols = (api.protocols ?? []).filter { source == nil || index.protocolSources[$0.name] == source }
+            try metadata.emit(module: api.name, owners: owners, records: records, protocols: protocols,
                               initializers: initializers, identityGetters: identityGetters,
                               descriptionGetters: descriptionGetters, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count, needsRecordTable: needsRecordTable)

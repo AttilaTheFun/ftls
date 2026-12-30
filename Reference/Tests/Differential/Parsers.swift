@@ -319,6 +319,28 @@ func rejection(_ source: String) {
     #expect(a == b)
 }
 
+@Test func protocolRequirements() throws {
+    let file = SourceFile(name: "Requirements.swift", source: """
+        @MainActor public protocol Visitor {
+            func visit(_ text: String)
+        }
+        @MainActor public protocol Source: AnyObject {
+            var name: String { get }
+            func fetch(limit: Int) async throws -> String
+        }
+        public protocol Marker: Sendable {
+            func score(_ value: Double) -> Double
+        }
+        """)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.protocols == b.protocols)
+    let module = NativeModule("Services", runtime: true)
+    let native = try Compiler(module: module).compile(file.source, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(file.source, to: .arm64(.linux))
+    #expect(native == reference)
+}
+
 @Test func errorConformances() throws {
     let file = SourceFile(name: "Refusal.swift", source: """
         public struct Refusal: Error, Sendable, CustomStringConvertible {

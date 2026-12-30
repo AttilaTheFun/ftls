@@ -139,6 +139,11 @@ private struct Adapter: ~Copyable {
         if item.item.is(MacroDeclSyntax.self) {
             throw error(item, "user macro declarations and module resolution are unsupported")
         }
+        if let decl = item.item.as(ProtocolDeclSyntax.self) {
+            tree.needsValues = true
+            try protocolDeclaration(decl)
+            return
+        }
         if let attributes = item.item.as(DeclSyntax.self)?.asProtocol(WithAttributesSyntax.self)?.attributes,
            !attributes.isEmpty {
             var isolated = false
@@ -221,6 +226,48 @@ private struct Adapter: ~Copyable {
 
     func spelling(_ type: some SyntaxProtocol) -> String {
         type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
+    }
+
+    mutating func protocolDeclaration(_ decl: ProtocolDeclSyntax) throws {
+        let mainActor = spelling(decl.attributes) == "@MainActor"
+        guard (decl.attributes.isEmpty || mainActor), spelling(decl.modifiers) == "public",
+              decl.primaryAssociatedTypeClause == nil, decl.genericWhereClause == nil else {
+            throw error(decl, "expected a public protocol")
+        }
+        let bases = decl.inheritanceClause?.inheritedTypes.map { spelling($0.type) } ?? []
+        var requirements: [ProtocolDecl.Requirement] = []
+        for member in decl.memberBlock.members {
+            if let v = member.decl.as(VariableDeclSyntax.self) {
+                guard v.attributes.isEmpty, v.modifiers.isEmpty, v.bindingSpecifier.text == "var",
+                      v.bindings.count == 1, let b = v.bindings.first, let n = b.pattern.as(IdentifierPatternSyntax.self),
+                      let type = b.typeAnnotation?.type, b.initializer == nil,
+                      let block = b.accessorBlock, spelling(block) == "{get}" else {
+                    throw error(v, "expected a get-only protocol requirement")
+                }
+                requirements.append(.init(name: n.identifier.text, result: spelling(type), getter: true))
+                continue
+            }
+            guard let fn = member.decl.as(FunctionDeclSyntax.self), fn.attributes.isEmpty, fn.modifiers.isEmpty,
+                  fn.genericParameterClause == nil, fn.genericWhereClause == nil, fn.body == nil else {
+                throw error(member, "unsupported protocol requirement")
+            }
+            let effects = fn.signature.effectSpecifiers
+            if let clause = effects?.throwsClause, spelling(clause) != "throws" {
+                throw error(clause, "unsupported protocol throws clause")
+            }
+            var parameters: [ProtocolDecl.Parameter] = []
+            for p in fn.signature.parameterClause.parameters {
+                guard p.attributes.isEmpty, p.modifiers.isEmpty, p.ellipsis == nil, p.defaultValue == nil else {
+                    throw error(p, "unsupported protocol parameter")
+                }
+                parameters.append(.init(label: p.firstName.text, name: (p.secondName ?? p.firstName).text,
+                                        type: spelling(p.type)))
+            }
+            let result = fn.signature.returnClause.map { spelling($0.type) } ?? "Void"
+            requirements.append(.init(name: fn.name.text, parameters: parameters, result: result,
+                                      isAsync: effects?.asyncSpecifier != nil, isThrowing: effects?.throwsClause != nil))
+        }
+        tree.protocols.append(.init(name: decl.name.text, mainActor: mainActor, bases: bases, requirements: requirements))
     }
 
     mutating func literalConstant(_ v: VariableDeclSyntax, owner: String, access: FileTree.Restriction?) throws -> Bool {

@@ -102,6 +102,7 @@ struct Index: Sendable {
     var interface: ModuleInterface?
     var entryPointNotes: [CompilerDiagnostic] = []
     var byteEnums: [EnumDescriptor] = []
+    var protocolSources: [String: String] = [:]
 
     init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
         for tree in trees { try tree.checkDeclarationSupport() }
@@ -139,6 +140,16 @@ struct Index: Sendable {
 
     private init(_ trees: [FileTree], for target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
         self.target = target
+        for tree in trees where !tree.protocols.isEmpty {
+            guard target == .arm64(.linux), module?.enumBodies == false else {
+                throw tree.file.error(0, "public protocols require a Linux ARM64 native module")
+            }
+            for decl in tree.protocols {
+                guard protocolSources.updateValue(tree.file.name, forKey: decl.name) == nil else {
+                    throw tree.file.error(0, "duplicate protocol '\(decl.name)'")
+                }
+            }
+        }
         if module?.runtime == true || trees.contains(where: { $0.needsValues }) {
             try indexValues(trees, module, checking: checking)
             return

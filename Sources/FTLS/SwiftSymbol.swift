@@ -382,6 +382,12 @@ public enum SwiftSymbol {
         return symbol + encoder.render() + "tcfC"
     }
 
+    static func protocolContext(module: String, name: String) -> String? {
+        var words = Words()
+        guard let owner = words.encode(module), let identifier = words.encode(name) else { return nil }
+        return "$s" + owner + identifier
+    }
+
     static func enumContext(module: String, name: String) -> String? {
         var words = Words()
         return enumContext(module: module, name: name, words: &words)

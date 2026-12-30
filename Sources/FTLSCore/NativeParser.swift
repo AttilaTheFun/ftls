@@ -105,16 +105,20 @@ struct Parser: ~Copyable {
             if let entry, token.text != "struct" && token.text != "enum" {
                 throw tree.file.error(entry, "@main requires a supported top-level struct or enum")
             }
-            if let mainActor {
+            if let mainActor, token.text != "protocol" {
                 guard ["func", "struct", "enum", "extension"].contains(token.text) else {
                     throw error("unsupported @MainActor declaration")
                 }
                 tree.recordMainActor(at: mainActor, declaration: token.offset)
             }
-            if isPublic && token.text != "func" && token.text != "enum" && token.text != "struct" { tree.publicTypeOffset = token.offset }
+            if isPublic && token.text != "func" && token.text != "enum" && token.text != "struct" && token.text != "protocol" { tree.publicTypeOffset = token.offset }
             switch token.text {
             case "macro":
                 throw error("user macro declarations and module resolution are unsupported")
+            case "protocol":
+                guard isPublic else { throw error("expected a public protocol") }
+                tree.needsValues = true
+                try protocolDeclaration(mainActor: mainActor != nil)
             case "import":
                 try advance()
                 guard !isPublic else { throw error("unsupported public import") }
@@ -155,6 +159,50 @@ struct Parser: ~Copyable {
             }
             try separator(atTopLevel: true)
         }
+    }
+
+    mutating func protocolDeclaration(mainActor: Bool) throws {
+        try require("protocol")
+        let type = try name().text
+        var bases: [String] = []
+        if try take(":") {
+            repeat { bases.append(try name().text) } while try take(",")
+        }
+        try require("{")
+        var requirements: [ProtocolDecl.Requirement] = []
+        while try !take("}") {
+            if try take("var") {
+                let property = try name().text
+                try require(":")
+                let result = try typeName()
+                try require("{")
+                try require("get")
+                try require("}")
+                requirements.append(.init(name: property, result: result, getter: true))
+            } else {
+                try require("func")
+                let method = try name().text
+                try require("(")
+                var parameters: [ProtocolDecl.Parameter] = []
+                if try !take(")") {
+                    repeat {
+                        let label = token.text
+                        if try !take("_") { _ = try name() }
+                        let local = token.text == ":" ? label : try name().text
+                        try require(":")
+                        parameters.append(.init(label: label, name: local, type: try typeName()))
+                    } while try take(",")
+                    try require(")")
+                }
+                let asynchronous = try take("async")
+                let throwing = try take("throws")
+                let result = try take("->") ? typeName() : "Void"
+                requirements.append(.init(name: method, parameters: parameters, result: result,
+                                          isAsync: asynchronous, isThrowing: throwing))
+            }
+            try separator()
+        }
+        tree.protocols.append(.init(name: type, mainActor: mainActor, bases: bases, requirements: requirements))
     }
 
     mutating func enumeration(owner: String, isPublic: Bool = false, restricted: Bool = false, entry: Int? = nil) throws {

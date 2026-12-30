@@ -160,6 +160,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     let rawEnums: [RawEnum]?
     let wordRecords: [WordRecord]?
     let unions: [UnionLayout]?
+    let protocols: [ProtocolDecl]?
     let integerLabels: [String]?
 
     public let version: Int
@@ -172,20 +173,22 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
 
     init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = [],
-         integerLabels: [String] = [], unions: [UnionLayout] = []) {
+         integerLabels: [String] = [], unions: [UnionLayout] = [], protocols: [ProtocolDecl] = []) {
+        self.protocols = protocols.isEmpty ? nil : protocols
         self.unions = unions.isEmpty ? nil : unions
         self.integerLabels = integerLabels.isEmpty ? nil : integerLabels
         self.wordRecords = wordRecords.isEmpty ? nil : wordRecords
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
         self.version = Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords,
-                                   integers: self.integerLabels, unions: self.unions)
+                                   integers: self.integerLabels, unions: self.unions, protocols: self.protocols)
         self.name = name
         self.platform = platform
         self.exports = exports
     }
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
-                               integers: [String]?, unions: [UnionLayout]?) -> Int {
+                               integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if protocols != nil { return 84 }
         if records?.contains(where: { $0.hasPayload && $0.list != nil }) == true { return 83 }
         if records?.contains(where: { $0.hasPayload && $0.additionalEmbedded != nil }) == true { return 82 }
         if records?.contains(where: { record in
@@ -330,7 +333,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
         }
         let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords,
-                                   integers: integerLabels, unions: unions)
+                                   integers: integerLabels, unions: unions, protocols: protocols)
         if let integerLabels {
             guard platform == .linux, !integerLabels.isEmpty, Set(integerLabels).count == integerLabels.count,
                   integerLabels.allSatisfy({ $0 != "exactly" && SwiftSymbol.integerInitializer(module: name, label: $0) != nil }) else {
@@ -504,6 +507,16 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
             }
         }
+        if let protocols {
+            guard platform == .linux, !protocols.isEmpty else { throw file.error(0, "invalid protocol list") }
+            let nominalTypes = Set((wordRecords ?? []).map(\.name) + (rawEnums ?? []).map(\.name) + (unions ?? []).map(\.name))
+            for item in protocols {
+                guard owners.insert(item.name).inserted, item.valid(types: nominalTypes),
+                      SwiftSymbol.protocolContext(module: name, name: item.name) != nil else {
+                    throw file.error(0, "unsupported or duplicate protocol '\(item.name)'")
+                }
+            }
+        }
         for fn in exports {
             if let stored = fn.storedText {
                 guard stored, let owner = fn.enumOwner, fn.parameters.isEmpty, fn.labels.isEmpty, fn.result == "String",
@@ -535,6 +548,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }
+        if protocols?.contains(where: \.mainActor) == true { text += "import _Concurrency\n" }
+        for item in protocols ?? [] { text += item.declaration }
         for item in unions ?? [] { text += item.declarations }
         for record in wordRecords ?? [] {
             text += record.declarations
@@ -615,6 +630,66 @@ private func isNameByte(_ b: UInt8) -> Bool {
 func isIdentifier(_ name: String) -> Bool {
     guard let b = name.utf8.first, !(48...57).contains(b) else { return false }
     return name.utf8.allSatisfy(isNameByte)
+}
+
+private extension ProtocolDecl {
+    static let builtins: Set<String> = ["Bool", "String", "Double", "Float", "Int", "Int32", "Int64", "UInt", "UInt32", "UInt64"]
+
+    /// Check decoded interfaces as well as parsed declarations. Only known
+    /// types and validated identifiers reach a textual Swift interface.
+    func valid(types: Set<String>) -> Bool {
+        func identifier(_ value: String) -> Bool { value != "_" && isIdentifier(value) }
+        func known(_ type: String) -> Bool {
+            let base = type.hasSuffix("?") ? String(type.dropLast()) : type
+            let element = base.hasPrefix("[") && base.hasSuffix("]") ? String(base.dropFirst().dropLast()) : base
+            return Self.builtins.contains(element) || (identifier(element) && types.contains(element))
+        }
+        guard identifier(name), !requirements.isEmpty, Set(bases).count == bases.count,
+              bases.allSatisfy({ $0 == "Sendable" || $0 == "AnyObject" }) else { return false }
+        var signatures = Set<String>()
+        for req in requirements {
+            guard identifier(req.name), req.result == "Void" || known(req.result),
+                  !req.getter || (req.parameters.isEmpty && !req.isAsync && !req.isThrowing && req.result != "Void"),
+                  Set(req.parameters.map(\.name)).count == req.parameters.count else { return false }
+            var signature = req.name
+            for p in req.parameters {
+                guard isIdentifier(p.label), identifier(p.name), known(p.type) else { return false }
+                signature += "/" + p.label + ":" + p.type
+            }
+            guard signatures.insert(signature).inserted else { return false }
+        }
+        return true
+    }
+
+    var declaration: String {
+        func type(_ name: String) -> String {
+            if name.hasSuffix("?") { return type(String(name.dropLast())) + "?" }
+            if name.first == "[" { return "[" + type(String(name.dropFirst().dropLast())) + "]" }
+            return Self.builtins.contains(name) ? "Swift." + name : "`\(name)`"
+        }
+        let isolation = mainActor ? "@_Concurrency.MainActor " : ""
+        var text = isolation + "public protocol `\(name)`"
+        if !bases.isEmpty { text += " : " + bases.map { $0 == "AnyObject" ? $0 : "Swift.Sendable" }.joined(separator: ", ") }
+        text += " {\n"
+        for req in requirements {
+            text += "  " + isolation
+            if req.getter {
+                text += "var `\(req.name)`: \(type(req.result)) { get }\n"
+                continue
+            }
+            let parameters = req.parameters.map { p in
+                let label = p.label == "_" ? "_" : "`\(p.label)`"
+                let local = p.label == p.name ? "" : " `\(p.name)`"
+                return label + local + ": " + type(p.type)
+            }
+            text += "func `\(req.name)`(" + parameters.joined(separator: ", ") + ")"
+            if req.isAsync { text += " async" }
+            if req.isThrowing { text += " throws" }
+            if req.result != "Void" { text += " -> " + type(req.result) }
+            text += "\n"
+        }
+        return text + "}\n"
+    }
 }
 
 extension Index {
@@ -1080,7 +1155,8 @@ extension Index {
         }
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports,
                                      rawEnums: rawEnums, wordRecords: wordRecords,
-                                     integerLabels: values?.integerInitializers.keys.sorted() ?? [], unions: unions)
+                                     integerLabels: values?.integerInitializers.keys.sorted() ?? [], unions: unions,
+                                     protocols: trees.flatMap(\.protocols))
         try result.validate()
         if let values {
             let localSymbols = Set(declarations.map(\.symbol))

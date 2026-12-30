@@ -125,7 +125,54 @@ public struct Directive: Sendable {
     }
 }
 
+/// Public protocol requirements retain source order for Swift witness dispatch.
+public struct ProtocolDecl: Equatable, Codable, Sendable {
+    public struct Parameter: Equatable, Codable, Sendable {
+        public let label: String
+        public let name: String
+        public let type: String
+
+        public init(label: String, name: String, type: String) {
+            self.label = label
+            self.name = name
+            self.type = type
+        }
+    }
+
+    public struct Requirement: Equatable, Codable, Sendable {
+        public let name: String
+        public let parameters: [Parameter]
+        public let result: String
+        public let getter: Bool
+        public let isAsync: Bool
+        public let isThrowing: Bool
+
+        public init(name: String, parameters: [Parameter] = [], result: String,
+                    getter: Bool = false, isAsync: Bool = false, isThrowing: Bool = false) {
+            self.name = name
+            self.parameters = parameters
+            self.result = result
+            self.getter = getter
+            self.isAsync = isAsync
+            self.isThrowing = isThrowing
+        }
+    }
+
+    public let name: String
+    public let mainActor: Bool
+    public let bases: [String]
+    public let requirements: [Requirement]
+
+    public init(name: String, mainActor: Bool, bases: [String], requirements: [Requirement]) {
+        self.name = name
+        self.mainActor = mainActor
+        self.bases = bases
+        self.requirements = requirements
+    }
+}
+
 public struct FileTree: Sendable {
+    public var protocols: [ProtocolDecl] = []
     public var directives: [Directive] = []
     public let file: SourceFile
     /// UTF-8 offsets of the attribute and the declaration keyword. Keep
