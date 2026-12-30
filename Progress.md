@@ -4392,6 +4392,10 @@ between a String and an optional array endpoint. Mixed records with
 a leading String and supported String, list, Int and Bool fields can
 expose optional String getters in interface format 81.
 
+The joined slice checks an explicit drop count before evaluating the
+separator. The ARM64 probe supplies a negative count and a separator
+that would itself read past the end of its array.
+
 The ABI fixture covers hidden and visible results, four membership
 combinations, empty through multi-element paths and drop counts beyond
 the end. It uses a stock Swift caller and includes heap-backed strings.

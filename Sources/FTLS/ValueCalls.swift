@@ -732,8 +732,13 @@ extension ValueChecker {
                 let array = input.type == .splitParts ? splitStrings(input) : input
                 guard array.type == .array(.string) else { throw error(source, "expected a sequence of strings") }
                 let count: Value
-                if let arg = drop.first { count = try require(arg.value, .scalar(.nativeInt)) }
-                else {
+                if let arg = drop.first {
+                    count = try require(arg.value, .scalar(.nativeInt))
+                    // The receiver must finish evaluating before joined's
+                    // separator, even when the two operations share a call.
+                    body.code += [.get(count.first), .literal(.nativeInt, 0),
+                                  .binary(.lt, .nativeInt), .branch, .unreachable, .end]
+                } else {
                     body.code.append(.literal(.nativeInt, 1))
                     count = scalar(.nativeInt)
                 }
