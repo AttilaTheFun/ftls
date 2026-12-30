@@ -4775,3 +4775,55 @@ FTLS supplies TurnState, its JSON and precedence extensions and
 TurnWait in the mixed build. Stock Swift supplies the session, the
 words switch and the views in both. Visor and Isomer have the finding.
 Keep the raw first reads alongside the named phases.
+
+### Protocol extension defaults in VisorServices
+
+Both parsers accept public instance methods on unconstrained extensions
+of local public protocols. The first subset matches a synchronous,
+nonthrowing, parameterless requirement returning Void, Bool or Int.
+Bodies can be empty for Void or use scalar expressions independent
+of the receiver. References, calls, access to Self and unsupported
+signatures produce diagnostics. Default methods stay out of free
+function lookup. Interface version 86 carries the matching method
+names. Earlier interfaces keep their existing versions.
+
+The Linux ARM64 object exports the Swift extension entry point. In
+a split build the extension file supplies code and the protocol file
+supplies metadata. The protocol table retains zero default pointers
+as in the stock build. A stock conformer supplies the witness that
+calls the extension. The driver checks default results of 42 and true,
+an override returning false, and main-actor isolation in the interface.
+
+For Visor `a382febf` the eleventh unchanged VisorServices source is
+`VisorNotificationService.swift`. Its default registration method
+deliberately does nothing. A stock client calls the default and a counting
+override directly, then through protocol values. Only the override
+increments the counter in each pair. The client references the same
+extension symbol with either module. All twelve combinations of Swift 5 or 6, `-Onone`
+or `-O`, and the three [module and object combinations](#standalone-visorservices-check)
+agreed. This tests dispatch by the stock caller. FTLS-generated
+witness calls and actual push registration remain separate work.
+
+At the same Visor revision the linked implementation count rises
+from **140 to 141 of 348**, plus the same four declaration-only files.
+The previous mixed link listed the stock notification object as a
+lazy input. Its default symbol was absent from that executable.
+The new link removes that input and includes the FTLS symbol.
+Direct object inputs fall from 209 to 208. Each of the five service
+protocols registers once in both executables, with the same
+requirement flags and order. Stock Swift still emits all nine full
+modules. All five mixed modules retain Swift 5 throughout.
+
+Each headless build passed 95 tests. On the first read, 17 of 18
+screens matched. For sign-in the stock app showed the alert on read
+one. The mixed app showed chat and then the identical alert on read
+two. Both showed the approval label on read one.
+The 13 static screens, ten named phases, six ConnectForm frames and
+four clients matched. The independent clients supplied 152, 76, 43
+and four outputs respectively. The new client exercises the default
+method directly and through a protocol value. The headless app links
+it, with no evidence that the app itself called it.
+
+SwiftPM passed 239 tests and the reference suites passed 10 and 43.
+Both uncached Bazel targets, the separate worker test and the
+Linux ARM64 and independent Wasm checks with both drivers passed.
