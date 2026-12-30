@@ -5485,11 +5485,38 @@ stock Swift. All five affected libraries and the generated
 interfaces matched the Linux stock language mode, Swift 5.
 
 The Sessions Linux ARM64 container used Bazel 9.3.1 and the
-rules_swift Swift 6.4.2 toolchain. Stock and mixed each ran and
-passed 83 tests, skipped 12 and failed zero. The names, 34 argument
-rows and [skip reasons](#containerbox-in-visorheadless) matched.
-All 18 first reads, 13 static screens and ten named phases matched.
-Neither executable had a writable and executable load segment.
+rules_swift Swift 6.4.2 toolchain. Two stock controls used the same
+workspace, source hashes and cache settings as the mixed build.
+Test-result caching was disabled. The controls had identical Swift
+compile and link commands and byte-identical executables. Each
+build ran and passed 83 tests, skipped 12 and failed zero. The
+names, 34 argument rows and [skip reasons](#containerbox-in-visorheadless)
+matched. All 18 first reads, 13 static screens and ten named phases
+matched. No executable had a writable and executable load segment.
+
+The eight files have 14 direct call sites from VisorClient and
+VisorUI across four files. The remaining four have direct callers
+inside VisorProtocol. Examples of those internal calls appear below.
+
+| Newly linked source | External calls | Target or example internal caller |
+| --- | ---: | --- |
+| `ContainerAgentProgram.swift` | 1 | `list(json:)` |
+| `ContainerStatus.swift` | 11 | Three initializers, two `takesSessions`, two equality calls, one each to `runs`, `route`, `canMove` and `choices` |
+| `ContainerStatus+JSON.swift` | 1 | `ContainerStatus.init(json:)` |
+| `ServerControls+JSON.swift` | 1 | `ServerControls.init(json:)` |
+| `ContainerDisk+JSON.swift` | 0 | Called from `ContainerStatus+JSON.swift` |
+| `ContainerBoxes+JSON.swift` | 0 | Called from `ServerControls+JSON.swift` |
+| `ContainerBoxes.swift` | 0 | Called from `ContainerBoxes+JSON.swift` |
+| `ServerControls.swift` | 0 | Called from `ServerControls+JSON.swift` |
+
+The SHA-256 digests of all 195 objects matched the recorded link
+inputs. The audit matched direct branch relocations in the other
+194 objects to branch destinations in the linked executable. It
+used the FTLS manifest and per-file stock definitions to assign
+symbols to source files. It resolved the two equality calls by
+address because the operator and the derived function share an
+entry point. This counts static call sites. It excludes indirect
+calls and does not establish which paths the fixtures exercised.
 
 ### Remaining VisorServices files at a382febf
 
