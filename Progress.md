@@ -4950,3 +4950,9 @@ This exercise stops at the protocol boundary. The full
 `AgentServerConnection` caller is still stock Swift. Linked Visor
 coverage remains 142 implementations and four declaration-only
 files out of 348.
+
+The SwiftPM and Bazel drivers both exercised the two layouts with
+a class and overriding subclass from a separate module. Both passed
+the native and independent Wasm checks. SwiftPM passed 242 tests.
+The reference suites passed 10 and 44. Both uncached Bazel targets
+and the separate worker test passed.
