@@ -1600,8 +1600,12 @@ private func verifyBoolPair(_ root: URL, _ temp: URL, _ driver: String) throws {
     let client = #"""
         import Model
 
-        @_silgen_name("$s5Model7OptionsV5firstACvau")
-        func firstAddress() -> UnsafePointer<Options>
+        import Glibc
+
+        // Resolve the addressor separately. Redeclaring it under its Swift
+        // symbol would collide with the serialized Builtin.RawPointer result.
+        let firstAddress = unsafeBitCast(dlsym(nil, "$s5Model7OptionsV5firstACvau")!,
+                                         to: (@convention(thin) () -> UnsafePointer<Options>).self)
 
         @inline(never) func compare<T: Equatable>(_ a: T, _ b: T, _ expected: Bool) {
             precondition((a == b) == expected)
@@ -1652,7 +1656,8 @@ private func verifyBoolPair(_ root: URL, _ temp: URL, _ driver: String) throws {
     for mode in ["-Onone", "-O"] {
         for (headers, implementation) in [("stock", "stock"), ("stock", "fast"), ("fast", "fast")] {
             try linkNative(["swiftc", mode, "-swift-version", "5", "-I", path(headers), path("main.swift"),
-                            path(implementation + "/Model.o"), path("Support.o"), "-o", path("client")])
+                            path(implementation + "/Model.o"), path("Support.o"), "-Xlinker", "--export-dynamic",
+                            "-o", path("client")])
             guard try run([path("client")]) == "packed Bool pairs" else { throw Failure("packed Bool pair ABI") }
         }
     }
