@@ -59,8 +59,9 @@ while these features are missing.
    AgentServerConnection still requires classes and stored services.
    [SessionStarting](Progress.md#stored-boolean-records-in-visorclient)
    exercises static storage and two packed Boolean fields. Prioritize
-   the remaining VisorProtocol sources. Tackle
-   ContainerDisk, ContainerBox and AgentProgramChoice before the larger
+   the remaining VisorProtocol sources. Verify the
+   [standalone ContainerDisk result](Progress.md#direct-records-with-trailing-flags)
+   in VisorHeadless. Tackle ContainerBox and AgentProgramChoice before the larger
    nested records and their JSON extensions. Verify all original source
    paths and the absence of stock VisorProtocol objects in the final link.
    Reassess VisorServices after that.

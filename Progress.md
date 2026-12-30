@@ -5024,3 +5024,29 @@ and four protocol calls. Stock primaries for AgentServer and
 ComposeSessionSheet reference the FTLS addressor for `inFolders`.
 ComposeSessionSheet also references concrete equality. These references
 establish linkage. The separate client exercises the calls directly.
+
+### Direct records with trailing flags
+
+The [direct scalar layout](Documentation/Architecture.md#flags-after-an-optional-double-on-linux-arm64)
+supports both unchanged ContainerDisk sources. The version at
+`a382febf` is 26 bytes. The version at `d430a27a` adds two Boolean
+fields and uses 28 bytes. Both have stride 32 and alignment eight.
+Stock Swift 6.4.2 and the FTLS object agreed on 105 and 406 output
+lines respectively, using stock and generated interfaces at `-Onone`
+and `-O` on Linux ARM64.
+
+A standalone Swift client imported the FTLS interface for 125 files.
+A second client used the stock module, the FTLS object and ten stock
+primary objects. All 105 original lines matched. All 80 added JSON
+round trips passed. The first raw difference was dictionary order.
+Sorting only the top-level key-value pairs matched every line.
+With deterministic hashing the original bytes matched directly.
+
+SwiftPM passed 248 tests and the reference suites passed 10 and 47.
+Both Bazel targets and the separate worker test passed. Both drivers
+passed the native and Wasm correctness checks. A stock client also
+checked swapped Boolean initializer assignments through static storage
+and ordinary calls.
+
+These checks do not change the VisorHeadless count. The linked
+baseline remains 143 implementations and four protocol files of 348.

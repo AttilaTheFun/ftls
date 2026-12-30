@@ -185,6 +185,30 @@ The static addressor uses Swift's once token to publish two bytes at
 a stable address. The getter loads the same halfword. The generated
 interface exposes a read-only static property.
 
+### Flags after an optional Double on Linux ARM64
+
+Interface 91 adds a direct Equatable record layout. It begins with
+a Bool, optionally followed by one Int, then a Double? and one to
+three Bool fields. The initializer uses field order and matching
+labels. It can default a Bool to a literal, an Int to zero and a
+Double? to nil. The supported computed properties return Bool or
+String?. Codable and Hashable need separate witnesses.
+
+Swift passes each initializer argument separately. For a receiver
+or a return value, the optional's nil discriminator and the trailing
+flags occupy successive bytes of a single register. FTLS passes an
+explicit presence bit, a floating-point payload and independent flag
+lanes. The wrappers convert the payload bits between an integer
+register and d0 and invert the discriminator. A returned optional
+String uses the existing three private lanes and two Swift words.
+
+The first Bool supplies 254 spare values. A trailing field may start
+immediately after the optional tag, even though the record's stride
+rounds up to eight-byte alignment. The equality witness uses the
+stored byte offsets, skips padding and ignores the payload of nil.
+For a present Double, opposite signs of zero compare equal and NaN
+compares unequal to itself.
+
 ### Bounded arrays in standalone functions
 
 Standalone ARM64 and Wasm code accepts `[Int]`, arrays of plain
