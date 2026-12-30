@@ -4,6 +4,7 @@ import Foundation
 
 private struct ModuleKey: Equatable {
     let name: String
+    let swiftVersion: String
     let platform: ARM64Platform
     let sources: [String]
     let imports: [ModuleInterface]
@@ -108,7 +109,7 @@ final class NativeWorker {
         guard !action.views || (dependencies.isEmpty && !action.runtime && !action.enumBodies) else {
             throw ValidationError("view body builds accept only the built-in view runtime interface")
         }
-        let key = ModuleKey(name: plan.module, platform: target, sources: paths,
+        let key = ModuleKey(name: plan.module, swiftVersion: action.swiftVersion ?? "6", platform: target, sources: paths,
                             imports: dependencies, optimize: !action.unoptimized, profile: action.checking.profile,
                             inferenceLimit: action.checking.inferenceLimit ?? 256, views: action.views, runtime: action.runtime, enumBodies: action.enumBodies,
                             defines: Set(action.defines))
@@ -159,7 +160,7 @@ final class NativeWorker {
                 let header = """
                     // swift-interface-format-version: 1.0
                     // swift-compiler-version: FTLS
-                    // swift-module-flags: -target \(triple) -swift-version 6 -module-name \(key.name)
+                    // swift-module-flags: -target \(triple) -swift-version \(key.swiftVersion) -module-name \(key.name)
                     import Swift
 
                     """

@@ -33,7 +33,7 @@ def _compile_impl(ctx):
     args.set_param_file_format("multiline")
     args.add("-target", toolchain.triple)
     args.add("-module-name", module)
-    args.add("-swift-version", "6")
+    args.add("-swift-version", ctx.attr.swift_version)
     args.add("-parse-as-library")
     args.add("-incremental")
     args.add("-O" if ctx.var["COMPILATION_MODE"] == "opt" else "-Onone")
@@ -87,6 +87,7 @@ _compile = rule(
         "_timings": attr.label(default = Label("//Toolchain:timings"), providers = [FTLSFlagInfo]),
         "srcs": attr.label_list(mandatory = True, allow_files = [".swift"], allow_empty = False),
         "module_name": attr.string(mandatory = True),
+        "swift_version": attr.string(default = "6", values = ["5", "6"]),
         "view_bodies": attr.bool(),
         "runtime": attr.bool(),
         "enum_bodies": attr.bool(),
@@ -115,6 +116,7 @@ def _native_library(
         stock_deps = [],
         type_checking = "fast",
         mixed_imports = [],
+        swift_version = "6",
         inference_limit = None):
     """Select a stock swift_library or the FTLS implementation and swift_import.
 
@@ -127,6 +129,7 @@ def _native_library(
     _compile(
         name = native_impl,
         module_name = module_name,
+        swift_version = swift_version,
         srcs = srcs,
         imports = imports,
         mixed_imports = mixed_imports,
@@ -377,6 +380,7 @@ def ftls_mixed_library(name, module_name, ftls_srcs, stock_srcs, visibility = No
     internal = tags + ["manual"]
     _native_library(
         name, ftls_srcs, module_name, deps, imports, visibility, tags, False,
+        swift_version = swift_version,
         mixed_imports = mixed_imports,
         runtime = True,
         type_checking = "compatible",

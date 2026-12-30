@@ -694,6 +694,7 @@ private struct Overlay {
                 ftls_srcs = VALUES,
                 stock_srcs = glob(["Sources/*.swift"], exclude = VALUES),
                 module_name = "VisorServices",
+                swift_version = "5",
             )
             """ + "\n\n" + original[native.lowerBound...]
     }
