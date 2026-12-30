@@ -937,6 +937,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         enum Read: String, Codable, Sendable { case skip, tolerate, trueOnly, scalar }
         var read: Read?
         let value: Int?
+        var storedFallback: String?
     }
 
     var listMask: UInt128 { lists.reduce(0) { $0 | (1 << $1.index) } }
@@ -1173,9 +1174,15 @@ struct WordRecord: Codable, Equatable, Sendable {
               coding.count == fields.count, Set(coding.map(\.index)) == Set(fields.indices),
               Set(coding.compactMap(\.key)).count == coding.compactMap(\.key).count else { return false }
         for entry in coding {
-            if entry.fallback == nil && entry.read == nil { continue }
+            if entry.fallback == nil && entry.read == nil && entry.storedFallback == nil { continue }
             let i = entry.index
             guard hasCoders, managed != nil, !entry.decodeDefault, entry.key != nil, isMutable(i) else { return false }
+            if let key = entry.storedFallback {
+                guard entry.fallback == nil, entry.read == nil, entry.value == nil,
+                      parentName == nil, isIdentifier(key), key != "_", wrapper?.index != i,
+                      spelling(i) == "String" || spelling(i) == "[String]" else { return false }
+                continue
+            }
             if let read = entry.read {
                 switch read {
                 case .skip, .tolerate:
@@ -1709,6 +1716,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             if keys[i] == nil, initial == nil, !(nullable && variable) { return nil }
             let preserve = keys[i] == nil || (!variable && initial != nil)
             var fallback: Int?
+            var storedFallback: String?
             var read: Coding.Read?
             if let source = tree.keyedDefaultsByOwner[name]?[fields[i]] {
                 switch source {
@@ -1719,13 +1727,21 @@ struct WordRecord: Codable, Equatable, Sendable {
                 case .skip: read = .skip
                 case .tolerate: read = .tolerate
                 case .trueOnly: read = .trueOnly
+                case .stored(let key):
+                    guard tree.functions.contains(where: {
+                        $0.owner == name && $0.name == key && $0.isPublic &&
+                            $0.kind == .typeGetter && $0.result == spelling &&
+                            tree.storedGetterOffsets.contains($0.offset)
+                    }) else { return nil }
+                    storedFallback = key
                 case .enumCase(let source):
                     guard let tag = ([child].compactMap { $0 } + extraTags).first(where: { $0.index == i }),
                           let ordinal = tag.cases.firstIndex(of: source) else { return nil }
                     fallback = ordinal
                 }
             }
-            coding.append(Coding(index: i, key: keys[i], decodeDefault: preserve, fallback: fallback, read: read, value: preserve ? value : nil))
+            coding.append(Coding(index: i, key: keys[i], decodeDefault: preserve, fallback: fallback,
+                                 read: read, value: preserve ? value : nil, storedFallback: storedFallback))
         }
         let initializers = tree.functions.filter { $0.owner == name && $0.kind == .initializer && $0.result == "Self" }
         // Single-argument conversions delegate to the field initializer.
@@ -2247,6 +2263,12 @@ extension FileTree {
                     defaults[name] = .zero
                 case .array where spelling.hasPrefix("[") && children(fallback).isEmpty: defaults[name] = .empty
                 case .member where children(fallback).isEmpty: defaults[name] = .enumCase(text(fallback))
+                case .member where spelling == "String" || spelling == "[String]":
+                    guard children(fallback).count == 1, let base = children(fallback).first, self[base].kind == .reference,
+                          text(base) == "Self" || (text(base) == record.name && text(base) != input &&
+                              text(base) != text(binding) && !record.fields.contains(where: { text($0) == text(base) }))
+                    else { return nil }
+                    defaults[name] = .stored(text(fallback))
                 default: return nil
                 }
                 call = first

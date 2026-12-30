@@ -200,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.coding.contains(where: { $0.storedFallback != nil }) }) == true { return 100 }
         if records?.contains(where: { $0.storedArguments != nil }) == true { return 99 }
         if records?.contains(where: { $0.directStringLists }) == true { return 98 }
         if records?.contains(where: { record in
@@ -501,10 +502,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 if let key = record.integerDefault, record.members?.contains(.init(constant: key)) != true {
                     throw file.error(0, "missing integer default getter")
                 }
-                for (i, key) in record.storedArguments ?? [:] {
+                func checkStoredGetter(_ i: Int, _ key: String) throws {
                     guard record.fields.indices.contains(i), record.members?.contains(where: {
                         $0.name == key && $0.form == (record.isString(i) ? .staticString : .staticStrings)
                     }) == true else { throw file.error(0, "missing or mismatched static default getter") }
+                }
+                for (i, key) in record.storedArguments ?? [:] { try checkStoredGetter(i, key) }
+                for entry in record.coding {
+                    if let key = entry.storedFallback { try checkStoredGetter(entry.index, key) }
                 }
                 if record.customDescription == true, !record.fields.contains("description"),
                    record.members?.contains(where: { $0.name == "description" && $0.form == .directText }) != true {

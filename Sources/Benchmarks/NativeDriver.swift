@@ -2398,6 +2398,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.folder = folder
                 self.paths = paths
             }
+            enum CodingKeys: String, CodingKey { case folder, paths }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? Self.root
+                paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? Paths.fallback
+            }
         }
         public struct Folder: Codable, Equatable {
             public var label: String
@@ -3730,6 +3736,28 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         customized.paths.append(long)
         precondition(customized.folder == long && readDefault() == pathDefaults)
         precondition(Paths(paths: []).folder == Paths.root && Paths().paths == pathDefaults)
+        for input: [String: Any] in [[:], ["folder": NSNull(), "paths": NSNull()], ["folder": "", "paths": []]] {
+            let bytes = try JSONSerialization.data(withJSONObject: input)
+            var value = try JSONDecoder().decode(Paths.self, from: bytes)
+            precondition(value.folder == (input["folder"] as? String ?? Paths.root))
+            precondition(value.paths == (input["paths"] as? [String] ?? pathDefaults))
+            if !value.paths.isEmpty {
+                pathDefaults.withUnsafeBufferPointer { a in
+                    value.paths.withUnsafeBufferPointer { b in precondition(a.baseAddress == b.baseAddress) }
+                }
+            }
+            value.paths.append(long)
+            precondition(Paths.fallback == pathDefaults)
+        }
+        for field in ["folder", "paths"] {
+            let bad = try JSONSerialization.data(withJSONObject: [field: false])
+            do {
+                _ = try JSONDecoder().decode(Paths.self, from: bad)
+                preconditionFailure("invalid field used its fallback")
+            } catch DecodingError.typeMismatch(_, let context) {
+                precondition(context.codingPath.map { $0.stringValue } == [field])
+            }
+        }
         func checkLists<T: Codable & Equatable>(_ input: T) throws {
             let encoded = try JSONEncoder().encode(input)
             let value = try JSONDecoder().decode(T.self, from: encoded)

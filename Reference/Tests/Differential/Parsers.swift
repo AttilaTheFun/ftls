@@ -1066,6 +1066,33 @@ func applicationSources() throws {
     #expect(try snapshot(NativeParser().parse(file)) == snapshot(SwiftSyntaxParser().parse(file)))
 }
 
+@Test func storedDecodingDefaults() throws {
+    let source = """
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+            enum CodingKeys: String, CodingKey { case folder, paths }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? Self.root
+                paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? Paths.fallback
+            }
+        }
+        """
+    let module = NativeModule("Model", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(source, to: .arm64(.linux))
+    let right = try reference.compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
 @Test func staticArgumentDefaults() throws {
     let sources = [SourceFile(name: "Paths.swift", source: """
         public struct Paths: Codable, Equatable {

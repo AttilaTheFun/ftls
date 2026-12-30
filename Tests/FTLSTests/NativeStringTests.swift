@@ -633,6 +633,68 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func storedDecodingDefaults() throws {
+    let source = """
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+            enum CodingKeys: String, CodingKey { case folder, paths }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? Self.root
+                paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? Paths.fallback
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    let file = SourceFile(name: "Paths.swift", source: source)
+    session.update(file)
+    let initial = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 100)
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":100", "\"version\":99"),
+                       ("\"storedFallback\":\"root\"", "\"storedFallback\":\"fallback\""),
+                       ("\"storedFallback\":\"fallback\"", "\"storedFallback\":\"unknown\"")] {
+        let text = json.replacingOccurrences(of: old, with: new)
+        #expect(text != json)
+        let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(text.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    }
+    try session.emitObjects { name, bytes in
+        #expect(name == file.name)
+        #expect(String(decoding: bytes, as: UTF8.self).contains("ftls1_record_decodeStored\0"))
+    }
+    for (old, new) in [("Self.root", "Other.root"), ("Self.root", "Self.fallback"),
+                       ("Paths.fallback", "Paths.unknown"), ("Self.root", "Self.root.lowercased()"),
+                       ("Self.root", "Self.root + \"!\"")] {
+        let edited = source.replacingOccurrences(of: old, with: new)
+        session.update(SourceFile(name: file.name, source: edited))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    let shadowed = source.replacingOccurrences(of: "let c =", with: "let Paths =")
+        .replacingOccurrences(of: "try c.", with: "try Paths.")
+    session.update(SourceFile(name: file.name, source: shadowed))
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    let literal = source.replacingOccurrences(of: "Self.root", with: "\"\"")
+        .replacingOccurrences(of: "?? Paths.fallback", with: "?? []")
+    session.update(SourceFile(name: file.name, source: literal))
+    let changed = try session.compile(to: target)
+    #expect(!String(decoding: changed.bytes, as: UTF8.self).contains("ftls1_record_decodeStored"))
+    session.update(file)
+    let restored = try session.compile(to: target)
+    #expect(restored.bytes == initial.bytes)
+}
+
 @Test func storedArgumentGetters() throws {
     let source = """
         public struct Paths: Codable, Equatable {

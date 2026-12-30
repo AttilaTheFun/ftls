@@ -267,6 +267,9 @@ struct ObjectFile {
                                     text: &table.text, strings: &table.strings)
             }
         }
+        guard metadata.pendingFallbacks.isEmpty else {
+            throw SourceFile(name: "<module>", source: "").error(0, "missing static decoding addressor")
+        }
         // Mach-O's r_symbolnum is 24 bits and r_address is signed. Keep
         // every file offset representable, including tables and alignment.
         let bound = table.text.count + table.strings.count + table.calls.count * 24

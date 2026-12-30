@@ -77,6 +77,8 @@ struct ELFMetadata {
     // the literal builder directly. Regular callers share its storage.
     private(set) var storedGetters: [Int: Int] = [:]
     private var defaultAliases: [String: [String]] = [:]
+    // Coding tables precede the once-initializing addressors in this object.
+    private(set) var pendingFallbacks: [String: [Int]] = [:]
     var localCount: Int { locals.count / 24 }
     var sectionCount: Int { parts.count * 2 }
 
@@ -1665,6 +1667,9 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (once << 32) | 283, 0)
             text.words(0x94000000, 0xa8c17be0, 0xd65f03c0)
             recordMethod(property + "au", start, text.count, strings: &strings)
+            for offset in pendingFallbacks.removeValue(forKey: name) ?? [] {
+                parts[ro].relocations.quads(offset, (localCount << 32) | 261, start)
+            }
 
             // swift_once passes its context in x0. Save the destination
             // across the FTLS initializer and transfer the +1 result.
@@ -2641,7 +2646,17 @@ extension ELFMetadata {
             cursor += entry.key?.utf8.count ?? 0
             let group = record.group(entry.index)
             let child = record.embeddedField(entry.index)
-            if record.isDate(entry.index) {
+            if let key = entry.storedFallback {
+                guard let member = record.members?.first(where: { $0.name == key && $0.storedLiteral }),
+                      let getter = SwiftSymbol.recordMember(module: module, owner: record.name, member: member)
+                else { throw SourceFile(name: module, source: "").error(0, "missing static decoding default") }
+                // Tag 255 is outside the literal fallback range for String and
+                // [String]. Keep word three zero for the String element type.
+                if record.isList(entry.index) { flags |= 48 }
+                parts[ro].data.words(flags | 4 | (255 << 24), start, cursor, 0)
+                pendingFallbacks[getter, default: []].append(parts[ro].data.count)
+                parts[ro].data.words(0)
+            } else if record.isDate(entry.index) {
                 // Indirect metadata reference for the external Foundation type.
                 // Use its coding witness so encoder date strategies still apply.
                 let slot = cell("$s20FoundationEssentials4DateVN", strings: &strings)
@@ -2840,7 +2855,10 @@ extension ELFMetadata {
         let count = record.scalarFlags == nil ? record.words : (record.size + 7) / 8
         let selfType = record.parentName == nil ? "AC" : "AE"
         if record.hasCoders {
-            let decoder = record.rawString == true ? "ftls1_record_decodeString" : "ftls1_record_decode"
+            let decoder: String
+            if record.rawString == true { decoder = "ftls1_record_decodeString" }
+            else if record.coding.contains(where: { $0.storedFallback != nil }) { decoder = "ftls1_record_decodeStored" }
+            else { decoder = "ftls1_record_decode" }
             let encoder = record.rawString == true ? "ftls1_record_encodeString" : "ftls1_record_encode"
             let initStart = text.count
             wordCall(decoder, first: 1, record: record, keys: keys, result: true, text: &text, strings: &strings)
