@@ -1633,6 +1633,17 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             }
         }
 
+        public struct RequiredBody: Codable, Equatable {
+            public var title: String?
+            public var body: String
+            public var fixed: Bool
+            public init(title: String?, body: String, fixed: Bool) {
+                self.title = title
+                self.body = body
+                self.fixed = fixed
+            }
+        }
+
         public struct Options: Equatable, Sendable {
             public var x: Bool
             public var y: Bool
@@ -1856,6 +1867,22 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         precondition(MemoryLayout<Revision???>.size == 33 && MemoryLayout<Comment???>.size == 40)
         precondition(MemoryLayout<Revision>.offset(of: \.fixed) == 32)
         precondition(MemoryLayout<Comment>.offset(of: \.title) == 8)
+        // Reading and writing through the same witnesses could mask a
+        // misplaced tag. Check the object word selected by Swift directly.
+        @inline(never) func nilWord<T>(_ type: T.Type, at offset: Int) -> UInt {
+            withUnsafeBytes(of: Optional<T>.none) {
+                $0.loadUnaligned(fromByteOffset: offset, as: UInt.self)
+            }
+        }
+        precondition(nilWord(Revision.self, at: 8) == 1)
+        precondition(nilWord(Revision?.self, at: 8) == 2)
+        precondition(nilWord(Revision??.self, at: 8) == 3)
+        precondition(nilWord(Comment.self, at: 16) == 1)
+        precondition(nilWord(Comment?.self, at: 16) == 2)
+        // A required String has one more spare value, even when
+        // an optional String appears first in declaration order.
+        precondition(nilWord(RequiredBody?.self, at: 24) == 1)
+        nested(RequiredBody(title: nil, body: "a heap-backed required body", fixed: true))
         let writer = JSONEncoder()
         writer.outputFormatting = [.sortedKeys]
         let reader = JSONDecoder()
