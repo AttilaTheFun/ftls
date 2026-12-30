@@ -5076,7 +5076,12 @@ both getters.
 The stock and mixed builds each passed 95 tests. The four suites
 covered 54 feature map cases, 30 chat cases, six message cache
 cases and five client protocol cases.
-All 18 first screen reads matched before phase selection. The
-13 static screens and ten named phases matched as well.
+All 18 first reads in the screen sweep matched before phase
+selection. The 13 static screens and ten named phases matched as
+well. In the separate `model-refused` phase check, stock Swift
+showed the waiting state on the first read. The mixed app showed
+the initial state once and the same waiting state on the second
+read. The two launches are recorded separately in `first-digests.tsv`
+and `model.tsv`.
 The independent Swift clients also agreed on 152 outputs, 76 status
 JSON cases, 43 box and session cases and four protocol calls.
