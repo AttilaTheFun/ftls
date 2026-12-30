@@ -375,10 +375,23 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
                 return item
             }
         }
+        public struct Details: Codable, Equatable {
+            public var title: String
+            public var first: String
+            public var second: String
+            public var last: String
+            public init(title: String, first: String, second: String, last: String) {
+                self.title = title
+                self.first = first
+                self.second = second
+                self.last = last
+            }
+        }
         public struct Revision: Equatable {
             public enum Limit: Equatable { case count(Int), reset, unknown(Value) }
             public var label: String?
             public var first: Labels?
+            public var details: Details?
             public var bound: Limit?
             public var second: Labels?
             public init(label: String? = nil, bound: Limit? = nil) {
@@ -448,8 +461,9 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
         precondition(MemoryLayout<Edit>.offset(of: \\.labels) == 40)
         precondition(MemoryLayout<Edit>.offset(of: \\.upper) == 88)
         print(MemoryLayout<Revision>.size, MemoryLayout<Revision>.stride,
-              MemoryLayout<Revision>.offset(of: \\.first)!, MemoryLayout<Revision>.offset(of: \\.bound)!,
-              MemoryLayout<Revision>.offset(of: \\.second)!)
+              MemoryLayout<Revision>.offset(of: \\.first)!, MemoryLayout<Revision>.offset(of: \\.details)!,
+              MemoryLayout<Revision>.offset(of: \\.bound)!, MemoryLayout<Revision>.offset(of: \\.second)!)
+        precondition(MemoryLayout<Labels?>.size != MemoryLayout<Details?>.size)
         func equal<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
         for n in 0..<100 {
             let s = String(repeating: String(n), count: 32)
@@ -470,6 +484,23 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
             duplicate.first = Labels(title: s)
             duplicate.second = Labels(title: s)
             precondition(both == duplicate && equal(both, duplicate))
+            // Only the middle child has a fourth string. Detect a reused
+            // child descriptor in the copy, destroy and equality witnesses.
+            both.details = Details(title: s, first: s, second: s, last: s + " tail")
+            precondition(both != duplicate && !equal(both, duplicate))
+            var saved = [both]
+            saved.append(duplicate)
+            duplicate = saved[0]
+            duplicate.details?.last = s + " changed"
+            precondition(both != duplicate && !equal(both, duplicate))
+            both.details = nil
+            precondition(both == saved[1] && equal(both, saved[1]))
+            precondition(saved[0].details?.last == s + " tail")
+            precondition(duplicate.details?.last == s + " changed")
+            saved.removeAll()
+            precondition(duplicate.details?.last == s + " changed")
+            duplicate.details = nil
+            precondition(both == duplicate && equal(both, duplicate))
             duplicate.second?.second = s
             precondition(both != duplicate && !equal(both, duplicate))
             precondition(both.second?.second == "" && duplicate.first?.second == "")
@@ -477,6 +508,9 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
             precondition(both != duplicate && !equal(both, duplicate))
             duplicate.bound = nil
             precondition(duplicate == left && equal(duplicate, left))
+            duplicate.first = nil
+            precondition(duplicate == Revision() && equal(duplicate, Revision()))
+            precondition(left.first?.title == s + "!" && both.second?.title == s + "!")
             let edit = Edit.label(Labels(title: s))
             var copy = edit
             copy.labels?.first = s

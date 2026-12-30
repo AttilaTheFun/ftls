@@ -1036,22 +1036,33 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(declarations.contains("var `labels`: `Labels`?"))
     #expect(declarations.contains("var `more`: `Labels`?"))
 
-    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     var older = object
     older["version"] = 76
     let mismatched = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: older))
     #expect(throws: CompilerDiagnostic.self) { try mismatched.swiftDeclarations() }
 
     // Corrupt only the second embedded shape. The first still matches.
-    var records = try #require(object["wordRecords"] as? [[String: Any]])
+    let records = try #require(object["wordRecords"] as? [[String: Any]])
     let i = try #require(records.firstIndex { $0["name"] as? String == "Edit" })
-    var extra = try #require(records[i]["additionalEmbedded"] as? [[String: Any]])
+    let first = try #require(records[i]["embedded"] as? [String: Any])
+    let firstIndex = try #require(first["index"] as? Int)
+    let extra = try #require(records[i]["additionalEmbedded"] as? [[String: Any]])
     try #require(extra.count == 1)
-    extra[0]["size"] = 56
-    records[i]["additionalEmbedded"] = extra
-    object["wordRecords"] = records
-    let stale = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
-    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    for (key, value) in [("size", 56), ("index", firstIndex)] {
+        var child = extra[0]
+        child[key] = value
+        var changed = records
+        changed[i]["additionalEmbedded"] = [child]
+        var payload = object
+        payload["wordRecords"] = changed
+        let stale = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: payload))
+        #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    }
+
+    let explicitChild = pair.replacingOccurrences(of: "upper: Limit? = nil)", with: "more: Labels? = nil, upper: Limit? = nil)")
+        .replacingOccurrences(of: "self.upper = upper", with: "self.more = more\n        self.upper = upper")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(explicitChild, to: .arm64(.linux)) }
 
     for field in ["public var labels: Labels", "public var labels: Labels?\n    public var more: Labels"] {
         let invalid = mixed.replacingOccurrences(of: "public var labels: Labels?", with: field)

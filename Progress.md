@@ -4442,8 +4442,10 @@ from the initializer parameters. The existing descriptor table carries
 one entry per field. Interface version 82 distinguishes this combination
 from version 76 with just one embedded record.
 
-Added checks for stale second-child metadata, mismatched interface
-versions and required children. The Linux client compares stock and FTLS
-offsets, size and stride and exercises both concrete and generic equality,
-copying and clearing independent fields across a packed enum. Execution
-and the linked check on the newer Visor revision are pending.
+The interface tests cover a stale size, a duplicate field index, a
+mismatched version, a required child and an explicit child parameter.
+The Linux client compares stock and FTLS offsets, size and stride. Two
+three-string fields flank a four-string field and a packed enum. The
+client copies the record through an array, changes only the fourth string
+and checks both concrete and generic equality before and after clearing
+each child. Execution and the linked check on Visor `fb1113e8` are pending.
