@@ -88,7 +88,7 @@ private let box = """
         ("public let", "weak var", 2, "weak"),
         ("public init", "deinit", 3, "deinit"),
         ("Int) {", "Int) throws {", 3, "throws"),
-        ("_ value:", "value:", 3, "unlabeled"),
+        ("_ value:", "_ self:", 3, "self"),
         ("final class", "class", 1, "final"), ("class Point", "class Point: Base", 1, "header"),
         ("public final", "@MainActor public final", 1, "@MainActor"),
         ("_ value: Int", "_ value: Bool", 3, "initializer"),
@@ -371,4 +371,52 @@ private let box = """
     let sibling = SourceFile(name: "Other.swift", source: "import Cells")
     let missing = SourceFile(name: "Missing.swift", source: "func leak(_ p: Point) -> Point { p }")
     #expect(throws: CompilerDiagnostic.self) { try caller.compile(sources: [sibling, missing], to: target) }
+}
+
+@Test func classStorageOrderAndLabels() throws {
+    let source = """
+        public final class Pair {
+            public let left: Int
+            public var right: Int
+            public init(_ r: Int, left l: Int) {
+                self.left = l
+                self.right = r
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    func file(_ text: String) -> SourceFile { SourceFile(name: "Pair.swift", source: text) }
+    session.update(file(source))
+    let original = try session.compile(to: target).bytes
+    let interface = session.moduleInterface
+    let api = try #require(interface)
+    #expect(api.version == 116)
+    let names = try session.declarationNames()
+    #expect(names == [["Pair.left", "Pair.right", "Pair.right.set", "Pair.right.modify", "Pair.init", "Pair.deinit"]])
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (key, value) in [("\"field\":1", "\"field\":0"), ("\"field\":1", "\"field\":8"),
+                         ("\"field\":0", "\"field\":-1"), ("\"version\":116", "\"version\":115"),
+                         ("\"right\"", "\"left\""), ("\"label\":\"left\"", "\"label\":\"self\"")] {
+        let changed = json.replacingOccurrences(of: key, with: value)
+        try #require(changed != json)
+        let bad = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try bad.swiftDeclarations() }
+    }
+    let flipped = source.replacingOccurrences(of: "left = l", with: "left = r")
+        .replacingOccurrences(of: "right = r", with: "right = l")
+    session.update(file(flipped))
+    let edited = try session.compile(to: target).bytes
+    #expect(edited != original)
+    #expect(try edited == compiler.compile(sources: [file(flipped)], to: target).bytes)
+    let use = "public func make() -> Pair { Pair(2, left: 1) }"
+    _ = try compiler.compile(source + "\n" + use, to: target)
+    for wrong in ["Pair(2, 1)", "Pair(2, l: 1)", "Pair(left: 1, 2)", "Pair(1)"] {
+        let bad = source + "\n" + use.replacingOccurrences(of: "Pair(2, left: 1)", with: wrong)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: target) }
+    }
+    let method = "\n    public func right() -> Int { 0 }\n}"
+    let clash = String(source.dropLast()) + method
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(clash, to: target) }
 }

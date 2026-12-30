@@ -910,14 +910,14 @@ final class ValueChecker {
 
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
         let implicit = receiver != nil && tree[lhs].kind == .reference
-            && local(tree.text(lhs)) == nil && index.classes[info.function.owner]?.item.field == tree.text(lhs)
+            && local(tree.text(lhs)) == nil && index.classes[info.function.owner]?.fields[tree.text(lhs)] != nil
         let base = tree.children(lhs).first
         let parent = implicit ? receiver?.value : base.flatMap { id in
             tree[lhs].kind == .member && tree[id].kind == .reference ? local(tree.text(id))?.value : nil
         }
         if let receiver = parent, case .object(let owner) = receiver.type {
-            guard let entry = index.classes[owner], entry.item.field == tree.text(lhs),
-                  let type = resolve(entry.item.type), let setter = entry.setter else {
+            guard let field = index.classes[owner]?.fields[tree.text(lhs)],
+                  let type = resolve(field.type), let setter = field.setter else {
                 throw error(lhs, "expected a mutable stored class property")
             }
             guard op == "=", localName == nil, !inDefault else {

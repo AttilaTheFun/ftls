@@ -458,7 +458,7 @@ func rejection(_ source: String) {
     let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
     let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
     #expect(native == reference)
-    for (token, replacement) in [("let item", "private(set) var item"), ("_ input", "input"),
+    for (token, replacement) in [("let item", "private(set) var item"), ("_ input", "_ self"),
                                  ("self.item = input", "self.item = input; log()"),
                                  ("class Box", "class Box: Parent"), ("_ input: Point", "_ input: Int")] {
         let bad = SourceFile(name: file.name, source: source.replacingOccurrences(of: token, with: replacement))
@@ -1847,4 +1847,39 @@ func applicationSources() throws {
     let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
     let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
     #expect(a == b)
+}
+
+@Test func labeledClassInitializers() throws {
+    let source = """
+        public final class Point {
+            public let x: Int; public var y: Int
+            public init(y: Int, _ x: Int) { self.x = x; self.y = y }
+        }
+        public final class Pair {
+            public var item: Point
+            public let limit: Int
+            public init(limit: Int, child input: Point) {
+                self.limit = limit
+                self.item = input
+            }
+        }
+        """
+    let file = SourceFile(name: "Pair.swift", source: source)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.classFieldOffsets == b.classFieldOffsets)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
+    #expect(native == reference)
+    for (token, replacement) in [("self.x = x", "self.x = y"), ("self.x = x", "self.y = x"),
+                                 ("_ x: Int", "_ y: Int"), ("child input", "_"),
+                                 ("self.item = input", ""), ("self.limit = limit", "self.limit = input"),
+                                 ("var y", "var x"), ("input: Point", "input: Int"),
+                                 ("self.x = x", "self.x = x + 1"), ("limit: Int,", "limit: Int = 1,")] {
+        let bad = SourceFile(name: file.name, source: source.replacingOccurrences(of: token, with: replacement))
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(bad) }
+        #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
+    }
 }

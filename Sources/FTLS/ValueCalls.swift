@@ -168,15 +168,25 @@ extension ValueChecker {
                 return try callLocal(fn, inputs, at: id)
             }
             if let entry = index.classes[name] {
-                guard args.count == 1, args[0].label == "_", let type = resolve(entry.item.type),
-                      resolve(name) == .object(name) else { throw error(id, "unsupported class initializer '\(name)'") }
-                let value = try require(args[0].value, type)
-                // The allocating entry consumes the field. Pass a fresh +1
-                // when the argument is borrowed from a parameter or binding.
-                if index.managed(type), !consumeTemporary(value) { push(ownedCopy(value)) }
-                else { push(value) }
+                let storage = entry.item.fields, parameters = entry.item.parameters
+                guard args.map(\.label) == parameters.map(\.label), resolve(name) == .object(name) else {
+                    throw error(id, "unsupported class initializer '\(name)'")
+                }
+                var inputs = try zip(args, parameters).map { arg, parameter in
+                    guard let type = resolve(storage[parameter.field].type) else {
+                        throw error(id, "unknown class initializer parameter type")
+                    }
+                    return try require(arg.value, type)
+                }
+                // Keep earlier owned arguments live for cleanup if a later one
+                // throws. Transfer them in stack order once all have succeeded.
+                for i in inputs.indices.reversed() where index.managed(inputs[i].type) {
+                    if !consumeTemporary(inputs[i]) { inputs[i] = ownedCopy(inputs[i]) }
+                }
                 let offset = index.functions.count
-                body.code += [.literal(.nativeUInt, 0), .call(offset + entry.metadata), .call(offset + entry.allocate)]
+                body.code += [.literal(.nativeUInt, 0), .call(offset + entry.metadata)]
+                for value in inputs { push(value) }
+                body.code.append(.call(offset + entry.allocate))
                 let result = allocate(.object(name))
                 pop(result)
                 return try acceptOwned(result, at: id)

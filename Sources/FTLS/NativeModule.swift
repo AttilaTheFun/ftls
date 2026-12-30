@@ -231,6 +231,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if classes?.contains(where: \.hasLayout) == true { return 116 }
         if exports.contains(where: { $0.classOwner != nil }) { return 115 }
         if classes?.contains(where: { $0.mutable == true }) == true { return 114 }
         if exports.contains(where: { $0.classModules != nil }) { return 113 }
@@ -463,8 +464,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 throw file.error(0, "invalid class list")
             }
             for item in rootClasses {
-                guard item.mutable != false, owners.insert(item.name).inserted, item.type == "Int" || classes.contains(item.type),
-                      SwiftSymbol.rootClass(module: name, item.name, field: item.field, type: item.type) != nil else {
+                guard owners.insert(item.name).inserted,
+                      item.fields.allSatisfy({ $0.type == "Int" || classes.contains($0.type) }),
+                      SwiftSymbol.rootClass(module: name, item) != nil else {
                     throw file.error(0, "invalid final class '\(item.name)'")
                 }
             }
@@ -678,7 +680,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             if let classes = fn.classModules {
                 if let owner = fn.classOwner {
                     guard let item = rootClasses?.first(where: { $0.name == owner }),
-                          item.field != fn.name, classes[owner] == name, RootClass.accepts(fn.name) else {
+                          !item.fields.contains(where: { $0.name == fn.name }),
+                          classes[owner] == name, RootClass.accepts(fn.name) else {
                         throw file.error(0, "invalid class method '\(fn.qualifiedName)'")
                     }
                 }
@@ -755,11 +758,19 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
         for item in protocols ?? [] { text += item.declaration }
         for item in rootClasses ?? [] {
-            let type = item.type == "Int" ? "Swift.Int" : "`\(item.type)`"
+            let storage = item.fields
+            let types = storage.map { $0.type == "Int" ? "Swift.Int" : "`\($0.type)`" }
             text += "final public class `\(item.name)` {\n"
-            let binding = item.mutable == true ? "var" : "let"
-            text += "  final public \(binding) `\(item.field)`: \(type)\n"
-            text += "  public init(_ value: \(type))\n"
+            for (i, field) in storage.enumerated() {
+                let binding = field.mutable ? "var" : "let"
+                text += "  final public \(binding) `\(field.name)`: \(types[i])\n"
+            }
+            let params = item.parameters.enumerated().map { i, param in
+                let label = param.label == "_" ? "_" : "`\(param.label)`"
+                let name = item.hasLayout ? "p\(i)" : "value"
+                return "\(label) \(name): \(types[param.field])"
+            }
+            text += "  public init(\(params.joined(separator: ", ")))\n"
             for method in exports where method.classOwner == item.name { text += declaration(method, member: true) }
             text += "  deinit\n}\n"
         }
@@ -1457,7 +1468,7 @@ extension Index {
                 var classes: [String: String] = [:]
                 if let classOwner {
                     guard let entry = values?.classes[classOwner], entry.module == module.name,
-                          entry.item.field != name, RootClass.accepts(name) else {
+                          entry.fields[name] == nil, RootClass.accepts(name) else {
                         throw tree.file.error(fn.offset, "invalid class method '\(fn.name)'")
                     }
                     classes[classOwner] = module.name

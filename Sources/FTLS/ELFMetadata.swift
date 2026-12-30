@@ -374,15 +374,16 @@ struct ELFMetadata {
 
     /// Ordinary accesses use a tracked 32-byte buffer above saved x19 and LR.
     /// The modify coroutine instead borrows the caller's frame across yield.
-    private mutating func mutableAccessors(_ property: String, strong: Bool,
+    private mutating func mutableAccessors(_ property: String, strong: Bool, offset: Int,
                                            text: inout Bytes, strings: inout Bytes) {
         func call(_ name: String) {
             classCall(name, at: text.count, strings: &strings)
             text.words(0x94000000)
         }
+        let address = offset << 10, slot = (offset / 8) << 10
         func begin(write: Bool) {
             // x0 = &self.field, x1 = buffer, x2 = Tracking | action, x3 = nil
-            text.words(0x91004280, write ? 0xd2800422 : 0xd2800402, 0xaa1f03e3)
+            text.words(0x91000280 | address, write ? 0xd2800422 : 0xd2800402, 0xaa1f03e3)
             call("swift_beginAccess")
         }
         func end() {
@@ -397,7 +398,7 @@ struct ELFMetadata {
         let getter = text.count
         text.words(0xa9bd7bf3, 0x910043e1) // save x19 and LR, buffer at sp + 16
         begin(write: false)
-        text.words(0xf9400a80)
+        text.words(0xf9400280 | slot)
         if strong { call("swift_retain") }
         text.words(0xaa0003f3) // preserve owned result across endAccess
         end()
@@ -407,8 +408,8 @@ struct ELFMetadata {
         let setter = text.count
         text.words(0xa9bd7bf3, 0xaa0003f3, 0x910043e1)
         begin(write: true)
-        if strong { text.words(0xf9400a80) }
-        text.words(0xf9000a93) // transfer the consumed argument before releasing the old field
+        if strong { text.words(0xf9400280 | slot) }
+        text.words(0xf9000293 | slot) // transfer the consumed argument before releasing the old field
         if strong { text.words(0xaa0003f3) } // preserve the old owner in x19
         end()
         // A user deinit may read the replacement through another reference
@@ -424,7 +425,7 @@ struct ELFMetadata {
         text.words(0xa9bf7bfd, 0x910003fd, 0xaa0003e1) // frame pointer, caller's buffer to x1
         begin(write: true)
         // Return the resume address in x0 and the field address in x1.
-        text.words(0x10000080, 0x91004281, 0xa8c17bfd, 0xd65f03c0)
+        text.words(0x10000080, 0x91000281 | address, 0xa8c17bfd, 0xd65f03c0)
         finish("M", modify)
         // Both normal and unwind resume with the buffer in x0. The stored
         // field was yielded in place and needs no writeback on either path.
@@ -432,31 +433,35 @@ struct ELFMetadata {
     }
 
     /// Fixed-layout native root classes. The two header words belong to the
-    /// runtime. Only the payload at offset 16 is touched here.
+    /// runtime. The payload begins at byte 16, one word per field.
     private mutating func emitClass(_ item: RootClass, destructor: Int?, module: String, strings: inout Bytes,
                                     text: inout Bytes) throws {
-        guard let s = SwiftSymbol.rootClass(module: module, item.name, field: item.field, type: item.type) else {
+        guard let s = SwiftSymbol.rootClass(module: module, item) else {
             throw SourceFile(name: module, source: "").error(0, "unsupported class symbols")
         }
-        let strong = item.type != "Int"
+        let storage = item.fields, args = item.parameters
+        let count = storage.count, size = 16 + 8 * count
         let ro = Section.descriptors.rawValue, rw = Section.caches.rawValue
         let fields = Section.fields.rawValue, refs = Section.typeRefs.rawValue
         let name = parts[ro].data.string(item.name)
-        let field = parts[ro].data.string(item.field)
-        parts[ro].data.align(8)
-        globals.words(strings.string(s.property + "pWvd"), (Section.descriptors.index << 16) | 0x311)
-        globals.quads(parts[ro].data.count, 8)
-        parts[ro].data.quads(16)
-        globals.words(strings.string(s.property + "pMV"), (Section.descriptors.index << 16) | 0x311)
-        globals.quads(parts[ro].data.count, 4)
-        parts[ro].data.words(0)
+        var names = [Int]()
+        for (i, symbol) in s.fields.enumerated() {
+            names.append(parts[ro].data.string(storage[i].name))
+            parts[ro].data.align(8)
+            globals.words(strings.string(symbol.property + "pWvd"), (Section.descriptors.index << 16) | 0x311)
+            globals.quads(parts[ro].data.count, 8)
+            parts[ro].data.quads(16 + 8 * i)
+            globals.words(strings.string(symbol.property + "pMV"), (Section.descriptors.index << 16) | 0x311)
+            globals.quads(parts[ro].data.count, 4)
+            parts[ro].data.words(0)
+        }
         let descriptor = parts[ro].data.count
         parts[rw].data.align(8)
         let metadata = parts[rw].data.count + 24
         globals.words(strings.string(s.owner + "Mn"), (Section.descriptors.index << 16) | 0x311)
         globals.quads(descriptor, 60)
         globals.words(strings.string(s.owner + "N"), (Section.caches.index << 16) | 0x311)
-        globals.quads(metadata, 72)
+        globals.quads(metadata, (8 + count) * 8)
         globals.words(strings.string(s.initializer + "CTq"), (Section.descriptors.index << 16) | 0x311)
         globals.quads(descriptor + 52, 8)
 
@@ -466,28 +471,40 @@ struct ELFMetadata {
         helpers[s.owner + "Ma"] = firstGlobal + globals.count / 24
         recordMethod(s.owner + "Ma", accessor, text.count, strings: &strings)
 
-        if item.mutable == true {
-            mutableAccessors(s.property, strong: strong, text: &text, strings: &strings)
-        } else {
-            let getter = text.count
-            text.words(0xf9400a80) // ldr x0, [x20, #16]
-            if strong { tailCall("swift_retain", text: &text, strings: &strings) }
-            else { text.words(0xd65f03c0) }
-            helpers[s.property + "g"] = firstGlobal + globals.count / 24
-            recordMethod(s.property + "g", getter, text.count, strings: &strings)
+        for (i, symbol) in s.fields.enumerated() {
+            let strong = storage[i].type != "Int"
+            if storage[i].mutable {
+                mutableAccessors(symbol.property, strong: strong, offset: 16 + 8 * i, text: &text, strings: &strings)
+            } else {
+                let getter = text.count
+                text.words(0xf9400280 | ((2 + i) << 10)) // ldr x0, [x20, #offset]
+                if strong { tailCall("swift_retain", text: &text, strings: &strings) }
+                else { text.words(0xd65f03c0) }
+                helpers[symbol.property + "g"] = firstGlobal + globals.count / 24
+                recordMethod(symbol.property + "g", getter, text.count, strings: &strings)
+            }
         }
 
-        // The initializing entry consumes its argument. The allocating
-        // entry fuses that same store after allocating with the metatype.
+        // Both entries consume x0...x7 in parameter order. The field map
+        // encodes the direct assignments independently of storage order.
         let initialize = text.count
-        text.words(0xf9000a80, 0xaa1403e0, 0xd65f03c0)
+        for (reg, arg) in args.enumerated() {
+            text.words(0xf9000280 | ((2 + arg.field) << 10) | reg) // str xN, [x20, #offset]
+        }
+        text.words(0xaa1403e0, 0xd65f03c0)
         recordMethod(s.initializer + "c", initialize, text.count, strings: &strings)
         let allocate = text.count
-        text.words(0xa9bf7be0, 0xaa1403e0) // save argument and LR, metatype to x0
-        text.words(0xd2800301, 0xd28000e2) // size 24, alignment mask 7
-        let alloc = external("swift_allocObject", strings: &strings)
-        textRelocations.quads(text.count, (alloc << 32) | 283, 0)
-        text.words(0x94000000, 0xa8c17be8, 0xf9000808, 0xd65f03c0)
+        let frame = (8 * (count + 1) + 15) & ~15
+        text.words(0xd10003ff | (frame << 10)) // sub sp, sp, #frame
+        for reg in args.indices { text.words(0xf90003e0 | (reg << 10) | reg) }
+        text.words(0xf90003fe | (count << 10), 0xaa1403e0) // save LR, metatype to x0
+        text.words(0xd2800001 | (size << 5), 0xd28000e2)
+        classCall("swift_allocObject", at: text.count, strings: &strings)
+        text.words(0x94000000)
+        for (reg, arg) in args.enumerated() {
+            text.words(0xf94003e8 | (reg << 10), 0xf9000008 | ((2 + arg.field) << 10))
+        }
+        text.words(0xf94003fe | (count << 10), 0x910003ff | (frame << 10), 0xd65f03c0)
         helpers[s.initializer + "C"] = firstGlobal + globals.count / 24
         recordMethod(s.initializer + "C", allocate, text.count, strings: &strings)
 
@@ -499,10 +516,9 @@ struct ELFMetadata {
             let delta = (destructor - text.count) / 4
             text.words(0x94000000 | (delta & 0x3ffffff), 0xa8c17bf4)
         }
-        if strong {
-            text.words(0xa9bf7bf4, 0xf9400a80) // preserve self and LR
-            let release = external("swift_release", strings: &strings)
-            textRelocations.quads(text.count, (release << 32) | 283, 0)
+        for i in storage.indices where storage[i].type != "Int" {
+            text.words(0xa9bf7bf4, 0xf9400280 | ((2 + i) << 10)) // preserve self and LR
+            classCall("swift_release", at: text.count, strings: &strings)
             text.words(0x94000000, 0xa8c17bf4)
         }
         text.words(0xaa1403e0, 0xd65f03c0)
@@ -510,7 +526,7 @@ struct ELFMetadata {
         let deallocate = text.count
         text.words(0xa9bf7bf4)
         let delta = (destroy - text.count) / 4
-        text.words(0x94000000 | (delta & 0x3ffffff), 0xa8c17bf4, 0xd2800301, 0xd28000e2)
+        text.words(0x94000000 | (delta & 0x3ffffff), 0xa8c17bf4, 0xd2800001 | (size << 5), 0xd28000e2)
         tailCall("swift_deallocClassInstance", text: &text, strings: &strings)
         recordMethod(s.owner + "fD", deallocate, text.count, strings: &strings)
 
@@ -521,10 +537,9 @@ struct ELFMetadata {
         parts[ro].pointer(to: localCount, offset: accessor)
         let fieldPosition = parts[fields].data.count
         parts[ro].pointer(to: Section.fields.symbol, offset: fieldPosition)
-        // No superclass. The metadata address point has three words
-        // before it and nine starting at it. One field offset at word 7,
-        // one initializer vtable entry at word 8.
-        parts[ro].data.words(0, 3, 9, 2, 1, 7, 8, 1, 1)
+        // Field offsets begin at word 7 and are followed by the sole
+        // vtable entry, the allocating initializer.
+        parts[ro].data.words(0, 3, 8 + count, count + 1, count, 7, 7 + count, 1, 1)
         parts[ro].pointer(to: localCount, offset: allocate)
         let witnesses = external("$sBoWV", strings: &strings)
         parts[rw].data.quads(0)
@@ -533,19 +548,24 @@ struct ELFMetadata {
         parts[rw].data.quads(0, 0)
         // Swift class flags, instance address point, size, alignment mask,
         // total metadata size and metadata address point in bytes.
-        parts[rw].data.words(2, 0, 24, 7, 96, 24)
+        parts[rw].data.words(2, 0, size, 7, (11 + count) * 8, 24)
         parts[rw].pointer(to: Section.descriptors.symbol, offset: descriptor, absolute: true)
-        parts[rw].data.quads(0, 16)
+        parts[rw].data.quads(0)
+        for i in storage.indices { parts[rw].data.quads(16 + 8 * i) }
         parts[rw].pointer(to: localCount, offset: allocate, absolute: true)
         parts[Section.registrations.rawValue].pointer(to: Section.descriptors.symbol, offset: descriptor)
         parts[refs].data.align(2)
         let ownerRef = parts[refs].data.string(String(s.owner.dropFirst(2)))
-        parts[refs].data.align(2)
-        let fieldRef = parts[refs].data.string(strong ? String(s.fieldType.dropFirst(2)) : "Si")
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: ownerRef)
-        parts[fields].data.words(0, (12 << 16) | 1, 1, item.mutable == true ? 2 : 0)
-        parts[fields].pointer(to: Section.typeRefs.symbol, offset: fieldRef)
-        parts[fields].pointer(to: Section.descriptors.symbol, offset: field)
+        parts[fields].data.words(0, (12 << 16) | 1, count)
+        for (i, symbol) in s.fields.enumerated() {
+            parts[refs].data.align(2)
+            let type = symbol.fieldType
+            let fieldRef = parts[refs].data.string(type == "Si" ? type : String(type.dropFirst(2)))
+            parts[fields].data.words(storage[i].mutable ? 2 : 0)
+            parts[fields].pointer(to: Section.typeRefs.symbol, offset: fieldRef)
+            parts[fields].pointer(to: Section.descriptors.symbol, offset: names[i])
+        }
     }
 
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord], protocols: [ProtocolDecl],

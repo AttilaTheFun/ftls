@@ -404,36 +404,58 @@ struct Parser: ~Copyable {
         let owner = try className()
         guard token.text == "{" else { throw error("unsupported class header at '\(token.text)'") }
         try require("{")
-        guard try take("public") else { throw error("expected public class storage, found '\(token.text)'") }
-        let mutable = try take("var")
-        if !mutable { try require("let") }
-        let field = try className()
-        try require(":")
-        let type = try className()
-        if ["?", "!", "=", "{"].contains(token.text) {
-            throw error("unsupported stored class property '\(field.text)' at '\(token.text)'")
+        var fields: [RootClass.Field] = [], fieldTypes: [Int] = []
+        while true {
+            guard try take("public") else { throw error("expected public class member, found '\(token.text)'") }
+            if token.text == "init" { break }
+            guard fields.count < 8 else { throw error("expected at most eight stored class fields") }
+            let mutable = try take("var")
+            if !mutable { try require("let") }
+            let name = try className()
+            guard !fields.contains(where: { $0.name == name.text }) else {
+                throw tree.file.error(name.offset, "duplicate class field '\(name.text)'")
+            }
+            try require(":")
+            let type = try className()
+            if ["?", "!", "=", "{"].contains(token.text) {
+                throw error("unsupported stored class property '\(name.text)' at '\(token.text)'")
+            }
+            fields.append(.init(name.text, type.text, mutable: mutable))
+            fieldTypes.append(type.offset)
+            try separator()
         }
-        try separator()
-        guard try take("public") else { throw error("expected public class initializer, found '\(token.text)'") }
-        guard token.text == "init" else { throw error("unsupported class member '\(token.text)', expected init") }
+        let start = token.offset
         try require("init")
         try require("(")
-        guard try take("_") else { throw error("expected an unlabeled class initializer argument") }
-        let argument = try className()
-        try require(":")
-        guard token.text == type.text else { throw error("initializer must take the field type '\(type.text)'") }
-        try require(type.text)
+        var args: [(label: String, name: String, type: String)] = []
+        if token.text != ")" {
+            repeat {
+                let label = token.text
+                if try !take("_") { _ = try className() }
+                let local = token.text == ":" && label != "_" ? label : try className().text
+                try require(":")
+                args.append((label, local, try className().text))
+            } while try take(",")
+        }
         try require(")")
         guard try take("{") else { throw error("unsupported class initializer effect '\(token.text)'") }
-        guard token.text == "self" else { throw error("expected a stored property assignment in init") }
-        try require("self")
-        try require(".")
-        try require(field.text)
-        try require("=")
-        try require(argument.text)
-        try separator()
-        guard token.text == "}" else { throw error("unsupported initializer statement '\(token.text)'") }
+        var assignments: [(field: String, argument: String)] = []
+        while token.text != "}" {
+            guard token.text == "self" else { throw error("unsupported initializer statement '\(token.text)'") }
+            try require("self")
+            try require(".")
+            let field = try className()
+            try require("=")
+            guard args.contains(where: { $0.name == token.text }) else {
+                throw error("expected initializer parameter for '\(field.text)'")
+            }
+            assignments.append((field.text, try className().text))
+            try separator()
+        }
         try require("}")
+        guard let item = RootClass(name: owner.text, fields: fields, arguments: args, assignments: assignments) else {
+            throw tree.file.error(start, "initializer must assign one matching parameter per stored field")
+        }
         try separator()
         var destroyed = false
         while token.text != "}" {
@@ -457,8 +479,7 @@ struct Parser: ~Copyable {
             try separator()
         }
         try require("}")
-        tree.recordClass(RootClass(name: owner.text, field: field.text, type: type.text, mutable: mutable),
-                         at: owner.offset, fieldType: type.offset)
+        tree.recordClass(item, at: owner.offset, fieldTypes: fieldTypes)
     }
 
     mutating func record(isPublic: Bool, parent: String = "", limited: Bool = false, entry: Int? = nil) throws {

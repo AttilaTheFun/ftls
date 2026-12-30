@@ -5835,3 +5835,39 @@ none uses the current Int or same-module strong field layout. This leaves
 the linked count at 155 implementations plus four descriptor-only files
 out of 348. Labeled initialization and multiple fields come next.
 Overloaded or throwing methods, isolation and async remain unsupported.
+
+### Class storage and labeled initialization on Linux ARM64
+
+Final root classes can store one to eight public Int or strong reference
+properties, with references to other classes in the same module. Each
+parameter must initialize exactly one field of the same type through a
+direct assignment to self. Both parsers validate that mapping. The call
+evaluates arguments in source order and keeps earlier owners live for
+cleanup if a later argument throws. The initializing and allocating
+entries store the arguments at their declared field offsets. Reflection,
+accessors and destruction use the same declaration order.
+
+Module interface 116 carries labels and the field mapping. The original
+one-field unlabeled form keeps its prior representation. Tests reject
+missing, repeated and out-of-range fields, wrong labels and corrupt
+interfaces. Changing only the assignments in an incremental session
+produced the same bytes as a fresh build.
+
+All 16 combinations of stock and FTLS interfaces, providers and helpers
+at -Onone and -O passed 4,096 rounds each. The public symbol lists agreed.
+The checks cover eight arguments in reverse storage order, mixed Int and
+reference fields, Mirror, disjoint inout accesses, a later throwing argument,
+aliases and weak lifetimes. SwiftPM passed 278 compiler tests, ten inventory
+tests and 60 differential tests including 159 original sources. Both
+Bazel tests, the worker and both drivers' ARM64 and Wasm checks passed.
+
+At Visor a382febf, all 27 class declaration files still fail individually.
+Of these, 21 contain a MainActor class, 15 an async instance method when
+including extensions, and 12 both. Nine have actor isolation without
+async instance methods. VisorNotificationHandler is the next target.
+VisorServices already uses mixed compilation and FTLS supplies its
+NotificationTarget. The handler needs synchronous MainActor isolation,
+static and default initialization, String and optional storage, restricted
+setters, dictionary lookups, record fields, optional closures and didSet.
+These probes leave the last audited link at 155 implementations and
+four descriptor-only files out of 348.

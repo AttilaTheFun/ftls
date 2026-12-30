@@ -195,8 +195,8 @@ extension ValueChecker {
 
     private func classField(_ parent: Value, at id: NodeID) throws -> Value {
         let name = tree.text(id)
-        guard case .object(let owner) = parent.type, let entry = index.classes[owner],
-              entry.item.field == name, let field = resolve(entry.item.type) else {
+        guard case .object(let owner) = parent.type, let entry = index.classes[owner]?.fields[name],
+              let field = resolve(entry.type) else {
             throw error(id, "unknown stored class property '\(name)'")
         }
         push(parent)
@@ -215,7 +215,7 @@ extension ValueChecker {
         }
         if let value = local(name) { return try read(value, at: id) }
         if let receiver,
-           index.classes[info.function.owner]?.item.field == name {
+           index.classes[info.function.owner]?.fields[name] != nil {
             return try classField(read(receiver, at: id), at: id)
         }
         if info.function.kind == .typeGetter || info.function.kind == .typeMethod, let owner = info.owner,

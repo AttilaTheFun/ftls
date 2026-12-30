@@ -102,13 +102,144 @@ func verifyFinalMethods(_ temp: URL, _ driver: String) throws {
         for i in 0..<4096 { run(i); checkLifetime() }
         print("4096 final method passes")
         """#)
+    try checkClassModules(dir, driver, sources: ["Point.swift", "Box.swift"], expected: "4096 final method passes")
+    print("Final method checks passed")
+}
+
+func verifyClassFields(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("ClassFields")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    func write(_ name: String, _ source: String) throws {
+        try source.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", #"""
+        public final class Point {
+            public var value: Int
+            public init(value: Int) { self.value = value }
+        }
+        public final class Box {
+            public let first: Point
+            public var count: Int
+            public var last: Point
+            public let limit: Int
+            public init(_ end: Point, start: Point, limit stop: Int, count: Int) {
+                self.limit = stop
+                self.last = end
+                self.count = count
+                self.first = start
+            }
+            public func total() -> Int { return first.value + last.value + count + limit }
+            public func update(_ value: Point) { self.last = value }
+        }
+        public final class Eight {
+            public let a: Int
+            public let b: Int
+            public var c: Int
+            public let d: Int
+            public let e: Int
+            public let f: Int
+            public let g: Int
+            public var h: Int
+            public init(_ a: Int, _ b: Int, _ c: Int, _ d: Int, _ e: Int, _ f: Int, _ g: Int, _ h: Int) {
+                self.a = h
+                self.b = g
+                self.c = f
+                self.d = e
+                self.e = d
+                self.f = c
+                self.g = b
+                self.h = a
+            }
+        }
+        """#)
+    try write("Access.swift", #"""
+        import Cells
+        public func make(_ first: Point, _ last: Point) -> Box {
+            return Box(last, start: first, limit: 10, count: 20)
+        }
+        public func eight() -> Eight {
+            return Eight(1, 2, 3, 4, 5, 6, 7, 8)
+        }
+        public func increment(_ box: Box) -> Int {
+            box.last = box.first
+            box.count = box.count + 1
+            return box.total()
+        }
+        public func checked(_ value: Point, _ fail: Bool, _ error: any Error) throws -> Point {
+            if fail { throw error }
+            return value
+        }
+        public func attempt(_ value: Point, _ fail: Bool, _ error: any Error) throws -> Box {
+            return Box(try checked(value, false, error), start: try checked(value, fail, error), limit: 2, count: 1)
+        }
+        """#)
+    try write("main.swift", #"""
+        import Cells
+        import Access
+        enum Fault: Error { case stop }
+        @inline(never) func adjust(_ n: inout Int, _ other: inout Point, _ p: Point) {
+            n += 2
+            other = p
+        }
+        @inline(never) func check(_ n: Int) {
+            let p = Point(value: n)
+            let q = Point(value: 3)
+            let b = make(p, q)
+            precondition(b.first === p && b.last === q && b.limit == 10 && b.count == 20)
+            precondition(b.total() == n + 33)
+            precondition(increment(b) == 2 * n + 31 && b.last === p)
+            adjust(&b.count, &b.last, q)
+            precondition(b.count == 23 && b.last === q)
+            b.update(p)
+            precondition(b.total() == 2 * n + 33)
+            let e = eight()
+            precondition([e.a, e.b, e.c, e.d, e.e, e.f, e.g, e.h] == [8,7,6,5,4,3,2,1])
+            e.h += 8
+            precondition(e.h == 9 && e.c == 6)
+            if n == 0 {
+                let m = Array(Mirror(reflecting: b).children)
+                precondition(m.map { $0.label } == ["first", "count", "last", "limit"])
+                precondition((m[0].value as? Point) === p && m[1].value as? Int == 23)
+                precondition((m[2].value as? Point) === p && m[3].value as? Int == 10)
+            }
+        }
+        @inline(never) func attemptBoth(_ p: Point) {
+            do { _ = try attempt(p, true, Fault.stop); fatalError() }
+            catch Fault.stop {} catch { fatalError() }
+            let b = try! attempt(p, false, Fault.stop)
+            precondition(b.first === p && b.last === p)
+        }
+        @inline(never) func clear<T>(_ p: inout T?) { p = nil }
+        @inline(never) func lifetimes() {
+            var p: Point? = Point(value: 1)
+            weak let first = p
+            attemptBoth(p!)
+            var b: Box? = make(p!, Point(value: 2))
+            weak let last = b!.last
+            clear(&p)
+            precondition(first != nil && last != nil)
+            b!.update(b!.first)
+            precondition(first != nil && last == nil)
+            clear(&b)
+            precondition(first == nil)
+        }
+        for n in 0..<4096 { check(n); lifetimes() }
+        print("4096 field passes")
+        """#)
+    try checkClassModules(dir, driver, sources: ["Cells.swift"], expected: "4096 field passes")
+    print("Class field checks passed")
+}
+
+private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String) throws {
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
     let implementations = ["stock", "ftls"]
     for name in implementations {
         try FileManager.default.createDirectory(atPath: path(name), withIntermediateDirectories: false)
     }
     for opt in ["-Onone", "-O"] {
         let opts = [opt, "-swift-version", "6", "-parse-as-library", "-c"]
-        let provider = opts + ["-module-name", "Cells", path("Point.swift"), path("Box.swift")]
+        let provider = opts + ["-module-name", "Cells"] + sources.map(path)
         let client = opts + ["-module-name", "Access", path("Access.swift")]
         let stock = ["swiftc", "-whole-module-optimization"]
         let ftls = [driver, "--compatible", "--ftls-runtime"]
@@ -130,13 +261,12 @@ func verifyFinalMethods(_ temp: URL, _ driver: String) throws {
                 for classes in implementations {
                     let binary = path("check")
                     try linkNative(["swiftc", main, path(helper + "/Access.o"), path(classes + "/Cells.o"), "-o", binary])
-                    guard try run([binary]) == "4096 final method passes" else {
-                        throw Failure("incorrect method call with \(headers) interface, \(helper) helper and \(classes) provider")
+                    guard try run([binary]) == expected else {
+                        throw Failure("incorrect class behavior with \(headers) interface, \(helper) helper and \(classes) provider")
                     }
                 }
             }
         }
     }
-    print("Final method checks passed")
 }
 #endif

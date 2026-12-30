@@ -116,8 +116,12 @@ struct ValueIndex: Sendable {
         let item: RootClass
         let metadata: Int
         let allocate: Int
-        let getter: Int
-        let setter: Int?
+        struct Field: Sendable {
+            let type: String
+            let getter: Int
+            let setter: Int?
+        }
+        let fields: [String: Field]
     }
     private(set) var classes: [String: ClassEntry] = [:]
     private(set) var retainObject = 0
@@ -617,7 +621,7 @@ struct ValueIndex: Sendable {
         for (owner, items) in [(module.name, local)] + dependencies.map({ ($0.name, $0.rootClasses ?? []) }) {
             for item in items {
                 guard classes[item.name] == nil, resolve(item.name) == nil,
-                      let symbols = SwiftSymbol.rootClass(module: owner, item.name, field: item.field, type: item.type)
+                      let symbols = SwiftSymbol.rootClass(module: owner, item)
                 else {
                     for tree in trees {
                         if let node = tree.moduleImports.first(where: { tree.text($0) == owner }) {
@@ -626,20 +630,27 @@ struct ValueIndex: Sendable {
                     }
                     throw trees[0].file.error(0, "conflicting class '\(item.name)'")
                 }
-                let field: Scalar = item.type == "Int" ? .nativeInt : word
+                let storage = item.fields
+                let args = item.parameters.map { storage[$0.field].type == "Int" ? Scalar.nativeInt : word }
                 let slot = imports.count
                 imports.append(.init(payload: symbols.owner + "Ma", Signature(parameters: [word], result: word)))
                 imports.append(.init(payload: symbols.initializer + "C",
-                                     Signature(parameters: [field, word], result: word, context: .instance)))
-                imports.append(.init(payload: symbols.property + "g",
-                                     Signature(parameters: [word], result: field, context: .instance)))
-                let setter = item.mutable == true ? imports.count : nil
-                if setter != nil {
-                    imports.append(.init(payload: symbols.property + "s",
-                                         Signature(parameters: [field, word], result: .void, context: .instance)))
+                                     Signature(parameters: [word] + args, result: word, context: .method)))
+                var fields = [String: ClassEntry.Field]()
+                for (field, symbol) in zip(storage, symbols.fields) {
+                    let lane: Scalar = field.type == "Int" ? .nativeInt : word
+                    let getter = imports.count
+                    imports.append(.init(payload: symbol.property + "g",
+                                         Signature(parameters: [word], result: lane, context: .instance)))
+                    let setter = field.mutable ? imports.count : nil
+                    if setter != nil {
+                        imports.append(.init(payload: symbol.property + "s",
+                                             Signature(parameters: [lane, word], result: .void, context: .instance)))
+                    }
+                    fields[field.name] = .init(type: field.type, getter: getter, setter: setter)
                 }
                 classes[item.name] = ClassEntry(module: owner, item: item, metadata: slot, allocate: slot + 1,
-                                                getter: slot + 2, setter: setter)
+                                                fields: fields)
                 types[item.name] = .object(item.name)
             }
         }
