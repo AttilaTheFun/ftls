@@ -2091,6 +2091,11 @@ struct Probe: View {
                     Button("Change") {
                         round -= 1
                         results[round] = ResultRow(id: round, points: round)`);
+                // Entry and both scalar assignments fit. The append
+                // exhausts fuel after their computed values are ready.
+                const failedEdit = await snapshot(sequential,3);
+                failedEdit.put(8192,8); failedEdit.put(8448,8);
+                refuse(failedEdit,2);
                 const seq = await snapshot(sequential,512);
                 check(seq.half(4)===6);
                 const bank = new Uint8Array(seq.b.buffer);
