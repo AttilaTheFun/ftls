@@ -200,6 +200,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.projections?.contains(where: { $0.listLabel != nil }) == true }) == true {
+            return 105
+        }
         if records?.contains(where: { record in
             record.embedded != nil && (record.identity == .computed ||
                 record.members?.contains(where: { $0.form == .optionalText }) == true)
@@ -1023,6 +1026,20 @@ extension Index {
                             declarations[slot].linkName = symbol + "_ftls"
                             declarations[slot].recordMember = member
                         }
+                        continue
+                    }
+                    if fn.isPublic, fn.kind == .typeMethod, !fn.isThrowing, record.parentName == nil,
+                       record.supportsPayloadProjection, let info = values?.functions[slot],
+                       info.result == .optional(.collection(fn.owner, keyed: false)), info.parameters.count == 1,
+                       let argument = info.parameters.first, argument.defaultValue == nil, argument.label != "_",
+                       case .record(let type) = argument.type, values?.nativeUnions[type] != nil {
+                        let entry = WordRecord.Projection(name: fn.name, type: type, initializer: false, listLabel: argument.label)
+                        guard let symbol = SwiftSymbol.projection(module: module.name, owner: fn.owner, entry: entry) else {
+                            throw tree.file.error(fn.offset, "unsupported enum argument for array factory")
+                        }
+                        projections[fn.owner, default: []].append(entry)
+                        declarations[slot].linkName = symbol + "_ftls"
+                        declarations[slot].projection = entry
                         continue
                     }
                     if fn.isPublic || tree.restrictions[fn.offset] == nil,

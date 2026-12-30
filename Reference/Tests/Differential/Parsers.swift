@@ -1542,6 +1542,17 @@ func applicationSources() throws {
             public var inUse: String? { versions.chosen ?? versions.current }
         }
         public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension CatalogEntry {
+            public static func collect(from input: Packet) -> [CatalogEntry]? {
+                switch input {
+                case .empty: return nil
+                case .count: return []
+                case .text(let label):
+                    let versions: VersionList = VersionList(current: label, history: [label], chosen: nil)
+                    return [CatalogEntry(kind: .second, versions: versions, tested: label)]
+                }
+            }
+        }
         public struct Roster: Codable, Equatable {
             public var before: [String]
             public var label: String

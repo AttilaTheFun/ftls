@@ -2573,6 +2573,45 @@ func payloadGetterWidths(_ width: Int) throws {
             #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
         }
     }
+    let factory = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension CatalogEntry {
+            public static func collect(from input: Packet) -> [CatalogEntry]? {
+                switch input {
+                case .empty: return nil
+                case .count: return []
+                case .text(let label):
+                    let versions = VersionList(current: label, history: [label], chosen: nil)
+                    return [CatalogEntry(kind: .second, versions: versions, tested: label)]
+                }
+            }
+        }
+        """
+    session.update(SourceFile(name: "Factory.swift", source: factory))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 105)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public static func " + "`collect`(`from`: `Packet`) -> [`CatalogEntry`]?"))
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let object = try #require(objects["Factory.swift"])
+    #expect(object.contains("$s5Model12CatalogEntryV7collect4fromSayACGSgAA6PacketO_tFZ\0"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":105", "\"version\":104"),
+                       ("\"listLabel\":\"from\"", "\"listLabel\":\"_\""),
+                       ("\"initializer\":false", "\"initializer\":true")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    for unsupported in ["from input: Packet = .empty)", "_ input: Packet)", "from input: Packet) throws"] {
+        let invalid = factory.replacingOccurrences(of: "from input: Packet)", with: unsupported)
+        session.update(SourceFile(name: "Factory.swift", source: invalid))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
 }
 
 @Test func directListPayloadProjections() throws {

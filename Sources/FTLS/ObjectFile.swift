@@ -188,7 +188,7 @@ struct ObjectFile {
                         metadata.computedProperty(base + "Sbvg", strings: &table.strings)
                     }
                 }
-                for entry in record.projections ?? [] where !entry.initializer {
+                for entry in record.projections ?? [] where !entry.initializer && entry.listLabel == nil {
                     if let getter = SwiftSymbol.projection(module: api.name, owner: record.name, entry: entry) {
                         metadata.computedProperty(getter, strings: &table.strings)
                     }
@@ -234,7 +234,8 @@ struct ObjectFile {
                    let prefix = SwiftSymbol.enumContext(module: api.name, name: entry.type) {
                     try metadata.unionEntry(nil, symbol: symbol, slot: slot - definitions.lowerBound,
                                             layout: values.nativeUnions[entry.type]!.layout,
-                                            fields: values.payloads[.record(entry.type)]!, record: record, parameters: decl.signature.parameters,
+                                            fields: values.payloads[.record(entry.type)]!, record: entry.listLabel == nil ? record : nil,
+                                            parameters: decl.signature.parameters, listResult: entry.listLabel != nil,
                                             consumes: entry.initializer, infallible: entry.infallible == true, accessor: prefix + "Ma",
                                             hidden: decl.hidden, text: &table.text, strings: &table.strings)
                 }

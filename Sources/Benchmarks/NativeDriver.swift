@@ -1746,6 +1746,17 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             public var inUse: String? { versions.chosen ?? versions.current }
         }
         public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension CatalogEntry {
+            public static func collect(from input: Packet) -> [CatalogEntry]? {
+                switch input {
+                case .empty: return nil
+                case .count: return []
+                case .text(let label):
+                    let versions = VersionList(current: label, history: [label], chosen: nil)
+                    return [CatalogEntry(kind: .second, versions: versions, tested: label)]
+                }
+            }
+        }
         public struct Roster: Codable, Equatable {
             public var before: [String]
             public var label: String
@@ -1858,8 +1869,16 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             let any: Any = x
             precondition(((any as! T) == y) == expected)
         }
+        precondition(CatalogEntry.collect(from: .empty) == nil)
+        precondition(CatalogEntry.collect(from: .count(-1)) == [])
         @inline(never) func catalogID<T: Identifiable>(_ item: T) -> String where T.ID == String { item.id }
         for label in ["", "🌿", String(repeating: "α", count: 100)] {
+            let input = Packet.text(label)
+            let original = CatalogEntry.collect(from: input)!
+            var copy = original
+            copy[0].versions.history.append("new")
+            precondition(original.count == 1 && original[0].versions.history == [label])
+            precondition(copy != original && CatalogEntry.collect(from: input) == original)
             for current: String? in [nil, label] {
                 let versions = VersionList(current: current, history: [label], chosen: nil)
                 let item = CatalogEntry(kind: .first, versions: versions, tested: label)

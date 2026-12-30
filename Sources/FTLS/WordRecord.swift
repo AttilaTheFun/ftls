@@ -909,6 +909,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         let type: String
         let initializer: Bool
         var infallible: Bool?
+        // A static method takes a borrowed payload and returns [Self]?.
+        var listLabel: String?
     }
     func isDouble(_ i: Int) -> Bool { (realMask ?? 0) & (1 << i) != 0 }
 
@@ -1480,6 +1482,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return false
             }
             guard supportsPayloadProjection, !projections.isEmpty,
+                  projections.allSatisfy({ entry in
+                      guard let label = entry.listLabel else { return true }
+                      return !entry.initializer && entry.infallible == nil && parentName == nil &&
+                          label != "_" && isIdentifier(label)
+                  }),
                   (scalarFlags == nil && !directStringLists) || projections.allSatisfy({ $0.infallible == nil }),
                   projections.allSatisfy({ isIdentifier($0.name) && isIdentifier($0.type) &&
                                           $0.name != "_" && $0.type != "_" }) else { return false }
@@ -1999,7 +2006,9 @@ struct WordRecord: Codable, Equatable, Sendable {
         for projection in projections ?? [] {
             let label = quoted(projection.name), type = quoted(projection.type)
             if projection.initializer { source += "  public init\(projection.infallible == true ? "" : "?")(\(label): \(type))\n" }
-            else { source += "  public var \(label): \(type) { get }\n" }
+            else if let argument = projection.listLabel {
+                source += "  public static func \(label)(\(quoted(argument)): \(type)) -> [\(quoted(leafName))]?\n"
+            } else { source += "  public var \(label): \(type) { get }\n" }
         }
         if hasCoders {
             source += "  public init(from decoder: any Swift.Decoder) throws\n"

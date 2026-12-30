@@ -222,8 +222,13 @@ public enum SwiftSymbol {
             guard let name = words.encode(String(part)) else { return nil }
             stem += name + "V"
         }
-        guard let label = words.encode(entry.name), let type = words.encode(entry.type) else { return nil }
+        guard let label = words.encode(entry.name) else { return nil }
         stem += label
+        if let argument = entry.listLabel {
+            guard !owner.contains("."), let key = words.encode(argument), let type = words.encode(entry.type) else { return nil }
+            return stem + key + "SayACGSgAA" + type + "O_tFZ"
+        }
+        guard let type = words.encode(entry.type) else { return nil }
         if !entry.initializer { return stem + "AA" + type + "Ovg" }
         let nested = owner.contains(".")
         let prefix = entry.infallible == true ? (nested ? "AeA" : "AcA") : (nested ? "AESgAA" : "ACSgAA")

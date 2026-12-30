@@ -963,7 +963,8 @@ extension ELFMetadata {
     }
 
     mutating func unionEntry(_ entry: UnionEntry?, symbol: String, slot: Int, layout: UnionLayout,
-                             fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false, infallible: Bool = false,
+                             fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], listResult: Bool = false,
+                             consumes: Bool = false, infallible: Bool = false,
                              input: (layout: UnionLayout, fields: [Field?], accessor: String)? = nil,
                              accessor: String = "", hidden: Bool = false, text: inout Bytes, strings: inout Bytes) throws {
         let start = text.count
@@ -1043,7 +1044,7 @@ extension ELFMetadata {
             text.words(0xfd4017e0)
         } else if entry?.form == .initializer {
             text.words(0xf90003e1 | (saved << 10))
-        } else if consumes || (entry != nil && entry?.form != .parse) {
+        } else if listResult || consumes || (entry != nil && entry?.form != .parse) {
             // A converting initializer borrows a different payload enum.
             // Its tag order and private lanes are independent of the result.
             let fields = input?.fields ?? fields
@@ -1190,12 +1191,17 @@ extension ELFMetadata {
             }
         }
         if spill > 0 { text.words(0x910003ff | (spill << 13)) }
-        let result = entry?.result ?? (consumes ? .flag : .value)
+        let result = entry?.result ?? (listResult ? .maybeList : consumes ? .flag : .value)
         switch result {
         case .flag: break
         case .string: load(0, 0); load(1, 1)
         case .maybeString: load(0, 1); load(1, 2)
-        case .maybeList, .maybeMap: load(0, 1)
+        case .maybeList, .maybeMap:
+            // Optional collections use a null reference for nil in Swift.
+            // A failed private result only guarantees its presence byte.
+            mov(0, 31)
+            text.words(0x394003e9, 0x34000049) // ldrb w9,[sp] ; cbz w9,+8
+            load(0, 1)
         case .maybeInt, .maybeWide, .maybeDouble:
             load(0, 1)
             text.words(0xb94003e1, 0x52000021) // invert presence to Swift's nil byte
