@@ -186,6 +186,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?) -> Int {
+        if records?.contains(where: { $0.hasPayload && $0.list != nil }) == true { return 83 }
         if records?.contains(where: { $0.hasPayload && $0.additionalEmbedded != nil }) == true { return 82 }
         if records?.contains(where: { record in
             record.members?.contains(where: { $0.form == .optionalText }) == true && !record.stringLayout

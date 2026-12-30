@@ -393,6 +393,7 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
             public var first: Labels?
             public var details: Details?
             public var bound: Limit?
+            public var names: [String]?
             public var second: Labels?
             public init(label: String? = nil, bound: Limit? = nil) {
                 self.label = label
@@ -401,6 +402,11 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
             public static func update(_ group: Labels, second: Bool) -> Revision {
                 var item = Revision()
                 if second { item.second = group } else { item.first = group }
+                return item
+            }
+            public static func withNames(_ names: [String]? = nil) -> Revision {
+                var item = Revision()
+                item.names = names
                 return item
             }
         }
@@ -462,7 +468,8 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
         precondition(MemoryLayout<Edit>.offset(of: \\.upper) == 88)
         print(MemoryLayout<Revision>.size, MemoryLayout<Revision>.stride,
               MemoryLayout<Revision>.offset(of: \\.first)!, MemoryLayout<Revision>.offset(of: \\.details)!,
-              MemoryLayout<Revision>.offset(of: \\.bound)!, MemoryLayout<Revision>.offset(of: \\.second)!)
+              MemoryLayout<Revision>.offset(of: \\.bound)!, MemoryLayout<Revision>.offset(of: \\.names)!,
+              MemoryLayout<Revision>.offset(of: \\.second)!)
         precondition(MemoryLayout<Labels?>.size != MemoryLayout<Details?>.size)
         func equal<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
         for n in 0..<100 {
@@ -470,6 +477,23 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
             let projected = Edit(value: .text(s))
             precondition(projected.value == .text(s) && projected.labels?.title == s + "!")
             let nested = Value.table(["items": .list([.text(s)])])
+            let missing = Revision.withNames()
+            let empty = Revision.withNames([])
+            precondition(missing.names == nil && empty.names == [] && !equal(missing, empty))
+            var original = Revision.withNames([s, s + " tail"])
+            original.bound = .unknown(nested)
+            original.second = Labels(title: s)
+            var copied = [original, empty]
+            var independent = Revision.withNames([String(s), s + " tail"])
+            independent.bound = .unknown(nested)
+            independent.second = Labels(title: s)
+            precondition(equal(copied[0], independent) && copied[0] == independent)
+            copied[0].names?[1] = s + " changed"
+            precondition(!equal(copied[0], original) && copied[0] != independent)
+            precondition(original.names == [s, s + " tail"] && copied[0].second == original.second)
+            copied[1] = copied[0]
+            copied[0].names = nil
+            precondition(copied[1].names == [s, s + " changed"] && copied[0].bound == original.bound)
             let record = Edit(value: nested)
             precondition(record.value == nested && record.labels == nil)
             let left = Revision.update(Labels(title: s), second: false)
