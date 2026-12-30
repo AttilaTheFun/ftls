@@ -4308,3 +4308,17 @@ Both Bazel test targets passed uncached. The mixed toolchain test also
 passed with the FTLS worker enabled. The native String checks passed
 with both drivers. Integer and snapshot checks exercised ARM64 and
 Node's Wasm engine, including traps and recovery.
+
+### Boolean tuple switches in local bindings
+
+The first refusal on VisorProtocol at `0e0ab3e1` is a local binding in
+`AgentProxyEntryInfo.opens`. A switch can now initialize that kind of
+binding. Boolean tuple cases check arity and component types. Only
+unguarded combinations count toward exhaustiveness. Fast and Compatible
+infer the result from the first arm. Explicit requires a result type.
+
+The parser comparison and stock differential cover grouped cases and a
+guard that can fail before a later match. Execution is pending on a
+clean machine. The remainder of the getter also needs String array
+membership, slice joining and an optional String result on a mixed
+record. No additional linked application file is claimed.

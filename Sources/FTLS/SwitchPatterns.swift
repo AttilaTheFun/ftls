@@ -59,12 +59,28 @@ extension ValueChecker {
         let first = parts.first
         let ownerMark = owners.count
         defer { owners.removeLast(owners.count - ownerMark) }
-        let value = try expr(first!)
-        let bound = index.managed(value.type) ? try binding(value, at: id) : value
+        let value: Value
+        if let first, tree[first].kind == .tuple {
+            let count = tree.children(first).count
+            guard (2...8).contains(count) else { throw error(first, "expected two to eight Boolean elements") }
+            let fields = Array(repeating: TupleElement(label: nil, type: .bool), count: count)
+            value = try require(first, .tuple(fields))
+        } else { value = try expr(first!) }
+        let bound: Value
+        if index.managed(value.type) { bound = try binding(value, at: id) }
+        else if case .tuple = value.type {
+            // A guard may change a captured variable before the next case.
+            bound = snapshot(value)
+        } else { bound = value }
         let subject = bound.type == .substring ? Value(type: .string, first: bound.first, count: 2) : bound
         let s: Scalar
         let casesOfType = index.cases[subject.type]
-        if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }
+        var booleanCount = 0
+        if case .tuple(let elements) = subject.type, (2...8).contains(elements.count),
+           elements.allSatisfy({ $0.type == .bool }) {
+            booleanCount = elements.count
+            s = .bool
+        } else if case .scalar(let scalar) = subject.type, scalar.integer || scalar == .unicode { s = scalar }
         else if case .optional(.scalar(let scalar)) = subject.type, scalar.integer || scalar == .unicode {
             s = scalar
         }
@@ -76,6 +92,7 @@ extension ValueChecker {
         let cases = parts.dropFirst().dropLast(exhaustive ? 0 : 1)
         guard cases.count <= 64 else { throw error(id, "expected at most 64 switch cases") }
         var seen: Set<String> = []
+        var combinations: Set<Int> = []
         for arm in cases {
             let pair = tree.children(arm)
             // Each label after the first is evaluated only if every
@@ -86,7 +103,22 @@ extension ValueChecker {
                 let guarded = tree[pattern].kind == .guardedPattern
                 let key = guarded ? tree.children(pattern).first! : pattern
                 if position != 0 { body.code += [.booleanBranch, .literal(.bool, 1), .alternate] }
-                if casesOfType != nil {
+                if booleanCount > 0 {
+                    let elements = tree.children(key)
+                    guard tree[key].kind == .tuple, elements.count == booleanCount else {
+                        throw error(key, "expected a matching tuple pattern")
+                    }
+                    var bits = 0
+                    for (i, element) in elements.enumerated() {
+                        guard tree[element].kind == .boolean else { throw error(element, "expected a Boolean literal pattern") }
+                        let one = tree.text(element) == "true"
+                        if one { bits |= 1 << i }
+                        body.code += [.get(subject.first + i), .literal(.bool, one ? 1 : 0), .binary(.eq, .bool)]
+                        if i != 0 { body.code.append(.binary(.bitAnd, .bool)) }
+                    }
+                    guard !combinations.contains(bits) else { throw error(key, "duplicate tuple pattern") }
+                    if !guarded { combinations.insert(bits) }
+                } else if casesOfType != nil {
                     let match = try caseMatch(key, subject: subject)
                     guard !seen.contains(tree.text(key)) else { throw error(key, "expected a distinct enum case") }
                     if !guarded { seen.insert(tree.text(key)) }
@@ -145,7 +177,9 @@ extension ValueChecker {
             body.code.append(.alternate)
         }
         if exhaustive {
-            guard seen.count == casesOfType?.count else { throw error(id, "non-exhaustive switch") }
+            // A guarded pattern may fail even when all of its bits match.
+            let covered = booleanCount > 0 ? combinations.count == (1 << booleanCount) : seen.count == casesOfType?.count
+            guard covered else { throw error(id, "non-exhaustive switch") }
             body.code.append(.unreachable)
         } else {
             let exits = try armBody(parts.last!)

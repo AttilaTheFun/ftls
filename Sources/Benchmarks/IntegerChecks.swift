@@ -75,6 +75,15 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             let candidate: Int32? = present ? n : nil
             return candidate.map { 42 / $0 }.flatMap { value in value > 0 ? value : nil } ?? -1
         }
+        public func choosePair(_ a: Bool, _ b: Bool, _ enabled: Bool) -> Int32 {
+            let result: Int32 = switch (a, b) {
+            case (false, false) where enabled: 14
+            case (false, false): 10
+            case (true, false), (false, true): 20
+            case (true, true): 30
+            }
+            return result
+        }
         public func grouped(_ n: Int32) -> Int32 {
             var result: Int32 = 0
             for i in 0..<n {
@@ -157,6 +166,9 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
         }
         """
     let host = """
+        for a in [false, true] { for b in [false, true] { for flag in [false, true] {
+            print(choosePair(a, b, flag))
+        } } }
         for i in 0...6 { print(grouped(Int32(i))) }
         for i in 0..<256 { print(classify(UInt8(i)), implicit(UInt8(i))) }
         for x in Int32(-2048)...2048 { print(measure(x)) }
@@ -189,6 +201,9 @@ func verifyIntegerOperations(_ temp: URL, nativeOnly: Bool) throws {
             [f.unsignedWord,32768],[f.unsignedWord,4294967295]]) {
             try { fn(input); throw Error("invalid conversion accepted"); }
             catch(e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; }
+        }
+        for (let a=0; a<=1; ++a) for (let b=0; b<=1; ++b) for (let flag=0; flag<=1; ++flag) {
+            console.log(f.choosePair(a,b,flag));
         }
         for (let i=0; i<=6; ++i) console.log(f.grouped(i));
         for (let i=0; i<256; ++i) console.log(f.classify(i), f.implicit(i));

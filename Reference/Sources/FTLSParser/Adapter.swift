@@ -626,6 +626,16 @@ private struct Adapter: ~Copyable {
     /// SwiftSyntax can put the binding outside or inside the case call.
     /// Accept only a single identifier or wildcard in either position.
     mutating func casePattern(_ pattern: PatternSyntax) throws -> NodeID {
+        if let tuple = pattern.as(TuplePatternSyntax.self) {
+            var items: [NodeID] = []
+            for part in tuple.elements {
+                guard part.label == nil, let value = part.pattern.as(ExpressionPatternSyntax.self) else {
+                    throw error(part, "expected an unlabeled literal pattern")
+                }
+                items.append(try expr(value.expression))
+            }
+            return tree.append(.tuple, at: base + tuple.offset, children: items)
+        }
         var parts = Array(pattern.tokens(viewMode: .sourceAccurate))[...]
         let outer = parts.first?.text == "let"
         if outer { parts = parts.dropFirst() }
