@@ -1778,6 +1778,28 @@ extension ELFMetadata {
         recordTable(record.name, words: record.tableWords, register: register, text: &text)
     }
 
+    // Optional scalar records return the leading flag, aligned payloads,
+    // then a register containing the Double? tag and trailing flags.
+    // Transfer the tail bytewise so adjacent fields stay intact.
+    private func flagChild(_ child: WordRecord.Embedded, offset: Int, store: Bool, text: inout Bytes) {
+        let last = child.size / 8
+        for reg in 0..<last {
+            text.words((store ? 0xf9000280 : 0xf9400280) | ((offset / 8 + reg) << 10) | reg)
+        }
+        for i in 0..<(child.size % 8) {
+            let address = (offset + last * 8 + i) << 10
+            let reg = i == 0 ? last : 9
+            if store {
+                if i > 0 { text.words(0x53007c09 | ((i * 8) << 16) | (last << 5)) }
+                text.words(0x39000280 | address | reg)
+            } else {
+                text.words(0x39400280 | address | reg)
+                if i > 0 { text.words(0x2a090000 | ((i * 8) << 10) | (last << 5) | last) }
+            }
+        }
+        text.words(0xd65f03c0)
+    }
+
     private mutating func childShape(_ child: WordRecord.Embedded, storage: Bool, register: Int, text: inout Bytes) {
         guard let table = child.table else {
             loadImmediate(storage ? child.optionalShape : child.shape, register: register, text: &text)
@@ -2520,6 +2542,8 @@ extension ELFMetadata {
                 text.words(0xaa0803e0, 0x91000281 | (offset << 10))
                 loadImmediate(group.shape, register: 2, text: &text)
                 tailCall("ftls1_record_copy", text: &text, strings: &strings)
+            } else if let child = record.embeddedField(i), child.flagSpare {
+                flagChild(child, offset: offset, store: false, text: &text)
             } else if record.embeddedField(i)?.tagList == true {
                 // Optional tag/array pairs use a null array word for nil.
                 text.words(0x39400280 | (offset << 10), 0xf9400281 | ((slot + 1) << 10))
@@ -2589,6 +2613,8 @@ extension ELFMetadata {
                     text.words(0xaa0003e1, 0x91000280 | (offset << 10))
                     loadImmediate(group.shape, register: 2, text: &text)
                     tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
+                } else if let child = record.embeddedField(i), child.flagSpare {
+                    flagChild(child, offset: offset, store: true, text: &text)
                 } else if record.embeddedField(i)?.tagList == true {
                     text.words(0xf9400289 | ((slot + 1) << 10), 0x39000280 | (offset << 10))
                     text.words(0xf9000281 | ((slot + 1) << 10), 0xaa0903e0, 0xb4000040)

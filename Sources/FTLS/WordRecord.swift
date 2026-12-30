@@ -720,6 +720,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         // Required children historically began with a nonoptional String.
         // A different spare reference needs its actual byte offset.
         var spareOffset: Int?
+        var flagSpare: Bool { table?.dropFirst(2).first == 18 }
         var direct: Bool { shape == 0 && table == nil }
         var inputWords: Int { lanes + (required == true ? 0 : 1) }
         var needsStoredInitialization: Bool {
@@ -801,6 +802,14 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
 
     func embedding(at index: Int, required: Bool = false) -> Embedded? {
+        if !required, scalarFlags != nil {
+            // The first Bool encodes absence with 2. Mark that byte in
+            // the nested layout, independently of the Double? tag.
+            var table = tableWords
+            table[2] = 18
+            return Embedded(index: index, type: name, shape: 0, size: size, lanes: internalWords,
+                            table: table, floatingLanes: [optional.trailingZeroBitCount + 2])
+        }
         if usesTable || required {
             guard managed != nil, indirect, internalWords <= 240, size <= 2048 else { return nil }
             let spare: Int
@@ -1269,7 +1278,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                 guard (1...3).contains(child.lanes), child.size == 8 * child.lanes + 1,
                       (parameters.contains(i) || usesTable), simpleMembers else { return false }
             } else if child.table != nil {
-                guard usesTable, simpleMembers, child.shape == 0, child.size > 32,
+                guard usesTable, simpleMembers, child.shape == 0,
+                      child.flagSpare ? (child.required == nil && !hasCoders && (18...28).contains(child.size)) : child.size > 32,
                       child.required != true || parameters.contains(i) || (storedDefaults ?? 0) & (1 << i) != 0,
                       child.required == true || !parameters.contains(i) else { return false }
             } else {

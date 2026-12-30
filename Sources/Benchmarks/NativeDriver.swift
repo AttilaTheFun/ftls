@@ -1719,6 +1719,18 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             }
         }
 
+        public struct Instrument: Equatable, Sendable {
+            public var label: String
+            public var sample: Reading?
+            public var active: Bool
+            public var notes: [String]
+            public init(label: String, active: Bool, notes: [String]) {
+                self.label = label
+                self.active = active
+                self.notes = notes
+            }
+            public var ready: Bool { sample?.live ?? false }
+        }
         public struct VersionList: Equatable, Sendable {
             public var current: String?
             public var history: [String]
@@ -1868,6 +1880,28 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition((values[2] == values[3]) == expected)
             let any: Any = x
             precondition(((any as! T) == y) == expected)
+        }
+        @inline(never) func inspect(_ item: Instrument) -> Reading? { item.sample }
+        @inline(never) func set(_ item: inout Instrument, _ sample: Reading?) { item.sample = sample }
+        for value: Double? in [nil, -0.0, -12.5, .infinity] {
+            for n in 0..<32 {
+                let active = n & 16 != 0
+                var item = Instrument(label: "a", active: active, notes: ["first"])
+                let empty = item
+                precondition(inspect(item) == nil && !item.ready)
+                let reading = Reading(live: n & 1 != 0, count: n, sample: value, muted: n & 2 != 0,
+                                      ready: n & 4 != 0, dirty: n & 8 != 0)
+                set(&item, reading)
+                precondition(inspect(item) == reading && item.ready == reading.live && item.active == active)
+                precondition(inspect(item)?.sample?.bitPattern == value?.bitPattern)
+                let copy = item
+                item.sample?.dirty.toggle()
+                check(copy, item, false)
+                precondition(copy.sample == reading && item.active == active)
+                set(&item, nil)
+                check(item, empty, true)
+                precondition(!item.ready && inspect(item) == nil)
+            }
         }
         precondition(CatalogEntry.collect(from: .empty) == nil)
         precondition(CatalogEntry.collect(from: .count(-1)) == [])

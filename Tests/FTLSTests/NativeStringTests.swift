@@ -2519,6 +2519,53 @@ func payloadGetterWidths(_ width: Int) throws {
     }
 }
 
+@Test func optionalFlagRecordField() throws {
+    let source = """
+        public struct Sample: Equatable, Sendable {
+            public var ok: Bool
+            public var code: Int
+            public var reading: Double?
+            public var hot: Bool
+            public init(ok: Bool, code: Int, reading: Double?, hot: Bool) {
+                self.ok = ok
+                self.code = code
+                self.reading = reading
+                self.hot = hot
+            }
+        }
+        public struct Instrument: Equatable, Sendable {
+            public var label: String
+            public var sample: Sample?
+            public var active: Bool
+            public var notes: [String]
+            public init(label: String, active: Bool, notes: [String]) {
+                self.label = label
+                self.active = active
+                self.notes = notes
+            }
+            public var ready: Bool { sample?.ok ?? false }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Status.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 106)
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let restored = try JSONDecoder().decode(ModuleInterface.self, from: Data(json.utf8))
+    #expect(try restored.swiftDeclarations() == api.swiftDeclarations())
+    for (old, new) in [("\"version\":106", "\"version\":105"),
+                       ("[4,26,18,", "[4,26,1,"), ("\"size\":26", "\"size\":27")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+}
+
 @Test func identifiedManagedChild() throws {
     let model = """
         public struct VersionList: Equatable, Sendable {

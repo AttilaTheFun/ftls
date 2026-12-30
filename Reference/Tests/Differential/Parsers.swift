@@ -1515,6 +1515,18 @@ func applicationSources() throws {
                 return "Showing \(count) sample\(count == 1 ? "" : "s")"
             }
         }
+        public struct Instrument: Equatable, Sendable {
+            public var label: String
+            public var sample: Reading?
+            public var active: Bool
+            public var notes: [String]
+            public init(label: String, active: Bool, notes: [String]) {
+                self.label = label
+                self.active = active
+                self.notes = notes
+            }
+            public var ready: Bool { sample?.live ?? false }
+        }
         public struct VersionList: Equatable, Sendable {
             public var current: String?
             public var history: [String]

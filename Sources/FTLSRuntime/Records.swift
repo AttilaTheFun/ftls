@@ -348,12 +348,21 @@ private struct RecordShape {
         if code(i) == 15 { return child(i)?.spareOffset.map { offset(i) + $0 } }
         return offset(i) + (string(i) ? 8 : 0)
     }
-    var optionalSize: Int { size + (spareOffset == nil ? 1 : 0) }
+    private var flagSpare: Bool { table != nil && code(0) == 18 }
+    var optionalSize: Int { size + (spareOffset == nil && !flagSpare ? 1 : 0) }
     func present(_ field: UnsafeRawPointer) -> Bool {
+        if flagSpare { return field.load(as: UInt8.self) != 2 }
         if let spareOffset { return field.load(fromByteOffset: spareOffset, as: UInt.self) != 0 }
         return field.load(fromByteOffset: size, as: UInt8.self) == 0
     }
     func setPresence(_ field: UnsafeMutableRawPointer, _ present: Bool) {
+        if flagSpare {
+            if !present {
+                field.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+                field.storeBytes(of: UInt8(2), as: UInt8.self)
+            }
+            return
+        }
         if let spareOffset {
             if !present { field.storeBytes(of: 0 as UInt, toByteOffset: spareOffset, as: UInt.self) }
         } else {
@@ -382,7 +391,7 @@ private struct RecordShape {
         if code(i) == 14, let table { return UInt(table[2 + i] >> 24) }
         return spare >> 16 == i + 1 ? UInt(spare & 65535) : nil
     }
-    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 || code(i) == 9 || code(i) == 14 : bits & ((extended ? 256 : 16) << i) != 0 }
+    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 || code(i) == 9 || code(i) == 14 || code(i) == 18 : bits & ((extended ? 256 : 16) << i) != 0 }
     func optional(_ i: Int) -> Bool { packed ? code(i) == 3 || code(i) == 6 : !extended && bits & (256 << i) != 0 && !byte(i) }
     func string(_ i: Int) -> Bool { packed ? code(i) == 4 || code(i) == 5 : bits & ((extended ? 65536 : 4096) << i) != 0 }
     func nullableString(_ i: Int) -> Bool { packed ? code(i) == 5 : bits & (1 << (24 + i)) != 0 }
