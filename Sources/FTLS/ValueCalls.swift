@@ -842,7 +842,15 @@ extension ValueChecker {
                 return found
             }
             if value.type == .array(.string), name == "contains", args.map(\.label) == ["_"] {
-                stringCall(.arrayContains, value, try require(args[0].value, .string))
+                // A literal can be contextualized as [Substring]. A stored
+                // [String] cannot accept a Substring argument implicitly.
+                let needle = args[0].value
+                if tree[base].kind == .array, tree.children(base).allSatisfy({ tree[$0].kind == .string }),
+                   hint(needle) == .substring {
+                    stringCall(.arrayContains, value, try require(needle, .substring))
+                } else {
+                    stringCall(.arrayContains, value, try require(needle, .string))
+                }
                 return scalar(.bool)
             }
             if value.type == .array(.string), name == "joined", args.isEmpty || args.map(\.label) == ["separator"] {

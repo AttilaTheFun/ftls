@@ -2203,6 +2203,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 return prefix + ":" + (list ?? "none")
             }
         }
+        public func matchingPart(_ text: String, _ skip: Bool) -> Bool {
+            text.split(separator: "/", omittingEmptySubsequences: skip).dropFirst().contains { ["", "a", "é"].contains($0) }
+        }
+        public func validParts(_ text: String) -> Bool {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            return parts.dropFirst().allSatisfy { !$0.isEmpty }
+        }
+        public func matchPosition(_ values: [String]) -> Int {
+            values.dropFirst().firstIndex { $0 == "a" } ?? -1
+        }
         public func distinctString(_ values: [String]) -> Int { Set(values).count }
         public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
         public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }
@@ -3792,6 +3802,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(values[0] == nil && values[1] == values[2] && values[3] == nil)
         }
         precondition(MemoryLayout<Folder>.size == 24 && MemoryLayout<Group>.size == 32)
+        for value in ["", "a", "a/", "//", "/a", "x/e\u{301}", "🧑‍🚀/x///a"] {
+            for omit in [true, false] {
+                let tail = value.split(separator: "/", omittingEmptySubsequences: omit).dropFirst()
+                precondition(matchingPart(value, omit) == tail.contains { ["", "a", "é"].contains($0) })
+                if !omit { precondition(validParts(value) == tail.allSatisfy { !$0.isEmpty }) }
+            }
+        }
+        precondition(matchPosition(["a", "", "a"]) == 2 && matchPosition(["a"]) == -1)
         precondition(distinctString([]) == 0 && distinctString(["é", "e\u{301}", long, long]) == 2)
         precondition(distinctUInt8([255, 0, 255]) == 2 && distinctBool([true, true, false]) == 2)
         precondition(distinctInt([.min, .max, .min, 1]) == 3)

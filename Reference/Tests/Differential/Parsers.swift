@@ -594,6 +594,16 @@ func rejection(_ source: String) {
         public func parseName(_ text: String) -> String? {
             Request.Payload(text)?.name
         }
+        public func matchingPart(_ text: String, _ skip: Bool) -> Bool {
+            text.split(separator: "/", omittingEmptySubsequences: skip).dropFirst().contains { ["", "a", "é"].contains($0) }
+        }
+        public func validParts(_ text: String) -> Bool {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            return parts.dropFirst().allSatisfy { !$0.isEmpty }
+        }
+        public func matchPosition(_ values: [String]) -> Int {
+            values.dropFirst().firstIndex { $0 == "a" } ?? -1
+        }
         public func distinctString(_ values: [String]) -> Int { Set(values).count }
         public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
         public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }

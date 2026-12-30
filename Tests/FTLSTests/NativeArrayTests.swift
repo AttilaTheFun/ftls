@@ -2,6 +2,30 @@ import Foundation
 import FTLS
 import Testing
 
+@Test func droppedArrayPredicates() throws {
+    let source = """
+        public func matchingPart(_ text: String, _ skip: Bool) -> Bool {
+            text.split(separator: "/", omittingEmptySubsequences: skip).dropFirst().contains { ["", "a", "é"].contains($0) }
+        }
+        public func validParts(_ text: String) -> Bool {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            return parts.dropFirst().allSatisfy { !$0.isEmpty }
+        }
+        public func matchPosition(_ values: [String]) -> Int {
+            values.dropFirst().firstIndex { $0 == "a" } ?? -1
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Lists", runtime: true))
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    for invalid in [
+        "func f(_ x: String, _ a: [String]) -> Bool { a.contains(x.dropFirst()) }",
+        "func f(_ a: [Int]) -> Bool { a.dropFirst().contains { $0 + 1 } }",
+        "func f(_ a: [Int]) -> Bool { a.dropFirst(2).contains { $0 == 0 } }"
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
 @Test func setCountOnArrays() throws {
     let source = """
         public func distinctString(_ values: [String]) -> Int { Set(values).count }

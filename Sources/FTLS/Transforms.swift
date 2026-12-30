@@ -98,6 +98,21 @@ extension ValueChecker {
         return try acceptOwned(result, at: id)
     }
 
+    // ArraySlice keeps the indices of the original array. Visit the
+    // original elements starting at one, without rebasing split offsets.
+    private func droppedArrayInput(_ id: NodeID) -> NodeID? {
+        guard index.runtime, tree[id].kind == .invoke, tree.children(id).count == 1,
+              let method = tree.children(id).first, tree[method].kind == .member,
+              tree.text(method) == "dropFirst", let base = tree.children(method).first else { return nil }
+        if let type = hint(base), type.isArray || type == .splitParts { return base }
+        if tree[base].kind == .array { return base }
+        guard tree[base].kind == .invoke, let split = tree.children(base).first,
+              tree[split].kind == .member, tree.text(split) == "split",
+              let last = tree.children(base).last, tree[last].kind == .argument,
+              tree.text(last) == "omittingEmptySubsequences" else { return nil }
+        return base
+    }
+
     /// A nonescaping, single-expression closure is checked once in the
     /// caller's scopes. Bind the parameter to the borrowed payload or to
     /// the current element. No function object or capture box escapes.
@@ -121,8 +136,16 @@ extension ValueChecker {
             return result
         }
         let receiver: Value
+        var skip = skippingFirst
         if let bound {
             receiver = bound.source
+        } else if ["contains", "allSatisfy", "first", "firstIndex"].contains(method),
+                  let input = droppedArrayInput(base) {
+            receiver = try expr(input)
+            guard receiver.type == .splitParts || receiver.type.isArray else {
+                throw error(input, "expected an array before dropFirst")
+            }
+            skip = true
         } else if method == "allSatisfy", tree[base].kind == .member,
                   tree.text(base) == "unicodeScalars", let text = tree.children(base).first,
                   tree[text].kind == .string || hint(text) == .string {
@@ -424,7 +447,7 @@ extension ValueChecker {
             if let keys { manage(keys, copy: false) }
             return try acceptOwned(output, at: id)
         case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex"].contains(method):
-            body.code.append(.literal(.nativeInt, skippingFirst ? 1 : 0))
+            body.code.append(.literal(.nativeInt, skip ? 1 : 0))
             let i = scalar(.nativeInt)
             arrayCall(element, .count, source)
             let count = scalar(.nativeInt)
