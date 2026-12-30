@@ -220,8 +220,8 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     }
 }
 
-/// A fixed-layout root class with one stored word. Its explicit
-/// initializer transfers its only argument into that field.
+/// Fixed-layout root class. The initializer transfers each argument to
+/// a distinct field. Parameter order need not match declaration order.
 public struct RootClass: Codable, Equatable, Sendable {
     /// Only unescaped identifiers are supported in this grammar.
     public static func accepts(_ identifier: String) -> Bool {
@@ -243,21 +243,77 @@ public struct RootClass: Codable, Equatable, Sendable {
     public let type: String
     /// Absent for immutable storage in existing module interfaces.
     public let mutable: Bool?
+    public struct Field: Codable, Equatable, Sendable {
+        public let name, type: String
+        public let mutable: Bool
+        public init(_ name: String, _ type: String, mutable: Bool) {
+            self.name = name
+            self.type = type
+            self.mutable = mutable
+        }
+    }
+    public struct Parameter: Codable, Equatable, Sendable {
+        public let label: String
+        public let field: Int
+    }
+    // Keep the original single-field wire format for modules 112–115.
+    private let additional: [Field]?
+    private let initializer: [Parameter]?
+    public var fields: [Field] { [Field(field, type, mutable: mutable == true)] + (additional ?? []) }
+    public var parameters: [Parameter] { initializer ?? [Parameter(label: "_", field: 0)] }
+    public var hasLayout: Bool { additional != nil || initializer != nil }
+    public var validLayout: Bool {
+        let storage = fields
+        guard mutable != false, additional?.isEmpty != true, storage.count <= 8,
+              Set(storage.map(\.name)).count == storage.count, parameters.count == storage.count,
+              parameters.map(\.field).sorted() == Array(storage.indices),
+              parameters.allSatisfy({ $0.label == "_" || Self.accepts($0.label) }) else { return false }
+        return initializer == nil || storage.count > 1 || parameters[0].label != "_"
+    }
+
+    /// Shared check for the direct assignments recognized by both parsers.
+    public init?(name: String, fields: [Field], arguments: [(label: String, name: String, type: String)],
+                 assignments: [(field: String, argument: String)]) {
+        guard let first = fields.first, fields.count <= 8, fields.count == arguments.count,
+              fields.count == assignments.count, Set(arguments.map(\.name)).count == fields.count else { return nil }
+        var order: [Parameter] = []
+        for arg in arguments {
+            guard let assignment = assignments.first(where: { $0.argument == arg.name }),
+                  let slot = fields.firstIndex(where: { $0.name == assignment.field }),
+                  fields[slot].type == arg.type else { return nil }
+            order.append(Parameter(label: arg.label, field: slot))
+        }
+        self.name = name
+        field = first.name
+        type = first.type
+        mutable = first.mutable ? true : nil
+        additional = fields.count == 1 ? nil : Array(fields.dropFirst())
+        initializer = fields.count == 1 && order[0].label == "_" ? nil : order
+        guard validLayout else { return nil }
+    }
+
     public init(name: String, field: String, type: String, mutable: Bool = false) {
         self.name = name
         self.field = field
         self.type = type
         self.mutable = mutable ? true : nil
+        additional = nil
+        initializer = nil
     }
 }
 
 public struct FileTree: Sendable {
     public private(set) var rootClasses: [RootClass] = []
     public private(set) var classOffsets: [(name: Int, fieldType: Int)] = []
+    public private(set) var classFieldOffsets: [[Int]] = []
 
     public mutating func recordClass(_ item: RootClass, at offset: Int, fieldType: Int) {
+        recordClass(item, at: offset, fieldTypes: [fieldType])
+    }
+    public mutating func recordClass(_ item: RootClass, at offset: Int, fieldTypes: [Int]) {
         rootClasses.append(item)
-        classOffsets.append((offset, fieldType))
+        classOffsets.append((offset, fieldTypes.first ?? offset))
+        classFieldOffsets.append(fieldTypes)
         needsValues = true
     }
 

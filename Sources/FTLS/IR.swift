@@ -175,15 +175,17 @@ struct Index: Sendable {
                 guard classSources.updateValue(tree.file.name, forKey: item.name) == nil else {
                     throw tree.file.error(location.name, "duplicate class '\(item.name)'")
                 }
-                guard SwiftSymbol.rootClass(module: module.name, item.name, field: item.field, type: item.type) != nil else {
+                guard SwiftSymbol.rootClass(module: module.name, item) != nil else {
                     throw tree.file.error(location.name, "unsupported class or property name '\(item.name).\(item.field)'")
                 }
             }
         }
         for tree in trees {
-            for (item, location) in zip(tree.rootClasses, tree.classOffsets) {
-                guard item.type == "Int" || classSources[item.type] != nil else {
-                    throw tree.file.error(location.fieldType, "unsupported stored class field type '\(item.type)'")
+            for (i, item) in tree.rootClasses.enumerated() {
+                for (j, field) in item.fields.enumerated() where field.type != "Int" && classSources[field.type] == nil {
+                    let offsets = tree.classFieldOffsets[i]
+                    let location = j < offsets.count ? offsets[j] : tree.classOffsets[i].name
+                    throw tree.file.error(location, "unsupported stored class field type '\(field.type)'")
                 }
             }
             for alias in tree.aliases where tree.text(alias) == "Int" || classSources[tree.text(alias)] != nil {

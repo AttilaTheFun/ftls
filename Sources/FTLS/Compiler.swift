@@ -162,13 +162,16 @@ extension Index {
         guard let module = interface?.name else { return [] }
         var result: [(String, String)] = []
         for item in tree.rootClasses {
-            guard let s = SwiftSymbol.rootClass(module: module, item.name, field: item.field, type: item.type) else {
+            guard let s = SwiftSymbol.rootClass(module: module, item) else {
                 preconditionFailure("unvalidated class in native module")
             }
-            result.append((item.name + "." + item.field, s.property + "g"))
-            if item.mutable == true {
-                result.append((item.name + "." + item.field + ".set", s.property + "s"))
-                result.append((item.name + "." + item.field + ".modify", s.property + "M"))
+            for (field, symbols) in zip(item.fields, s.fields) {
+                let name = item.name + "." + field.name
+                result.append((name, symbols.property + "g"))
+                if field.mutable {
+                    result.append((name + ".set", symbols.property + "s"))
+                    result.append((name + ".modify", symbols.property + "M"))
+                }
             }
             result.append((item.name + ".init", s.initializer + "C"))
             result.append((item.name + ".deinit", s.owner + "fD"))

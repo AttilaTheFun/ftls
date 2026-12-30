@@ -67,31 +67,55 @@ private struct Adapter: ~Copyable {
             throw error(decl.classKeyword, "expected a public final root class")
         }
         let members = Array(decl.memberBlock.members)
-        guard members.count >= 2 else { throw error(decl.name, "expected one stored property and an initializer") }
-        guard let storage = members[0].decl.as(VariableDeclSyntax.self),
-              let binding = storage.bindings.first,
-              let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
-              let type = binding.typeAnnotation?.type.as(IdentifierTypeSyntax.self)?.name,
-              RootClass.accepts(field), RootClass.accepts(type.text),
-              ["let", "var"].contains(storage.bindingSpecifier.text),
-              storage.tokens(viewMode: .sourceAccurate).map(\.text) == ["public", storage.bindingSpecifier.text, field, ":", type.text] else {
-            throw error(members[0], "expected one public stored property")
+        var fields: [RootClass.Field] = [], offsets: [Int] = []
+        for member in members {
+            guard let storage = member.decl.as(VariableDeclSyntax.self) else { break }
+            guard let binding = storage.bindings.first,
+                  let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+                  let type = binding.typeAnnotation?.type.as(IdentifierTypeSyntax.self)?.name,
+                  RootClass.accepts(field), RootClass.accepts(type.text), fields.count < 8,
+                  ["let", "var"].contains(storage.bindingSpecifier.text),
+                  storage.tokens(viewMode: .sourceAccurate).map(\.text) == ["public", storage.bindingSpecifier.text, field, ":", type.text] else {
+                throw error(member, "expected a public stored property")
+            }
+            fields.append(.init(field, type.text, mutable: storage.bindingSpecifier.text == "var"))
+            offsets.append(base + type.offset)
         }
-        guard let initDecl = members[1].decl.as(InitializerDeclSyntax.self),
-              let parameter = initDecl.signature.parameterClause.parameters.first?.secondName?.text,
-              RootClass.accepts(parameter), let body = initDecl.body, body.statements.count == 1 else {
-            throw error(members[1], "expected a single-assignment class initializer")
+        guard members.count > fields.count,
+              let initDecl = members[fields.count].decl.as(InitializerDeclSyntax.self),
+              let body = initDecl.body else { throw error(decl.name, "expected a class initializer") }
+        var header = ["public", "init", "("]
+        var args: [(label: String, name: String, type: String)] = []
+        for parameter in initDecl.signature.parameterClause.parameters {
+            let label = parameter.firstName.text, local = parameter.secondName?.text ?? label
+            guard let type = parameter.type.as(IdentifierTypeSyntax.self)?.name.text,
+                  label == "_" || RootClass.accepts(label), RootClass.accepts(local), RootClass.accepts(type) else {
+                throw error(parameter, "expected a named initializer parameter")
+            }
+            if !args.isEmpty { header.append(",") }
+            header.append(label)
+            if parameter.secondName != nil { header.append(local) }
+            header += [":", type]
+            args.append((label, local, type))
         }
-        // Require the complete header and assignment, including labels and
-        // punctuation. Neither attributes nor extra effects may disappear.
-        var tokens = initDecl.tokens(viewMode: .sourceAccurate).map(\.text)
-        if body.statements.first?.semicolon != nil { tokens.remove(at: tokens.count - 2) }
-        guard tokens == ["public", "init", "(", "_", parameter, ":", type.text, ")", "{",
-                         "self", ".", field, "=", parameter, "}"] else {
-            throw error(initDecl, "unsupported class initializer")
+        header += [")", "{"]
+        var assignments: [(field: String, argument: String)] = []
+        for statement in body.statements {
+            let tokens = statement.item.tokens(viewMode: .sourceAccurate).map(\.text)
+            guard tokens.count == 5, tokens[0] == "self", tokens[1] == ".", tokens[3] == "=" else {
+                throw error(statement, "expected a stored property assignment")
+            }
+            assignments.append((tokens[2], tokens[4]))
+            header += tokens
+            if statement.semicolon != nil { header.append(";") }
+        }
+        header.append("}")
+        guard initDecl.tokens(viewMode: .sourceAccurate).map(\.text) == header,
+              let item = RootClass(name: decl.name.text, fields: fields, arguments: args, assignments: assignments) else {
+            throw error(initDecl, "expected one matching initializer parameter per stored field")
         }
         var destroyed = false
-        for member in members.dropFirst(2) {
+        for member in members.dropFirst(fields.count + 1) {
             if let method = member.decl.as(FunctionDeclSyntax.self) {
                 let modifiers = method.modifiers.map(\.trimmedDescription)
                 guard modifiers == ["public"] || modifiers == ["public", "final"] else {
@@ -111,9 +135,7 @@ private struct Adapter: ~Copyable {
                                            result: "Void", body: code, owner: decl.name.text, kind: .deinitializer,
                                            endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
         }
-        tree.recordClass(RootClass(name: decl.name.text, field: field, type: type.text,
-                                   mutable: storage.bindingSpecifier.text == "var"),
-                         at: base + decl.name.offset, fieldType: base + type.offset)
+        tree.recordClass(item, at: base + decl.name.offset, fieldTypes: offsets)
     }
 
     mutating func observationClass(_ decl: ClassDeclSyntax) throws {

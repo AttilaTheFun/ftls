@@ -91,13 +91,14 @@ while these features are missing.
    propagation of thrown errors. [Mutable class fields](Progress.md#mutable-root-class-properties-on-linux-arm64)
    support dynamic exclusivity across modules. [User deinitializers](Progress.md#user-deinitializers-on-linux-arm64)
    run before stored fields are released. [Final instance methods](Progress.md#final-instance-methods-on-linux-arm64)
-   work across modules. Add multiple fields and labeled initialization,
-   then recount which features block the 27 Visor class files. Prioritize
-   defaults, optional strings and restricted setters. Cover nonescaping
+   work across modules, including [multiple fields and labeled initialization](Progress.md#class-storage-and-labeled-initialization-on-linux-arm64).
+   Follow VisorNotificationHandler through synchronous MainActor classes,
+   defaults, String and optional storage, then restricted setters. Check
+   isolation at calls across module boundaries. Cover nonescaping
    closures before storing escaping callbacks. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add
-   main-actor isolation, followed by suspended calls in VisorAgentServer
+   suspended calls in VisorAgentServer
    and AgentServerConnection. Specify the ownership of task contexts
    before implementing suspension. Follow with Observation and imported
    View conformances, builders and property wrappers. Recheck the

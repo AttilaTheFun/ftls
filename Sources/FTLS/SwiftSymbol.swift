@@ -4,23 +4,57 @@ import FTLSCore
 /// functions. A nil result means the symbol must be supplied explicitly.
 /// See swiftlang/swift docs/ABI/Mangling.rst, Identifiers and Entities.
 public enum SwiftSymbol {
-    static func rootClass(module: String, _ name: String, field: String, type: String)
-        -> (owner: String, property: String, initializer: String, fieldType: String)? {
+    struct ClassSymbols {
+        let owner, initializer: String
+        let fields: [(property: String, fieldType: String)]
+    }
+
+    static func rootClass(module: String, _ item: RootClass) -> ClassSymbols? {
         var words = Words()
-        guard isIdentifier(name), isIdentifier(field), isIdentifier(type), module != "Swift",
-              RootClass.accepts(name), RootClass.accepts(field), RootClass.accepts(type),
+        let name = item.name
+        guard item.validLayout, isIdentifier(name), module != "Swift", RootClass.accepts(name),
               Scalar.resolve(name, .arm64(.linux)) == nil,
               !["Swift", "String", "Optional", "Array", "Dictionary", "SIMD2", "SIMD3", "SIMD4"].contains(name),
-              name != module, name != type,
-              let context = words.encode(module), let owner = words.encode(name) else { return nil }
+              name != module, let context = words.encode(module), let owner = words.encode(name) else { return nil }
         let prefix = "$s" + context + owner + "C"
-        var getter = words
-        guard let property = getter.encode(field) else { return nil }
-        if type == "Int" { return (prefix, prefix + property + "Siv", prefix + "yACSicf", "Si") }
-        var typeWords = Words()
-        guard let ref = getter.encode(type), let param = words.encode(type),
-              let mod = typeWords.encode(module), let child = typeWords.encode(type) else { return nil }
-        return (prefix, prefix + property + "AA" + ref + "Cv", prefix + "yAcA" + param + "Ccf", "$s" + mod + child + "C")
+        let storage = item.fields
+        var properties: [(String, String)] = []
+        var classes: [String: String] = [:]
+        for field in storage {
+            var getter = words
+            guard isIdentifier(field.name), isIdentifier(field.type), name != field.type,
+                  RootClass.accepts(field.name), RootClass.accepts(field.type),
+                  let property = getter.encode(field.name) else { return nil }
+            if field.type == "Int" { properties.append((prefix + property + "Siv", "Si")) }
+            else {
+                var typeWords = Words()
+                guard let ref = getter.encode(field.type), let mod = typeWords.encode(module),
+                      let child = typeWords.encode(field.type) else { return nil }
+                properties.append((prefix + property + "AA" + ref + "Cv", "$s" + mod + child + "C"))
+                classes[field.type] = module
+            }
+        }
+        let args = item.parameters
+        var symbol = prefix
+        if args.allSatisfy({ $0.label == "_" }) { symbol += "y" }
+        else {
+            for arg in args {
+                if arg.label == "_" { symbol += "_" }
+                else if isIdentifier(arg.label), let label = words.encode(arg.label) { symbol += label }
+                else { return nil }
+            }
+        }
+        var encoder = Types(words: words, next: words.seen.count + 1)
+        encoder.classes = classes
+        encoder.modules[module] = 0
+        encoder.positions[name] = 2
+        guard encoder.append(name) else { return nil }
+        for (i, arg) in args.enumerated() {
+            guard encoder.append(storage[arg.field].type) else { return nil }
+            if i == 0 && (args.count > 1 || arg.label != "_") { encoder.tokens.append(.literal("_")) }
+        }
+        if args.count > 1 || args[0].label != "_" { encoder.tokens.append(.literal("t")) }
+        return ClassSymbols(owner: prefix, initializer: symbol + encoder.render() + "cf", fields: properties)
     }
 
     public static func function(module: String, name: String, labels: [String],
