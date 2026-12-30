@@ -1253,6 +1253,59 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
 /// Mix inputs with no function slots and records with one each. The frontend reads only
 /// FTLS's textual interface. Check concrete calls and indirect witnesses
 /// separately at the last spare tag and the first two-byte Optional.
+// Swift 6 infers Sendable for global-actor-isolated closures. A client
+// must see the same protocol requirement through either module producer.
+private func verifyCallbackModes(_ dir: URL, _ driver: String) throws {
+    let module = "CallbackABI"
+    let source = dir.appendingPathComponent("Protocols.swift").path
+    let client = dir.appendingPathComponent("CallbackClient.swift")
+    try """
+        import CallbackABI
+        @MainActor final class Recorder: Source {
+            var name = "recorder"
+            var onChange: (@MainActor () -> Void)?
+            func fetch(limit: Int) async throws -> String { name }
+        }
+        @MainActor func replace(_ source: any Source) {
+            var saved: (@MainActor () -> Void)?
+            swap(&source.onChange, &saved)
+        }
+        """.write(to: client, atomically: true, encoding: .utf8)
+    for version in ["5", "6"] {
+        for producer in ["stock", "ftls"] {
+            let folder = dir.appendingPathComponent("\(producer)-\(version)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let binary = folder.appendingPathComponent("\(module).swiftmodule").path
+            let flags = ["-swift-version", version, "-module-name", module, "-parse-as-library"]
+            if producer == "stock" {
+                try run(["swiftc"] + flags + ["-emit-module", "-emit-module-path", binary, source])
+            } else {
+                let header = folder.appendingPathComponent("\(module).swiftinterface").path
+                let object = folder.appendingPathComponent("\(module).o").path
+                try run([driver, "--compatible", "--ftls-runtime"] + flags +
+                        ["-emit-module-interface-path", header, "-c", source, "-o", object])
+                try run(["swiftc", "-frontend", "-compile-module-from-interface", header,
+                         "-module-name", module, "-o", binary])
+            }
+            for mode in ["5", "6"] {
+                let check = Process()
+                check.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+                check.arguments = ["swiftc", "-swift-version", mode, "-typecheck", "-I", folder.path, client.path]
+                let errors = Pipe()
+                check.standardError = errors
+                try check.run()
+                let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                check.waitUntilExit()
+                let refuses = version == "5" && mode == "6"
+                guard check.terminationReason == .exit, check.terminationStatus == (refuses ? 1 : 0),
+                      !refuses || (message.contains("sendability") && message.contains("onChange")) else {
+                    throw Failure("\(producer) module in Swift \(version), Swift \(mode) client: \(message)")
+                }
+            }
+        }
+    }
+}
+
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     let dir = temp.appendingPathComponent("WireABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -2511,6 +2564,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             func score(_ value: Double) -> Double
         }
         """)
+    try verifyCallbackModes(dir, driver)
     try write("BundlePair.swift", """
         public struct BundlePair: Codable, Hashable {
             public var name: String
