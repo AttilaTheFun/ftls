@@ -200,6 +200,45 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { record in
+            record.members?.contains { member in
+                if case .integerText = member.form { return true }
+                return false
+            } == true
+        }) == true { return 109 }
+        if records?.contains(where: { record in
+            record.children.contains { $0.required == nil && $0.table != nil && $0.type.contains(".") }
+        }) == true { return 108 }
+        if records?.contains(where: { $0.children.contains { $0.directLists != nil } }) == true { return 107 }
+        if records?.contains(where: { $0.children.contains(where: \.flagSpare) }) == true { return 106 }
+        if records?.contains(where: { $0.projections?.contains(where: { $0.listLabel != nil }) == true }) == true {
+            return 105
+        }
+        if records?.contains(where: { record in
+            record.embedded != nil && (record.identity == .computed ||
+                record.members?.contains(where: { $0.form == .optionalText }) == true)
+        }) == true { return 104 }
+        if records?.contains(where: { record in
+            record.children.contains { child in
+                child.spareOffset != nil || (!record.hasCoders && child.required == true &&
+                    !child.type.contains(".") && record.parameters.contains(child.index))
+            }
+        }) == true { return 103 }
+        if records?.contains(where: { $0.projections != nil && $0.directStringLists }) == true { return 102 }
+        if records?.contains(where: { record in
+            record.directStringLists && record.members?.contains(where: { $0.form == .optionalText }) == true
+        }) == true { return 101 }
+        if records?.contains(where: { $0.coding.contains(where: { $0.storedFallback != nil }) }) == true { return 100 }
+        if records?.contains(where: { $0.storedArguments != nil }) == true { return 99 }
+        if records?.contains(where: { $0.directStringLists }) == true { return 98 }
+        if records?.contains(where: { record in
+            record.coding.contains { entry in
+                (entry.fallback != nil || entry.read != nil) && record.fields.indices.contains(entry.index) &&
+                    entry.key != record.fields[entry.index]
+            }
+        }) == true { return 97 }
+        if records?.contains(where: { $0.members?.contains(where: { $0.form == .staticStrings }) == true }) == true { return 96 }
+        if records?.contains(where: { $0.scalarFlags != nil && $0.projections != nil }) == true { return 95 }
         if records?.contains(where: {
             $0.embedded != nil && $0.projections != nil && $0.internalWords > 248
         }) == true { return 94 }
@@ -490,6 +529,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
                 if let key = record.integerDefault, record.members?.contains(.init(constant: key)) != true {
                     throw file.error(0, "missing integer default getter")
+                }
+                func checkStoredGetter(_ i: Int, _ key: String) throws {
+                    guard record.fields.indices.contains(i), record.members?.contains(where: {
+                        $0.name == key && $0.form == (record.isString(i) ? .staticString : .staticStrings)
+                    }) == true else { throw file.error(0, "missing or mismatched static default getter") }
+                }
+                for (i, key) in record.storedArguments ?? [:] { try checkStoredGetter(i, key) }
+                for entry in record.coding {
+                    if let key = entry.storedFallback { try checkStoredGetter(entry.index, key) }
                 }
                 if record.customDescription == true, !record.fields.contains("description"),
                    record.members?.contains(where: { $0.name == "description" && $0.form == .directText }) != true {
@@ -943,8 +991,15 @@ extension Index {
                             declarations[slot].linkName = symbol
                             continue
                         }
+                        if member.form == .optionalText && record.directStringLists {
+                            // The borrowed receiver already occupies x0...x3 in
+                            // field order. Return nil with a zero object word.
+                            declarations[slot].signature.nullableResult = true
+                            declarations[slot].linkName = symbol
+                            continue
+                        }
                         declarations[slot].signature.swiftTuple = member.form == .staticString
-                        declarations[slot].linkName = symbol + "_ftls"
+                        declarations[slot].linkName = member.storedLiteral ? symbol : symbol + "_ftls"
                         declarations[slot].recordMember = member
                         continue
                     }
@@ -952,11 +1007,16 @@ extension Index {
                        let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
-                        if member.form == .optionalTextTransform {
+                        if member.storedLiteral {
+                            // Other primaries call the once-initialized getter.
+                            declarations[slot].signature.swiftTuple = member.form == .staticString
+                            declarations[slot].linkName = symbol
+                            declarations[slot].recordMember = member
+                        } else if member.directOptionalText {
                             declarations[slot].signature.nullableResult = true
                             declarations[slot].linkName = symbol
-                        } else if member.wrapsReceiver || member.typeMember || member.form == .staticString {
-                            if member.form == .recordText || member.form == .renderText || member.form == .staticString { declarations[slot].signature.swiftTuple = true }
+                        } else if member.wrapsReceiver || member.typeMember {
+                            if member.form == .recordText || member.form == .renderText { declarations[slot].signature.swiftTuple = true }
                             if case .nestedText = member.form { declarations[slot].signature.swiftTuple = true }
                             declarations[slot].linkName = symbol + "_ftls"
                             declarations[slot].recordMember = member
@@ -979,9 +1039,22 @@ extension Index {
                         }
                         continue
                     }
+                    if fn.isPublic, fn.kind == .typeMethod, !fn.isThrowing, record.parentName == nil,
+                       record.supportsPayloadProjection, let info = values?.functions[slot],
+                       info.result == .optional(.collection(fn.owner, keyed: false)), info.parameters.count == 1,
+                       let argument = info.parameters.first, argument.defaultValue == nil, argument.label != "_",
+                       case .record(let type) = argument.type, values?.nativeUnions[type] != nil {
+                        let entry = WordRecord.Projection(name: fn.name, type: type, initializer: false, listLabel: argument.label)
+                        guard let symbol = SwiftSymbol.projection(module: module.name, owner: fn.owner, entry: entry) else {
+                            throw tree.file.error(fn.offset, "unsupported enum argument for array factory")
+                        }
+                        projections[fn.owner, default: []].append(entry)
+                        declarations[slot].linkName = symbol + "_ftls"
+                        declarations[slot].projection = entry
+                        continue
+                    }
                     if fn.isPublic || tree.restrictions[fn.offset] == nil,
-                       let info = values?.functions[slot], record.indirect || record.directTagList,
-                       record.managed != nil, record.embedded == nil || record.usesTable,
+                       let info = values?.functions[slot], record.supportsPayloadProjection, !fn.isThrowing,
                        fn.kind == .getter || (fn.kind == .initializer && labels.count == 1 &&
                            (fn.result == "Self?" || (fn.isPublic && fn.result == "Self" && record.usesTable)) &&
                            labels[0] != "_" && info.parameters[0].defaultValue == nil),

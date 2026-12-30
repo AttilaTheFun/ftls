@@ -10,6 +10,15 @@ private struct CodingEntry {
     var optional: Bool { flags & 1 != 0 }
     var omitted: Bool { flags & 2 != 0 }
     var useDefault: Bool { flags & 4 != 0 }
+    // Only required String and [String] use this tag for a stored fallback.
+    // Copy the value out of the shared storage only on a missing or null key.
+    func fallback<T>(_ literal: @autoclosure () -> T) -> T {
+        guard defaultTag == 255 else { return literal() }
+        let ref = table + index + 4
+        let address = UnsafeRawPointer(ref) + Int(Int32(bitPattern: ref.pointee))
+        let access = unsafeBitCast(address, to: (@convention(c) () -> UnsafeRawPointer).self)
+        return access().assumingMemoryBound(to: T.self).pointee
+    }
     var dictionary: Bool { flags & 0xf0 == 0x70 }
     var list: Bool { flags & 48 == 48 }
     var string: Bool { flags & 48 == 16 }
@@ -75,6 +84,13 @@ private func optionalDouble(_ source: UnsafeRawPointer, _ offset: Int) -> Double
     return source.load(fromByteOffset: offset, as: Double.self)
 }
 
+// Require a runtime that understands addressor references in the coding table.
+@_silgen_name("ftls1_record_decodeStored")
+public func decodeStoredWords(_ decoder: consuming any Decoder, _ destination: UnsafeMutableRawPointer,
+                              _ keys: UnsafePointer<UInt32>) throws {
+    try decodeWords(decoder, destination, keys)
+}
+
 // On failure destroy only initialized managed fields, in reverse
 // coding order. CodingKeys may name fields in a different order from storage.
 @_silgen_name("ftls1_record_decode")
@@ -114,7 +130,7 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
                     (destination + entry.offset).initializeMemory(as: [T]?.self, to: array)
                     return
                 }
-                let array = entry.useDefault ? try container.decodeIfPresent([T].self, forKey: entry.key) ?? []
+                let array = entry.useDefault ? try container.decodeIfPresent([T].self, forKey: entry.key) ?? entry.fallback([])
                                              : try container.decode([T].self, forKey: entry.key)
                 (destination + entry.offset).initializeMemory(as: [T].self, to: array)
             }
@@ -154,8 +170,8 @@ public func decodeWords(_ decoder: consuming any Decoder, _ destination: UnsafeM
             continue
         }
         if entry.string {
-            let fallback = entry.defaultTag == 0 ? "" : String(Unicode.Scalar(entry.defaultTag))
-            let string = entry.useDefault ? try container.decodeIfPresent(String.self, forKey: entry.key) ?? fallback
+            let string = entry.useDefault ? try container.decodeIfPresent(String.self, forKey: entry.key)
+                                              ?? entry.fallback(entry.defaultTag == 0 ? "" : String(Unicode.Scalar(entry.defaultTag)))
                                           : try container.decode(String.self, forKey: entry.key)
             (destination + entry.offset).initializeMemory(as: String.self, to: string)
             completed += 1
@@ -329,14 +345,24 @@ private struct RecordShape {
     }
     var spareOffset: Int? {
         guard let i = (0..<count).first(where: { code($0) == 4 || code($0) == 7 || code($0) == 15 }) else { return nil }
-        return offset(i) + (string(i) || code(i) == 15 ? 8 : 0)
+        if code(i) == 15 { return child(i)?.spareOffset.map { offset(i) + $0 } }
+        return offset(i) + (string(i) ? 8 : 0)
     }
-    var optionalSize: Int { size + (spareOffset == nil ? 1 : 0) }
+    private var flagSpare: Bool { table != nil && code(0) == 18 }
+    var optionalSize: Int { size + (spareOffset == nil && !flagSpare ? 1 : 0) }
     func present(_ field: UnsafeRawPointer) -> Bool {
+        if flagSpare { return field.load(as: UInt8.self) != 2 }
         if let spareOffset { return field.load(fromByteOffset: spareOffset, as: UInt.self) != 0 }
         return field.load(fromByteOffset: size, as: UInt8.self) == 0
     }
     func setPresence(_ field: UnsafeMutableRawPointer, _ present: Bool) {
+        if flagSpare {
+            if !present {
+                field.initializeMemory(as: UInt8.self, repeating: 0, count: size)
+                field.storeBytes(of: UInt8(2), as: UInt8.self)
+            }
+            return
+        }
         if let spareOffset {
             if !present { field.storeBytes(of: 0 as UInt, toByteOffset: spareOffset, as: UInt.self) }
         } else {
@@ -365,7 +391,7 @@ private struct RecordShape {
         if code(i) == 14, let table { return UInt(table[2 + i] >> 24) }
         return spare >> 16 == i + 1 ? UInt(spare & 65535) : nil
     }
-    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 || code(i) == 9 || code(i) == 14 : bits & ((extended ? 256 : 16) << i) != 0 }
+    func byte(_ i: Int) -> Bool { packed ? code(i) == 1 || code(i) == 9 || code(i) == 14 || code(i) == 18 : bits & ((extended ? 256 : 16) << i) != 0 }
     func optional(_ i: Int) -> Bool { packed ? code(i) == 3 || code(i) == 6 : !extended && bits & (256 << i) != 0 && !byte(i) }
     func string(_ i: Int) -> Bool { packed ? code(i) == 4 || code(i) == 5 : bits & ((extended ? 65536 : 4096) << i) != 0 }
     func nullableString(_ i: Int) -> Bool { packed ? code(i) == 5 : bits & (1 << (24 + i)) != 0 }

@@ -557,12 +557,10 @@ extension ValueChecker {
                               .get(offset.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(offset.first), .end]
                 return result
             }
-            if name == "isSubset", args.map(\.label) == ["of"], index.runtime,
-               local("Set") == nil, localFunctions["Set"] == nil, index.overloads["Set"] == nil, resolve("Set") == nil,
-               tree[base].kind == .call, tree.text(base) == "Set", tree.children(base).count == 1,
-               tree[args[0].value].kind == .call, tree.text(args[0].value) == "Set", tree.children(args[0].value).count == 1 {
-                let a = try require(tree.children(base).first!, .array(.string))
-                let b = try require(tree.children(args[0].value).first!, .array(.string))
+            if name == "isSubset", args.map(\.label) == ["of"],
+               let lhs = setSequence(base), let rhs = setSequence(args[0].value) {
+                let a = try require(lhs, .array(.string))
+                let b = try require(rhs, .array(.string))
                 stringCall(.subset, a, b)
                 return scalar(.bool)
             }
@@ -844,7 +842,15 @@ extension ValueChecker {
                 return found
             }
             if value.type == .array(.string), name == "contains", args.map(\.label) == ["_"] {
-                stringCall(.arrayContains, value, try require(args[0].value, .string))
+                // A literal can be contextualized as [Substring]. A stored
+                // [String] cannot accept a Substring argument implicitly.
+                let needle = args[0].value
+                if tree[base].kind == .array, tree.children(base).allSatisfy({ tree[$0].kind == .string }),
+                   hint(needle) == .substring {
+                    stringCall(.arrayContains, value, try require(needle, .substring))
+                } else {
+                    stringCall(.arrayContains, value, try require(needle, .string))
+                }
                 return scalar(.bool)
             }
             if value.type == .array(.string), name == "joined", args.isEmpty || args.map(\.label) == ["separator"] {
@@ -1231,6 +1237,16 @@ extension ValueChecker {
            let owner = callee.owner, let key = index.wordRecords[owner.name]?.integerDefault,
            callee.tree.text(node) == key, let base = callee.tree.children(node).first,
            callee.tree[base].kind == .reference, callee.tree.text(base) == "Self",
+           let slot = getter(key, owner: owner, static: true), index.functions[slot].result == p.type {
+            return try emitCall(slot, nil, [], at: id)
+        }
+        if !inDefault, callee.initializer, let owner = callee.owner,
+           let record = index.wordRecords[owner.name], let defaults = record.storedArguments,
+           let node = p.defaultValue, callee.tree[node].kind == .member,
+           let position = callee.parameters.firstIndex(where: { $0.defaultValue == node }),
+           record.parameters.indices.contains(position), let key = defaults[record.parameters[position]],
+           callee.tree.text(node) == key, let base = callee.tree.children(node).first,
+           callee.tree[base].kind == .reference, ["Self", owner.name].contains(callee.tree.text(base)),
            let slot = getter(key, owner: owner, static: true), index.functions[slot].result == p.type {
             return try emitCall(slot, nil, [], at: id)
         }

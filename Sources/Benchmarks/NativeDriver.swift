@@ -1719,6 +1719,120 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             }
         }
 
+        public struct Instrument: Equatable, Sendable {
+            public var label: String
+            public var sample: Reading?
+            public var active: Bool
+            public var notes: [String]
+            public init(label: String, active: Bool, notes: [String]) {
+                self.label = label
+                self.active = active
+                self.notes = notes
+            }
+            public var ready: Bool { sample?.live ?? false }
+        }
+        public struct VersionList: Equatable, Sendable {
+            public var current: String?
+            public var history: [String]
+            public var chosen: String?
+            public init(current: String?, history: [String], chosen: String?) {
+                self.current = current
+                self.history = history
+                self.chosen = chosen
+            }
+        }
+        public enum CatalogKind: String, Sendable { case first, second }
+        public struct CatalogEntry: Identifiable, Equatable, Sendable {
+            public var kind: CatalogKind
+            public var versions: VersionList
+            public var previous: String?
+            public var tested: String
+            public var active = false
+            public var count = 0
+            public init(kind: CatalogKind, versions: VersionList, tested: String) {
+                self.kind = kind
+                self.versions = versions
+                self.tested = tested
+            }
+            public var id: String { kind.rawValue }
+            public var inUse: String? { versions.chosen ?? versions.current }
+        }
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension CatalogEntry {
+            public static func collect(from input: Packet) -> [CatalogEntry]? {
+                switch input {
+                case .empty: return nil
+                case .count: return []
+                case .text(let label):
+                    let versions = VersionList(current: label, history: [label], chosen: nil)
+                    return [CatalogEntry(kind: .second, versions: versions, tested: label)]
+                }
+            }
+        }
+        public struct Roster: Codable, Equatable, Sendable {
+            public var before: [String]
+            public var label: String
+            public var after: [String]
+            public init(before: [String], label: String, after: [String]) {
+                self.before = before
+                self.label = label
+                self.after = after
+            }
+        }
+        public struct Device: Equatable, Sendable {
+            public struct Limits: Equatable, Sendable {
+                public var i0: Int?
+                public var i1: Int?
+                public var i2: Int?
+                public var i3: Int?
+                public var i4: Int?
+                public var i5: Int?
+                public var i6: Int?
+                public var i7: Int?
+                public var i8: Int?
+                public var i9: Int?
+                public var i10: Int?
+                public var i11: Int?
+                public var i12: Int?
+                public var i13: Int?
+                public var note: String
+                public init(note: String) { self.note = note }
+                public static func warning(value x: Int, above y: Int) -> String? {
+                    if x > y { return "High" }
+                    return nil
+                }
+            }
+            public var name: String
+            public var limits: Limits?
+            public var members: Roster?
+            public var active: Bool
+            public init(name: String, active: Bool) {
+                self.name = name
+                self.active = active
+            }
+        }
+        extension Roster {
+            public var packet: Packet {
+                if before.count == after.count { return .empty }
+                return .text(label)
+            }
+            public init?(packet: Packet) {
+                guard case .text(let text) = packet else { return nil }
+                self.init(before: [text], label: text, after: [])
+            }
+        }
+        extension Reading {
+            public var packet: Packet {
+                guard live && !muted && ready && !dirty else { return .empty }
+                if sample != nil { return .count(count) }
+                return .text("Waiting for an update")
+            }
+            public init?(packet: Packet) {
+                guard case .count(let n) = packet else { return nil }
+                self.init(live: n > 0, count: n, sample: -12.5, muted: n < 0, ready: n != 0, dirty: n == 0)
+            }
+        }
+
         public struct Event: Equatable {
             public var enabled: Bool
             public var time: Double?
@@ -1731,6 +1845,16 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 self.last = last
             }
             public var active: Bool { enabled && (first || last) }
+        }
+        extension Event {
+            public var packet: Packet {
+                if enabled && first && !last { return .count(17) }
+                return .empty
+            }
+            public init?(packet: Packet) {
+                guard case .text(let s) = packet else { return nil }
+                self.init(enabled: !s.isEmpty, time: nil, first: true, last: false)
+            }
         }
         """#
     let client = #"""
@@ -1789,7 +1913,86 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             let any: Any = x
             precondition(((any as! T) == y) == expected)
         }
+        @inline(never) func inspect(_ item: Instrument) -> Reading? { item.sample }
+        @inline(never) func set(_ item: inout Instrument, _ sample: Reading?) { item.sample = sample }
+        for value: Double? in [nil, -0.0, -12.5, .infinity] {
+            for n in 0..<32 {
+                let active = n & 16 != 0
+                var item = Instrument(label: "a", active: active, notes: ["first"])
+                let empty = item
+                precondition(inspect(item) == nil && !item.ready)
+                let reading = Reading(live: n & 1 != 0, count: n, sample: value, muted: n & 2 != 0,
+                                      ready: n & 4 != 0, dirty: n & 8 != 0)
+                set(&item, reading)
+                precondition(inspect(item) == reading && item.ready == reading.live && item.active == active)
+                precondition(inspect(item)?.sample?.bitPattern == value?.bitPattern)
+                let copy = item
+                item.sample?.dirty.toggle()
+                check(copy, item, false)
+                precondition(copy.sample == reading && item.active == active)
+                set(&item, nil)
+                check(item, empty, true)
+                precondition(!item.ready && inspect(item) == nil)
+            }
+        }
+        precondition(CatalogEntry.collect(from: .empty) == nil)
+        precondition(CatalogEntry.collect(from: .count(-1)) == [])
+        @inline(never) func catalogID<T: Identifiable>(_ item: T) -> String where T.ID == String { item.id }
+        for label in ["", "🌿", String(repeating: "α", count: 100)] {
+            let input = Packet.text(label)
+            let original = CatalogEntry.collect(from: input)!
+            var copy = original
+            copy[0].versions.history.append("new")
+            precondition(original.count == 1 && original[0].versions.history == [label])
+            precondition(copy != original && CatalogEntry.collect(from: input) == original)
+            for current: String? in [nil, label] {
+                let versions = VersionList(current: current, history: [label], chosen: nil)
+                let item = CatalogEntry(kind: .first, versions: versions, tested: label)
+                let erased: any Identifiable<String> = item
+                precondition(erased.id == "first" && item[keyPath: \.id] == "first" && item.inUse == current)
+                check(item.versions, versions, true)
+                var copy = item
+                copy.kind = .second
+                copy.versions.history.append(label)
+                copy.versions.chosen = "replacement"
+                check(item, copy, false)
+                precondition(catalogID(copy) == "second" && copy.inUse == "replacement")
+                precondition(item.versions == versions && copy.versions.history.count == 2)
+            }
+        }
         precondition(MemoryLayout<Reading>.size == 28 && MemoryLayout<Reading>.stride == 32)
+        @inline(never) func members(_ item: Device) -> Roster? { item.members }
+        @inline(never) func replace(_ item: inout Device, _ value: Roster?) { item.members = value }
+        for n in 0..<32 {
+            let name = String(repeating: "🧪", count: n)
+            let empty = Device(name: name, active: n % 2 == 0)
+            precondition(empty.limits == nil && members(empty) == nil)
+            var value = empty
+            let roster = Roster(before: [name], label: name, after: ["z", name])
+            replace(&value, roster)
+            var limits = Device.Limits(note: name)
+            limits.i13 = n
+            value.limits = limits
+            let saved = value
+            value.members?.after.append("new")
+            value.limits?.note += " new"
+            check(value, saved, false)
+            precondition(members(saved) == roster && saved.limits == limits)
+            precondition(value.active == empty.active && value.members?.after.count == 3)
+            replace(&value, members(saved))
+            replace(&value, nil)
+            value.limits = nil
+            check(value, empty, true)
+            precondition(Device.Limits.warning(value: n, above: 12) == (n > 12 ? "High" : nil))
+        }
+        precondition(Roster(packet: .empty) == nil && Roster(packet: .count(7)) == nil)
+        for label in ["", "🌿", String(repeating: "α", count: 100)] {
+            let roster = Roster(packet: .text(label))!
+            precondition(roster.before == [label] && roster.label == label && roster.after == [])
+            var copy = roster
+            copy.after.append(label)
+            precondition(copy.packet == .empty && roster[keyPath: \.packet] == .text(label))
+        }
         precondition(MemoryLayout<Reading??>.size == 28 && MemoryLayout<Reading>.alignment == 8)
         precondition(MemoryLayout<Reading>.offset(of: \.sample) == 16)
         precondition(MemoryLayout<Reading>.offset(of: \.dirty) == 27)
@@ -1805,6 +2008,10 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 precondition(x.visible == ((a && !b && c) || d))
                 let title = "Showing \(count) sample\(count == 1 ? "" : "s")"
                 precondition(x.title == (d ? "Waiting for an update" : x.visible ? title : nil))
+                let packet: Packet = a && !b && c && !d
+                    ? (sample == nil ? .text("Waiting for an update") : .count(count)) : .empty
+                precondition(x.packet == packet)
+                precondition(x[keyPath: \.packet] == packet)
                 let same = sample?.isNaN != true
                 check(x, x, same)
                 precondition((x == x) == same)
@@ -1821,6 +2028,7 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 precondition(x != y && y.dirty == d && y.muted == b && y.ready == c)
                 check(x, y, false)
                 let e = Event(enabled: a, time: sample, first: b, last: c)
+                precondition(e.packet == (a && b && !c ? .count(17) : .empty))
                 precondition(e.active == (a && (b || c)) && e.time?.bitPattern == sample?.bitPattern)
                 check(e, e, same)
             }
@@ -1914,6 +2122,19 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                     precondition(Set([copy, comment]).count == 1)
                 }
             }
+        }
+        for n in [Int.min, -1, 0, 1, Int.max] {
+            let expected = Reading(live: n > 0, count: n, sample: -12.5, muted: n < 0, ready: n != 0, dirty: n == 0)
+            precondition(Reading(packet: .count(n)) == expected)
+            precondition(Event(packet: .count(n)) == nil)
+        }
+        precondition(Reading(packet: .empty) == nil && Event(packet: .empty) == nil)
+        for i in 0..<128 {
+            let s = String(repeating: "é", count: i)
+            let p = Packet.text(s)
+            precondition(Reading(packet: p) == nil)
+            precondition(Event(packet: p) == Event(enabled: i != 0, time: nil, first: true, last: false))
+            precondition(p == .text(s))
         }
         print("packed Bool pairs")
         """#
@@ -2162,6 +2383,33 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 return prefix + ":" + (list ?? "none")
             }
         }
+        public func matchingPart(_ text: String, _ skip: Bool) -> Bool {
+            text.split(separator: "/", omittingEmptySubsequences: skip).dropFirst().contains { ["", "a", "é"].contains($0) }
+        }
+        public func validParts(_ text: String) -> Bool {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            return parts.dropFirst().allSatisfy { !$0.isEmpty }
+        }
+        public func matchPosition(_ values: [String]) -> Int {
+            values.dropFirst().firstIndex { $0 == "a" } ?? -1
+        }
+        public func distinctString(_ values: [String]) -> Int { Set(values).count }
+        public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
+        public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }
+        public func distinctBool(_ values: [Bool]) -> Int { Set(values).count }
+        public func combined(_ a: [String], _ b: [String]) -> Int {
+            Set(a + b).count
+        }
+        public func picked(_ head: String, _ words: [String]) -> String? {
+            var local = words
+            for word in [head] + local where !word.isEmpty {
+                local.append("added")
+                for prefix in ["+", "-"] where word.hasPrefix(prefix) {
+                    return word
+                }
+            }
+            return nil
+        }
         public func joinedPrefix(_ values: [String], _ count: Int) -> String {
             values.dropLast(count).joined(separator: "|")
         }
@@ -2346,6 +2594,69 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.label = label
                 self.volume = volume
                 self.path = path
+            }
+        }
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+            enum CodingKeys: String, CodingKey { case folder, paths }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? Self.root
+                paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? Paths.fallback
+            }
+        }
+        public struct Folder: Codable, Equatable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+            public var hint: String? {
+                if paths.isEmpty { return nil }
+                return label
+            }
+        }
+        public struct Group: Codable, Equatable {
+            public var paths: [String]
+            public var label: String
+            public var other: [String]
+            public init(paths: [String], label: String, other: [String]) {
+                self.paths = paths
+                self.label = label
+                self.other = other
+            }
+            public var hint: String? {
+                if paths.count == other.count { return nil }
+                return label
+            }
+        }
+        public struct SavedPaths: Codable, Equatable {
+            public var name: String
+            public var title: String
+            public var paths: [String]
+            private enum CodingKeys: String, CodingKey {
+                case name
+                case title = "label"
+                case paths = "folders"
+            }
+            public init(name: String, title: String, paths: [String]) {
+                self.name = name
+                self.title = title
+                self.paths = paths
+            }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                name = try c.decode(String.self, forKey: .name)
+                title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+                paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? []
             }
         }
         public struct Entry: Codable, Hashable {
@@ -3052,6 +3363,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         """)
     try write("Meter.swift", """
         public struct Meter: Codable, Hashable {
+            public static let units = ["m", "a long unit name with é", "", "m"]
+            public static let empty: [String] = []
             public enum Scale: String, Codable { case low, high }
             public var label: String
             public var level: Double?
@@ -3063,6 +3376,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.level = level
                 self.scale = scale
             }
+        }
+        public func localUnits() -> [String] { Meter.units }
+        """)
+    try write("UnitReaders.swift", """
+        public func remoteUnits() -> [String] { Meter.units }
+        public func readDefault() -> [String] {
+            Paths().paths
+        }
+        public func nameOfDefault() -> String {
+            Paths().folder
         }
         """)
     try write("FieldNames.swift", """
@@ -3305,7 +3628,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     let names = ["Protocols", "BundlePair", "Choices", "Selection", "RouteOptions", "Itinerary", "Ranked", "Action", "LinkName", "FieldNames", "Spills", "Labels", "Wide", "Almost", "Full", "Swapped", "Kind", "Endpoints", "Flags", "Integer", "TreeMembers", "Tree",
-                 "Projection", "Log", "Timing", "Span", "Meter", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
+                 "Projection", "Log", "Timing", "Span", "Meter", "UnitReaders", "Batch", "Tags", "Map", "Channel", "Inbox", "Endpoint"]
     let inputs = names.map { path($0 + ".swift") }
     let objects = names.map { path($0 + ".o") }
     let outputs = Dictionary(uniqueKeysWithValues: zip(inputs, objects).map { ($0, ["object": $1]) })
@@ -3616,6 +3939,107 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let pairBytes = try JSONEncoder().encode(pair)
         let pairCopy = try JSONDecoder().decode(BundlePair.self, from: pairBytes)
         precondition(pairCopy == pair && Set([pairCopy, pair, edited]).count == 2)
+        let pathDefaults = Paths.fallback
+        precondition(pathDefaults == ["a", "the second default path", "a"])
+        precondition(nameOfDefault() == Paths.root && Paths().folder == "a long default folder value")
+        var customized = Paths(folder: long)
+        pathDefaults.withUnsafeBufferPointer { buffer in
+            for paths in [readDefault(), customized.paths, Paths().paths] {
+                paths.withUnsafeBufferPointer { other in precondition(other.baseAddress == buffer.baseAddress) }
+            }
+        }
+        customized.paths.append(long)
+        precondition(customized.folder == long && readDefault() == pathDefaults)
+        precondition(Paths(paths: []).folder == Paths.root && Paths().paths == pathDefaults)
+        for input: [String: Any] in [[:], ["folder": NSNull(), "paths": NSNull()], ["folder": "", "paths": []]] {
+            let bytes = try JSONSerialization.data(withJSONObject: input)
+            var value = try JSONDecoder().decode(Paths.self, from: bytes)
+            precondition(value.folder == (input["folder"] as? String ?? Paths.root))
+            precondition(value.paths == (input["paths"] as? [String] ?? pathDefaults))
+            if !value.paths.isEmpty {
+                pathDefaults.withUnsafeBufferPointer { a in
+                    value.paths.withUnsafeBufferPointer { b in precondition(a.baseAddress == b.baseAddress) }
+                }
+            }
+            value.paths.append(long)
+            precondition(Paths.fallback == pathDefaults)
+        }
+        for field in ["folder", "paths"] {
+            let bad = try JSONSerialization.data(withJSONObject: [field: false])
+            do {
+                _ = try JSONDecoder().decode(Paths.self, from: bad)
+                preconditionFailure("invalid field used its fallback")
+            } catch DecodingError.typeMismatch(_, let context) {
+                precondition(context.codingPath.map { $0.stringValue } == [field])
+            }
+        }
+        func checkLists<T: Codable & Equatable>(_ input: T) throws {
+            let encoded = try JSONEncoder().encode(input)
+            let value = try JSONDecoder().decode(T.self, from: encoded)
+            let erased: Any = value
+            let values: [T?] = [nil, input, value, nil]
+            precondition(erased as? T == input)
+            precondition(values[0] == nil && values[1] == values[2] && values[3] == nil)
+        }
+        precondition(MemoryLayout<Folder>.size == 24 && MemoryLayout<Group>.size == 32)
+        for value in ["", "a", "a/", "//", "/a", "x/e\u{301}", "🧑‍🚀/x///a"] {
+            for omit in [true, false] {
+                let tail = value.split(separator: "/", omittingEmptySubsequences: omit).dropFirst()
+                precondition(matchingPart(value, omit) == tail.contains { ["", "a", "é"].contains($0) })
+                if !omit { precondition(validParts(value) == tail.allSatisfy { !$0.isEmpty }) }
+            }
+        }
+        precondition(matchPosition(["a", "", "a"]) == 2 && matchPosition(["a"]) == -1)
+        precondition(distinctString([]) == 0 && distinctString(["é", "e\u{301}", long, long]) == 2)
+        precondition(distinctUInt8([255, 0, 255]) == 2 && distinctBool([true, true, false]) == 2)
+        precondition(distinctInt([.min, .max, .min, 1]) == 3)
+        precondition(combined(["a", "b", long], [long, "a", ""]) == 4)
+        for head in ["", "+", long] {
+            for tail in [[], ["a", "", "b"], ["", "-" + long, "+"], ["+" + long]] {
+                let expected = ([head] + tail).first { $0.hasPrefix("+") || $0.hasPrefix("-") }
+                precondition(picked(head, tail) == expected)
+            }
+        }
+        for items in [[], [long], ["", "é", long, long]] {
+            let folder = Folder(label: long, paths: items)
+            let group = Group(paths: items, label: long, other: [])
+            let hint = items.isEmpty ? nil : long
+            precondition(folder.hint == hint && group.hint == hint)
+            precondition(folder[keyPath: \Folder.hint] == hint && group[keyPath: \Group.hint] == hint)
+            try checkLists(folder)
+            try checkLists(group)
+            var x = folder
+            var y = group
+            x[keyPath: \Folder.paths].append("!")
+            y[keyPath: \Group.other].append(long)
+            precondition(x.hint == long && y.hint == (items.count == 1 ? nil : long))
+            precondition(x != folder && folder.paths == items && x.label == folder.label)
+            precondition(y != group && group.other.isEmpty && y.paths == items && group.label == long)
+            try checkLists(x)
+            try checkLists(y)
+        }
+        for record: [String: Any] in [
+            ["name": long], ["name": long, "label": NSNull(), "folders": NSNull()],
+            ["name": long, "title": "ignored", "paths": [false]],
+            ["name": long, "label": "title", "folders": [long, ""]],
+        ] {
+            let bytes = try JSONSerialization.data(withJSONObject: record)
+            let decoded = try JSONDecoder().decode(SavedPaths.self, from: bytes)
+            let title = record["label"] as? String ?? ""
+            let paths = record["folders"] as? [String] ?? []
+            precondition(decoded == SavedPaths(name: long, title: title, paths: paths))
+            let encoded = try JSONEncoder().encode(decoded)
+            let fields = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+            precondition(fields.count == 3 && fields["name"] as? String == long)
+            precondition(fields["label"] as? String == title && fields["folders"] as? [String] == paths)
+        }
+        let invalidPaths = try JSONSerialization.data(withJSONObject: ["name": long, "label": false, "folders": 2] as [String: Any])
+        do {
+            _ = try JSONDecoder().decode(SavedPaths.self, from: invalidPaths)
+            preconditionFailure("accepted an invalid label")
+        } catch DecodingError.typeMismatch(_, let context) {
+            precondition(context.codingPath.map { $0.stringValue } == ["label"])
+        }
         let sparse = Entry(key: long, level: .info, label: "")
         for record: [String: Any] in [["key": long], ["key": long, "level": NSNull(), "label": NSNull(), "notes": NSNull()]] {
             let bytes = try JSONSerialization.data(withJSONObject: record)
@@ -3741,6 +4165,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(LinkName("/missing") == nil && LinkName("local/root")?.isLocal == true)
         precondition(LinkName(long)?.name == long)
         precondition(FieldNames.defaultName == "a long static name")
+        let units = remoteUnits()
+        precondition(units == ["m", "a long unit name with é", "", "m"] && Meter.empty.isEmpty)
+        units.withUnsafeBufferPointer { first in
+            for read in [Meter.units, localUnits(), remoteUnits()] {
+                read.withUnsafeBufferPointer { next in precondition(first.baseAddress == next.baseAddress) }
+            }
+        }
+        var changedUnits = remoteUnits()
+        changedUnits[0] = "s"
+        precondition(changedUnits != units && Meter.units == units && localUnits() == units && remoteUnits() == units)
         precondition(FieldNames.accepts(" \nA_b-1") && !FieldNames.accepts("🇨🇦") && !FieldNames.accepts("a b"))
         precondition(FieldNames.covers(["a", "b"], ["b", "b"]) && !FieldNames.covers([], ["b"]))
         let stamp = Date(timeIntervalSince1970: -8.75)

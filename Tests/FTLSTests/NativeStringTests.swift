@@ -633,6 +633,217 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func storedDecodingDefaults() throws {
+    let source = """
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+            enum CodingKeys: String, CodingKey { case folder, paths }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? Self.root
+                paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? Paths.fallback
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    let file = SourceFile(name: "Paths.swift", source: source)
+    session.update(file)
+    let initial = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 100)
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":100", "\"version\":99"),
+                       ("\"storedFallback\":\"root\"", "\"storedFallback\":\"fallback\""),
+                       ("\"storedFallback\":\"fallback\"", "\"storedFallback\":\"unknown\"")] {
+        let text = json.replacingOccurrences(of: old, with: new)
+        #expect(text != json)
+        let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(text.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    }
+    try session.emitObjects { name, bytes in
+        #expect(name == file.name)
+        #expect(String(decoding: bytes, as: UTF8.self).contains("ftls1_record_decodeStored\0"))
+    }
+    for (old, new) in [("Self.root", "Other.root"), ("Self.root", "Self.fallback"),
+                       ("Paths.fallback", "Paths.unknown"), ("Self.root", "Self.root.lowercased()"),
+                       ("Self.root", "Self.root + \"!\"")] {
+        let edited = source.replacingOccurrences(of: old, with: new)
+        session.update(SourceFile(name: file.name, source: edited))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    let shadowed = source.replacingOccurrences(of: "let c =", with: "let Paths =")
+        .replacingOccurrences(of: "try c.", with: "try Paths.")
+    session.update(SourceFile(name: file.name, source: shadowed))
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    let literal = source.replacingOccurrences(of: "Self.root", with: "\"\"")
+        .replacingOccurrences(of: "?? Paths.fallback", with: "?? []")
+    session.update(SourceFile(name: file.name, source: literal))
+    let changed = try session.compile(to: target)
+    #expect(!String(decoding: changed.bytes, as: UTF8.self).contains("ftls1_record_decodeStored"))
+    session.update(file)
+    let restored = try session.compile(to: target)
+    #expect(restored.bytes == initial.bytes)
+}
+
+@Test func storedArgumentGetters() throws {
+    let source = """
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+        }
+        """
+    let client = SourceFile(name: "Use.swift", source: """
+        public func readDefault() -> [String] {
+            Paths().paths
+        }
+        public func nameOfDefault() -> String {
+            Paths().folder
+        }
+        """)
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    let file = SourceFile(name: "Paths.swift", source: source)
+    session.update(client)
+    session.update(file)
+    let initial = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 99)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("= `Paths`.`root`"))
+    #expect(declarations.contains("= `Paths`.`fallback`"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let old = json.replacingOccurrences(of: "\"version\":99", with: "\"version\":98")
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(old.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let caller = try #require(objects[client.name])
+    let owner = try #require(objects[file.name])
+    for symbol in ["4rootSSvgZ", "8fallbackSaySSGvgZ"] {
+        #expect(caller.contains("$s5Model5PathsV" + symbol + "\0"))
+        #expect(!caller.contains(symbol + "_ftls"))
+    }
+    for suffix in ["_", "0_"] {
+        #expect(owner.contains("$s5Model5PathsV6folder5pathsACSS_SaySSGtcfcfA" + suffix + "\0"))
+    }
+    for invalid in ["Other.root", "Paths.missing", "Paths.fallback", "Paths().folder"] {
+        let edited = source.replacingOccurrences(of: "Paths.root", with: invalid)
+        session.update(SourceFile(name: file.name, source: edited))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    let edited = SourceFile(name: file.name, source: source.replacingOccurrences(of: "Paths.", with: "Self."))
+    session.update(edited)
+    let changed = try session.compile(to: target)
+    let fresh = try compiler.compile(sources: [client, edited], to: target)
+    #expect(changed.bytes == fresh.bytes)
+    session.update(file)
+    let restored = try session.compile(to: target)
+    #expect(restored.bytes == initial.bytes)
+}
+
+@Test func directListOptionalGetter() throws {
+    let model = """
+        public struct Folder: Codable, Equatable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+            public var hint: String? {
+                if paths.isEmpty { return nil }
+                return label
+            }
+        }
+        """
+    let client = SourceFile(name: "Use.swift", source: """
+        public func testGetter(_ s: String, _ a: [String]) -> String? {
+            Folder(label: s, paths: a).hint
+        }
+        """)
+    var session = Compiler(module: NativeModule("Model", runtime: true)).makeSession()
+    session.update(client)
+    session.update(SourceFile(name: "Paths.swift", source: model))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 101)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("Swift.String? { get }"))
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    for name in ["Paths.swift", "Use.swift"] {
+        let object = try #require(objects[name])
+        #expect(object.contains("$s5Model6FolderV4hintSSSgvg\0"))
+        #expect(!object.contains("4hintSSSgvg_ftls"))
+    }
+    let invalid = model.replacingOccurrences(of: "return label", with: "return paths")
+    session.update(SourceFile(name: "Paths.swift", source: invalid))
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+}
+
+@Test func directStringLists() throws {
+    let source = """
+        public struct Folder: Codable, Equatable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+        }
+        public struct Group: Codable, Equatable {
+            public var paths: [String]
+            public var label: String
+            public var other: [String]
+            public init(paths: [String], label: String, other: [String]) {
+                self.paths = paths
+                self.label = label
+                self.other = other
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Collections", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Lists.swift", source: source))
+    let first = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 98)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public var `other`: [Swift.String]"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let old = json.replacingOccurrences(of: "\"version\":98", with: "\"version\":97")
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(old.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    for invalid in ["[String]?", "[String:String]", "[Int]"] {
+        let edit = source.replacingOccurrences(of: "paths: [String]", with: "paths: " + invalid)
+        session.update(SourceFile(name: "Lists.swift", source: edit))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+    session.update(SourceFile(name: "Lists.swift", source: source))
+    let recovered = try session.compile(to: .arm64(.linux))
+    #expect(first.bytes == recovered.bytes)
+}
+
 @Test func keyedDecoderRequiresMatchingReads() throws {
     let code = """
         public struct Row: Codable {
@@ -654,6 +865,41 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         """
     let compiler = Compiler(module: NativeModule("Values", runtime: true))
     _ = try compiler.compile(code, to: .arm64(.linux))
+    let marker = "public init(from decoder:"
+    let keys = "enum CodingKeys: String, CodingKey { case key, label, items }"
+    let explicit = code.replacingOccurrences(of: marker, with: keys + "\n    " + marker)
+    _ = try compiler.compile(explicit, to: .arm64(.linux))
+    let renamed = explicit.replacingOccurrences(of: "case key, label, items", with: "case key, label = \"name\", items = \"list\"")
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Row.swift", source: renamed))
+    let initial = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 97)
+    _ = try api.swiftDeclarations()
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let old = json.replacingOccurrences(of: "\"version\":97", with: "\"version\":96")
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(old.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    for invalidKeys in [
+        "enum CodingKeys: String, CodingKey { case key, items, label }",
+        "enum CodingKeys: String, CodingKey { case key, label }",
+        "enum CodingKeys: String, CodingKey { case key, label, extra }",
+        "enum CodingKeys: String, CodingKey { case key, label = \"key\", items }",
+        "enum CodingKeys: String { case key, label, items }",
+        "public " + keys,
+    ] {
+        let invalid = explicit.replacingOccurrences(of: keys, with: invalidKeys)
+        session.update(SourceFile(name: "Row.swift", source: invalid))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+    session.update(SourceFile(name: "Row.swift", source: explicit))
+    let edited = try session.compile(to: .arm64(.linux))
+    let clean = try compiler.compile(sources: [SourceFile(name: "Row.swift", source: explicit)], to: .arm64(.linux))
+    #expect(edited.bytes != initial.bytes && edited.bytes == clean.bytes)
+    session.update(SourceFile(name: "Row.swift", source: renamed))
+    let recovered = try session.compile(to: .arm64(.linux))
+    #expect(recovered.bytes == initial.bytes)
     for (from, to) in [
         ("forKey: .key", "forKey: .label"), ("let c =", "let label ="),
         ("[String].self", "[Int].self"), ("CodingKeys.self", "OtherKeys.self"),
@@ -663,6 +909,8 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         let invalid = code.replacingOccurrences(of: from, with: to)
         #expect(invalid != code)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+        let withKeys = renamed.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(withKeys, to: .arm64(.linux)) }
     }
 }
 
@@ -2271,6 +2519,327 @@ func payloadGetterWidths(_ width: Int) throws {
     }
 }
 
+@Test func directOptionalListChildAndIntegerText() throws {
+    let source = #"""
+        public struct Folder: Codable, Equatable, Sendable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+        }
+        public struct Registry: Equatable, Sendable {
+            public var name: String
+            public var folder: Folder?
+            public var active: Bool
+            public var note: String?
+            public init(name: String, active: Bool, note: String?) {
+                self.name = name
+                self.active = active
+                self.note = note
+            }
+            public var hasFolder: Bool { folder != nil }
+        }
+        extension Registry {
+            public static func reason(limit x: Int, in bound: Int) -> String? {
+                guard x >= bound else { return nil }
+                return "Limit \(x) at \(bound)"
+            }
+            public static func message(_ x: Int) -> String? {
+                x == 0 ? nil : "nonzero"
+            }
+        }
+        """#
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Registry.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 109)
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let object = try #require(objects["Registry.swift"])
+    for suffix in ["6reason5limit2inSSSgSi_SitFZ", "7messageySSSgSiFZ",
+                   "6folderAA6FolderVSgvg", "6folderAA6FolderVSgvs"] {
+        #expect(object.contains("$s5Model8RegistryV" + suffix + "\0"))
+    }
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":109", "\"version\":107"),
+                       ("\"directLists\":true", "\"directLists\":false"),
+                       ("\"directLists\":true", "\"directLists\":true,\"required\":true")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    for replacement in ["Int = 0)", "Int) throws"] {
+        let unsupported = source.replacingOccurrences(of: "in bound: Int)", with: "in bound: " + replacement)
+        session.update(SourceFile(name: "Registry.swift", source: unsupported))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+}
+
+@Test func optionalFlagRecordField() throws {
+    let source = """
+        public struct Sample: Equatable, Sendable {
+            public var ok: Bool
+            public var code: Int
+            public var reading: Double?
+            public var hot: Bool
+            public init(ok: Bool, code: Int, reading: Double?, hot: Bool) {
+                self.ok = ok
+                self.code = code
+                self.reading = reading
+                self.hot = hot
+            }
+        }
+        public struct Instrument: Equatable, Sendable {
+            public var label: String
+            public var sample: Sample?
+            public var active: Bool
+            public var notes: [String]
+            public init(label: String, active: Bool, notes: [String]) {
+                self.label = label
+                self.active = active
+                self.notes = notes
+            }
+            public var ready: Bool { sample?.ok ?? false }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Status.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 106)
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let restored = try JSONDecoder().decode(ModuleInterface.self, from: Data(json.utf8))
+    #expect(try restored.swiftDeclarations() == api.swiftDeclarations())
+    for (old, new) in [("\"version\":106", "\"version\":105"),
+                       ("[4,26,18,", "[4,26,1,"), ("\"size\":26", "\"size\":27")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+}
+
+@Test func identifiedManagedChild() throws {
+    let model = """
+        public struct VersionList: Equatable, Sendable {
+            public var current: String?
+            public var history: [String]
+            public var chosen: String?
+            public init(current: String?, history: [String], chosen: String?) {
+                self.current = current
+                self.history = history
+                self.chosen = chosen
+            }
+        }
+        public enum CatalogKind: String, Sendable { case first, second }
+        public struct CatalogEntry: Identifiable, Equatable, Sendable {
+            public var kind: CatalogKind
+            public var versions: VersionList
+            public var previous: String?
+            public var tested: String
+            public var active = false
+            public var count = 0
+            public init(kind: CatalogKind, versions: VersionList, tested: String) {
+                self.kind = kind
+                self.versions = versions
+                self.tested = tested
+            }
+            public var id: String { kind.rawValue }
+            public var inUse: String? { versions.chosen ?? versions.current }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    for identified in [false, true] {
+        let source = identified ? model : model.replacingOccurrences(of: "Identifiable, ", with: "")
+            .replacingOccurrences(of: "public var id: String { kind.rawValue }", with: "")
+            .replacingOccurrences(of: "public var inUse: String? { versions.chosen ?? versions.current }", with: "")
+        session.update(SourceFile(name: "Catalog.swift", source: source))
+        _ = try session.compile(to: .arm64(.linux))
+        let current = session.moduleInterface
+        let api = try #require(current)
+        #expect(api.version == (identified ? 104 : 103))
+        let declarations = try api.swiftDeclarations()
+        #expect(declarations.contains("Identifiable") == identified)
+        #expect(declarations.contains("inUse") == identified)
+        let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+        for (old, new) in [("\"version\":\(api.version)", "\"version\":102"),
+                           ("\"spareOffset\":16", "\"spareOffset\":0"),
+                           ("\"spareOffset\":16", "\"spareOffset\":-8")] {
+            let invalid = json.replacingOccurrences(of: old, with: new)
+            #expect(invalid != json)
+            let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+            #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+        }
+    }
+    let factory = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension CatalogEntry {
+            public static func collect(from input: Packet) -> [CatalogEntry]? {
+                switch input {
+                case .empty: return nil
+                case .count: return []
+                case .text(let label):
+                    let versions = VersionList(current: label, history: [label], chosen: nil)
+                    return [CatalogEntry(kind: .second, versions: versions, tested: label)]
+                }
+            }
+        }
+        """
+    session.update(SourceFile(name: "Factory.swift", source: factory))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 105)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public static func " + "`collect`(`from`: `Packet`) -> [`CatalogEntry`]?"))
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let object = try #require(objects["Factory.swift"])
+    #expect(object.contains("$s5Model12CatalogEntryV7collect4fromSayACGSgAA6PacketO_tFZ\0"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":105", "\"version\":104"),
+                       ("\"listLabel\":\"from\"", "\"listLabel\":\"_\""),
+                       ("\"initializer\":false", "\"initializer\":true")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    for unsupported in ["from input: Packet = .empty)", "_ input: Packet)", "from input: Packet) throws"] {
+        let invalid = factory.replacingOccurrences(of: "from input: Packet)", with: unsupported)
+        session.update(SourceFile(name: "Factory.swift", source: invalid))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+}
+
+@Test func directListPayloadProjections() throws {
+    let model = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        public struct Roster: Codable, Equatable {
+            public var before: [String]
+            public var label: String
+            public var after: [String]
+            public init(before: [String], label: String, after: [String]) {
+                self.before = before
+                self.label = label
+                self.after = after
+            }
+        }
+        """
+    let conversion = """
+        extension Roster {
+            public var packet: Packet {
+                if before.count == after.count { return .empty }
+                return .text(label)
+            }
+            public init?(packet: Packet) {
+                guard case .text(let text) = packet else { return nil }
+                self.init(before: [text], label: text, after: [])
+            }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Roster.swift", source: model))
+    for visible in [false, true] {
+        let source = visible ? conversion : conversion.replacingOccurrences(of: "public ", with: "")
+        session.update(SourceFile(name: "Use.swift", source: source))
+        _ = try session.compile(to: .arm64(.linux))
+        let current = session.moduleInterface
+        let api = try #require(current)
+        #expect(api.version == (visible ? 102 : 98))
+        let declarations = try api.swiftDeclarations()
+        #expect(declarations.contains("public init?(") == visible)
+        #expect(declarations.contains("public var `packet`") == visible)
+        var objects: [String: String] = [:]
+        try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+        let object = try #require(objects["Use.swift"])
+        for suffix in ["AA6PacketOvg", "ACSgAA6PacketO_tcfC"] {
+            #expect(object.contains("$s5Model6RosterV6packet" + suffix + "\0"))
+        }
+        if visible {
+            let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+            for (old, new) in [("\"version\":102", "\"version\":98"),
+                               ("\"initializer\":true", "\"initializer\":true,\"infallible\":true")] {
+                let invalid = json.replacingOccurrences(of: old, with: new)
+                #expect(invalid != json)
+                let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+                #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+            }
+        }
+    }
+}
+
+@Test func scalarRecordPayloadProjections() throws {
+    let model = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        public struct Metric: Equatable {
+            public var active: Bool
+            public var count: Int
+            public var sample: Double?
+            public var muted: Bool
+            public init(active: Bool, count: Int, sample: Double?, muted: Bool) {
+                self.active = active
+                self.count = count
+                self.sample = sample
+                self.muted = muted
+            }
+        }
+        """
+    let conversion = """
+        extension Metric {
+            public var packet: Packet {
+                if active && !muted { return .count(count) }
+                return .empty
+            }
+            public init?(packet: Packet) {
+                guard case .count(let n) = packet else { return nil }
+                self.init(active: n > 0, count: n, sample: nil, muted: n < 0)
+            }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Metric.swift", source: model))
+    session.update(SourceFile(name: "Conversion.swift", source: conversion))
+    let artifact = try session.compile(to: .arm64(.linux))
+    let object = String(decoding: artifact.bytes, as: UTF8.self)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 95)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public var `packet`: `Packet` { get }"))
+    #expect(declarations.contains("public init?(`packet`: `Packet`)"))
+    for suffix in ["AA6PacketOvg", "AA6PacketOvpMV", "ACSgAA6PacketO_tcfC"] {
+        #expect(object.contains("$s5Model6MetricV6packet" + suffix + "\0"))
+    }
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (from, to) in [("\"version\":95", "\"version\":91"),
+                       ("\"initializer\":true", "\"initializer\":true,\"infallible\":true")] {
+        let invalid = json.replacingOccurrences(of: from, with: to)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    let throwing = conversion.replacingOccurrences(of: "packet: Packet) {", with: "packet: Packet) throws {")
+    session.update(SourceFile(name: "Conversion.swift", source: throwing))
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+}
+
 @Test func packedBooleanDefaultsAndLayout() throws {
     let compiler = Compiler(module: NativeModule("Model", runtime: true))
     let source = """
@@ -2325,4 +2894,62 @@ func payloadGetterWidths(_ width: Int) throws {
         let invalid = source.replacingOccurrences(of: from, with: to)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
     }
+}
+
+@Test func storedStringArrayAcrossFiles() throws {
+    let model = """
+        public struct Rule: Equatable {
+            public let label: String
+            public let prefix: String
+            public let suffix: String
+            public init(label: String, prefix: String, suffix: String) {
+                self.label = label
+                self.prefix = prefix
+                self.suffix = suffix
+            }
+            public static let paths = ["/usr", "/etc"]
+            public static let empty: [String] = []
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let client = SourceFile(name: "Use.swift", source: "public func paths() -> [String] { Rule.paths }")
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(client)
+    let file = SourceFile(name: "Rule.swift", source: model)
+    session.update(file)
+    let baseline = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 96)
+    let interface = try api.swiftDeclarations()
+    #expect(interface.contains("public static let `paths`: [Swift.String]"))
+    #expect(interface.contains("public static let `empty`: [Swift.String]"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let bad = json.replacingOccurrences(of: "\"version\":96", with: "\"version\":95")
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    let symbol = "$s5Model4RuleV5pathsSaySSGv"
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let caller = try #require(objects[client.name])
+    let owner = try #require(objects[file.name])
+    #expect(caller.contains(symbol + "gZ\0"))
+    #expect(!caller.contains(symbol + "gZ_ftls"))
+    for suffix in ["gZ", "gZ_ftls", "au", "pZ", "pZMV"] {
+        #expect(owner.contains(symbol + suffix + "\0"))
+    }
+    for invalid in ["[]", "[1]", "[\"one\", 2]", "[Rule.paths[0]]", "[String(1)]"] {
+        let text = model.replacingOccurrences(of: "[\"/usr\", \"/etc\"]", with: invalid)
+        session.update(SourceFile(name: file.name, source: text))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    let edited = SourceFile(name: file.name, source: model.replacingOccurrences(of: "/etc", with: "/opt"))
+    session.update(edited)
+    let rebuilt = try session.compile(to: target)
+    let fresh = try compiler.compile(sources: [client, edited], to: target)
+    #expect(rebuilt.bytes == fresh.bytes && rebuilt.bytes != baseline.bytes)
+    session.update(file)
+    let recovered = try session.compile(to: target)
+    #expect(recovered.bytes == baseline.bytes)
 }

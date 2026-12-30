@@ -70,6 +70,18 @@ public enum SwiftSymbol {
             guard let item = words.encode(type) else { return nil }
             return stem + "SayAA" + item + "VGvg"
         case .sliceInit: return context + "yAESgSscfC"
+        case .integerText(let labels):
+            var prefix = stem
+            let unlabeled = labels.allSatisfy { $0 == "_" }
+            if unlabeled { prefix += "y" }
+            else {
+                for label in labels {
+                    if label == "_" { prefix += "_"; continue }
+                    guard valid(label), let part = words.encode(label) else { return nil }
+                    prefix += part
+                }
+            }
+            return prefix + "SSSg" + (labels.count == 2 ? "Si_SitFZ" : unlabeled ? "SiFZ" : "Si_tFZ")
         case .optionalTextTransform: return stem + "ySSSgSSFZ"
         case .textTransform: return stem + "yS2SFZ"
         case .nestedText(let type), .listGetter(let type):
@@ -82,6 +94,7 @@ public enum SwiftSymbol {
             let base = array ? "$sSa" + parent + "AA" + context.dropFirst(parent.count + 2) + "RszlE" + name : stem
             return base + argument + "SSSgSS_tF"
         case .staticString: return stem + "SSvgZ"
+        case .staticStrings: return stem + "SaySSGvgZ"
         case .staticUInt16: return stem + "s6UInt16VvgZ"
         case .renderText: return stem + "SSyF"
         case .factory(let args), .maybeFactory(let args):
@@ -221,8 +234,13 @@ public enum SwiftSymbol {
             guard let name = words.encode(String(part)) else { return nil }
             stem += name + "V"
         }
-        guard let label = words.encode(entry.name), let type = words.encode(entry.type) else { return nil }
+        guard let label = words.encode(entry.name) else { return nil }
         stem += label
+        if let argument = entry.listLabel {
+            guard !owner.contains("."), let key = words.encode(argument), let type = words.encode(entry.type) else { return nil }
+            return stem + key + "SayACGSgAA" + type + "O_tFZ"
+        }
+        guard let type = words.encode(entry.type) else { return nil }
         if !entry.initializer { return stem + "AA" + type + "Ovg" }
         let nested = owner.contains(".")
         let prefix = entry.infallible == true ? (nested ? "AeA" : "AcA") : (nested ? "AESgAA" : "ACSgAA")
@@ -446,9 +464,14 @@ public enum SwiftSymbol {
 
     static func wrappedField(module: String, record: String, field: String, type: String, enumeration: Bool = false) -> String? {
         var words = Words()
-        guard let module = words.encode(module), let parent = words.encode(record),
-              let member = words.encode(field) else { return nil }
-        var symbol = "$s" + module + parent + "V" + member + "AA"
+        guard let module = words.encode(module) else { return nil }
+        var symbol = "$s" + module
+        for part in record.split(separator: ".") {
+            guard let owner = words.encode(String(part)) else { return nil }
+            symbol += owner + "V"
+        }
+        guard let member = words.encode(field) else { return nil }
+        symbol += member + "AA"
         let parts = type.split(separator: ".")
         if !enumeration && parts.count == 2 && parts[0] == record {
             symbol = String(symbol.dropLast(2)) + "AC"

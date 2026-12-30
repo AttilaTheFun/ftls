@@ -547,7 +547,7 @@ private struct Overlay {
 
     /// Keep the measured, older extraction overlays independent of this build.
     /// Only Bazel configuration changes. No source is copied or rewritten.
-    mutating func wholeProtocol(ftls: String) throws {
+    mutating func wholeProtocol(ftls: String, swiftVersion: String = "6") throws {
         let path = "libraries/visor_protocol/BUILD.bazel"
         let original = try read(path)
         let inputs = #"srcs = glob(["Sources/*.swift"])"#
@@ -565,6 +565,7 @@ private struct Overlay {
                 name = "visor_protocol",
                 \(inputs),
                 module_name = "VisorProtocol",
+                swift_version = "\(swiftVersion)",
                 runtime = True,
             )
             """ + "\n"
@@ -635,7 +636,7 @@ private struct Overlay {
             """ + "\n" + original[deps.lowerBound...]
     }
 
-    mutating func mixedClient() throws {
+    mutating func mixedClient(includeSessionStarting: Bool = false) throws {
         let path = "libraries/visor_client/BUILD.bazel"
         let original = try read(path)
         guard original.contains(#"module_name = "VisorClient""#),
@@ -643,17 +644,16 @@ private struct Overlay {
               original.hasSuffix("    ],\n)\n") else {
             throw ValidationError("unexpected VisorClient build rule")
         }
+        var values = ["DictatedText", "SearchHit", "ServerIdentity", "StartChoice", "VisorAppearance"]
+        if includeSessionStarting { values.append("SessionStarting") }
+        let paths = values.sorted().map { "\"Sources/\($0).swift\"," }.joined(separator: "\n    ")
         changes[path] = """
             load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
 
             package(default_visibility = ["//visibility:public"])
 
             VALUES = [
-                "Sources/DictatedText.swift",
-                "Sources/SearchHit.swift",
-                "Sources/ServerIdentity.swift",
-                "Sources/StartChoice.swift",
-                "Sources/VisorAppearance.swift",
+                \(paths)
             ]
 
             ftls_mixed_library(
@@ -872,8 +872,8 @@ struct ApplicationOverlay: ParsableCommand {
     @Option(help: "Path to the FTLS checkout.") var ftls: String
     @Flag(help: "Compile VisorUI session selection and String trimming alongside --mixed-cache.") var mixedUI = false
     @Flag(help: "Include three MessageCache files alongside --mixed-client.") var mixedCache = false
-    @Flag(help: "Compile five VisorClient implementations with FTLS alongside --mixed-services.") var mixedClient = false
-    @Flag(help: "Compile six VisorServices values and six protocol files with FTLS alongside --whole-protocol.") var mixedServices = false
+    @Flag(help: "Compile the pinned VisorClient subset with FTLS alongside --mixed-services.") var mixedClient = false
+    @Flag(help: "Compile eight VisorServices implementations and four protocol declarations alongside --whole-protocol.") var mixedServices = false
     @Flag(help: "Replace the full VisorProtocol Bazel rule. No extractions or stock fallback.") var wholeProtocol = false
     @Flag(help: "Also compile Visor path, status and appearance enum members.") var paths = false
     @Flag(help: "Also compile selected stateless Storybook views from Text, Layout and Shapes.") var views = false
@@ -912,7 +912,8 @@ struct ApplicationOverlay: ParsableCommand {
         let revision = try git("rev-parse", "HEAD")
         let previous = mixedClient ? "77c7f89ea209a24296f7d2c0de771d211fdb4ba3" : "e9b66cf2ae4278640605328dca39d8d7459c1d3e"
         let current = "9087f9d6393a58445e96975a73317c3e080135f8"
-        let supported = wholeProtocol ? [previous, current] : [application.revision]
+        let boxes = "a382febf8c9dd18020d855c6acbb7d0dacce948a"
+        let supported = wholeProtocol ? [previous, current, boxes] : [application.revision]
         guard supported.contains(revision),
               try git("status", "--porcelain").isEmpty,
               FileManager.default.fileExists(atPath: compiler.appendingPathComponent("Toolchain/defs.bzl").path) else {
@@ -933,8 +934,9 @@ struct ApplicationOverlay: ParsableCommand {
                 }
                 print("\(folder) input tree \(try git("rev-parse", "HEAD:" + folder)), \(count) Swift files")
             }
-            try verifyInputs("libraries/visor_protocol/Sources", count: revision == current ? 126 : 123)
-            try overlay.wholeProtocol(ftls: compiler.path)
+            let protocolCount = revision == boxes ? 135 : revision == current ? 126 : 123
+            try verifyInputs("libraries/visor_protocol/Sources", count: protocolCount)
+            try overlay.wholeProtocol(ftls: compiler.path, swiftVersion: revision == boxes ? "5" : "6")
             if mixedServices {
                 try verifyInputs("libraries/visor_services/Sources", count: 20)
                 try overlay.mixedServices()
@@ -952,8 +954,9 @@ struct ApplicationOverlay: ParsableCommand {
             }
             if mixedClient {
                 try verifyInputs("libraries/visor_client/Sources", count: 69)
-                try overlay.mixedClient()
-                print("VisorClient implementations split between FTLS (5) and official Swift (64).")
+                let clientCount = revision == boxes ? 6 : 5
+                try overlay.mixedClient(includeSessionStarting: revision == boxes)
+                print("VisorClient implementations split between FTLS (\(clientCount)) and official Swift (\(69 - clientCount)).")
             }
         } else {
             try overlay.prepare(ftls: compiler.path, includeViews: views, includeControls: controls, includePaths: paths)

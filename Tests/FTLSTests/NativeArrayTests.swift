@@ -2,6 +2,86 @@ import Foundation
 import FTLS
 import Testing
 
+@Test func droppedArrayPredicates() throws {
+    let source = """
+        public func matchingPart(_ text: String, _ skip: Bool) -> Bool {
+            text.split(separator: "/", omittingEmptySubsequences: skip).dropFirst().contains { ["", "a", "é"].contains($0) }
+        }
+        public func validParts(_ text: String) -> Bool {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            return parts.dropFirst().allSatisfy { !$0.isEmpty }
+        }
+        public func matchPosition(_ values: [String]) -> Int {
+            values.dropFirst().firstIndex { $0 == "a" } ?? -1
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Lists", runtime: true))
+    _ = try compiler.compile(source, to: .arm64(.linux))
+    for invalid in [
+        "func f(_ x: String, _ a: [String]) -> Bool { a.contains(x.dropFirst()) }",
+        "func f(_ a: [Int]) -> Bool { a.dropFirst().contains { $0 + 1 } }",
+        "func f(_ a: [Int]) -> Bool { a.dropFirst(2).contains { $0 == 0 } }"
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
+@Test func setCountOnArrays() throws {
+    let source = """
+        public func distinctString(_ values: [String]) -> Int { Set(values).count }
+        public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
+        public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }
+        public func distinctBool(_ values: [Bool]) -> Int { Set(values).count }
+        public func combined(_ a: [String], _ b: [String]) -> Int {
+            Set(a + b).count
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Lists", runtime: true))
+    let bytes = try compiler.compile(source, to: .arm64(.linux))
+    let object = String(decoding: bytes, as: UTF8.self)
+    for prefix in ["strings", "bytes", "ints", "bools"] {
+        #expect(object.contains("ftls1_\(prefix)_distinctCount\0"))
+    }
+    for invalid in [
+        "func f(_ Set: Int, _ a: [Int]) -> Int { Set(a).count }",
+        "func f(_ a: [Int]) -> Int { Set(items: a).count }",
+        "func f(_ a: [Int]) -> Int { Set(a, a).count }",
+        "func f(_ a: [Int]) -> Int { Set(a) }",
+        "func f() -> Int { Set([]).count }",
+        "func Set(_ a: [Int]) -> Int { 7 }\nfunc f(_ a: [Int]) -> Int { Set(a).count }"
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
+@Test func arrayExpressionLoops() throws {
+    let source = """
+        public func picked(_ head: String, _ words: [String]) -> String? {
+            var local = words
+            for word in [head] + local where !word.isEmpty {
+                local.append("added")
+                for prefix in ["+", "-"] where word.hasPrefix(prefix) {
+                    return word
+                }
+            }
+            return nil
+        }
+        public func total(_ values: [Int]) -> Int {
+            var result = 0
+            for n in values + [1, 2] { result += n }
+            return result
+        }
+        """
+    for platform in [ARM64Platform.linux, .macOS] {
+        let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Lists", runtime: true))
+        _ = try compiler.compile(source, to: .arm64(platform))
+        for invalid in ["head + head", "1 + 2", "[head] + [42]", "[]"] {
+            let text = source.replacingOccurrences(of: "[head] + local", with: invalid)
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: .arm64(platform)) }
+        }
+    }
+}
+
 @Test func arrayInterfaces() async throws {
     let input = SourceFile(name: "Sources.swift", source: """
         public func fill(_ value: UInt8, count: Int) -> [UInt8] {

@@ -70,13 +70,21 @@ while these features are missing.
    The [borrowed Envelope getter](Progress.md#borrowed-envelope-getter-on-linux-arm64)
    is callable from Swift using the mixed application's objects.
    Coverage remains at 146 implementations and four descriptor-only
-   files. The eight
-   remaining VisorProtocol files are `ContainerDisk+JSON`,
-   `ContainerAgentProgram`, and the three pairs of records and JSON
-   extensions for `ContainerBoxes`, `ContainerStatus` and `ServerControls`.
-   Verify all original source paths and
-   the absence of stock VisorProtocol objects in the final link.
-   Reassess VisorServices after that.
+   files. Verify the application link as each remaining file moves.
+   The [ContainerBoxes checks](Progress.md#containerboxes-in-the-protocol-module)
+   exercise the unchanged validator and both sides of its JSON
+   boundary in a standalone mixed module. Keep this separate from
+   the linked application count. The [ContainerAgentProgram check](Progress.md#containeragentprogram-in-the-protocol-module)
+   brings that standalone module to 131 of 135. The [ContainerStatus check](Progress.md#containerstatus-in-the-protocol-module)
+   reaches 133 of 135. [ServerControls and its JSON extension](Progress.md#all-135-visorprotocol-files-in-a-standalone-object)
+   complete the standalone object. The [Bazel link](Progress.md#whole-visorprotocol-in-visorheadless-at-a382febf)
+   includes all 135 original protocol files in one FTLS object
+   and reaches 154 implementations plus four descriptor-only files.
+   Stock Swift still imports the FTLS interface as a binary module.
+   Next, use the [eight VisorServices probes](Progress.md#remaining-visorservices-files-at-a382febf)
+   to prioritize protocol extension getters, overload forwarding
+   and parameterized defaults. Recheck the live application link
+   and affected stock conformers as each file moves.
 
    Defer async witness forwarding until classes can use it. The Visor
    census found that 11 of 14 first async refusals depend on stock class

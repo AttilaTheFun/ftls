@@ -594,6 +594,33 @@ func rejection(_ source: String) {
         public func parseName(_ text: String) -> String? {
             Request.Payload(text)?.name
         }
+        public func matchingPart(_ text: String, _ skip: Bool) -> Bool {
+            text.split(separator: "/", omittingEmptySubsequences: skip).dropFirst().contains { ["", "a", "é"].contains($0) }
+        }
+        public func validParts(_ text: String) -> Bool {
+            let parts = text.split(separator: "/", omittingEmptySubsequences: false)
+            return parts.dropFirst().allSatisfy { !$0.isEmpty }
+        }
+        public func matchPosition(_ values: [String]) -> Int {
+            values.dropFirst().firstIndex { $0 == "a" } ?? -1
+        }
+        public func distinctString(_ values: [String]) -> Int { Set(values).count }
+        public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
+        public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }
+        public func distinctBool(_ values: [Bool]) -> Int { Set(values).count }
+        public func combined(_ a: [String], _ b: [String]) -> Int {
+            Set(a + b).count
+        }
+        public func picked(_ head: String, _ words: [String]) -> String? {
+            var local = words
+            for word in [head] + local where !word.isEmpty {
+                local.append("added")
+                for prefix in ["+", "-"] where word.hasPrefix(prefix) {
+                    return word
+                }
+            }
+            return nil
+        }
         public func walk(_ words: [String]) -> String {
             var pending = words
             var result = ""
@@ -1066,6 +1093,126 @@ func applicationSources() throws {
     #expect(try snapshot(NativeParser().parse(file)) == snapshot(SwiftSyntaxParser().parse(file)))
 }
 
+@Test func storedDecodingDefaults() throws {
+    let source = """
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+            enum CodingKeys: String, CodingKey { case folder, paths }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                folder = try c.decodeIfPresent(String.self, forKey: .folder) ?? Self.root
+                paths = try c.decodeIfPresent([String].self, forKey: .paths) ?? Paths.fallback
+            }
+        }
+        """
+    let module = NativeModule("Model", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(source, to: .arm64(.linux))
+    let right = try reference.compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
+@Test func staticArgumentDefaults() throws {
+    let sources = [SourceFile(name: "Paths.swift", source: """
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+        }
+        """), SourceFile(name: "Use.swift", source: """
+        public func readDefault() -> [String] {
+            Paths().paths
+        }
+        public func nameOfDefault() -> String {
+            Paths().folder
+        }
+        """)]
+    let module = NativeModule("Model", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(sources: sources, to: .arm64(.linux))
+    let right = try reference.compile(sources: sources, to: .arm64(.linux))
+    #expect(left.bytes == right.bytes)
+}
+
+@Test func directStringListRecord() throws {
+    let source = """
+        public struct Folder: Codable, Equatable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+            public var hint: String? {
+                if paths.isEmpty { return nil }
+                return label
+            }
+        }
+        public struct Group: Codable, Equatable {
+            public var paths: [String]
+            public var label: String
+            public var other: [String]
+            public init(paths: [String], label: String, other: [String]) {
+                self.paths = paths
+                self.label = label
+                self.other = other
+            }
+            public var hint: String? {
+                if paths.count == other.count { return nil }
+                return label
+            }
+        }
+        """
+    let module = NativeModule("Collections", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(source, to: .arm64(.linux))
+    let right = try reference.compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
+@Test func explicitDecoderKeys() throws {
+    let source = """
+        public struct Row: Codable {
+            public var key: String
+            public var label: String
+            public var items: [String]
+            enum CodingKeys: String, CodingKey { case key, label = "name", items = "list" }
+            public init(key: String, label: String, items: [String]) {
+                self.key = key
+                self.label = label
+                self.items = items
+            }
+            public init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                key = try c.decode(String.self, forKey: .key)
+                label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+                items = try c.decodeIfPresent([String].self, forKey: .items) ?? []
+            }
+        }
+        """
+    let module = NativeModule("Model", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(source, to: .arm64(.linux))
+    let right = try reference.compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
 @Test func numericScalars() throws {
     try compare([SourceFile(name: "Unicode.swift", source: """
         func render(_ number: UInt32) -> Unicode.Scalar? {
@@ -1368,8 +1515,148 @@ func applicationSources() throws {
                 return "Showing \(count) sample\(count == 1 ? "" : "s")"
             }
         }
+        public struct Instrument: Equatable, Sendable {
+            public var label: String
+            public var sample: Reading?
+            public var active: Bool
+            public var notes: [String]
+            public init(label: String, active: Bool, notes: [String]) {
+                self.label = label
+                self.active = active
+                self.notes = notes
+            }
+            public var ready: Bool { sample?.live ?? false }
+        }
+        public struct VersionList: Equatable, Sendable {
+            public var current: String?
+            public var history: [String]
+            public var chosen: String?
+            public init(current: String?, history: [String], chosen: String?) {
+                self.current = current
+                self.history = history
+                self.chosen = chosen
+            }
+        }
+        public enum CatalogKind: String, Sendable { case first, second }
+        public struct CatalogEntry: Identifiable, Equatable, Sendable {
+            public var kind: CatalogKind
+            public var versions: VersionList
+            public var previous: String?
+            public var tested: String
+            public var active: Bool = false
+            public var count: Int = 0
+            public init(kind: CatalogKind, versions: VersionList, tested: String) {
+                self.kind = kind
+                self.versions = versions
+                self.tested = tested
+            }
+            public var id: String { kind.rawValue }
+            public var inUse: String? { versions.chosen ?? versions.current }
+        }
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension CatalogEntry {
+            public static func collect(from input: Packet) -> [CatalogEntry]? {
+                switch input {
+                case .empty: return nil
+                case .count: return []
+                case .text(let label):
+                    let versions: VersionList = VersionList(current: label, history: [label], chosen: nil)
+                    return [CatalogEntry(kind: .second, versions: versions, tested: label)]
+                }
+            }
+        }
+        public struct Roster: Codable, Equatable, Sendable {
+            public var before: [String]
+            public var label: String
+            public var after: [String]
+            public init(before: [String], label: String, after: [String]) {
+                self.before = before
+                self.label = label
+                self.after = after
+            }
+        }
+        public struct Device: Equatable, Sendable {
+            public struct Limits: Equatable, Sendable {
+                public var i0: Int?
+                public var i1: Int?
+                public var i2: Int?
+                public var i3: Int?
+                public var i4: Int?
+                public var i5: Int?
+                public var i6: Int?
+                public var i7: Int?
+                public var i8: Int?
+                public var i9: Int?
+                public var i10: Int?
+                public var i11: Int?
+                public var i12: Int?
+                public var i13: Int?
+                public var note: String
+                public init(note: String) { self.note = note }
+                public static func warning(value x: Int, above y: Int) -> String? {
+                    if x > y { return "High" }
+                    return nil
+                }
+            }
+            public var name: String
+            public var limits: Limits?
+            public var members: Roster?
+            public var active: Bool
+            public init(name: String, active: Bool) {
+                self.name = name
+                self.active = active
+            }
+        }
+        extension Roster {
+            public var packet: Packet {
+                if before.count == after.count { return .empty }
+                return .text(label)
+            }
+            public init?(packet: Packet) {
+                guard case .text(let text) = packet else { return nil }
+                self.init(before: [text], label: text, after: [])
+            }
+        }
+        extension Reading {
+            public var packet: Packet {
+                guard live && !muted && ready && !dirty else { return .empty }
+                if sample != nil { return .count(count) }
+                return .text("Waiting for an update")
+            }
+            public init?(packet: Packet) {
+                guard case .count(let n) = packet else { return nil }
+                self.init(live: n > 0, count: n, sample: -12.5, muted: n < 0, ready: n != 0, dirty: n == 0)
+            }
+        }
         """#
     let file = SourceFile(name: "Reading.swift", source: source)
+    let module = NativeModule("Model", runtime: true)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let left = try native.parse(file)
+    let right = try reference.parse(file)
+    #expect(snapshot(left) == snapshot(right))
+    let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}
+
+@Test func storedArrayOfStringLiterals() throws {
+    let source = """
+        public struct Rule: Equatable {
+            public let label: String
+            public let prefix: String
+            public let suffix: String
+            public init(label: String, prefix: String, suffix: String) {
+                self.label = label
+                self.prefix = prefix
+                self.suffix = suffix
+            }
+            public static let paths = ["/usr", "/etc"]
+            public static let empty: [String] = []
+        }
+        public func paths() -> [String] { Rule.paths }
+        """
+    let file = SourceFile(name: "Rule.swift", source: source)
     let module = NativeModule("Model", runtime: true)
     let native = NativeParser(), reference = SwiftSyntaxParser()
     let left = try native.parse(file)

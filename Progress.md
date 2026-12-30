@@ -5214,6 +5214,162 @@ The caller also checked that changing the admin container preserved
 the default container's choices. This exercises the settings subset
 in isolation. It adds no files to the VisorHeadless coverage count.
 
+### ContainerBoxes in the protocol module
+
+The original `ContainerBoxes.swift` at Visor `a382febf` now compiles
+with FTLS on Linux ARM64. Its initializer uses shared static String
+and array defaults. The custom decoder copies a stored default on
+a missing or null key. A type mismatch still throws at the original
+coding path. The generated coding table refers to the once-initialized
+storage by relative address. An older runtime lacks the required
+decoder symbol and fails at link time.
+
+The `refusal` getter uses arrays of strings, including a mapped list, a
+concatenated loop input, a Set count and predicates on a slice
+of split substrings. Standalone tests checked mutation during
+iteration, the original indices after dropping the first element
+and canonical Unicode equivalence.
+
+With Swift 6.4, the first mixed link used 129 FTLS files and six
+stock primary objects. The stock JSON conversion referenced the
+FTLS initializer. A Swift caller compared 72 decoder rows including
+47 expected type mismatches, and 1,786 validation rows including
+291 accepted inputs. It checked duplicate and reserved paths, the
+32-item boundary, copies, key paths and JSON round trips. At both
+`-Onone` and `-O`, the all-stock, mixed and generated-interface
+executables produced identical output.
+
+#### Direct list records and payload enum conversions
+
+VisorProtocol at `a382febf` linked in a separate Linux ARM64
+module check with 130 unchanged files compiled by FTLS and five
+stock Swift 6.4 primaries. The previous 129-file check still
+needed the stock `ContainerBoxes+JSON` object. Removing that
+object left two undefined symbols in stock `ServerControls+JSON`.
+FTLS now supplies both the internal getter and the failable
+initializer as hidden symbols. The stock Settings implementation
+read and wrote boxes in 960 cases at both `-Onone` and `-O`.
+Each matched the all-stock module. The 72 decoding and 1,786
+path-validation cases also matched at both optimization levels
+with stock code, mixed code and FTLS with generated declarations.
+
+The five remaining stock files are ContainerAgentProgram,
+ContainerStatus, ServerControls and the JSON extensions for
+the last two. These checks do not measure VisorHeadless coverage.
+
+SwiftPM ran 263 tests. The inventory suite ran ten and the
+differential suite ran 54. All passed. Both parsers agreed on
+all 135 original source files. ARM64 and Wasm correctness checks
+passed. Checking each of the three remaining primary types
+against the 130-file subset stopped at the Identifiable
+conformance of `ContainerAgentProgram`, the optional dictionary
+of arrays in `ContainerStatus.routes` and the nested public
+record `ServerControls.Settings`, respectively. These are the
+first diagnostics for those inputs. Further issues may follow.
+
+Both Bazel test targets passed. The Bazel driver passed the same
+ARM64 and Wasm correctness checks, and the toolchain test passed
+again using the persistent FTLS worker.
+
+### ContainerAgentProgram in the protocol module
+
+On Linux ARM64, FTLS emitted 131 of 135 original VisorProtocol
+files together at Visor `a382febf`. A stock Swift client used
+the original module and four stock primary objects for
+`ContainerStatus`, `ServerControls` and their JSON extensions.
+The same client also linked against the FTLS declarations and
+object with no stock VisorProtocol code. These are separate
+module checks. The application count requires a Bazel link.
+
+For each of 384 inputs the client checked the computed String
+identity, optional version, JSON field values and round trip,
+legacy agent names, rejection of malformed entries, nil versus
+empty arrays and mutation of a copy. Output matched the all-stock
+build in both configurations at `-Onone` and `-O`. An independent
+record and payload enum matched on 709 outputs per configuration.
+
+The required child now identifies its first required reference
+even after an optional String. The parent uses that byte offset
+for nested optionals. Interface versions 103 and 104 cover
+required managed children and computed getters on these records.
+Version 105 adds public static methods with one labeled borrowed
+payload enum argument returning an optional array of the owner.
+The method leaves the argument with its caller.
+
+SwiftPM passed 264 tests and the ARM64 and Wasm correctness
+checks passed. The ten inventory and 54 differential tests
+passed with parser agreement on all 135 original sources.
+
+### ContainerStatus in the protocol module
+
+The first diagnostic on `ContainerStatus.routes` was misleading.
+A standalone record with the same optional dictionary compiled.
+The layout failed earlier on `ContainerDisk?`. Stock Swift on
+Linux ARM64 uses byte value 2 in the first Bool for nil. The
+optional and its payload both occupy 26 bytes with stride 32.
+Interface version 106 records the spare byte for optional scalar
+records with a leading Bool, an Int field if present, a
+Double? payload and one to three trailing Bool fields. The
+child must be omitted from the containing initializer parameters.
+
+At Visor `a382febf`, FTLS emitted both unchanged ContainerStatus
+files, reaching 133 of 135 VisorProtocol files in the standalone
+check. The mixed client used stock primary objects only for
+`ServerControls.swift` and `ServerControls+JSON.swift`. A second
+client used the generated interface and no stock protocol objects.
+Both matched stock Swift on 320 cases at each of `-Onone` and
+`-O`. Checks included five container states, optional disk values,
+agent choices, routes, mutations and JSON round trips.
+
+Separate fixtures matched on 640 cases for the disk layout and
+768 across six layouts, including flags next to the optional.
+SwiftPM ran 265 tests, the inventory suite ran ten and the
+differential suite ran 54. All passed, including parser agreement
+on all 135 original files. ARM64 and Wasm correctness checks passed.
+Both Bazel test targets passed. The Bazel driver passed the
+ARM64 and Wasm checks and the persistent worker passed its
+toolchain test. The linked VisorHeadless count is unchanged
+pending a separate application run.
+
+### All 135 VisorProtocol files in a standalone object
+
+On Linux ARM64 at Visor `a382febf`, a single FTLS invocation took
+all 135 original source paths and emitted one VisorProtocol
+object plus a textual Swift interface. The two additions were
+`ServerControls.swift` and `ServerControls+JSON.swift`. Interfaces
+107–109 cover optional direct records holding a String and one or
+two String arrays, optional nested records whose spare String
+follows integer fields, and static methods that take one or two
+Ints and return String?. Stored property symbols preserve each
+component of a nested owner.
+
+Three stock Swift clients used the stock module and object as
+the control. Each client then used the stock declarations with
+the FTLS object, followed by the FTLS interface imported by
+stock Swift with the same FTLS object. The two FTLS links used
+the FTLS runtime. At both `-Onone` and `-O`, output matched for
+384 ServerControls cases, 320 ContainerStatus cases and 384
+ContainerAgentProgram cases. The controls client checked nested
+settings, box mutations, limits, defaults, rejection of invalid
+input and JSON round trips. The 12 FTLS link maps show no
+stock VisorProtocol object. No executable had a writable and
+executable load segment.
+
+The clients cover a subset of Swift symbols. The stock
+object also defines field initialization, default argument and
+other compiler helpers absent from the FTLS symbol list. Stock
+Swift still compiled each client and imported the declarations.
+The VisorHeadless link and module emission require a separate
+Bazel audit before counting application coverage.
+
+SwiftPM passed 266 tests. All ten inventory and 54 differential
+tests passed, including both parsers on 135 original files.
+The ARM64 and Wasm correctness checks passed. A separate record
+fixture matched on 1,112 cases per configuration.
+Both repository Bazel test targets passed. The Bazel-built
+driver passed the same ARM64 and Wasm checks. The toolchain
+test passed again with the persistent FTLS worker.
+
 ### AgentProgramChoice in VisorHeadless
 
 At Visor `a382febf` on Linux ARM64 with Swift 6.4.2, the Bazel
@@ -5303,3 +5459,78 @@ accept word index 4,095 and reject 4,096 and larger indices.
 SwiftPM passed 253 tests. The ten inventory and 49 differential
 tests passed, as did both Bazel test targets, the persistent worker
 check and ARM64 and Wasm correctness checks with both drivers.
+
+### Whole VisorProtocol in VisorHeadless at a382febf
+
+The [135-file overlay](Documentation/Applications.md#compiling-all-of-visorprotocol)
+linked all 135 original VisorProtocol files through FTLS. Compared
+with AgentProgramChoice, eight paths changed compiler. They were
+`ContainerAgentProgram`, `ContainerDisk+JSON`, and both the record
+and JSON files for `ContainerBoxes`, `ContainerStatus` and
+`ServerControls`. VisorHeadless went from 146 to **154 linked
+implementations plus four descriptor-only files out of 348**.
+All 1,428 checked Swift inputs retained their original hashes.
+
+The executable link had 195 direct application objects, down from
+203. Its only VisorProtocol input was the FTLS object. The audit
+matched every source to a compiler action and every direct object
+to both a linker argument and a link input. The worker manifest
+matched the original source order. Swift compiled the FTLS textual
+interface into a binary module for import. Both MessageCache Swift
+actions consumed that module. No stock Swift action compiled
+VisorProtocol source. Stock Swift still produced the four mixed
+modules from source and compiled the four remaining application
+modules. The FTLS runtime, SDK and dependency graph still require
+stock Swift. All five affected libraries and the generated
+interfaces matched the Linux stock language mode, Swift 5.
+
+The Sessions Linux ARM64 container used Bazel 9.3.1 and the
+rules_swift Swift 6.4.2 toolchain. Two stock controls used the same
+workspace, source hashes and cache settings as the mixed build.
+Test-result caching was disabled. The controls had identical Swift
+compile and link commands and byte-identical executables. Each
+build ran and passed 83 tests, skipped 12 and failed zero. The
+names, 34 argument rows and [skip reasons](#containerbox-in-visorheadless)
+matched. All 18 first reads, 13 static screens and ten named phases
+matched. No executable had a writable and executable load segment.
+
+The eight files have 14 direct call sites from VisorClient and
+VisorUI across four files. The remaining four have direct callers
+inside VisorProtocol. Examples of those internal calls appear below.
+
+| Newly linked source | External calls | Target or example internal caller |
+| --- | ---: | --- |
+| `ContainerAgentProgram.swift` | 1 | `list(json:)` |
+| `ContainerStatus.swift` | 11 | Three initializers, two `takesSessions`, two equality calls, one each to `runs`, `route`, `canMove` and `choices` |
+| `ContainerStatus+JSON.swift` | 1 | `ContainerStatus.init(json:)` |
+| `ServerControls+JSON.swift` | 1 | `ServerControls.init(json:)` |
+| `ContainerDisk+JSON.swift` | 0 | Called from `ContainerStatus+JSON.swift` |
+| `ContainerBoxes+JSON.swift` | 0 | Called from `ServerControls+JSON.swift` |
+| `ContainerBoxes.swift` | 0 | Called from `ContainerBoxes+JSON.swift` |
+| `ServerControls.swift` | 0 | Called from `ServerControls+JSON.swift` |
+
+The SHA-256 digests of all 195 objects matched the recorded link
+inputs. The audit matched direct branch relocations in the other
+194 objects to branch destinations in the linked executable. It
+used the FTLS manifest and per-file stock definitions to assign
+symbols to source files. It resolved the two equality calls by
+address because the operator and the derived function share an
+entry point. This counts static call sites. It excludes indirect
+calls and does not establish which paths the fixtures exercised.
+
+### Remaining VisorServices files at a382febf
+
+Adding each remaining source separately to the 12 accepted files
+gave these first diagnostics. Later requirements are from reading
+the sources. These probes add no linked coverage.
+
+| File | First refusal | Also needed |
+| --- | --- | --- |
+| VisorSocketService | Protocol extension property | Forward an overload to a witness |
+| VisorSettingsService | Protocol default with parameters | String witnesses and ordered reads and writes |
+| VisorLaunchSettings | Static initialization in an enum | Filter a dictionary by known keys |
+| VisorNotificationID | Optional labeled tuple result | Foundation and Swift string splitting |
+| VisorSSHService | Enum inheritance | Error conformance and existential result |
+| VisorHTTPService | Async default method | Throwing witness calls, closures and slices |
+| VisorNotificationHandler | Main-actor class | ARC, observers and stored closures |
+| VisorHost | Stored static property | Optional existentials and replacement of shared services |

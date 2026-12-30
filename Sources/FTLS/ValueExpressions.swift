@@ -265,6 +265,14 @@ extension ValueChecker {
             stringCall(.utf8Count, text)
             return scalar(.nativeInt)
         }
+        if name == "count", let input = setSequence(first) {
+            let sequence = try expr(input)
+            guard case .array(let element) = sequence.type else {
+                throw error(input, "expected an array for Set construction")
+            }
+            arrayCall(element, .distinctCount, sequence)
+            return scalar(.nativeInt)
+        }
         if name == "count", let (text, separator) = try splitOperands(first) {
             stringCall(.splitCount, text, separator)
             return scalar(.nativeInt)

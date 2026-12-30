@@ -273,7 +273,7 @@ public struct FileTree: Sendable {
     }
     public var storedGetterOffsets: Set<Int> = []
     public enum KeyedDefault: Sendable {
-        case empty, enumCase(String), ascii(Int), flag(Bool), zero
+        case empty, enumCase(String), ascii(Int), flag(Bool), zero, stored(String)
         case skip, tolerate, trueOnly
     }
     public var keyedDefaultsByOwner: [String: [String: KeyedDefault]] = [:]

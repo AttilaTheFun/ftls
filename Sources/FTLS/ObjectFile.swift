@@ -73,9 +73,10 @@ struct ObjectFile {
             let decl = index.declarations[slot]
             let body = bodies[slot]
             let start = table.text.count
-            let name = decl.symbol
+            let builder = decl.recordMember?.storedLiteral == true
+            let name = builder ? decl.symbol + "_ftls" : decl.symbol
             let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
-            table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol, hidden: decl.hidden))
+            table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol, hidden: builder || decl.hidden))
             for word in body.words { table.text.u32(word) }
             for site in body.calls {
                 table.calls.append(.init(offset: start + site.offset, symbol: site.symbol))
@@ -129,7 +130,7 @@ struct ObjectFile {
                 return index.values?.records[record.name]?.0.file.name == source
             }
             var initializers: [String: (Int, Signature)] = [:]
-            var identityGetters: [String: Int] = [:], descriptionGetters: [String: Int] = [:]
+            var identityGetters: [String: ELFMetadata.IdentityGetter] = [:], descriptionGetters: [String: Int] = [:]
             if records.contains(where: { $0.needsWrapper }) {
                 for slot in definitions {
                     let fn = index.declarations[slot].function
@@ -140,7 +141,8 @@ struct ObjectFile {
                         descriptionGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
                     }
                     if fn.kind == .getter, fn.name == "id" {
-                        identityGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
+                        let local = slot - definitions.lowerBound
+                        identityGetters[fn.owner] = (table.entries[local].offset, local, index.declarations[slot].signature)
                     }
                 }
             }
@@ -186,7 +188,7 @@ struct ObjectFile {
                         metadata.computedProperty(base + "Sbvg", strings: &table.strings)
                     }
                 }
-                for entry in record.projections ?? [] where !entry.initializer {
+                for entry in record.projections ?? [] where !entry.initializer && entry.listLabel == nil {
                     if let getter = SwiftSymbol.projection(module: api.name, owner: record.name, entry: entry) {
                         metadata.computedProperty(getter, strings: &table.strings)
                     }
@@ -232,7 +234,8 @@ struct ObjectFile {
                    let prefix = SwiftSymbol.enumContext(module: api.name, name: entry.type) {
                     try metadata.unionEntry(nil, symbol: symbol, slot: slot - definitions.lowerBound,
                                             layout: values.nativeUnions[entry.type]!.layout,
-                                            fields: values.payloads[.record(entry.type)]!, record: record, parameters: decl.signature.parameters,
+                                            fields: values.payloads[.record(entry.type)]!, record: entry.listLabel == nil ? record : nil,
+                                            parameters: decl.signature.parameters, listResult: entry.listLabel != nil,
                                             consumes: entry.initializer, infallible: entry.infallible == true, accessor: prefix + "Ma",
                                             hidden: decl.hidden, text: &table.text, strings: &table.strings)
                 }
@@ -265,6 +268,9 @@ struct ObjectFile {
                                     optional: decl.function.result == "Int?",
                                     text: &table.text, strings: &table.strings)
             }
+        }
+        guard metadata.pendingFallbacks.isEmpty else {
+            throw SourceFile(name: "<module>", source: "").error(0, "missing static decoding addressor")
         }
         // Mach-O's r_symbolnum is 24 bits and r_address is signed. Keep
         // every file offset representable, including tables and alignment.
@@ -341,7 +347,8 @@ struct ObjectFile {
         out.append(table.text)
         out.align(8)
         for call in table.calls {
-            out.quads(call.offset, ((call.symbol + firstGlobal) << 32) | 283, 0) // R_AARCH64_CALL26
+            let symbol = metadata.storedGetters[call.symbol] ?? (call.symbol + firstGlobal)
+            out.quads(call.offset, (symbol << 32) | 283, 0) // R_AARCH64_CALL26
         }
         out.append(metadata.textRelocations)
         out.zeroes(24) // STN_UNDEF
