@@ -36,11 +36,13 @@ while these features are missing.
    files back on stock. [Optional String arrays in packed records](Progress.md#optional-string-arrays-in-packed-records)
    restore both files, reaching 140 of 348.
    Use the [remaining module blockers](Progress.md#remaining-module-blockers-at-visor-fb1113e8)
-   to prioritize main-actor protocols, callback requirements, default
+   to prioritize callback requirements, default
    methods and witness calls. Report files supplying only protocol
    descriptors separately from files supplying method bodies.
    Check default argument calls across primary files when moving a type.
 
+   The [protocol descriptor check](Progress.md#standalone-visorservices-check)
+   exercises two main-actor protocols with conformances built by stock Swift.
    Six VisorServices implementations now exercise Linux Error and
    CustomStringConvertible witnesses and shared tags for multiple empty
    cases. The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)

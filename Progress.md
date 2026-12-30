@@ -4556,3 +4556,42 @@ On Linux ARM64 with Swift 6.4.2, SwiftPM passed 236 compiler tests,
 10 inventory tests and 42 differential tests. Both drivers passed
 the ARM64 and Wasm checks, including snapshot state and traps. Both
 uncached Bazel targets and the separate worker test passed.
+
+## Linux ARM64 protocol descriptors
+
+FTLS now emits descriptors, requirement tables, registration entries
+and reflection records for a subset of public protocols. Interface
+version 84 preserves main-actor isolation, class and Sendable constraints,
+get-only properties and method signatures including async and throws.
+Both parsers reject method bodies here. Associated types, callbacks,
+default implementations and FTLS-generated calls through these
+protocols remain open.
+
+A separate interface check rejects an embedded record occupying a
+payload enum field. The tests put both the first and a later child
+in an array slot and in an enum slot, keeping all original fields
+covered. The existing child check already rejected the array cases.
+
+### Standalone VisorServices check
+
+Eight unchanged sources from Visor `a382febf` include six value files
+and two protocol declarations. The descriptor and requirements-base
+symbols for `VisorWidgetService` and `VisorDictationService` matched
+stock. A Swift 6 client supplied a main-actor class implementing both
+protocols, cast it from Any, and exercised getters, calls, async
+results and a thrown error on four inputs.
+
+All three combinations passed at both `-Onone` and `-O`.
+
+| Client module | Linked object |
+| --- | --- |
+| Stock | Stock |
+| Stock | FTLS |
+| Swift module built from FTLS declarations | FTLS |
+
+The client and its conformances came from stock Swift. A separate
+driver test checked that a call outside the main actor is refused.
+On Linux ARM64 with Swift 6.4.2, 237 compiler, 10 inventory and 43
+differential tests passed. The SwiftPM and Bazel drivers passed the
+ARM64 and Wasm checks including snapshot actions and traps. Both
+uncached Bazel targets and the additional worker test passed.
