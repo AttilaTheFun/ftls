@@ -2504,6 +2504,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         @MainActor public protocol Source: AnyObject {
             var name: String { get }
+            var onChange: (@MainActor () -> Void)? { get set }
             func fetch(limit: Int) async throws -> String
         }
         public protocol Marker: Sendable {
@@ -2580,6 +2581,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         import WireABI
         @MainActor final class Client: Visitor, Source {
             var name = "input"
+            var onChange: (@MainActor () -> Void)?
             private var samples: (@Sendable ([Float]) -> Void)?
             private var level: (@MainActor @Sendable (Double) -> Void)?
             func visit(_ text: String) { name = text }
@@ -2609,6 +2611,14 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 precondition(received == 0)
                 visitor.deliver()
                 precondition(received == 0.75)
+                precondition(source.onChange == nil)
+                source.onChange = { received += 1 }
+                source.onChange?()
+                var saved: (@MainActor () -> Void)?
+                swap(&source.onChange, &saved)
+                precondition(source.onChange == nil && received == 1.75)
+                saved?()
+                precondition(received == 2.75)
                 let output = try await source.fetch(limit: 3)
                 precondition(source.name == "changed" && output == "cha" && plus.score(1) == 2)
                 do {

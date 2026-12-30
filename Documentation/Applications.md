@@ -346,7 +346,7 @@ do
     case "$path" in
         */NotificationTarget.swift|*/VisorDictationDownload.swift|*/VisorDictationReadiness.swift|\
         */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorDictationService.swift|\
-        */VisorMicrophone.swift|*/VisorSSHHop.swift|*/VisorWidgetService.swift)
+        */VisorMicrophone.swift|*/VisorNetworkService.swift|*/VisorSSHHop.swift|*/VisorWidgetService.swift)
             set -- "$@" "$path" ;;
         *) set -- "$@" --stock-primary "$path" ;;
     esac
@@ -362,11 +362,12 @@ stock actions and the FTLS textual interface. Check all three action
 arguments against the original `SwiftCompile` action. The FTLS driver
 accepts either mode for the supported native subset. A standalone
 invocation without `-swift-version` continues to emit a Swift 6 header.
-FTLS emits one object for six value files and three protocol declarations.
-`VisorDictationService`, `VisorMicrophone` and `VisorWidgetService` supply
-descriptors and requirement tables. Count these three files separately
+FTLS emits one object for six value files and four protocol declarations.
+`VisorDictationService`, `VisorMicrophone`, `VisorNetworkService` and
+`VisorWidgetService` supply descriptors and requirement tables.
+Count these four files separately
 because they supply no method bodies. The registered Swift frontend sees
-all 20 files. Its code generation action selects the remaining 11 with
+all 20 files. Its code generation action selects the remaining 10 with
 `-primary-file`. A separate action writes
 the complete binary Swift module, which rules_swift exposes via
 `swift_import`. All types keep their VisorServices module name. A client

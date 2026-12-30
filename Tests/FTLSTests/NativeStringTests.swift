@@ -1157,6 +1157,8 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
 @Test func protocolCallbackRequirements() throws {
     let source = """
         public protocol Stream {
+            var onChange: (@MainActor () -> Void)? { get set }
+            var waiting: (@Sendable (Bool) -> Void)? { get }
             func start(heard: @escaping @Sendable ([Float]) -> Void,
                        level: @escaping @MainActor @Sendable (Double) -> Void) async throws
             func observe(_ event: @escaping @Sendable (Int, String?) -> Void)
@@ -1180,6 +1182,13 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(interface.contains("@escaping @_Concurrency.MainActor @Sendable (Swift.Double) -> Swift.Void"))
     #expect(interface.contains("@escaping @Sendable (Swift.Int, Swift.String?) -> Swift.Void"))
     #expect(interface.contains("@escaping @Sendable () -> Swift.Void"))
+    #expect(interface.contains("(@_Concurrency.MainActor () -> Swift.Void)? { get set }"))
+    #expect(interface.contains("(@Sendable (Swift.Bool) -> Swift.Void)? { get }"))
+    for invalid in ["(@escaping @Sendable () -> Void)?", "(@MainActor () async -> Void)?",
+                    "(@MainActor () -> Int)?", "(@Other () -> Void)?", "(@Sendable (Unknown) -> Void)?"] {
+        let changed = source.replacingOccurrences(of: "(@MainActor () -> Void)?", with: invalid)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(changed, to: .arm64(.linux)) }
+    }
     for (before, after) in [("\"version\":85", "\"version\":84"), ("[Float]", "[Unknown]"), ("Void", "Int")] {
         let tampered = json.replacingOccurrences(of: before, with: after)
         #expect(tampered != json)

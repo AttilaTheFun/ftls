@@ -228,6 +228,17 @@ private struct Adapter: ~Copyable {
         type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
     }
 
+    func protocolCallback(_ type: AttributedTypeSyntax, parameter: Bool) throws -> (ProtocolDecl.Callback, String) {
+        guard type.specifiers.isEmpty,
+              let fn = type.baseType.as(FunctionTypeSyntax.self), fn.effectSpecifiers == nil,
+              fn.parameters.allSatisfy({ $0.firstName == nil && $0.ellipsis == nil && $0.inoutKeyword == nil }),
+              let callback = ProtocolDecl.Callback(
+                inputs: fn.parameters.map { spelling($0.type) },
+                attributes: type.attributes.map { String(spelling($0).dropFirst()) }, parameter: parameter)
+        else { throw error(type, "unsupported protocol callback") }
+        return (callback, spelling(fn.returnClause.type))
+    }
+
     mutating func protocolDeclaration(_ decl: ProtocolDeclSyntax) throws {
         let mainActor = spelling(decl.attributes) == "@MainActor"
         guard (decl.attributes.isEmpty || mainActor), spelling(decl.modifiers) == "public",
@@ -241,10 +252,22 @@ private struct Adapter: ~Copyable {
                 guard v.attributes.isEmpty, v.modifiers.isEmpty, v.bindingSpecifier.text == "var",
                       v.bindings.count == 1, let b = v.bindings.first, let n = b.pattern.as(IdentifierPatternSyntax.self),
                       let type = b.typeAnnotation?.type, b.initializer == nil,
-                      let block = b.accessorBlock, spelling(block) == "{get}" else {
-                    throw error(v, "expected a get-only protocol requirement")
+                      let block = b.accessorBlock else {
+                    throw error(v, "expected a protocol property requirement")
                 }
-                requirements.append(.init(name: n.identifier.text, result: spelling(type), getter: true))
+                if let optional = type.as(OptionalTypeSyntax.self),
+                   let tuple = optional.wrappedType.as(TupleTypeSyntax.self), tuple.elements.count == 1,
+                   let item = tuple.elements.first, item.firstName == nil, item.inoutKeyword == nil, item.ellipsis == nil,
+                   let attributed = item.type.as(AttributedTypeSyntax.self) {
+                    let (callback, result) = try protocolCallback(attributed, parameter: false)
+                    let settable = spelling(block) == "{getset}"
+                    guard settable || spelling(block) == "{get}" else { throw error(block, "unsupported accessors") }
+                    let property = ProtocolDecl.CallbackProperty(callback: callback, settable: settable)
+                    requirements.append(.init(name: n.identifier.text, result: result, getter: true, callbackProperty: property))
+                } else {
+                    guard spelling(block) == "{get}" else { throw error(block, "expected get-only property") }
+                    requirements.append(.init(name: n.identifier.text, result: spelling(type), getter: true))
+                }
                 continue
             }
             guard let fn = member.decl.as(FunctionDeclSyntax.self), fn.attributes.isEmpty, fn.modifiers.isEmpty,
@@ -262,14 +285,8 @@ private struct Adapter: ~Copyable {
                 }
                 let label = p.firstName.text, name = (p.secondName ?? p.firstName).text
                 if let attributed = p.type.as(AttributedTypeSyntax.self) {
-                    guard attributed.specifiers.isEmpty,
-                          let fn = attributed.baseType.as(FunctionTypeSyntax.self), fn.effectSpecifiers == nil,
-                          fn.parameters.allSatisfy({ $0.firstName == nil && $0.ellipsis == nil && $0.inoutKeyword == nil }),
-                          let callback = ProtocolDecl.Callback(
-                            inputs: fn.parameters.map { spelling($0.type) },
-                            attributes: attributed.attributes.map { String(spelling($0).dropFirst()) })
-                    else { throw error(p, "expected a synchronous @escaping @Sendable callback") }
-                    parameters.append(.init(label: label, name: name, type: spelling(fn.returnClause.type), callback: callback))
+                    let (callback, result) = try protocolCallback(attributed, parameter: true)
+                    parameters.append(.init(label: label, name: name, type: result, callback: callback))
                 } else {
                     parameters.append(.init(label: label, name: name, type: spelling(p.type)))
                 }

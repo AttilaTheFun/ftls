@@ -322,6 +322,8 @@ func rejection(_ source: String) {
 @Test func protocolRequirements() throws {
     let file = SourceFile(name: "Requirements.swift", source: """
         public protocol Stream: AnyObject {
+            var onChange: (@MainActor () -> Void)? { get set }
+            var waiting: (@Sendable (Bool) -> Void)? { get }
             func start(heard: @escaping @Sendable ([Float]) -> Void,
                        level: @escaping @MainActor @Sendable (Double) -> Void) async throws
             func stop(_ finished: @escaping @Sendable () -> Void)
