@@ -506,6 +506,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(declarations.components(separatedBy: "Swift.String? = nil").count == 3)
     let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
     for (from, to) in [("\"version\":93", "\"version\":10"),
+                       ("\"optional\":0", "\"optional\":0,\"optionalRealMask\":1"),
                        ("\"nullableStrings\":3", "\"nullableStrings\":7"),
                        ("\"nullableStrings\":3", "\"nullableStrings\":2")] {
         let bad = json.replacingOccurrences(of: from, with: to)
@@ -524,6 +525,24 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     session.update(SourceFile(name: file, source: source))
     let restored = try session.compile(to: .arm64(.linux))
     #expect(restored.bytes == first.bytes)
+
+    // The failable Swift wrapper would turn a failed conversion into a
+    // successful Revision with two nil strings and a false flag.
+    let packet = """
+        public enum Packet: Equatable { case empty, count(Int), text(String) }
+        extension Revision {
+            public init?(packet: Packet) {
+                guard case .text(let text) = packet else { return nil }
+                self.init(first: text, second: "", fixed: false)
+            }
+        }
+        """
+    let compatible = Compiler(configuration: .init(typeChecking: .compatible),
+                              module: NativeModule("Model", runtime: true))
+    _ = try compatible.compile(required + "\n" + packet, to: .arm64(.linux))
+    #expect(throws: CompilerDiagnostic.self) {
+        try compatible.compile(source + "\n" + packet, to: .arm64(.linux))
+    }
 }
 
 @Test func managedRecordSignatures() throws {

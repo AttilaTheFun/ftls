@@ -991,6 +991,9 @@ extension Index {
                             throw tree.file.error(fn.offset, "unsupported enum projection symbol")
                         }
                         if fn.isPublic {
+                            if entry.initializer && entry.infallible != true && record.nullableSpareField != nil {
+                                throw tree.file.error(fn.offset, "failable initializer needs a required reference to represent failure")
+                            }
                             projections[fn.owner, default: []].append(entry)
                         } else {
                             // Stock primaries need a Swift entry point, but the

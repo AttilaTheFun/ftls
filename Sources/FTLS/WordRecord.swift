@@ -919,12 +919,14 @@ struct WordRecord: Codable, Equatable, Sendable {
     // its first optional String for the record's own extra inhabitants.
     // This does not make zero available for a failable projection.
     var nullableSpareField: Int? {
-        guard strings != 0, strings == nullableStrings, strings >> fields.count == 0,
+        guard strings != 0, strings == nullableStrings, (1...127).contains(fields.count),
+              strings >> fields.count == 0,
               parentName == nil, hasCoders, equatable, optional == 0, optionalBooleans == nil,
               list == nil, embedded == nil, wrapper == nil, stringFields == nil, nested == nil,
-              numeric == nil, dateMask == nil, realMask == nil, unsigned64Mask == nil,
-              parameters == Array(fields.indices), storedDefaults == nil, indirect,
-              fields.indices.allSatisfy({ isNullableString($0) || isBool($0) || spelling($0) == "Int" })
+              additionalLists == nil, additionalEmbedded == nil, additionalTags == nil,
+              numeric == nil, dateMask == nil, realMask == nil, optionalRealMask == nil,
+              optionalInt64Mask == nil, unsigned64Mask == nil,
+              parameters == Array(fields.indices), storedDefaults == nil, indirect
         else { return nil }
         return strings.trailingZeroBitCount
     }
@@ -1398,6 +1400,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             else { return false }
         }
         if let projections {
+            // The failable initializer wrapper writes zero on failure.
+            // Here that bit pattern is a successful record with nil fields.
+            if nullableSpareField != nil && projections.contains(where: { $0.initializer && $0.infallible != true }) {
+                return false
+            }
             guard indirect || directTagList, managed != nil, !projections.isEmpty,
                   projections.allSatisfy({ isIdentifier($0.name) && isIdentifier($0.type) &&
                                           $0.name != "_" && $0.type != "_" }) else { return false }
