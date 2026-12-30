@@ -1370,17 +1370,20 @@ private func verifyBorrowedGetter(_ temp: URL, _ driver: String) throws {
         precondition(MemoryLayout<Box>.size == 4 * MemoryLayout<Int>.size)
         precondition(MemoryLayout<Aligned>.size == 2 * MemoryLayout<Int>.size)
         precondition(MemoryLayout<Aligned>.alignment == 16)
+        // Passing the existential directly to withUnsafeBytes opens it.
+        // Wrap it to inspect the container instead of the concrete value.
+        struct Storage { let value: any Availability }
         for flag in [true, false] {
             verify(Inline(flag), flag)
             verify(Box(flag), flag)
-            var aligned: any Availability = Aligned(flag)
+            let aligned = Storage(value: Aligned(flag))
             // The concrete first word is zero. A nonzero first word in
             // this opaque existential is the reference to its box.
-            withUnsafeBytes(of: &aligned) { bytes in
+            withUnsafeBytes(of: aligned) { bytes in
                 precondition(bytes.count == 5 * MemoryLayout<Int>.size)
                 precondition(bytes.load(as: UInt.self) != 0)
             }
-            verify(aligned, flag)
+            verify(aligned.value, flag)
             weak var weakRef: Reference?
             do {
                 let object = Reference(flag)
