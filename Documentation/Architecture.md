@@ -184,6 +184,21 @@ slot, plus two more for a writable callback's setter and modify
 accessor. A branch through the selected slot returns directly to
 the caller. No argument is copied into owned storage.
 
+### Namespace constants and string dictionaries on Linux ARM64
+
+Interface 118 adds public static `[String]` constants on caseless enums
+and nonoptional `[String: String]` arguments and results on free functions
+and namespace methods. These require FTLSRuntime. Parameters borrow a
+single reference, and the result transfers one owned reference to the
+caller. Dictionary lookup returns a presence bit and a String so an
+empty value stays distinct from a missing key.
+
+An array initializer must contain only string literals. An empty array
+needs an explicit type. The addressor publishes stable storage through
+`swift_once`. The getter reads that storage and retains the array. Calls
+from another primary resolve to the same getter as calls in the defining
+file. The initializer is hidden in the defining object.
+
 ### Two Boolean fields on Linux ARM64
 
 Interface 90 describes a top-level Equatable struct with two public

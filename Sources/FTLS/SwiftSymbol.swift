@@ -527,6 +527,15 @@ public enum SwiftSymbol {
         return context + property
     }
 
+    static func storedText(module: String, owner: String, property: String, result: String) -> String? {
+        guard let stem = enumProperty(module: module, name: owner, property: property) else { return nil }
+        switch result {
+        case "String": return stem + "SSvgZ"
+        case "[String]": return stem + "SaySSGvgZ"
+        default: return nil
+        }
+    }
+
     static func wrappedField(module: String, record: String, field: String, type: String, enumeration: Bool = false) -> String? {
         var words = Words()
         guard let module = words.encode(module) else { return nil }

@@ -1966,3 +1966,28 @@ func applicationSources() throws {
         #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
     }
 }
+
+@Test func namespaceDictionaryFilter() throws {
+    let source = """
+        public enum Defaults { public static let empty: [String] = [] }
+        public enum Options {
+            public static let names = ["title", "subtitle", "key with spaces", "é",]
+            public static let prefix = "test."
+            public static func select(in input: [String: String], prefix: String) -> [String: String] {
+                var output: [String: String] = [:]
+                for name in names {
+                    if let item = input[prefix + name], !item.isEmpty { output[name] = item }
+                }
+                return output
+            }
+        }
+        """
+    let file = SourceFile(name: "Options.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    #expect(try snapshot(native.parse(file)) == snapshot(reference.parse(file)))
+    let module = NativeModule("Preferences", runtime: true)
+    let config = Configuration(typeChecking: .compatible)
+    let a = try Compiler(configuration: config, parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(configuration: config, parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}

@@ -614,10 +614,8 @@ private struct Adapter: ~Copyable {
         let id = tree.append(.reference, at: decl.name.offset, text: name, children: cases)
         tree.enumerations.append(id)
         if decl.modifiers.contains(where: { $0.name.text == "public" }) { tree.publicNominals.insert(name) }
-        if owner.isEmpty && tree.publicNominals.contains(name) {
-            if inherited.isEmpty, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
-                tree.publicNamespaces.insert(name)
-            }
+        if owner.isEmpty, tree.publicNominals.contains(name), inherited.isEmpty, cases.isEmpty {
+            tree.recordNamespace(name, from: first)
         }
         if strings { tree.stringRawValues[id] = raw }
         if inherited.contains("CaseIterable") { tree.caseIterableEnums.insert(id) }

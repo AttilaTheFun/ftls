@@ -83,7 +83,8 @@ while these features are missing.
    Stock Swift still imports the FTLS interface as a binary module.
    The [eight VisorServices probes](Progress.md#remaining-visorservices-files-at-a382febf)
    led to [default getters and forwarding](Progress.md#socket-protocol-defaults).
-   The application now links 155 implementations plus four descriptor-only
+   [Launch settings](Progress.md#visorlaunchsettings-in-visorheadless)
+   bring the application to 156 implementations plus four descriptor-only
    files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
    exercise one-word storage, strong fields and destruction in a
    stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)

@@ -343,10 +343,8 @@ struct Parser: ~Copyable {
         let id = tree.append(.reference, at: type.offset, text: full, children: cases)
         tree.enumerations.append(id)
         if isPublic { tree.publicNominals.insert(full) }
-        if isPublic && owner.isEmpty {
-            if !inherits, cases.isEmpty, tree.functions[first...].contains(where: { $0.isPublic && $0.kind == .typeMethod }) {
-                tree.publicNamespaces.insert(full)
-            }
+        if isPublic, owner.isEmpty, !inherits, cases.isEmpty {
+            tree.recordNamespace(full, from: first)
         }
         if hasStrings { tree.stringRawValues[id] = raw }
         if iterable { tree.caseIterableEnums.insert(id) }

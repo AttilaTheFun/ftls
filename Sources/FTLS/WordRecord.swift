@@ -91,9 +91,9 @@ struct WordRecord: Codable, Equatable, Sendable {
             form = .list
         }
 
-        init(staticString: String) {
+        init(staticString: String, array: Bool) {
             name = staticString
-            form = .staticString
+            form = array ? .staticStrings : .staticString
         }
 
         init(recordText: String) {
@@ -2094,7 +2094,7 @@ extension FileTree {
             let call = property.value
             if self[call].kind == .array, property.type == "[String]" ||
                 (property.type == nil && !children(call).isEmpty),
-               records.contains(where: { $0.name == property.owner }),
+               records.contains(where: { $0.name == property.owner }) || publicNamespaces.contains(property.owner),
                children(call).allSatisfy({ self[$0].kind == .string }) {
                 let body = append(.block, at: property.offset, children: [call])
                 functions.append(Function(name: property.name, offset: property.offset, parameters: [],

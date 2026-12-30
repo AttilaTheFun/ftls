@@ -34,6 +34,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         var throwing: Bool?
         var classOwner: String?
         var qualifiedName: String { (enumOwner ?? classOwner).map { $0 + "." + name } ?? name }
+        var usesStringDictionary: Bool { result == "[String:String]" || parameters.contains("[String:String]") }
 
         public init(name: String, labels: [String], parameters: [String], result: String, symbol: String,
                     enumOwner: String? = nil) {
@@ -73,7 +74,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 if classOwner != nil { signature.context = .method }
                 return signature
             }
-            guard throwing == nil, classOwner == nil else { return nil }
+            guard throwing == nil, classOwner == nil, !usesStringDictionary || platform == .linux else { return nil }
             if borrowedProtocol != nil {
                 guard platform == .linux, labels == ["_"], result == "Bool", enumOwner == nil,
                       name != "_", isIdentifier(name) else { return nil }
@@ -92,7 +93,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     tags |= 1 << args.count
                     args.append(.bool)
                 }
-                if ArrayElement(rawValue: parameter) != nil { args.append(.nativeUInt) }
+                if ValueType.nativeCollection(parameter) != nil { args.append(.nativeUInt) }
                 else if parameter == "String" { args += [.u64, .u64] }
                 else {
                     guard let scalar = Scalar.resolve(parameter, target), scalar.spelling == parameter,
@@ -112,7 +113,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             if platform == .linux, parameters == ["String"], labels == ["_"], SwiftSymbol.optionalStringPair(result) != nil {
                 return Signature(parameters: args, result: .bool, moreResults: [.u64, .u64, .u64, .u64], nullableResult: true)
             }
-            if payload == "String" || ArrayElement(rawValue: payload) != nil {
+            if payload == "String" || ArrayElement(rawValue: payload) != nil || result == "[String:String]" {
                 let words: [Scalar] = payload == "String" ? [.u64, .u64] : [.nativeUInt]
                 if optional {
                     return Signature(parameters: args, result: .bool, moreResults: words,
@@ -243,6 +244,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                                classes: [RootClass]?) -> Int {
         if classes?.contains(where: { $0.staticInstances != nil }) == true { return 120 }
         if classes?.contains(where: \.hasDefaults) == true { return 119 }
+        if exports.contains(where: { $0.usesStringDictionary || ($0.storedText == true && $0.result == "[String]") }) {
+            return 118
+        }
         if classes?.contains(where: { $0.mainActor == true }) == true { return 117 }
         if classes?.contains(where: \.hasLayout) == true { return 116 }
         if exports.contains(where: { $0.classOwner != nil }) { return 115 }
@@ -731,9 +735,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
             }
             if let stored = fn.storedText {
-                guard stored, let owner = fn.enumOwner, fn.parameters.isEmpty, fn.labels.isEmpty, fn.result == "String",
-                      let stem = SwiftSymbol.enumProperty(module: name, name: owner, property: fn.name),
-                      fn.symbol == stem + "SSvgZ" else { throw file.error(0, "invalid static String export") }
+                guard stored, platform == .linux, let owner = fn.enumOwner, fn.parameters.isEmpty, fn.labels.isEmpty,
+                      fn.symbol == SwiftSymbol.storedText(module: name, owner: owner, property: fn.name, result: fn.result)
+                else { throw file.error(0, "invalid stored String or [String] export") }
             }
             guard fn.signature(on: platform) != nil, names.insert(fn.qualifiedName).inserted,
                   fn.enumOwner.map({ isIdentifier($0) && $0 != "_" }) ?? true,
@@ -756,6 +760,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 return "(`\(first)`: Swift.String, `\(second)`: Swift.String)?"
             }
             if type.hasSuffix("?") { return spelling(String(type.dropLast())) + "?" }
+            if type == "[String:String]" { return "[Swift.String: Swift.String]" }
             if let element = ArrayElement(rawValue: type) { return "[Swift." + element.type.name + "]" }
             return "Swift." + type
         }
@@ -842,7 +847,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
         var emitted: Set<String> = []
         func declaration(_ fn: Export, member: Bool) -> String {
-            if fn.storedText == true { return "  public static let `\(fn.name)`: Swift.String\n" }
+            if fn.storedText == true { return "  public static let `\(fn.name)`: \(spelling(fn.result))\n" }
             let args = fn.parameters.enumerated().map { i, type in
                 let label = fn.labels[i] == "_" ? "_" : "`\(fn.labels[i])`"
                 return "\(label) p\(i): \(spelling(type))"
@@ -1403,7 +1408,7 @@ extension Index {
                               let symbol = member.symbol(module: module.name, owner: fn.owner) else {
                             throw tree.file.error(fn.offset, "unsupported public enum type property")
                         }
-                        declarations[slot].linkName = stored ? symbol + "_ftls" : symbol
+                        declarations[slot].linkName = symbol
                         if stored {
                             declarations[slot].enumEntry = symbol
                             declarations[slot].signature.swiftTuple = true
@@ -1469,16 +1474,16 @@ extension Index {
                     factories[type, default: []].append(fn.name)
                     continue
                 }
-                if fn.kind == .typeGetter, namespaces.contains(fn.owner), fn.result == "String",
+                if fn.kind == .typeGetter, namespaces.contains(fn.owner),
                    tree.storedGetterOffsets.contains(fn.offset), module.runtime, platform == .linux,
-                   let stem = SwiftSymbol.enumProperty(module: module.name, name: fn.owner, property: fn.name) {
-                    let symbol = stem + "SSvgZ"
+                   let symbol = SwiftSymbol.storedText(module: module.name, owner: fn.owner,
+                                                       property: fn.name, result: fn.result) {
                     var item = ModuleInterface.Export(name: fn.name, labels: [], parameters: [], result: fn.result,
                                                       symbol: symbol, enumOwner: fn.owner)
                     item.storedText = true
-                    declarations[slot].linkName = symbol + "_ftls"
+                    declarations[slot].linkName = symbol
                     declarations[slot].enumEntry = symbol
-                    declarations[slot].signature.swiftTuple = true
+                    declarations[slot].signature.swiftTuple = fn.result == "String"
                     exports.append(item)
                     continue
                 }
@@ -1586,8 +1591,9 @@ struct ImportedFunction: Sendable {
     let name: String
     let symbol: String
     let labels: [String]
-    var arrayParameters: [Int: ArrayElement] = [:]
-    var arrayResult: ArrayElement?
+    var collectionParameters: [Int: ValueType] = [:]
+    var collectionResult: ValueType?
+    var storedGetter = false
     let stringParameters: Set<Int>
     let signature: Signature
 
@@ -1603,11 +1609,12 @@ struct ImportedFunction: Sendable {
     init(module: String, export: ModuleInterface.Export, signature: Signature) {
         self.module = module
         if export.classModules != nil { referenceAPI = export }
+        storedGetter = export.storedText == true
         stringParameters = Set(export.parameters.indices.filter { ["String", "String?"].contains(export.parameters[$0]) })
         for (i, type) in export.parameters.enumerated() {
-            arrayParameters[i] = ArrayElement(rawValue: type.hasSuffix("?") ? String(type.dropLast()) : type)
+            collectionParameters[i] = ValueType.nativeCollection(type.hasSuffix("?") ? String(type.dropLast()) : type)
         }
-        arrayResult = ArrayElement(rawValue: signature.nullableResult ? String(export.result.dropLast()) : export.result)
+        collectionResult = ValueType.nativeCollection(signature.nullableResult ? String(export.result.dropLast()) : export.result)
         name = export.qualifiedName
         symbol = export.symbol
         labels = export.labels
@@ -1644,6 +1651,16 @@ extension ModuleInterface {
             triple.dropFirst("arm64-apple-macosx".count).allSatisfy { $0.isNumber || $0 == "." }
         guard platform == .linux ? linux : mac else { throw file.error(0, "incompatible interface target") }
         let exports = try FunctionPrototype.parse(file).map { fn -> Export in
+            if fn.stored, let owner = fn.enumOwner {
+                guard let symbol = SwiftSymbol.storedText(module: name, owner: owner, property: fn.name,
+                                                          result: fn.result) else {
+                    throw file.error(fn.offset, "unsupported stored property '\(fn.name)'")
+                }
+                var item = Export(name: fn.name, labels: [], parameters: [], result: fn.result,
+                                  symbol: symbol, enumOwner: owner)
+                item.storedText = true
+                return item
+            }
             guard let symbol = fn.symbol ?? SwiftSymbol.encode(module: name, enumOwner: fn.enumOwner, name: fn.name, labels: fn.labels,
                                                                 parameters: fn.parameters, result: fn.result) else {
                 throw file.error(fn.offset, "unsupported Swift symbol for '\(fn.name)'")

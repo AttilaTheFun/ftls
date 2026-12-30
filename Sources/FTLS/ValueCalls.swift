@@ -65,12 +65,18 @@ extension ValueChecker {
         return (owner + "." + name, nil)
     }
 
+    func importedProperty(_ base: NodeID, name: String, at id: NodeID) throws -> Value? {
+        guard let (qualified, module) = importedMethod(base, name: name) else { return nil }
+        return try importedCall(qualified, [], from: module, property: true, at: id)
+    }
+
     private func importedCall(_ name: String, _ args: [Argument], from module: String? = nil,
-                              receiver: Value? = nil, at id: NodeID) throws -> Value? {
+                              receiver: Value? = nil, property: Bool = false, at id: NodeID) throws -> Value? {
         var match: Int?
         for slot in index.imports.indices {
             let item = index.imports[slot]
             guard item.name == name, module == nil || item.module == module,
+                  item.storedGetter == property,
                   item.referenceAPI?.classOwner == receiver?.type.name,
                   item.visible(in: tree) else { continue }
             guard match == nil else { throw error(id, "ambiguous import '\(name)'") }
@@ -102,15 +108,19 @@ extension ValueChecker {
         if (item.signature.swiftString || item.signature.nullableResult) && !index.runtime {
             throw error(id, "managed results require FTLSRuntime")
         }
-        if !index.runtime && (item.arrayResult != nil || !item.arrayParameters.isEmpty) {
-            throw error(id, "Array imports require FTLSRuntime")
+        if !index.runtime && (item.collectionResult != nil || !item.collectionParameters.isEmpty) {
+            throw error(id, "collection imports require FTLSRuntime")
+        }
+        if index.stringMapAccess == nil, item.collectionResult == .collection("String", keyed: true) ||
+            item.collectionParameters.values.contains(.collection("String", keyed: true)) {
+            throw error(id, "String dictionary imports require native dictionary support")
         }
         var inputs: [Value] = []
         var lane = 0
         for (i, arg) in args.enumerated() {
             let string = item.stringParameters.contains(i)
             if string && !index.runtime { throw error(id, "String arguments require FTLSRuntime") }
-            let type = item.arrayParameters[i].map(ValueType.array)
+            let type = item.collectionParameters[i]
                 ?? (string ? ValueType.string : .scalar(item.signature.parameters[lane]))
             let nullable = item.signature.nullableTags & (1 << lane) != 0
             inputs.append(try require(arg.value, nullable ? .optional(type) : type))
@@ -118,8 +128,8 @@ extension ValueChecker {
         }
         for input in inputs { push(input) }
         body.code.append(.call(index.functions.count + slot))
-        if item.signature.swiftString || item.signature.nullableResult || item.arrayResult != nil {
-            let type = item.arrayResult.map(ValueType.array) ?? .string
+        if item.signature.swiftString || item.signature.nullableResult || item.collectionResult != nil {
+            let type = item.collectionResult ?? .string
             let result = allocate(item.signature.nullableResult ? .optional(type) : type)
             pop(result)
             return try acceptOwned(result, at: id)

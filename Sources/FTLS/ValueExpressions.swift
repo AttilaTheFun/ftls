@@ -281,6 +281,7 @@ extension ValueChecker {
             throw error(id, "unknown static property '\(name)' on \(type.name)")
         }
         guard let first else { throw error(id, "member requires a type context") }
+        if let property = try importedProperty(first, name: name, at: id) { return property }
         if name == "last", tree[first].kind == .invoke, tree.children(first).count == 2,
            let method = tree.children(first).first, tree.text(method) == "ranges",
            let receiver = tree.children(method).first, let label = tree.children(first).last,
@@ -839,9 +840,9 @@ extension ValueChecker {
 
 private extension ImportedFunction {
     var resultType: ValueType {
-        if signature.nullableResult { return .optional(arrayResult.map(ValueType.array) ?? .string) }
+        if signature.nullableResult { return .optional(collectionResult ?? .string) }
         if signature.swiftString { return .string }
-        if let element = arrayResult { return .array(element) }
+        if let collectionResult { return collectionResult }
         if signature.swiftOptional { return .optional(.scalar(signature.moreResults[0])) }
         return .scalar(signature.result)
     }
