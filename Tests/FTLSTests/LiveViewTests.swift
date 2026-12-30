@@ -1397,3 +1397,38 @@ private let originProbe = #"""
         }
     }
 }
+
+@Test func snapshotRoundedClipAndDefaultShadow() throws {
+    let compiler = Compiler.snapshotView()
+    func source(_ modifiers: String) -> String {
+        """
+        import SwiftUI
+        struct Panel: View {
+            @State private var shown = false
+            var body: some View {
+                VStack {
+                    if shown { Text("Card")\(modifiers) }
+                    Button("Show") { shown = true }
+                }
+            }
+        }
+        """
+    }
+    for modifier in [".cornerRadius(0)", ".shadow(radius: 65536)", ".cornerRadius(16).shadow(radius: 8)",
+                     ".shadow(radius: 2.25).cornerRadius(0.5)"] {
+        let bytes = try compiler.compile(source(modifier))
+        #expect(bytes.contains(Array("FTS3".utf8) + [6, 0]))
+    }
+    for modifier in [
+        ".cornerRadius()", ".cornerRadius(radius: 8)", ".cornerRadius(8, antialiased: false)",
+        ".shadow()", ".shadow(10)", ".shadow(color: .black, radius: 8)", ".shadow(radius: 8, x: 1)",
+        ".shadow(radius: 4, radius: 5)", ".clipShape(Circle())"
+    ] {
+        #expect(throws: CompilerDiagnostic.self, "\(modifier)") { try compiler.compile(source(modifier)) }
+    }
+    for radius in ["-1", "65536.5", "true", "shown", ".nan", ".infinity", "1e999"] {
+        for modifier in [".cornerRadius(\(radius))", ".shadow(radius: \(radius))"] {
+            #expect(throws: CompilerDiagnostic.self, "\(modifier)") { try compiler.compile(source(modifier)) }
+        }
+    }
+}

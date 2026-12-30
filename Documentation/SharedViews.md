@@ -590,7 +590,8 @@ unsupported features before installation. A minor alone does not
 enable any feature. Retain the 3.5 memory, exports, function types,
 limits, tap events and optional viewport pair. The current compiler
 enables the optional Bool, optional enum, bounded set and writable
-size additions, plus font operations 40 and 41. Dynamic rows and
+size additions, rounded clip and shadow operations 35 and 36, and
+font operations 40 and 41. Dynamic rows and
 the other new view operations are pending.
 
 **State descriptors.** The following tags extend the 3.5 state types.
@@ -662,6 +663,15 @@ imports, event kinds, host evaluations or persistent scratch regions.
 | 41 | System font | Size f64 in 0...65536, weight as in 40, design u64 0 default or 1 rounded |
 | 42 | Multiline alignment | u64 index, 0 leading, 1 center, 2 trailing |
 | 48 | Ignore all safe areas | No arguments |
+
+Use `.cornerRadius(16).shadow(radius: 8)` for a rounded card casting
+a shadow. Emit 35 with 16.0 then 36 with 8.0 on the same completed
+view. Reversing the modifiers clips the shadow too. Preserve both
+records even at radius zero. A radius is a single finite numeric
+literal. Refuse custom shadow colors, offsets and explicit antialiasing.
+Both operations require minor 6 in the schema and frame, including
+when the only use occurs in an inactive arm. Reject an unsupported
+operation before replacing the last valid tree.
 
 For example, `.font(.caption2.weight(.bold))` emits 10 with index 10
 then 40 with index 1. A separate `.fontWeight(.regular)` emits 40

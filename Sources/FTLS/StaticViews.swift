@@ -1640,6 +1640,13 @@ private extension ViewBody {
             try appendColor(22, args[0])
         case "background" where args.count == 1:
             try appendColor(30, args[0])
+        case "cornerRadius", "shadow":
+            let clip = name == "cornerRadius"
+            guard args.count == 1, let arg = args.first, argument(arg).0 == (clip ? "_" : "radius") else {
+                throw error(id, clip ? "expected cornerRadius(_:)" : "expected shadow(radius:)")
+            }
+            let radius = try dimension(argument(arg).1)
+            try snapshot?.append(clip ? 35 : 36, [radius])
         case "offset":
             guard args.count == 2 else { throw error(id, "expected offset(x:y:)") }
             var values: [UInt64] = []

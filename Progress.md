@@ -3970,3 +3970,22 @@ the App conformance. There are no additional compiled app bodies.
 SwiftPM passed 220 compiler and 50 reference tests. Both uncached
 Bazel tests passed. The debug Chromium Worker matched 513 Swift
 samples and passed the edit and recovery checks. No timings.
+
+## Rounded boards and card shadows
+
+FTLS emits an ordered rounded clip and default shadow on a completed
+view. Both use the existing FTV3.6 assignments. Shaker handles layout.
+On the previous compiler the card stopped at `cornerRadius` at 14:14.
+The shared Game2048 source still stops at 242:30 on `resetGame()`.
+These probes use supplied state. They do not run the game.
+
+The clipped 16-cell board matched 7,500 stock Swift geometry cases.
+Across two keyed groups, 32 tiles retained 96 view IDs through reorder
+and flag changes. A duplicate ID failed and a subsequent valid redraw
+succeeded. The card kept its identity across both clip and shadow
+orders and zero radii. Removing these effects produced the same board
+and card Wasm as before.
+
+SwiftPM passed 221 compiler and 50 reference tests. Both uncached Bazel
+tests passed. Debug and optimized Chromium checks passed. The native
+compiler and optimized Worker emitted identical Wasm for 32 fixtures.
