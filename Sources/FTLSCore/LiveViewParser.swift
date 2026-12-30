@@ -28,6 +28,30 @@ extension Parser {
         for text in tokens { try require(text) }
     }
 
+    private mutating func liveApp(snapshot: Bool) throws
+        -> (name: Token, root: Token, navigation: Bool, colorScheme: String?)? {
+        guard try take("@") else { return nil }
+        try expect("main", "struct")
+        let app = try name()
+        try expect(":", "App", "{", "var", "body", ":", "some", "Scene", "{", "WindowGroup", "{")
+        let navigation = try take("NavigationStack")
+        if navigation { try require("{") }
+        let root = try name()
+        try expect("(", ")")
+        if navigation { try require("}") }
+        var colorScheme: String?
+        if snapshot, try take(".") {
+            try expect("preferredColorScheme", "(", ".")
+            guard token.text == "light" || token.text == "dark" else { throw error("expected light or dark") }
+            colorScheme = token.text
+            try advance()
+            try require(")")
+        }
+        try expect("}", "}", "}")
+        try separator(atTopLevel: true)
+        return (app, root, navigation, colorScheme)
+    }
+
     mutating func liveScreen(shared: Bool, snapshot: Bool) throws {
         try advance()
         var swiftUI = false
@@ -43,29 +67,7 @@ extension Parser {
         guard swiftUI else { throw error("expected import SwiftUI") }
         var modifiers: [String: (method: FileTree.LiveView.Modifier, option: Int)] = [:]
         if snapshot { try viewExtensions(&modifiers) }
-        var navigation = false
-        var colorScheme: String?
-        var screen: String?
-        var app: String?
-        if try take("@") {
-            try expect("main", "struct")
-            app = try name().text
-            try expect(":", "App", "{", "var", "body", ":", "some", "Scene", "{", "WindowGroup", "{")
-            navigation = try take("NavigationStack")
-            if navigation { try require("{") }
-            screen = try name().text
-            try expect("(", ")")
-            if navigation { try require("}") }
-            if snapshot, try take(".") {
-                try expect("preferredColorScheme", "(", ".")
-                guard token.text == "light" || token.text == "dark" else { throw error("expected light or dark") }
-                colorScheme = token.text
-                try advance()
-                try require(")")
-            }
-            try expect("}", "}", "}")
-            try separator(atTopLevel: true)
-        }
+        var app = try liveApp(snapshot: snapshot)
         if snapshot { try viewExtensions(&modifiers) }
         var tags: (name: String, cases: [String])?
         if snapshot, try take("enum") { tags = try recordEnum() }
@@ -79,8 +81,7 @@ extension Parser {
             view = try name()
             try require(":")
         }
-        guard app != view.text, screen == nil || screen == view.text,
-              record?.name != view.text, tags?.name != view.text, tags == nil || tags?.name != app else {
+        guard record?.name != view.text, tags?.name != view.text else {
             throw tree.file.error(view.offset, "expected the root View declared by the app")
         }
         try expect("View", "{")
@@ -166,7 +167,7 @@ extension Parser {
         var reserved: Set<String> = ["body","self","View","Text","Button","VStack","ZStack","HStack",
             "GeometryReader","ForEach","Color","String","CGFloat","Bool","Int","CGSize","Set","Image",
             "Rectangle","RoundedRectangle","Capsule","Circle","Spacer","Divider","Label","Toggle",view.text]
-        reserved.formUnion([tags?.name, record?.name, app].compactMap { $0 })
+        reserved.formUnion([tags?.name, record?.name].compactMap { $0 })
         reserved.formUnion(properties.map(\.name))
         var colors: [(name: String, value: NodeID)] = []
         var dimensions: [(name: String, value: NodeID)] = []
@@ -205,7 +206,19 @@ extension Parser {
             while token.text == "struct" { try viewHelper(&helpers, reserved: reserved, child: true) }
             try viewExtensions(&modifiers)
         }
+        if app == nil { app = try liveApp(snapshot: snapshot) }
+        if token.text == "@" { throw error("expected only one @main App") }
         guard token.kind == .end else { throw error("expected one live screen") }
+        if let app {
+            guard app.root.text == view.text else {
+                throw tree.file.error(app.root.offset, "expected the root View declared by the app")
+            }
+            let name = app.name.text
+            guard name != view.text, name != tags?.name, name != record?.name, helpers[name] == nil,
+                  !colors.contains(where: { $0.name == name }), !dimensions.contains(where: { $0.name == name }) else {
+                throw tree.file.error(app.name.offset, "conflicting App name")
+            }
+        }
         if shared {
             tree.functions.append(Function(name: snapshot ? "ftls_plan3" : "ftls_plan2", offset: view.offset, parameters: [],
                                            result: "UInt", body: body, isPublic: true))
@@ -215,8 +228,8 @@ extension Parser {
             tree.functions.append(Function(name: "ftls_body1", offset: view.offset, parameters: [parameter],
                                            result: "Void", body: body, isPublic: true))
         }
-        var live = FileTree.LiveView(body: body, name: view.text, navigation: navigation,
-                                     shared: shared, snapshot: snapshot, colorScheme: colorScheme,
+        var live = FileTree.LiveView(body: body, name: view.text, navigation: app?.navigation ?? false,
+                                     shared: shared, snapshot: snapshot, colorScheme: app?.colorScheme,
                                      modifiers: modifiers, colors: colors, slots: properties)
         live.helpers = helpers
         live.dimensions = dimensions

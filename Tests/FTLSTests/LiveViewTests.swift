@@ -161,6 +161,68 @@ private let probe = #"""
     }
     """#
 
+@Test func liveAppDeclarationOrder() throws {
+    for (compiler, source) in [(Compiler.liveView(), screen), (Compiler.sharedView(), screen),
+                               (Compiler.snapshotView(), probe)] {
+        let start = try #require(source.range(of: "@main")?.lowerBound)
+        let end = try #require(source.range(of: "struct Taps: View")?.lowerBound
+            ?? source.range(of: "struct Probe: View")?.lowerBound)
+        let app = String(source[start..<end])
+        let view = String(source[..<start]) + source[end...]
+        let trailing = view + "\n" + app
+        let leading = try compiler.compile(source)
+        #expect(try compiler.compile(trailing) == leading)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source + "\n" + app) }
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(trailing + app) }
+        #expect(throws: CompilerDiagnostic.self) {
+            try compiler.compile(trailing.replacingOccurrences(of: "WindowGroup", with: "Settings"))
+        }
+    }
+}
+
+@Test func snapshotAppNameConflicts() throws {
+    let compiler = Compiler.snapshotView()
+    let app = "@main struct BoardApp: App { var body: some Scene { WindowGroup { Board() } } }"
+    let leading = board.replacingOccurrences(of: "enum Direction", with: app + "\nenum Direction")
+    let trailing = board + "\n" + app
+    #expect(try compiler.compile(leading) == compiler.compile(trailing))
+    for name in ["Board", "Tile", "Direction"] {
+        for source in [leading, trailing] {
+            #expect(throws: CompilerDiagnostic.self) {
+                try compiler.compile(source.replacingOccurrences(of: "BoardApp", with: name))
+            }
+        }
+    }
+}
+
+@Test func snapshotTrailingWindowGroup() throws {
+    let compiler = Compiler.snapshotView()
+    let imports = "import SwiftUI\n"
+    let app = "@main struct CounterApp: App { var body: some Scene { WindowGroup { CounterScreen() } } }"
+    let view = """
+        struct CounterScreen: View {
+            @State private var count = 0
+            var body: some View { Button("Tap me") { count += 1 } }
+        }
+        """
+    let source = imports + view + "\n" + app
+    let expected = try compiler.compile(imports + app + "\n" + view)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Counter.swift", source: source))
+    #expect(try session.compile().bytes == expected)
+    for invalid in [
+        app.replacingOccurrences(of: "CounterScreen()", with: "Other()"),
+        app.replacingOccurrences(of: "CounterApp", with: "CounterScreen"),
+        app.replacingOccurrences(of: "CounterScreen()", with: "CounterScreen(count: 1)"),
+        app + "\nstruct Extra {}"
+    ] {
+        session.update(SourceFile(name: "Counter.swift", source: imports + view + "\n" + invalid))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile() }
+        session.update(SourceFile(name: "Counter.swift", source: source))
+        #expect(try session.compile().bytes == expected)
+    }
+}
+
 @Test func snapshotActionMethods() throws {
     let compiler = Compiler.snapshotView()
     func screen(_ calls: String, _ methods: String) -> String {

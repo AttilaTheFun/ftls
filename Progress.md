@@ -5584,3 +5584,21 @@ requirements and matched all 159 selected input files. Both Bazel
 test targets passed. The SwiftPM and Bazel drivers passed the ARM64
 and independent Wasm correctness checks. The toolchain test also
 passed with the FTLS persistent worker enabled.
+
+### App declaration order in live screens
+
+The live, shared and snapshot parsers accept the optional `@main`
+App before the screen declarations or at the end of the file.
+They check the WindowGroup root in either order. The snapshot
+compiler also checks the App name against record types, enums,
+stored layout properties and view helpers. The wire format is unchanged.
+
+Using Shaker `dc5df977`’s `shared/sample_sources/Counter.swift`,
+the SwiftPM snapshot compiler previously refused an appended App
+at line 24. With the same App before or after the View, the compiler
+now emits identical 1,272-byte Wasm modules. Node instantiated both.
+Each returned a write mask of one on each tap and preserved the input
+until the host committed the candidate. The three snapshots showed
+counts 0, 1 and 2. This checks the Wasm guest independently of Shaker’s
+renderer. All 271 compiler tests passed, including order, collision
+and incremental recovery cases.

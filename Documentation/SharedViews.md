@@ -20,6 +20,11 @@ mismatched headers and operations newer than the declared version.
 
 ## Compiler coverage
 
+An optional `@main` App may precede the screen declarations or follow
+them at the end of the file. Its WindowGroup must construct the root
+View without arguments. Moving the App between these positions keeps
+the same Wasm bytes and requires no change to the host.
+
 Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
 Swift. The compiler checks a single screen with 1...32 state properties
 (Int, Bool, Bool?, a named optional enum, CGSize, one Set<Int> or one
