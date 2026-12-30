@@ -583,7 +583,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }
-        if protocols?.contains(where: { $0.mainActor || $0.hasCallbacks }) == true { text += "import _Concurrency\n" }
+        if protocols?.contains(where: { $0.mainActor || $0.hasCallbacks || $0.requirements.contains(where: \.isAsync) }) == true {
+            text += "import _Concurrency\n"
+        }
         for item in protocols ?? [] { text += item.declaration }
         for item in unions ?? [] { text += item.declarations }
         for record in wordRecords ?? [] {

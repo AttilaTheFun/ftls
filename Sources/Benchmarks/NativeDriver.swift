@@ -1320,6 +1320,8 @@ private func verifyBorrowedGetter(_ temp: URL, _ driver: String) throws {
         try source.write(toFile: path(name), atomically: true, encoding: .utf8)
     }
     try write("API.swift", """
+        // An async requirement alone requires _Concurrency in the interface.
+        public protocol Remote { func fetch() async throws -> Bool }
         public protocol Availability {
             var inverted: Bool { get }
             var isAvailable: Bool { get }

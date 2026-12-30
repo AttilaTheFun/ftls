@@ -1209,7 +1209,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
 @Test func borrowedBoolGetter() throws {
     let target = Target.arm64(.linux)
     let compiler = Compiler(module: NativeModule("Gates", runtime: true))
-    let api = "public protocol Availability { var isAvailable: Bool { get } }"
+    let api = "public protocol Availability { var isAvailable: Bool { get } ; func refresh() async throws }"
     let reader = "public func available(_ candidate: any Availability) -> Bool { candidate.isAvailable }"
     var session = compiler.makeSession()
     let call = SourceFile(name: "Caller.swift", source: reader)
@@ -1219,6 +1219,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let snapshot = session.moduleInterface
     let module = try #require(snapshot)
     #expect(module.version == 87)
+    #expect(try module.swiftDeclarations().contains("import _Concurrency\n"))
     #expect(module.exports.first?.symbol == "$s5Gates9availableySbAA12Availability_pF")
     let data = try JSONEncoder().encode(module)
     let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
