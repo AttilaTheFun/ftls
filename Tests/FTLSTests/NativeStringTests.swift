@@ -163,6 +163,54 @@ import Testing
     }
 }
 
+@Test(arguments: [false, true])
+func characterArraySlices(_ optimize: Bool) throws {
+    let source = #"""
+        public func traceOrderToken(_ input: String, _ tag: String) -> String? {
+            let text = Array("\(input)")
+            let token = Array(tag)
+            guard text.count >= token.count else { return nil }
+            for start in 0...(text.count - token.count) where Array(text[start..<start + token.count]) == token {
+                let rest = text[(start + token.count)...].drop { $0.isNumber }
+                guard rest.first == ":" else { return nil }
+                let digits = text[(start + token.count)...].prefix { $0.isNumber }
+                return String(digits) + "|" + String(rest.dropFirst().drop { $0 == " " })
+            }
+            return nil
+        }
+        public func traceOrderIndices(_ input: String, _ skip: Int) -> String {
+            let values = Array(input)
+            let tail = values.dropFirst(skip)
+            let part = tail[..<tail.endIndex].drop(while: { c in c.isNumber })
+            let fresh = Array(part)
+            if part.isEmpty { return String(part.startIndex) }
+            let first = part[part.startIndex...part.startIndex]
+            guard first == part[...part.startIndex], part[part.startIndex] == fresh[0] else { return "mismatch" }
+            return "\(part.startIndex):\(part.endIndex):\(fresh.startIndex):" + String(first)
+        }
+        """#
+    for checking in [Configuration.TypeChecking.compatible, .fast] {
+        let compiler = Compiler(configuration: .init(typeChecking: checking, optimize: optimize),
+                                module: NativeModule("Selections", runtime: true))
+        for platform in [ARM64Platform.linux, .macOS] {
+            let object = try compiler.compile(source, to: .arm64(platform))
+            let symbols = String(decoding: object, as: UTF8.self)
+            #expect(symbols.contains("ftls1_string_characterBounds"))
+            #expect(symbols.contains("ftls1_string_dropCharacters"))
+        }
+        for invalid in [
+            source.replacingOccurrences(of: "Array(tag)", with: "Array(2)"),
+            source.replacingOccurrences(of: "start..<start", with: "input.startIndex..<start"),
+            source.replacingOccurrences(of: "$0.isNumber", with: "$0"),
+            source.replacingOccurrences(of: "fresh[0]", with: "fresh[false]"),
+            source.replacingOccurrences(of: "String(first)", with: #""\(first)""#),
+        ] {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+        }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source, to: .wasm) }
+}
+
 @Test func nativeStrings() throws {
     let text = #"""
         public func starts(_ name: String) -> Bool {
@@ -2115,6 +2163,77 @@ func protocolStringMethods(_ optimize: Bool) throws {
     }
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source, to: .wasm) }
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+}
+
+@Test(arguments: [false, true])
+func borrowedProtocolErrorDefaults(_ optimize: Bool) throws {
+    let decl = """
+        public protocol Inspection: Sendable {
+            func message(of issue: Error) -> String?
+            func number(of issue: any Error) -> Int?
+            func signed(_ issue: Error) -> Int?
+        }
+        """
+    let methods = #"""
+        public extension Inspection {
+            func message(of fault: Error) -> String? { "Note: \(fault)" }
+            func number(of error: Error) -> Int? { Int("\(error)") }
+            func signed(_ value: any Error) -> Int? { Int("\(value)") }
+        }
+        """#
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible, optimize: optimize),
+                            module: NativeModule("Formats", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Default.swift", source: methods))
+    session.update(SourceFile(name: "Inspection.swift", source: decl))
+    _ = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 128)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try decoded.swiftDeclarations()
+    #expect(declarations.contains("any Swift.Error"))
+    #expect(declarations.contains("-> Swift.Int?"))
+    #expect(declarations.contains("-> Swift.String?"))
+    var files = Set<String>()
+    try session.emitObjects { path, bytes in
+        files.insert(path)
+        let symbols = String(decoding: bytes, as: UTF8.self)
+        let methods = ["7message2ofSSSgs5Error_p_tF", "6number2ofSiSgs5Error_p_tF", "6signedySiSgs5Error_pF"]
+        for suffix in methods {
+            #expect(symbols.contains("$s7Formats10InspectionPAAE" + suffix) == (path == "Default.swift"))
+        }
+        #expect(symbols.contains("$s7Formats10InspectionMp") == (path == "Inspection.swift"))
+    }
+    #expect(files == ["Default.swift", "Inspection.swift"])
+    let json = String(decoding: data, as: UTF8.self)
+    for (from, to) in [("\"version\":128", "\"version\":122"), ("any Error", "any Unknown"),
+                       ("\"errorMethods\":[0,1,2]", "\"errorMethods\":[0,1,3]"),
+                       ("\"errorMethods\":[0,1,2]", "\"errorMethods\":[1,1]"),
+                       ("\"errorMethods\":[0,1,2]", "\"errorMethods\":[]"),
+                       ("Int?", "Int"), ("String?", "String")] {
+        let text = json.replacingOccurrences(of: from, with: to)
+        #expect(text != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(text.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let source = decl + "\n" + methods
+    for invalid in [
+        source.replacingOccurrences(of: "fault: Error", with: "fault: Int"),
+        source.replacingOccurrences(of: "of fault", with: "on fault"),
+        source.replacingOccurrences(of: "signed(_ value", with: "missing(_ value"),
+        source.replacingOccurrences(of: "of fault: Error) ->", with: "of fault: Error) throws ->"),
+        source.replacingOccurrences(of: "Int?", with: "UInt?"),
+        source.replacingOccurrences(of: "Sendable", with: "AnyObject"),
+        source + "\npublic protocol Error { func code() }",
+        source + "\n" + methods,
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler(module: NativeModule("Formats")).compile(source, to: target) }
 }
 
 @Test(arguments: [false, true])

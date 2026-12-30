@@ -25,6 +25,9 @@ enum ValueType: Hashable, Sendable {
     static let substring = Self.record("$Substring")
     static let allowedCharacters = Self.record("$AlphanumericSet")
     static let characterArray = Self.record("$Characters")
+    static let characterSlice = Self.record("$CharacterSlice")
+    static let borrowedError = Self.record("$BorrowedError")
+    var characters: Bool { self == .characterArray || self == .characterSlice }
     static let byteIterator = Self.record("$ByteIterator")
     static let character = Self.record("$Character")
     static let stringRange = Self.record("$StringRange")
@@ -123,6 +126,7 @@ struct Callable: Sendable {
     var borrowedGetter: (slot: Int, layout: BorrowedLayout)?
     var forward: WitnessForward?
     var stringExtension: StringExtension?
+    var errorRequirement: Int?
 
     var receiver: ValueType? {
         switch function.kind {
@@ -242,7 +246,7 @@ struct ValueIndex: Sendable {
             layouts[.byteIterator] = Layout(fields: [bytes, cursor], managed: true, lanes: [.nativeUInt, .nativeInt],
                                              memberwise: false, equatable: false)
             layouts[.characterArray] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
-                                               memberwise: false, equatable: false)
+                                               memberwise: false, equatable: true)
             layouts[.character] = Layout(fields: [storage], managed: true, lanes: [.u64, .u64],
                                          memberwise: false, equatable: true)
             // Materialized bytes start at zero, but Substring indices
@@ -250,6 +254,12 @@ struct ValueIndex: Sendable {
             let origin = Field(name: "$origin", type: .scalar(.nativeInt), first: 2, mutable: false)
             layouts[.substring] = Layout(fields: [storage, origin], managed: true, lanes: [.u64, .u64, .nativeInt],
                                          memberwise: false, equatable: true)
+            // ArraySlice<Character> stores an Int origin in Characters.
+            // A Substring's origin instead measures UTF-8 bytes.
+            layouts[.characterSlice] = layouts[.substring]
+            // A Swift.Error argument is one borrowed box. This private
+            // representation cannot be returned or stored in public fields.
+            layouts[.borrowedError] = Layout(lanes: [.nativeUInt], memberwise: false, equatable: false)
             layouts[.splitParts] = Layout(fields: [
                 Field(name: "$parts", type: .array(.string), first: 0, mutable: false),
                 Field(name: "$offsets", type: .array(.int), first: 1, mutable: false)
@@ -517,6 +527,18 @@ struct ValueIndex: Sendable {
                 if fn.mainActorOffset != nil, !classes.isEmpty, fn.parameters.contains(where: {
                     tree.text(tree.children($0).first!) == "any Error"
                 }) { throw tree.file.error(fn.offset, "unsupported @MainActor class function") }
+                if let decl = protocols[fn.owner], runtime, target == .arm64(.linux),
+                   fn.parameters.count == 1, let parameter = fn.parameters.first,
+                   let type = tree.children(parameter).first, ["Error", "any Error"].contains(tree.text(type)) {
+                    guard protocols["Error"] == nil, resolve("Error", file: tree.file.name) == nil,
+                          module?.dependencies.contains(where: { dep in
+                              tree.moduleImports.contains { tree.text($0) == dep.name } && dep.declaresType("Error")
+                          }) != true else {
+                        throw tree.file.error(fn.offset, "cannot resolve shadowed Error")
+                    }
+                    try declareErrorExtension(tree, fn, parameter, decl)
+                    continue
+                }
                 if let param = tree.existentialParameter(of: fn),
                    tree.text(tree.children(param).first!) != "any Error" || classes.isEmpty {
                     let name = String(tree.text(tree.children(param).first!).dropFirst(4))
@@ -1093,6 +1115,25 @@ struct ValueIndex: Sendable {
                                   result: .bool, borrowedGetter: (slot, layout)))
     }
 
+    private mutating func declareErrorExtension(_ tree: FileTree, _ fn: Function, _ parameter: NodeID,
+                                               _ decl: ProtocolDecl) throws {
+        let parts = tree.children(parameter)
+        let label = parts.dropFirst().first.map(tree.text) ?? "_"
+        let matches = decl.requirements.indices.filter { ordinal in
+            let req = decl.requirements[ordinal]
+            return req.errorMethod && req.name == fn.name && req.result == fn.result && req.parameters[0].label == label
+        }
+        guard fn.kind == .method, fn.isPublic, !fn.isThrowing, tree.restrictions[fn.offset] == nil,
+              resolve(fn.owner, file: tree.file.name) == nil, !decl.bases.contains("AnyObject"),
+              parts.count <= 2, matches.count == 1, let ordinal = matches.first else {
+            throw tree.file.error(fn.offset, "expected a synchronous matching Error requirement with an optional result")
+        }
+        let input = Parameter(label: label, type: .borrowedError, defaultValue: nil)
+        let result = ValueType.optional(fn.result == "Int?" ? .scalar(.nativeInt) : .string)
+        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: [input],
+                                  result: result, errorRequirement: ordinal))
+    }
+
     /// The method is externally callable with a generic context. Keep it
     /// out of ordinary overload lookup, which has no way to pass that context.
     private mutating func declareStringExtension(_ tree: FileTree, _ fn: Function, _ decl: ProtocolDecl) throws {
@@ -1316,7 +1357,9 @@ struct ValueIndex: Sendable {
         let info = functions[slot]
         var args = info.receiver.map(lanes) ?? []
         for p in info.parameters { args += lanes(p.type) }
-        if info.owner == .fixedInteger || info.stringExtension != nil { args += [.nativeUInt, .nativeUInt] }
+        if info.owner == .fixedInteger || info.stringExtension != nil || info.errorRequirement != nil {
+            args += [.nativeUInt, .nativeUInt]
+        }
         let results = (info.mutates ? lanes(info.receiver!) : []) + lanes(info.result)
         guard args.count <= 512, results.count <= 512 else {
             throw info.tree.file.error(info.function.offset, "function exceeds value calling convention limits")
@@ -1324,6 +1367,10 @@ struct ValueIndex: Sendable {
         var signature = Signature(parameters: args, result: results.first ?? .void,
                                   moreResults: Array(results.dropFirst()))
         if info.stringExtension != nil { signature.swiftString = info.result == .string }
+        if info.errorRequirement != nil {
+            signature.swiftOptional = info.result.payload == .scalar(.nativeInt)
+            signature.nullableResult = info.result.payload == .string
+        }
         if info.function.isThrowing && !info.initializer {
             signature.swiftError = true
             signature.moreResults.append(.nativeUInt)

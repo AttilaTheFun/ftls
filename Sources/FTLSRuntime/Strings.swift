@@ -4,6 +4,9 @@
 @_silgen_name("ftls1_string_copy")
 public func ownedString(_ value: String) -> String { value }
 
+@_silgen_name("ftls1_string_describeError")
+public func describeError(_ error: any Error) -> String { "\(error)" }
+
 @_silgen_name("ftls1_string_equal")
 public func stringsEqual(_ a: String, _ b: String) -> Bool { a == b }
 
@@ -400,6 +403,21 @@ public func limitedSplit(_ input: String, _ separator: String, _ limit: Int) -> 
 @_silgen_name("ftls1_string_characterAt")
 public func characterAt(_ text: String, _ offset: Int) -> String {
     String(text[text.index(text.startIndex, offsetBy: offset)])
+}
+
+// The compiler materializes a contiguous run of Characters as a String.
+// Array and ArraySlice indices count graphemes, independent of UTF-8 size.
+@_silgen_name("ftls1_string_characterBounds")
+public func characterBounds(_ text: String, _ start: Int, _ end: Int, _ inclusive: Bool) -> String {
+    let lower = text.index(text.startIndex, offsetBy: start)
+    let upper = text.index(text.startIndex, offsetBy: end)
+    return inclusive ? String(text[lower...upper]) : String(text[lower..<upper])
+}
+
+@_silgen_name("ftls1_string_dropCharacters")
+public func dropCharacters(_ text: String, _ count: Int) -> (String, Int) {
+    let tail = text.dropFirst(count)
+    return (String(tail), text.distance(from: text.startIndex, to: tail.startIndex))
 }
 
 @_silgen_name("ftls1_string_materializeSlice")

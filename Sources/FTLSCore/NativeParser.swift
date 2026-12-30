@@ -1197,8 +1197,8 @@ struct Parser: ~Copyable {
 
     func transformArgument(_ arg: NodeID, for method: String) -> (String, NodeID)? {
         let input: NodeID
-        if ["contains", "first", "firstIndex", "lastIndex", "removeAll", "prefix", "max"].contains(method) {
-            let label = method == "max" ? "by" : (method == "prefix" ? "while" : "where")
+        if ["contains", "first", "firstIndex", "lastIndex", "removeAll", "prefix", "drop", "max"].contains(method) {
+            let label = method == "max" ? "by" : (method == "prefix" || method == "drop" ? "while" : "where")
             guard tree[arg].kind == .argument, tree.text(arg) == label,
                   let value = tree.children(arg).first else { return nil }
             input = value
@@ -1207,7 +1207,7 @@ struct Parser: ~Copyable {
             input = arg
         }
         switch tree[input].kind {
-        case .keyPath where method != "max": return ("$0", tree.children(input).first!)
+        case .keyPath where method != "max" && method != "drop": return ("$0", tree.children(input).first!)
         case .closureArgument: return (tree.text(input), tree.children(input).first!)
         default: return nil
         }
@@ -1252,7 +1252,7 @@ struct Parser: ~Copyable {
                 }
                 e.height = max(e.height, height - 1)
             } else if !beforeBlock, token.text == "{", [.member, .reference].contains(tree[e.id].kind),
-                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "removeAll", "prefix", "max", "mapValues", "compactMapValues"].contains(tree.text(e.id)) {
+                      ["map", "flatMap", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex", "removeAll", "prefix", "drop", "max", "mapValues", "compactMapValues"].contains(tree.text(e.id)) {
                 tree.needsValues = true
                 let (parameter, body) = try transformClosure()
                 e.id = tree.append(.transform, at: whereAt, text: parameter, children: [e.id, body.id])

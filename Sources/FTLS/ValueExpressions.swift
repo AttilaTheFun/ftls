@@ -396,7 +396,16 @@ extension ValueChecker {
             pop(result)
             return result
         }
-        if value.type == .string || value.type == .substring, name == "first" || name == "last" {
+        if value.type.characters, name == "startIndex" || name == "endIndex" {
+            if value.type == .characterSlice { body.code.append(.get(value.first + 2)) }
+            else { body.code.append(.literal(.nativeInt, 0)) }
+            if name == "endIndex" {
+                stringCall(.count, value)
+                body.code.append(.binary(.add, .nativeInt))
+            }
+            return scalar(.nativeInt)
+        }
+        if value.type == .string || value.type == .substring || value.type.characters, name == "first" || name == "last" {
             stringCall(name == "first" ? .firstCharacter : .lastCharacter, value)
             let result = allocate(.optional(.character))
             pop(result)
@@ -410,7 +419,7 @@ extension ValueChecker {
             stringCall(name == "isWhitespace" ? .whitespace : .newline, value)
             return scalar(.bool)
         }
-        if value.type == .string || value.type == .substring, name == "count" || name == "isEmpty" {
+        if value.type == .string || value.type == .substring || value.type.characters, name == "count" || name == "isEmpty" {
             let count = name == "count"
             stringCall(count ? .count : .isEmpty, value)
             return scalar(count ? .nativeInt : .bool)
@@ -703,7 +712,7 @@ extension ValueChecker {
             cellCall(keyed ? .equalMap : .equalList, a, b)
         case .array(let element): arrayCall(element, .equal, a, b)
         case .string: stringCall(.equal, a, b)
-        case .substring:
+        case .substring, .characterSlice, .characterArray:
             // String equality ignores the slice's starting index.
             stringCall(.equal, Value(type: .string, first: a.first, count: 2),
                        Value(type: .string, first: b.first, count: 2))
