@@ -350,6 +350,30 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
             return result
         }
 
+        public func chooseCell(_ occupied: Int, _ turn: Int) -> Int {
+            var free: [(Int, Int)] = []
+            for row in 0..<4 {
+                for col in 0..<4 where row * 4 + col >= occupied {
+                    free.append((row, col))
+                }
+            }
+            guard !free.isEmpty else { return -1 }
+            let picked = free[(turn * 7 + occupied) % free.count]
+            return picked.0 * 4 + picked.1
+        }
+
+        public func pairCopy(_ n: Int) -> Int {
+            var pairs: [(key: Int, flag: Bool)] = []
+            for i in 0..<n { pairs.append((i, i % 2 == 0)) }
+            let saved = pairs
+            let index = n / 2
+            pairs[index].key += 7
+            pairs[index].1 = !saved[index].flag
+            let current = pairs[index]
+            let original = saved[index]
+            return original.key * 1000 + current.0 * 10 + (current.flag ? 2 : 0) + (original.1 ? 1 : 0)
+        }
+
         public func lookup(_ n: Int, _ row: Int, _ col: Int) -> Int {
             var tiles: [Row] = []
             for i in 0..<n {
@@ -377,6 +401,8 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
     let main = """
         for i in 0...32 { print(arrayProbe(i)) }
         print(indexed(0))
+        for n in 1...32 { print(pairCopy(n)) }
+        for n in 0...16 { for turn in 0..<32 { print(chooseCell(n, turn)) } }
         for i in 0...1 { print(evaluation(i)) }
         for n in 0...32 {
             for mode in 0...3 {
@@ -401,6 +427,8 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
                 const {exports:f}=new WebAssembly.Instance(new WebAssembly.Module(require("fs").readFileSync(process.argv[1])));
                 for(let i=0;i<=32;i++) console.log(f.arrayProbe(i));
                 console.log(f.indexed(0));
+                for(let n=1;n<=32;n++) console.log(f.pairCopy(n));
+                for(let n=0;n<=16;n++) for(let t=0;t<32;t++) console.log(f.chooseCell(n,t));
                 for(let i=0;i<=1;i++) console.log(f.evaluation(i));
                 for(let n=0;n<=32;n++){
                     for(let m=0;m<=3;m++) for(let op=0;op<=4;op++) console.log(f.visited(n,m,op));
@@ -409,7 +437,7 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
                         console.log(f.lookup(n,r,c));
                     }
                 }
-                for (const [fn,i] of [[f.arrayProbe,33],[f.indexed,-1],[f.indexed,1]]) {
+                for (const [fn,i] of [[f.arrayProbe,33],[f.indexed,-1],[f.indexed,1],[f.pairCopy,0],[f.pairCopy,33]]) {
                     require("assert").throws(()=>fn(i), WebAssembly.RuntimeError);
                 }
                 """
@@ -420,6 +448,8 @@ private func verifyInlineArrays(_ directory: URL, nativeOnly: Bool) throws {
             let api = """
                 @_silgen_name("arrayProbe") func arrayProbe(_ n: Int) -> Int
                 @_silgen_name("indexed") func indexed(_ i: Int) -> Int
+                @_silgen_name("chooseCell") func chooseCell(_ occupied: Int, _ turn: Int) -> Int
+                @_silgen_name("pairCopy") func pairCopy(_ n: Int) -> Int
                 @_silgen_name("evaluation") func evaluation(_ i: Int) -> Int
                 @_silgen_name("visited") func visited(_ n: Int, _ mode: Int, _ op: Int) -> Int
                 @_silgen_name("lookup") func lookup(_ n: Int, _ row: Int, _ col: Int) -> Int

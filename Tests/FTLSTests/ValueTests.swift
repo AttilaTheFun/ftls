@@ -505,6 +505,44 @@ func rejectInvalidTuples(_ source: String) {
     }
 }
 
+@Test func boundedTupleArrays() throws {
+    let source = """
+        func pairs(_ n: Int) -> Int {
+            var entries: [(code: Int, active: Bool)] = [(1, true)]
+            entries.append((n, false))
+            let old = entries
+            entries[0] = (n, true)
+            entries[1].active = true
+            entries[1].0 += 2
+            let saved = old[1]
+            if saved.1 { return -1 }
+            return entries[0].code + saved.code + entries[1].0
+        }
+        """
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        _ = try fast.compile(source, to: target)
+        for body in [
+            "var a: [(Int, Bool)] = [(1, 2)]",
+            "var a: [(Int, Int)] = []; a.append((1, 2, 3))",
+            "var a: [(Int, Int)] = []; a.append(1)",
+            "var a: [(Int, Int)] = []; a[0].2 = 2",
+            "var a: [(Int, Bool)] = []; a[0].1 = 0",
+            "let a: [(Int, Int)] = [(0, 1)]; a[0].0 += 1",
+            "var a: [(x: Int, x: Int)] = []",
+            "var a: [(Int, Int?)] = []",
+            "var a: [(Int, (Int, Int))] = []",
+            "var a: [(Int, [Int])] = []",
+            "var a: [(Int, Int, Int, Int, Int, Int, Int, Int, Int)] = []"
+        ] {
+            #expect(throws: CompilerDiagnostic.self, "\(body)") {
+                try fast.compile("func f() { \(body) }", to: target)
+            }
+        }
+        _ = try fast.compile("func width(_ a: [(Int, Int, Int, Int, Int, Int, Int, Int)]) -> Int { a.count }",
+                             to: target)
+    }
+}
+
 @Test func standaloneRowSearches() throws {
     let input = """
         struct Row { let id: Int; var value: Int; let active: Bool }
