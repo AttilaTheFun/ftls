@@ -111,7 +111,9 @@ struct Parser: ~Copyable {
                 }
                 tree.recordMainActor(at: mainActor, declaration: token.offset)
             }
-            if isPublic && token.text != "func" && token.text != "enum" && token.text != "struct" && token.text != "protocol" { tree.publicTypeOffset = token.offset }
+            if isPublic && !["func", "enum", "struct", "protocol", "extension"].contains(token.text) {
+                tree.publicTypeOffset = token.offset
+            }
             switch token.text {
             case "macro":
                 throw error("user macro declarations and module resolution are unsupported")
@@ -420,6 +422,16 @@ struct Parser: ~Copyable {
             tree.recordInheritance(owner, at: type.offset, bases)
         }
         try require("{")
+        if ext && isPublic {
+            tree.publicExtensions.append((owner, type.offset))
+            while try !take("}") {
+                _ = try take("public")
+                guard token.text == "func" else { throw error("expected a public protocol extension method") }
+                try function(owner: owner, kind: .method, isPublic: true)
+                try separator()
+            }
+            return
+        }
         var fields: [NodeID] = []
         var hasInitializer = false
         while try !take("}") {

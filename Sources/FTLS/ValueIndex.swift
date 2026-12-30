@@ -400,7 +400,11 @@ struct ValueIndex: Sendable {
                 try layout(fileTypes[tree.file.name]?[record.name] ?? record.name, path: [])
             }
         }
+        let protocols = Set(trees.flatMap(\.protocols).map(\.name))
         for tree in trees {
+            for ext in tree.publicExtensions where !protocols.contains(ext.owner) {
+                throw tree.file.error(ext.offset, "expected a local public protocol for this extension")
+            }
             for fn in tree.readWriteProperties {
                 guard let flag = wordRecords[fn.owner]?.presenceFlag, flag.name == fn.name,
                       tree.records.contains(where: { $0.name == fn.owner }) else {
@@ -409,6 +413,10 @@ struct ValueIndex: Sendable {
             }
             for fn in tree.functions {
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
+                if protocols.contains(fn.owner) {
+                    try declareDefault(tree, fn)
+                    continue
+                }
                 try declare(tree, fn)
             }
         }
@@ -834,6 +842,29 @@ struct ValueIndex: Sendable {
             }
         }
         layouts[type] = layout
+    }
+
+    /// Self and the generic context are borrowed and unused. Leave these
+    /// functions out of overload lookup until we can pass that context.
+    private mutating func declareDefault(_ tree: FileTree, _ fn: Function) throws {
+        guard resolve(fn.owner, file: tree.file.name) == nil,
+              fn.kind == .method, fn.isPublic, tree.restrictions[fn.offset] == nil,
+              fn.parameters.isEmpty, !fn.isThrowing,
+              let result = Scalar.resolve(fn.result, target) else {
+            throw tree.file.error(fn.offset, "expected a public synchronous nullary protocol default")
+        }
+        // A bare call could resolve to a requirement before a global of
+        // the same name. Accept only closed scalar expressions for now.
+        var pending = [fn.body]
+        while let id = pending.popLast() {
+            switch tree[id].kind {
+            case .block, .exit, .integer, .boolean, .prefix, .binary, .conditional:
+                pending.append(contentsOf: tree.children(id))
+            default:
+                throw tree.file.error(Int(tree[id].offset), "expected a self-independent scalar protocol default")
+            }
+        }
+        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: [], result: .scalar(result)))
     }
 
     private mutating func declare(_ tree: FileTree, _ fn: Function) throws {

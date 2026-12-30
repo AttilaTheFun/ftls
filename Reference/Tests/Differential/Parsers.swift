@@ -330,6 +330,12 @@ func rejection(_ source: String) {
         }
         @MainActor public protocol Visitor {
             func visit(_ text: String)
+            func reset()
+            func ready() -> Bool
+        }
+        public extension Visitor {
+            func reset() {}
+            func ready() -> Bool { true }
         }
         @MainActor public protocol Source: AnyObject {
             var name: String { get }

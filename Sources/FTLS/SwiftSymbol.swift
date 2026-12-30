@@ -388,6 +388,19 @@ public enum SwiftSymbol {
         return "$s" + owner + identifier
     }
 
+    static func protocolDefault(module: String, owner: String, method: String, result: String) -> String? {
+        var words = Words()
+        guard let context = words.encode(module), let type = words.encode(owner),
+              let name = words.encode(method) else { return nil }
+        let suffix: String
+        switch result {
+        case "Void": suffix = "y"
+        case "Bool", "Int": suffix = "S" + standard(result)!
+        default: return nil
+        }
+        return "$s" + context + type + "PAAE" + name + suffix + "yF"
+    }
+
     static func enumContext(module: String, name: String) -> String? {
         var words = Words()
         return enumContext(module: module, name: name, words: &words)

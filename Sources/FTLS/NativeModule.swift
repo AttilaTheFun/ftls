@@ -188,7 +188,10 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
-        if let protocols { return protocols.contains(where: \.hasCallbacks) ? 85 : 84 }
+        if let protocols {
+            if protocols.contains(where: { $0.defaultMethods != nil }) { return 86 }
+            return protocols.contains(where: \.hasCallbacks) ? 85 : 84
+        }
         if records?.contains(where: { $0.hasPayload && $0.list != nil }) == true { return 83 }
         if records?.contains(where: { $0.hasPayload && $0.additionalEmbedded != nil }) == true { return 82 }
         if records?.contains(where: { record in
@@ -515,6 +518,17 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       SwiftSymbol.protocolContext(module: name, name: item.name) != nil else {
                     throw file.error(0, "unsupported or duplicate protocol '\(item.name)'")
                 }
+                if let methods = item.defaultMethods {
+                    guard !methods.isEmpty else { throw file.error(0, "empty protocol default list") }
+                    for method in methods {
+                        guard let req = item.defaultRequirement(method),
+                              let symbol = SwiftSymbol.protocolDefault(module: name, owner: item.name,
+                                                                      method: method, result: req.result),
+                              symbols.insert(symbol).inserted else {
+                            throw file.error(0, "invalid or duplicate protocol default '\(method)'")
+                        }
+                    }
+                }
             }
         }
         for fn in exports {
@@ -633,6 +647,12 @@ func isIdentifier(_ name: String) -> Bool {
 }
 
 private extension ProtocolDecl {
+    func defaultRequirement(_ method: String) -> Requirement? {
+        requirements.first {
+            $0.name == method && $0.parameters.isEmpty && !$0.getter && !$0.isAsync && !$0.isThrowing
+        }
+    }
+
     static let builtins: Set<String> = ["Bool", "String", "Double", "Float", "Int", "Int32", "Int64", "UInt", "UInt32", "UInt64"]
 
     /// Check decoded interfaces as well as parsed declarations. Only known
@@ -712,7 +732,18 @@ private extension ProtocolDecl {
             if req.result != "Void" { text += " -> " + type(req.result) }
             text += "\n"
         }
-        return text + "}\n"
+        text += "}\n"
+        if let methods = defaultMethods {
+            text += "extension `\(name)` {\n"
+            for method in methods {
+                guard let req = defaultRequirement(method) else { continue }
+                text += "  " + isolation + "public func `\(method)`()"
+                if req.result != "Void" { text += " -> " + type(req.result) }
+                text += "\n"
+            }
+            text += "}\n"
+        }
+        return text
     }
 }
 
@@ -736,6 +767,8 @@ extension Index {
         var enumMembers: [String: [ModuleInterface.RawEnum.Member]] = [:]
         var initializers: Set<String> = []
         var slot = 0
+        var protocols = trees.flatMap(\.protocols)
+        let protocolIndices = Dictionary(uniqueKeysWithValues: protocols.indices.map { (protocols[$0].name, $0) })
         let namespaces = Set(trees.flatMap(\.publicNamespaces))
         for tree in trees {
             if module.enumBodies {
@@ -796,6 +829,17 @@ extension Index {
             }
             for fn in tree.functions {
                 defer { slot += 1 }
+                if let i = protocolIndices[fn.owner] {
+                    guard protocols[i].defaultRequirement(fn.name)?.result == fn.result,
+                          let symbol = SwiftSymbol.protocolDefault(module: module.name, owner: fn.owner,
+                                                                  method: fn.name, result: fn.result) else {
+                        throw tree.file.error(fn.offset, "unsupported or unmatched protocol default '\(fn.name)'")
+                    }
+                    declarations[slot].linkName = symbol
+                    if protocols[i].defaultMethods == nil { protocols[i].defaultMethods = [] }
+                    protocols[i].defaultMethods?.append(fn.name)
+                    continue
+                }
                 if fn.name == "==", let info = values?.functions[slot], let type = info.parameters.first?.type,
                    info.parameters.map(\.type) == [type, type], values?.nativeUnions[type.name] != nil {
                     throw tree.file.error(fn.offset, "custom equality on a public payload enum is unsupported")
@@ -1180,7 +1224,7 @@ extension Index {
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports,
                                      rawEnums: rawEnums, wordRecords: wordRecords,
                                      integerLabels: values?.integerInitializers.keys.sorted() ?? [], unions: unions,
-                                     protocols: trees.flatMap(\.protocols))
+                                     protocols: protocols)
         try result.validate()
         if let values {
             let localSymbols = Set(declarations.map(\.symbol))
