@@ -11,7 +11,9 @@ private struct Arguments {
         var gp: Reg = 0, fp: Reg = 0
         locations.reserveCapacity(signature.parameters.count)
         for (i, type) in signature.parameters.enumerated() {
-            if signature.nullableTags & (1 << i) != 0 {
+            if signature.context == .method && i == 0 {
+                locations.append(.register(20))
+            } else if signature.nullableTags & (1 << i) != 0 {
                 // NativeModule checks that the payload is passed entirely
                 // in registers. The string's object word follows the count.
                 let object = gp + (signature.parameters[i + 1] == .u64 ? 1 : 0)
@@ -51,11 +53,13 @@ private struct Frame {
     var savesLink = false
     var incoming: Arguments
     var savedResultPointer: Int?
+    var savedSelf: Int?
 
     init(_ body: borrowing Body, signature: Signature, index: Index, platform: ARM64Platform) {
         incoming = Arguments(signature, platform)
         localCount = body.locals.count
         var depth = 0, peak = 0
+        var callsMethod = false
         var controls: [Bool] = []
         for op in body.code {
             switch op {
@@ -75,6 +79,7 @@ private struct Frame {
             case .call(let slot):
                 savesLink = true
                 let callee = index.signature(slot)
+                if callee.context == .method { callsMethod = true }
                 outgoing = max(outgoing, Arguments(callee, platform).stackBytes)
                 depth -= callee.parameters.count
                 depth += callee.resultCount
@@ -89,7 +94,11 @@ private struct Frame {
                 homes.append(nil)
                 continue
             }
-            if !savesLink && type.floating && fp < 8 {
+            if signature.context == .method && i == 0 {
+                // Keep x0 available for the first explicit parameter.
+                homes.append(nil)
+                stacked = true
+            } else if !savesLink && type.floating && fp < 8 {
                 homes.append(fp)
                 fp += 1
             } else if !savesLink && signature.nullableTags == 0 && !type.floating && gp < 8 {
@@ -101,7 +110,7 @@ private struct Frame {
             }
         }
         if stacked && !savesLink && !signature.indirectResult && body.optimizeSelection && signature.nullableTags == 0 &&
-           body.packedCount == 0 && body.locals.allSatisfy({ !$0.floating }) {
+           signature.context != .method && body.packedCount == 0 && body.locals.allSatisfy({ !$0.floating }) {
             if let reused = Self.reuseRegisters(body, parameters: signature.parameters.count) {
                 homes = reused
                 stacked = false
@@ -113,6 +122,10 @@ private struct Frame {
         }
         if savesLink && signature.indirectResult {
             savedResultPointer = outgoing + localCount * 8
+            localCount += 1
+        }
+        if callsMethod {
+            savedSelf = outgoing + localCount * 8
             localCount += 1
         }
         let spill = savesLink || peak > Frame.registers
@@ -392,6 +405,7 @@ struct ARM64: ~Copyable {
                 code.emit(0x91400000 | UInt32(pointer * 33) | UInt32(offset >> 12) << 10)
             }
         }
+        if callee.context == .method { code.access(20, .nativeUInt, frame.savedSelf!, load: false) }
         for (i, location) in arguments.locations.enumerated() where callee.recordBuffer == nil {
             let type = callee.parameters[i]
             let reg = read(first + i)
@@ -430,6 +444,7 @@ struct ARM64: ~Copyable {
             code.calls.append(.init(offset: code.words.count * 4, symbol: slot))
             code.emit(0x94000000)
             if callee.context == .willThrow { code.emit(0xaa1f03f5) }
+            if callee.context == .method { code.access(20, .nativeUInt, frame.savedSelf!, load: true) }
             if callee.context == .instance {
                 code.access(20, .nativeUInt, 0, load: true)
                 code.adjustStack(16, allocate: false)

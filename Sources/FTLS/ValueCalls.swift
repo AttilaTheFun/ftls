@@ -66,11 +66,12 @@ extension ValueChecker {
     }
 
     private func importedCall(_ name: String, _ args: [Argument], from module: String? = nil,
-                              at id: NodeID) throws -> Value? {
+                              receiver: Value? = nil, at id: NodeID) throws -> Value? {
         var match: Int?
         for slot in index.imports.indices {
             let item = index.imports[slot]
             guard item.name == name, module == nil || item.module == module,
+                  item.referenceAPI?.classOwner == receiver?.type.name,
                   item.visible(in: tree) else { continue }
             guard match == nil else { throw error(id, "ambiguous import '\(name)'") }
             match = slot
@@ -86,6 +87,7 @@ extension ValueChecker {
                 return try require(arg.value, type)
             }
             guard let output = resolve(api.result) else { throw error(id, "unknown imported result '\(api.result)'") }
+            if let receiver { push(receiver) }
             for value in inputs { push(value) }
             body.code.append(.call(index.functions.count + slot))
             let result = allocate(output)
@@ -979,6 +981,10 @@ extension ValueChecker {
                     for i in 1..<count { body.code += [.get(value.first + i), .binary(.add, s)] }
                     return scalar(s)
                 }
+            }
+            if case .object(let owner) = value.type, let entry = index.classes[owner],
+               let result = try importedCall(owner + "." + name, args, from: entry.module, receiver: value, at: id) {
+                return result
             }
             return try invoke(name, value.type, value, place(base), args, context: context, at: id)
         case .subscriptCall:

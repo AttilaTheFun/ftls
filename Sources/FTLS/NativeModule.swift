@@ -32,7 +32,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         var classBound: Bool?
         var classModules: [String: String]?
         var throwing: Bool?
-        var qualifiedName: String { enumOwner.map { $0 + "." + name } ?? name }
+        var classOwner: String?
+        var qualifiedName: String { (enumOwner ?? classOwner).map { $0 + "." + name } ?? name }
 
         public init(name: String, labels: [String], parameters: [String], result: String, symbol: String,
                     enumOwner: String? = nil) {
@@ -60,12 +61,19 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     if type == "Int" { return .nativeInt }
                     return nil
                 }
-                let inputs = parameters.compactMap(lane)
-                guard inputs.count == parameters.count, let output = lane(result) else { return nil }
-                return Signature(parameters: inputs, result: output, moreResults: throwing == true ? [.nativeUInt] : [],
-                                 swiftError: throwing == true)
+                var inputs = parameters.compactMap(lane)
+                guard inputs.count == parameters.count,
+                      let output = result == "Void" && classOwner != nil ? Scalar.void : lane(result) else { return nil }
+                if let classOwner {
+                    guard classes[classOwner] != nil, throwing == nil else { return nil }
+                    inputs.insert(.nativeUInt, at: 0)
+                }
+                var signature = Signature(parameters: inputs, result: output, moreResults: throwing == true ? [.nativeUInt] : [],
+                                          swiftError: throwing == true)
+                if classOwner != nil { signature.context = .method }
+                return signature
             }
-            guard throwing == nil else { return nil }
+            guard throwing == nil, classOwner == nil else { return nil }
             if borrowedProtocol != nil {
                 guard platform == .linux, labels == ["_"], result == "Bool", enumOwner == nil,
                       name != "_", isIdentifier(name) else { return nil }
@@ -223,6 +231,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if exports.contains(where: { $0.classOwner != nil }) { return 115 }
         if classes?.contains(where: { $0.mutable == true }) == true { return 114 }
         if exports.contains(where: { $0.classModules != nil }) { return 113 }
         if classes != nil { return 112 }
@@ -667,18 +676,24 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         var classOrigins = Dictionary(uniqueKeysWithValues: (rootClasses ?? []).map { ($0.name, name) })
         for fn in exports {
             if let classes = fn.classModules {
+                if let owner = fn.classOwner {
+                    guard let item = rootClasses?.first(where: { $0.name == owner }),
+                          item.field != fn.name, classes[owner] == name, RootClass.accepts(fn.name) else {
+                        throw file.error(0, "invalid class method '\(fn.qualifiedName)'")
+                    }
+                }
                 for (type, origin) in classes {
                     guard isIdentifier(origin), isIdentifier(type), origin != "Swift", origin != "_", origin != type,
                           !["String", "Optional", "Array", "Dictionary", "Swift"].contains(type),
                           RootClass.accepts(type), Scalar.resolve(type, .arm64(.linux)) == nil,
-                          fn.parameters.contains(type) || fn.result == type,
+                          fn.parameters.contains(type) || fn.result == type || fn.classOwner == type,
                           classOrigins[type] == origin || (origin != name && classOrigins[type] == nil && !owners.contains(type))
                     else { throw file.error(0, "invalid class origin '\(type)'") }
                     classOrigins[type] = origin
                 }
                 guard SwiftSymbol.encode(module: name, enumOwner: nil, name: fn.name, labels: fn.labels,
-                                         parameters: fn.parameters, result: fn.result, classes: classes,
-                                         throwing: fn.throwing == true) == fn.symbol else {
+                                         parameters: fn.parameters, result: fn.result, instance: fn.classOwner != nil,
+                                         classes: classes, throwing: fn.throwing == true, classOwner: fn.classOwner) == fn.symbol else {
                     throw file.error(0, "invalid class function symbol '\(fn.name)'")
                 }
             }
@@ -744,7 +759,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             text += "final public class `\(item.name)` {\n"
             let binding = item.mutable == true ? "var" : "let"
             text += "  final public \(binding) `\(item.field)`: \(type)\n"
-            text += "  public init(_ value: \(type))\n  deinit\n}\n"
+            text += "  public init(_ value: \(type))\n"
+            for method in exports where method.classOwner == item.name { text += declaration(method, member: true) }
+            text += "  deinit\n}\n"
         }
         for item in unions ?? [] { text += item.declarations }
         for record in wordRecords ?? [] {
@@ -801,13 +818,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 return "\(label) p\(i): \(spelling(type))"
             }.joined(separator: ", ")
             let prefix = member ? "  " : ""
-            let modifier = member ? "static " : ""
+            let modifier = fn.classOwner != nil ? "final " : member ? "static " : ""
             let isolation = fn.mainActor == true ? "@_Concurrency.MainActor " : ""
             let effect = fn.throwing == true ? " throws" : ""
-            return prefix + "@_silgen_name(\"\(fn.symbol)\")\n" +
+            let symbol = fn.classOwner == nil ? prefix + "@_silgen_name(\"\(fn.symbol)\")\n" : ""
+            return symbol +
                 prefix + isolation + "public \(modifier)func `\(fn.name)`(\(args))\(effect) -> \(spelling(fn.result))\n"
         }
-        for fn in exports {
+        for fn in exports where fn.classOwner == nil {
             if let owner = fn.enumOwner {
                 guard emitted.insert(owner).inserted else { continue }
                 text += "public enum `\(owner)` {\n"
@@ -1435,13 +1453,22 @@ extension Index {
                     continue
                 }
                 let owner = fn.kind == .typeMethod && namespaces.contains(fn.owner) ? fn.owner : nil
+                let classOwner = fn.kind == .finalMethod ? fn.owner : nil
                 var classes: [String: String] = [:]
+                if let classOwner {
+                    guard let entry = values?.classes[classOwner], entry.module == module.name,
+                          entry.item.field != name, RootClass.accepts(name) else {
+                        throw tree.file.error(fn.offset, "invalid class method '\(fn.name)'")
+                    }
+                    classes[classOwner] = module.name
+                }
                 for type in types + [fn.result] {
                     if let entry = values?.classes[type] { classes[type] = entry.module }
                 }
                 let mangled = SwiftSymbol.encode(module: module.name, enumOwner: owner, name: name,
                                                  labels: labels, parameters: types, result: fn.result,
-                                                 classes: classes, throwing: fn.isThrowing)
+                                                 instance: classOwner != nil, classes: classes,
+                                                 throwing: fn.isThrowing, classOwner: classOwner)
                 if owner != nil && mangled == nil {
                     throw tree.file.error(fn.offset, "unsupported Swift static method symbol")
                 }
@@ -1452,12 +1479,14 @@ extension Index {
                 if !classes.isEmpty {
                     guard mangled != nil else { throw tree.file.error(fn.offset, "unsupported class function name") }
                     item.classModules = classes
+                    item.classOwner = classOwner
                     item.throwing = fn.isThrowing ? true : nil
                 }
                 if values?.functions[slot].borrowedGetter?.layout == .classBound { item.classBound = true }
                 let managed = (types + [fn.result]).contains { $0 == "String" || $0 == "String?" || $0.first == "[" }
                 guard module.runtime || !managed,
-                      module.enumBodies || fn.kind == .free || owner != nil, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
+                      module.enumBodies || fn.kind == .free || owner != nil || classOwner != nil,
+                      fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),
                       let signature = item.signature(on: platform), signature.parameters == lowered.parameters,
                       signature.result == lowered.result, signature.moreResults == lowered.moreResults else {
                     throw tree.file.error(fn.offset, "expected a supported native function signature and no default arguments")

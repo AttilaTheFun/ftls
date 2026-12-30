@@ -99,7 +99,7 @@ struct Callable: Sendable {
 
     var receiver: ValueType? {
         switch function.kind {
-        case .method, .mutatingMethod, .getter, .subscriptGetter, .deinitializer: owner
+        case .method, .mutatingMethod, .getter, .subscriptGetter, .deinitializer, .finalMethod: owner
         default: nil
         }
     }

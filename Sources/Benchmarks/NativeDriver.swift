@@ -1206,6 +1206,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     try verifyReferenceCalls(temp, driver)
     try verifyClassAccess(temp, driver)
     try verifyClassDestruction(temp, driver)
+    try verifyFinalMethods(temp, driver)
     try verifyRawEnums(root, temp, driver)
     #endif
 }

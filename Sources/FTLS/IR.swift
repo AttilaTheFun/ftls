@@ -51,7 +51,7 @@ struct Signature: Hashable, Sendable {
     var swiftTuple = false
     // The last logical operand of a class entry is Swift self (x20).
     // A throwing call carries a second result through swifterror (x21).
-    enum Context: Hashable, Sendable { case instance, willThrow }
+    enum Context: Hashable, Sendable { case instance, method, willThrow }
     var context: Context?
     var swiftError = false
     // A native record array operation passes a contiguous slice of the
@@ -195,7 +195,8 @@ struct Index: Sendable {
             for node in tree.enumerations where tree.text(node) == "Int" || classSources[tree.text(node)] != nil {
                 throw tree.file.error(Int(tree[node].offset), "enum conflicts with class layout")
             }
-            for fn in tree.functions where classSources[fn.owner] != nil && fn.kind != .deinitializer {
+            for fn in tree.functions where classSources[fn.owner] != nil &&
+                fn.kind != .deinitializer && fn.kind != .finalMethod {
                 throw tree.file.error(fn.offset, "unsupported extension member '\(fn.owner).\(fn.name)'")
             }
         }

@@ -435,7 +435,19 @@ struct Parser: ~Copyable {
         guard token.text == "}" else { throw error("unsupported initializer statement '\(token.text)'") }
         try require("}")
         try separator()
-        if token.text == "deinit" {
+        var destroyed = false
+        while token.text != "}" {
+            if try take("public") {
+                _ = try take("final")
+                guard token.text == "func" else { throw error("expected a public instance method") }
+                try function(owner: owner.text, kind: .finalMethod, isPublic: true)
+                try separator()
+                continue
+            }
+            guard !destroyed, token.text == "deinit" else {
+                throw error("unsupported additional class member '\(token.text)'")
+            }
+            destroyed = true
             let start = token.offset
             try advance()
             guard token.text == "{" else { throw error("expected a synchronous deinit body") }
@@ -444,7 +456,6 @@ struct Parser: ~Copyable {
                                            body: body, owner: owner.text, kind: .deinitializer, endOffset: blockEnd))
             try separator()
         }
-        guard token.text == "}" else { throw error("unsupported additional class member '\(token.text)'") }
         try require("}")
         tree.recordClass(RootClass(name: owner.text, field: field.text, type: type.text, mutable: mutable),
                          at: owner.offset, fieldType: type.offset)
