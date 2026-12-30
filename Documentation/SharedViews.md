@@ -695,8 +695,11 @@ by `nextID += 1` uses the original ID. The index in `tiles[selected] = …`
 is a zero-based position, independent of the row's ID. Fields accept
 the same literals and omitted defaults as a full replacement, plus
 matching Int, Bool or optional enum state. An index accepts an Int
-literal or Int state. A read of a slot already assigned in this action
-is refused. Each slot can still be written only once per action.
+literal or Int state. If an earlier statement assigned a scalar used
+by a row edit, the edit sees the new value. Moving `nextID += 1`
+before the append above therefore gives the tile the incremented ID.
+The guest keeps those results in private Wasm locals until every check
+passes. Each slot can still be written only once per action.
 
 Before writing anything the guest checks the current count, field
 ranges, key uniqueness and scalar inputs. An append needs room in both

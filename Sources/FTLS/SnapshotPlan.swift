@@ -252,23 +252,29 @@ struct SnapshotPlan: Sendable {
         // An absent index appends at the checked end of the current bank.
         let index: Source?
         let fields: [Source]
+        // Five cursor and bounds locals precede scalar results in an action.
+        static let scratchCount = 5
+        let forwarded: [Int]
     }
 
     private func rowEdit(_ mutation: NodeID, record: FileTree.LiveView.Record, live: FileTree.LiveView,
                          earlier: ArraySlice<Int>, tree: FileTree) throws -> RowEdit {
+        var forwarded: [Int] = []
         func input(_ id: NodeID, as expected: FileTree.LiveView.Record.Field) throws -> Source {
             let offset = Int(tree[id].offset)
             if tree[id].kind == .reference, tree.text(id) != "nil" {
                 guard let slot = live.slots.firstIndex(where: { $0.name == tree.text(id) }) else {
                     throw file.error(offset, "expected a literal or a stored state value")
                 }
-                guard !earlier.contains(slot) else {
-                    throw file.error(offset, "cannot read an earlier update to '\(tree.text(id))' in this action")
-                }
                 switch (expected, live.slots[slot].kind) {
                 case (.int, .int), (.bool, .bool): break
                 case (.optionalEnum(let a, let x), .optionalEnum(let b, let y)) where a == b && x == y: break
                 default: throw file.error(offset, "state type does not match the record input")
+                }
+                if earlier.contains(slot) {
+                    let position = forwarded.firstIndex(of: slot) ?? forwarded.count
+                    if position == forwarded.count { forwarded.append(slot) }
+                    return .computed(RowEdit.scratchCount + position)
                 }
                 return .state(slot)
             }
@@ -281,7 +287,7 @@ struct SnapshotPlan: Sendable {
         try memberwise(element, record: record, tree: tree) { field, value in
             fields[field] = try input(value, as: record.fields[field].type)
         }
-        return RowEdit(index: index, fields: fields)
+        return RowEdit(index: index, fields: fields, forwarded: forwarded)
     }
 
     private func memberwise(_ element: NodeID, record: FileTree.LiveView.Record, tree: FileTree,
