@@ -868,6 +868,10 @@ struct ValueIndex: Sendable {
         guard let decl, target == .arm64(.linux), resolve(name, file: tree.file.name) == nil else {
             throw unsupported("unknown or imported protocol")
         }
+        // Today only AnyObject and Sendable bases are allowed, and
+        // requirements carry no isolation of their own. Resolve inherited
+        // and per-requirement isolation here before admitting refinements
+        // or @MainActor / nonisolated members.
         if decl.mainActor && fn.mainActorOffset == nil {
             throw tree.file.error(fn.offset, "reading a @MainActor requirement of '\(name)' requires a @MainActor function")
         }

@@ -1467,7 +1467,7 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
         """)
     let model = try write("Connection.swift", """
         import Network
-        @MainActor public final class Connection: Status {
+        @MainActor public class Connection: Status {
             public init() {}
             public var onChange: (@MainActor () -> Void)?
             public var flag = false
@@ -1478,6 +1478,9 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
                 return flag
             }
         }
+        public final class Inverted: Connection {
+            public override var online: Bool { !super.online }
+        }
         """)
     let client = try write("Use.swift", """
         import Network
@@ -1485,9 +1488,14 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
         \u{40}main struct Run {
             @MainActor static func main() {
                 precondition(MemoryLayout<any Status>.size == \(classBound ? 2 : 5) * MemoryLayout<Int>.size)
+                check(false)
+                check(true)
+                print("isolated")
+            }
+            @MainActor @inline(never) static func check(_ inverted: Bool) {
                 weak var observed: Connection?
                 do {
-                    let connection = Connection()
+                    let connection = inverted ? Inverted() : Connection()
                     observed = connection
                     let value: any Status = connection
                     withExtendedLifetime(value) {
@@ -1495,14 +1503,13 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
                         for index in 1...32 {
                             connection.flag.toggle()
                             let result = active(value)
-                            precondition(result == connection.flag && connection.reads == index)
+                            precondition(result == (connection.flag != inverted) && connection.reads == index)
                         }
                         let after = _getRetainCount(connection)
                         precondition(before == after)
                     }
                 }
                 precondition(observed == nil)
-                print("isolated")
             }
         }
         """)
