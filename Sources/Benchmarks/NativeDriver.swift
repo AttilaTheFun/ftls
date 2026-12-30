@@ -2558,6 +2558,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             func subscribe(samples: @escaping @Sendable ([Float]) -> Void,
                            level: @escaping @MainActor @Sendable (Double) -> Void) async throws
             func deliver()
+            func reset()
+            func capacity() -> Int
+        }
+        public extension Visitor {
+            func reset() {}
+            func capacity() -> Int { 6 * 7 }
         }
         @MainActor public protocol Source: AnyObject {
             var name: String { get }
@@ -2566,7 +2572,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         public protocol Marker: Sendable {
             func score(_ value: Double) -> Double
+            func enabled() -> Bool
         }
+        public extension Marker { func enabled() -> Bool { true } }
         """)
     try verifyCallbackModes(dir, driver)
     try write("BundlePair.swift", """
@@ -2614,12 +2622,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     }
     try run(["swiftc", "-frontend", "-compile-module-from-interface", interface, "-module-name", "WireABI",
              "-o", path("WireABI.swiftmodule")])
-    // A stock caller must observe isolation from the FTLS interface,
-    // even when the protocol has no method bodies in this module.
+    // A stock caller must observe isolation even for the default body.
     try write("OffActor.swift", """
         import WireABI
         func publish(_ visitor: any Visitor) {
             visitor.visit("outside")
+            visitor.reset()
         }
         """)
     let offActor = Process()
@@ -2631,8 +2639,8 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     let diagnostic = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     offActor.waitUntilExit()
     guard offActor.terminationReason == .exit, offActor.terminationStatus == 1,
-          diagnostic.contains("main actor-isolated"), diagnostic.contains("visit") else {
-        throw Failure("expected main actor isolation on Visitor.visit, got \(diagnostic)")
+          diagnostic.contains("main actor-isolated"), diagnostic.contains("visit"), diagnostic.contains("reset") else {
+        throw Failure("expected main actor isolation on Visitor.visit and reset, got \(diagnostic)")
     }
     // Escape the entry attribute so SwiftPM sees only the benchmark driver as the entry point.
     try write("Dispatch.swift", """
@@ -2658,11 +2666,19 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             }
         }
         struct Plus: Marker { func score(_ value: Double) -> Double { value + 1 } }
+        struct Disabled: Marker {
+            func score(_ value: Double) -> Double { value }
+            func enabled() -> Bool { false }
+        }
         \u{40}main enum Run {
             @MainActor @inline(never) static func test(_ object: Any, _ marker: Any) async throws {
                 guard let visitor = object as? any Visitor, let source = object as? any Source,
                       let plus = marker as? any Marker else { fatalError("protocol cast") }
                 visitor.visit("changed")
+                visitor.reset()
+                precondition(visitor.capacity() == 42 && plus.enabled())
+                let disabled: any Marker = Disabled()
+                precondition(!disabled.enabled())
                 var received = 0.0
                 try await visitor.subscribe(samples: { precondition($0 == [0.25, 0.5]) },
                                             level: { received = $0 })

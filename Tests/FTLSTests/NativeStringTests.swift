@@ -1206,6 +1206,79 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func protocolDefaultBodies() throws {
+    let compiler = Compiler(module: NativeModule("Services", runtime: true))
+    let decl = "@MainActor public protocol Sink { func flush() ; func capacity() -> Int }"
+    let methods = """
+        public extension Sink {
+            func flush() {}
+            func capacity() -> Int { return 6 * 7 }
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Methods.swift", source: methods))
+    session.update(SourceFile(name: "Sink.swift", source: decl))
+    let first = try session.compile(to: .arm64(.linux)).bytes
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 86)
+    #expect(api.exports.isEmpty)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("extension `Sink` {"))
+    #expect(declarations.contains("@_Concurrency.MainActor public func `capacity`() -> Swift.Int"))
+    var count = 0
+    try session.emitObjects { path, bytes in
+        count += 1
+        let object = String(decoding: bytes, as: UTF8.self)
+        #expect(object.contains("$s8Services4SinkMp") == (path == "Sink.swift"))
+        #expect(object.contains("$s8Services4SinkPAAE5flushyyF") == (path == "Methods.swift"))
+        #expect(object.contains("$s8Services4SinkPAAE8capacitySiyF") == (path == "Methods.swift"))
+    }
+    #expect(count == 2)
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for replacement in ["[]", "[\"flush\",\"flush\"]", "[\"missing\"]"] {
+        let changed = json.replacingOccurrences(of: "[\"flush\",\"capacity\"]", with: replacement)
+        #expect(changed != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let edit = methods.replacingOccurrences(of: "6 * 7", with: "9")
+    session.update(SourceFile(name: "Methods.swift", source: edit))
+    let edited = try session.compile(to: .arm64(.linux)).bytes
+    #expect(edited != first)
+    let fresh = try compiler.compile(sources: [SourceFile(name: "Methods.swift", source: edit),
+                                               SourceFile(name: "Sink.swift", source: decl)], to: .arm64(.linux))
+    #expect(edited == fresh.bytes)
+    session.update(SourceFile(name: "Methods.swift", source: ""))
+    _ = try session.compile(to: .arm64(.linux))
+    let removed = session.moduleInterface
+    #expect(removed?.version == 84)
+    for invalid in [
+        "func flush() {} ; func flush() {}",
+        "func other() {}",
+        "func flush(_ value: Int) {}",
+        "func flush() throws {}",
+        "static func flush() {}",
+        "private func flush() {}",
+        "func capacity() -> Bool { true }",
+        "func capacity() -> Int { self.capacity() }",
+        "func capacity() -> Int { capacity() }",
+        "func capacity() -> Int { true }",
+    ] {
+        let source = decl + "\npublic extension Sink { " + invalid + " }"
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+    }
+    for source in [
+        decl + "\n" + methods + "\npublic func leak() -> Int { capacity() }",
+        decl + "\nextension Sink { func flush() {} }",
+        "public protocol P { func run() async }\npublic extension P { func run() {} }",
+        "public protocol P { func run() throws }\npublic extension P { func run() {} }",
+        "public protocol P { var run: Int { get } }\npublic extension P { func run() -> Int { 2 } }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
+    }
+}
+
 @Test func publicProtocolDescriptors() throws {
     let source = """
         @MainActor public protocol Visitor {

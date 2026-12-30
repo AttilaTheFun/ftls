@@ -198,6 +198,9 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     public let mainActor: Bool
     public let bases: [String]
     public let requirements: [Requirement]
+    /// Public extension implementations, populated when the module joins
+    /// declarations across files. Only nullary requirements are eligible.
+    public var defaultMethods: [String]?
 
     public var hasCallbacks: Bool {
         requirements.contains { $0.callbackProperty != nil || $0.parameters.contains { $0.callback != nil } }
@@ -213,6 +216,7 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
 
 public struct FileTree: Sendable {
     public var protocols: [ProtocolDecl] = []
+    public var publicExtensions: [(owner: String, offset: Int)] = []
     public var directives: [Directive] = []
     public let file: SourceFile
     /// UTF-8 offsets of the attribute and the declaration keyword. Keep

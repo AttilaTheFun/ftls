@@ -180,7 +180,8 @@ private struct Adapter: ~Copyable {
             return
         }
         tree.needsValues = true
-        if !item.item.is(EnumDeclSyntax.self), !item.item.is(StructDeclSyntax.self), item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" {
+        if !item.item.is(EnumDeclSyntax.self), !item.item.is(StructDeclSyntax.self),
+           !item.item.is(ExtensionDeclSyntax.self), item.item.firstToken(viewMode: .sourceAccurate)?.text == "public" {
             tree.publicTypeOffset = item.offset
         }
         if let module = item.item.as(ImportDeclSyntax.self) {
@@ -197,7 +198,22 @@ private struct Adapter: ~Copyable {
         } else if let record = item.item.as(StructDeclSyntax.self) {
             try structure(record, parent: "")
         } else if let ext = item.item.as(ExtensionDeclSyntax.self) {
+            guard ext.inheritanceClause == nil else { throw error(ext, "extension conformances are unsupported") }
             var owner = ext.extendedType.trimmedDescription
+            if ext.modifiers.contains(where: { $0.name.text == "public" }) {
+                guard ext.modifiers.count == 1, ext.genericWhereClause == nil else {
+                    throw error(ext, "expected an unconstrained public protocol extension")
+                }
+                tree.publicExtensions.append((owner, ext.extendedType.offset))
+                for member in ext.memberBlock.members {
+                    guard let fn = member.decl.as(FunctionDeclSyntax.self),
+                          fn.modifiers.allSatisfy({ $0.name.text == "public" }) else {
+                        throw error(member, "expected a public protocol extension method")
+                    }
+                    try function(fn, owner: owner, publicDefault: true)
+                }
+                return
+            }
             if let clause = ext.genericWhereClause {
                 guard let condition = clause.requirements.first?.requirement.as(SameTypeRequirementSyntax.self),
                       clause.requirements.count == 1, condition.leftType.trimmedDescription == (owner == "Array" ? "Element" : "Scalar") else {
@@ -561,7 +577,7 @@ private struct Adapter: ~Copyable {
         return true
     }
 
-    mutating func function(_ fn: FunctionDeclSyntax, owner: String, topLevel: Bool = false) throws {
+    mutating func function(_ fn: FunctionDeclSyntax, owner: String, topLevel: Bool = false, publicDefault: Bool = false) throws {
         guard let body = fn.body, fn.genericParameterClause == nil,
               fn.genericWhereClause == nil, topLevel || fn.attributes.isEmpty,
               fn.modifiers.allSatisfy({ ["public", "private", "fileprivate", "static", "mutating"].contains($0.name.text) }) else {
@@ -581,7 +597,7 @@ private struct Adapter: ~Copyable {
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
             parameters: parameters, result: result, body: code, owner: owner, kind: kind,
             endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
-            isPublic: fn.modifiers.contains { $0.name.text == "public" }, isThrowing: try throwing(fn.signature)))
+            isPublic: publicDefault || fn.modifiers.contains { $0.name.text == "public" }, isThrowing: try throwing(fn.signature)))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {

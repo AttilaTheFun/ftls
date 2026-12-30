@@ -4731,3 +4731,47 @@ ConnectForm frames and four clients matched. The compiler suite passed
 passed the Linux ARM64
 and independent Wasm checks. The two uncached Bazel targets and the
 separate worker check passed.
+
+### Visor approval status on the first read
+
+At Visor `a382febf` the language-mode check matched 17 of 18 first
+reads. Only the mixed transcript lacked “Waiting for approval” on
+the model refusal. The previous nine comparisons and the callback
+run had matched on that screen. The pending Bash command, Deny and
+Allow were already present. Both executables produced both screen
+hashes without instrumentation. The named-phase pilot matched in
+eight pairs and the final pair.
+
+First reads missing that line on the same two language-mode binaries
+are listed separately because scheduling and instrumentation varied.
+
+| Launch conditions | Stock | Mixed |
+| --- | ---: | ---: |
+| Idle, alternating from stock | 0/48 | 2/48 |
+| Idle, reversed | 0/48 | 4/48 |
+| One CPU | 4/16 | 3/16 |
+| One CPU with a busy neighbour | 2/16 | 7/16 |
+| One CPU, two reads per process | 1/16 | 7/16 |
+| LLDB, frame and turn stops | 0/30 | 0/30 |
+| LLDB, label stop on one CPU | 0/16 | 0/16 |
+| Same with a busy neighbour | 4/12 | 3/12 |
+| Busy neighbour, chat, turn and label stops | 7/10 | 5/10 |
+
+None of the measured intervals explained the idle difference of
+0/96 versus 6/96. The mixed first frame came earlier in 15 of 30
+pairs and its gap to the turn was longer in 17 of 30. The respective
+median gaps were 58.76 ms stock and 59.34 ms mixed. LLDB affects
+scheduling. In the uninstrumented two-read series, all eight delayed
+labels appeared on the second read without further input.
+
+The session applies the waiting turn before the approval. AgentScreen
+computes activity when constructing chat, while the composer reads
+pendingApproval later in its own closure. The row uses the supplied
+label directly. In all 12 early replies in the last series the chat
+was built before the turn update. The first response was already
+written when chat selected the approval string. All 12 showed the
+label on the next read. The other eight selected it before output.
+FTLS supplies TurnState, its JSON and precedence extensions and
+TurnWait in the mixed build. Stock Swift supplies the session, the
+words switch and the views in both. Visor and Isomer have the finding.
+Keep the raw first reads alongside the named phases.
