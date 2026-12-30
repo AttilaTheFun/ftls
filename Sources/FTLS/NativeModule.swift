@@ -242,6 +242,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if records?.contains(where: { record in
+            record.members?.contains { member in
+                if case .optionalStringPair = member.form { return true }
+                return false
+            } == true
+        }) == true { return 121 }
         if classes?.contains(where: { $0.staticInstances != nil }) == true { return 120 }
         if classes?.contains(where: \.hasDefaults) == true { return 119 }
         if exports.contains(where: { $0.usesStringDictionary || ($0.storedText == true && $0.result == "[String]") }) {

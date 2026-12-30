@@ -16,7 +16,7 @@ enum StringOperation: String, CaseIterable {
     case dropWhitespace, splitSlice, splitWhitespace, replacing, prefix, subset
     case characterAt, nextCharacter, isASCII, isLetter, isNumber, trimWhitespace
     case percentEncode, percentDecode, replaceOccurrences, limitedSplit, utf8Count
-    case components, previousCharacter, sliceBounds
+    case components, previousCharacter, sliceBounds, splitOmitting
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
@@ -24,6 +24,7 @@ enum StringOperation: String, CaseIterable {
         switch self {
         case .sliceTail, .removeFirstSlice: return Signature(parameters: string, result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .limitedSplit: return Signature(parameters: string + string + [.nativeInt], result: .nativeUInt)
+        case .splitOmitting: return Signature(parameters: string + string + [.bool], result: .nativeUInt)
         case .percentEncode, .percentDecode:
             return Signature(parameters: self == .percentEncode ? string + string : string,
                              result: .bool, moreResults: string, nullableResult: true)
@@ -200,6 +201,16 @@ extension ValueChecker {
         return (text, try require(separator, .string))
     }
 
+    func splitOmission(_ split: NodeID) throws -> Value? {
+        let args = tree.children(split)
+        guard args.count == 3, let flag = args.last else { return nil }
+        guard tree[flag].kind == .argument, tree.text(flag) == "omittingEmptySubsequences",
+              let value = tree.children(flag).first else {
+            throw error(flag, "expected omittingEmptySubsequences")
+        }
+        return try require(value, .bool)
+    }
+
     func stringConversion(_ node: NodeID, at id: NodeID) throws -> Value {
         let parts = tree.children(node)
         // Materialize the first component as a String. Restrict the
@@ -207,18 +218,12 @@ extension ValueChecker {
         if tree[node].kind == .binary, tree.text(node) == "??", let lhs = parts.first,
            tree[lhs].kind == .member, tree.text(lhs) == "first", let split = tree.children(lhs).first,
            tree[split].kind == .invoke, let fallback = parts.last, tree[fallback].kind == .string {
-            let args = tree.children(split)
             guard let (text, delimiter) = try splitOperands(split, allowOmitFlag: true) else {
                 throw error(split, "expected String split with a separator")
             }
             let omit: Value
-            if args.count == 3, let flag = args.last {
-                guard tree[flag].kind == .argument, tree.text(flag) == "omittingEmptySubsequences",
-                      let value = tree.children(flag).first else {
-                    throw error(flag, "expected omittingEmptySubsequences")
-                }
-                omit = try require(value, .bool)
-            } else {
+            if let flag = try splitOmission(split) { omit = flag }
+            else {
                 body.code.append(.literal(.bool, 1))
                 omit = scalar(.bool)
             }

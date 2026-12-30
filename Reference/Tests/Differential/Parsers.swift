@@ -1796,6 +1796,31 @@ func applicationSources() throws {
     #expect(a == b)
 }
 
+@Test func recordStringPairWithSplitFlag() throws {
+    let source = """
+        public struct Fields: Equatable {
+            public let text: String
+            public init(text: String) { self.text = text }
+            public static func parse(_ text: String) -> (left: String, right: String)? {
+                let items = text.split(separator: "-", omittingEmptySubsequences: false).map(String.init)
+                guard items.count >= 2 else { return nil }
+                return (items[0], items[1])
+            }
+        }
+        public func tokens(_ text: String, _ omit: Bool) -> [String] {
+            text.split(separator: "-", omittingEmptySubsequences: omit).map(String.init)
+        }
+        """
+    let file = SourceFile(name: "Fields.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    #expect(try snapshot(native.parse(file)) == snapshot(reference.parse(file)))
+    let module = NativeModule("Tokens", runtime: true)
+    let config = Configuration(typeChecking: .compatible)
+    let a = try Compiler(configuration: config, parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(configuration: config, parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}
+
 @Test func storedArrayOfStringLiterals() throws {
     let source = """
         public struct Rule: Equatable {

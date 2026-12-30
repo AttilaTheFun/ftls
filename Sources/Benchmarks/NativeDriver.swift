@@ -3595,6 +3595,11 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         public struct Meter: Codable, Hashable {
             public static let units = ["m", "a long unit name with é", "", "m"]
             public static let empty: [String] = []
+            public static func parts(from input: String) -> (name: String, unit: String)? {
+                let fields = input.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+                guard fields.count > 1, !fields[0].isEmpty else { return nil }
+                return (fields[0], fields[1])
+            }
             public enum Scale: String, Codable { case low, high }
             public var label: String
             public var level: Double?
@@ -3611,6 +3616,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         """)
     try write("UnitReaders.swift", """
         public func remoteUnits() -> [String] { Meter.units }
+        public func readUnit(_ text: String) -> String? {
+            guard let fields = Meter.parts(from: text) else { return nil }
+            return fields.unit
+        }
         public func readDefault() -> [String] {
             Paths().paths
         }
@@ -4414,6 +4423,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(LinkName(long)?.name == long)
         precondition(FieldNames.defaultName == "a long static name")
         let units = remoteUnits()
+        let meterFields = Meter.parts(from: long + ":" + long)
+        precondition(meterFields?.name == long && meterFields?.unit == long)
+        precondition(Meter.parts(from: ":m") == nil && readUnit(long) == nil)
+        precondition(readUnit(long + "::m") == "" && readUnit("é:" + long) == long)
         precondition(units == ["m", "a long unit name with é", "", "m"] && Meter.empty.isEmpty)
         units.withUnsafeBufferPointer { first in
             for read in [Meter.units, localUnits(), remoteUnits()] {

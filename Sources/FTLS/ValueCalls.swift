@@ -447,8 +447,12 @@ extension ValueChecker {
                     pop(result)
                     return try acceptOwned(result, at: id)
                 }
-                if let (input, separator) = try splitOperands(base) {
-                    stringCall(.splitStrings, input, separator)
+                if let (input, separator) = try splitOperands(base, allowOmitFlag: true) {
+                    // The mapped result owns Strings, so no original slice
+                    // indices need to survive the split.
+                    if let flag = try splitOmission(base) {
+                        stringCall(.splitOmitting, input, separator, flag)
+                    } else { stringCall(.splitStrings, input, separator) }
                     let result = allocate(.array(.string))
                     pop(result)
                     return try acceptOwned(result, at: id)
