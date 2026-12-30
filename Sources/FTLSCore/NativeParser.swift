@@ -157,7 +157,7 @@ struct Parser: ~Copyable {
                 // precedence if the parser can resolve it without a second pass.
                 if try take(":") { try require("DefaultPrecedence") }
                 tree.operators.append(tree.append(.reference, at: op.offset, text: op.text))
-            default: try function(owner: "", kind: .free, isPublic: isPublic)
+            default: try function(owner: "", kind: .free, isPublic: isPublic, mainActorOffset: mainActor)
             }
             try separator(atTopLevel: true)
         }
@@ -511,7 +511,7 @@ struct Parser: ~Copyable {
         }
     }
 
-    mutating func function(owner: String, kind: Function.Kind, isPublic: Bool = false) throws {
+    mutating func function(owner: String, kind: Function.Kind, isPublic: Bool = false, mainActorOffset: Int? = nil) throws {
         let fn: Token
         if kind == .initializer || kind == .subscriptGetter {
             fn = token
@@ -537,7 +537,8 @@ struct Parser: ~Copyable {
         let body = try block()
         tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
                                        result: result, body: body, owner: owner, kind: kind,
-                                       endOffset: blockEnd, isPublic: isPublic, isThrowing: throwing))
+                                       endOffset: blockEnd, isPublic: isPublic, isThrowing: throwing,
+                                       mainActorOffset: mainActorOffset))
     }
 
     mutating func parameterList(_ fn: Token, kind: Function.Kind) throws -> [NodeID] {

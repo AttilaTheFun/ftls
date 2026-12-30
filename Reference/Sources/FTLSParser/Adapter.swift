@@ -144,9 +144,9 @@ private struct Adapter: ~Copyable {
             try protocolDeclaration(decl)
             return
         }
+        var mainActorOffset: Int?
         if let attributes = item.item.as(DeclSyntax.self)?.asProtocol(WithAttributesSyntax.self)?.attributes,
            !attributes.isEmpty {
-            var isolated = false
             for attr in attributes {
                 guard let attribute = attr.as(AttributeSyntax.self), attribute.leftParen == nil else {
                     throw error(attr, "unsupported declaration attribute")
@@ -161,8 +161,8 @@ private struct Adapter: ~Copyable {
                     continue
                 }
                 guard name == "MainActor" else { throw error(attr, "unsupported declaration attribute '@\(name)'") }
-                guard !isolated else { throw error(attr, "duplicate @MainActor") }
-                isolated = true
+                guard mainActorOffset == nil else { throw error(attr, "duplicate @MainActor") }
+                mainActorOffset = attr.offset
                 guard let keyword = item.item.as(FunctionDeclSyntax.self)?.funcKeyword
                     ?? item.item.as(StructDeclSyntax.self)?.structKeyword
                     ?? item.item.as(EnumDeclSyntax.self)?.enumKeyword
@@ -176,7 +176,7 @@ private struct Adapter: ~Copyable {
             guard !fn.modifiers.contains(where: { ["private", "fileprivate"].contains($0.name.text) }) else {
                 throw error(fn, "restricted top-level functions are unsupported")
             }
-            try function(fn, owner: "", topLevel: true)
+            try function(fn, owner: "", mainActorOffset: mainActorOffset)
             return
         }
         tree.needsValues = true
@@ -582,9 +582,9 @@ private struct Adapter: ~Copyable {
         return true
     }
 
-    mutating func function(_ fn: FunctionDeclSyntax, owner: String, topLevel: Bool = false, publicDefault: Bool = false) throws {
+    mutating func function(_ fn: FunctionDeclSyntax, owner: String, mainActorOffset: Int? = nil, publicDefault: Bool = false) throws {
         guard let body = fn.body, fn.genericParameterClause == nil,
-              fn.genericWhereClause == nil, topLevel || fn.attributes.isEmpty,
+              fn.genericWhereClause == nil, mainActorOffset != nil || fn.attributes.isEmpty,
               fn.modifiers.allSatisfy({ ["public", "private", "fileprivate", "static", "mutating"].contains($0.name.text) }) else {
             throw error(fn, "expected a synchronous function definition")
         }
@@ -602,7 +602,8 @@ private struct Adapter: ~Copyable {
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
             parameters: parameters, result: result, body: code, owner: owner, kind: kind,
             endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
-            isPublic: publicDefault || fn.modifiers.contains { $0.name.text == "public" }, isThrowing: try throwing(fn.signature)))
+            isPublic: publicDefault || fn.modifiers.contains { $0.name.text == "public" },
+            isThrowing: try throwing(fn.signature), mainActorOffset: mainActorOffset))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {

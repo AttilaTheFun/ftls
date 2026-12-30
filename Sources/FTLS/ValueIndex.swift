@@ -414,8 +414,12 @@ struct ValueIndex: Sendable {
             }
             for fn in tree.functions {
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
-                if let param = fn.parameters.first(where: { tree.text(tree.children($0).first!).hasPrefix("any ") }) {
+                if let param = tree.existentialParameter(of: fn) {
                     let name = String(tree.text(tree.children(param).first!).dropFirst(4))
+                    if let offset = fn.mainActorOffset,
+                       protocols["MainActor"] != nil || resolve("MainActor", file: tree.file.name) != nil {
+                        throw tree.file.error(offset, "cannot resolve shadowed @MainActor")
+                    }
                     try declareReader(tree, fn, param, name, protocols[name])
                     continue
                 }
@@ -864,7 +868,9 @@ struct ValueIndex: Sendable {
         guard let decl, target == .arm64(.linux), resolve(name, file: tree.file.name) == nil else {
             throw unsupported("unknown or imported protocol")
         }
-        guard !decl.mainActor else { throw unsupported("@MainActor witness call") }
+        if decl.mainActor && fn.mainActorOffset == nil {
+            throw tree.file.error(fn.offset, "reading a @MainActor requirement of '\(name)' requires a @MainActor function")
+        }
         guard !decl.bases.contains("AnyObject") else { throw unsupported("class-bound protocol") }
         guard fn.kind == .free, fn.isPublic, fn.parameters.count == 1, tree.children(param).count == 1,
               fn.result == "Bool", !fn.isThrowing else {

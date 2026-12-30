@@ -75,6 +75,7 @@ public struct Function: Sendable {
     public let owner: String
     public let isPublic: Bool
     public let isThrowing: Bool
+    public let mainActorOffset: Int?
     public let kind: Kind
     public let name: String
     public let offset: Int
@@ -85,7 +86,9 @@ public struct Function: Sendable {
     public let endOffset: Int
 
     public init(name: String, offset: Int, parameters: [NodeID], result: String, body: NodeID,
-                owner: String = "", kind: Kind = .free, endOffset: Int = 0, isPublic: Bool = false, isThrowing: Bool = false) {
+                owner: String = "", kind: Kind = .free, endOffset: Int = 0, isPublic: Bool = false,
+                isThrowing: Bool = false, mainActorOffset: Int? = nil) {
+        self.mainActorOffset = mainActorOffset
         self.isThrowing = isThrowing
         self.isPublic = isPublic
         self.endOffset = endOffset

@@ -82,10 +82,25 @@ struct Declaration: Sendable {
 }
 
 extension FileTree {
-    func checkDeclarationSupport() throws {
+    func existentialParameter(of fn: Function) -> NodeID? {
+        fn.parameters.first { text(children($0).first!).hasPrefix("any ") }
+    }
+
+    func checkDeclarationSupport(allowReaders: Bool = false) throws {
         let observation = observationAttributes.first
-        if let first = mainActorDeclarations.first, first.attribute < (observation?.offset ?? Int.max) {
-            throw file.error(first.attribute, "@MainActor isolation is not yet supported")
+        if !mainActorDeclarations.isEmpty {
+            // Only declareReader checks isolation. Match by attribute location
+            // so another overload or an enclosing type cannot inherit permission.
+            var readers = Set<Int>()
+            if allowReaders {
+                for fn in functions {
+                    if let offset = fn.mainActorOffset, existentialParameter(of: fn) != nil { readers.insert(offset) }
+                }
+            }
+            if let first = mainActorDeclarations.first(where: { !readers.contains($0.attribute) }),
+               first.attribute < (observation?.offset ?? Int.max) {
+                throw file.error(first.attribute, "@MainActor isolation is not yet supported here")
+            }
         }
         if let observation {
             throw file.error(observation.offset, "cannot resolve macro '@\(observation.spelling)' by module")
@@ -105,7 +120,9 @@ struct Index: Sendable {
     var protocolSources: [String: String] = [:]
 
     init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
-        for tree in trees { try tree.checkDeclarationSupport() }
+        for tree in trees {
+            try tree.checkDeclarationSupport(allowReaders: target == .arm64(.linux) && module?.enumBodies == false)
+        }
         try Self.checkEntryType(trees)
         try self.init(trees, for: target, module: module, checking: checking)
         if let module { try publish(module, trees: trees) }
