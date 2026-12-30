@@ -721,6 +721,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         // A different spare reference needs its actual byte offset.
         var spareOffset: Int?
         var flagSpare: Bool { table?.dropFirst(2).first == 18 }
+        var directLists: Bool?
         var direct: Bool { shape == 0 && table == nil }
         var inputWords: Int { lanes + (required == true ? 0 : 1) }
         var needsStoredInitialization: Bool {
@@ -802,6 +803,10 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
 
     func embedding(at index: Int, required: Bool = false) -> Embedded? {
+        if !required, directStringLists {
+            return Embedded(index: index, type: name, shape: 0, size: size, lanes: internalWords,
+                            table: tableWords, directLists: true)
+        }
         if !required, scalarFlags != nil {
             // The first Bool encodes absence with 2. Mark that byte in
             // the nested layout, independently of the Double? tag.
@@ -1194,7 +1199,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             // its field declaration. It contributes no initializer argument.
             for child in children {
                 guard fields.indices.contains(child.index), !child.type.contains("."), child.table != nil,
-                      child.required == true, (storedDefaults ?? 0) & (1 << child.index) != 0,
+                      child.directLists == true || (child.required == true && (storedDefaults ?? 0) & (1 << child.index) != 0),
                       !parameters.contains(child.index) else { return false }
             }
         }
@@ -1278,8 +1283,13 @@ struct WordRecord: Codable, Equatable, Sendable {
                 guard (1...3).contains(child.lanes), child.size == 8 * child.lanes + 1,
                       (parameters.contains(i) || usesTable), simpleMembers else { return false }
             } else if child.table != nil {
+                if child.directLists == true {
+                    guard child.required == nil, !hasCoders, (3...4).contains(child.lanes),
+                          child.size == 8 * child.lanes else { return false }
+                } else if child.flagSpare {
+                    guard child.required == nil, !hasCoders, (18...28).contains(child.size) else { return false }
+                } else if child.size <= 32 { return false }
                 guard usesTable, simpleMembers, child.shape == 0,
-                      child.flagSpare ? (child.required == nil && !hasCoders && (18...28).contains(child.size)) : child.size > 32,
                       child.required != true || parameters.contains(i) || (storedDefaults ?? 0) & (1 << i) != 0,
                       child.required == true || !parameters.contains(i) else { return false }
             } else {

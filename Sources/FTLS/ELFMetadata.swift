@@ -1800,6 +1800,29 @@ extension ELFMetadata {
         text.words(0xd65f03c0)
     }
 
+    // Swift passes the optional String/list aggregate in three or four
+    // registers. Stage its words so the runtime handles the spare reference
+    // and the ownership of all fields together, including assignment to nil.
+    private mutating func directListChild(_ child: WordRecord.Embedded, offset: Int, store: Bool,
+                                          text: inout Bytes, strings: inout Bytes) {
+        text.words(0xd100c3ff, 0xf90017fe) // sub sp,sp,#48 ; str lr,[sp,#40]
+        if store {
+            for i in 0..<child.lanes { text.words(0xf90003e0 | (i << 10) | i) }
+            text.words(0x91000280 | (offset << 10), 0x910003e1)
+        } else {
+            // An absent value only initializes the spare reference.
+            text.words(0xa9007fff, 0xa9017fff, 0x910003e0, 0x91000281 | (offset << 10))
+        }
+        childShape(child, storage: true, register: 2, text: &text)
+        let helper = external(store ? "ftls1_record_takeAssign" : "ftls1_record_copy", strings: &strings)
+        textRelocations.quads(text.count, (helper << 32) | 283, 0)
+        text.words(0x94000000)
+        if !store {
+            for i in 0..<child.lanes { text.words(0xf94003e0 | (i << 10) | i) }
+        }
+        text.words(0xf94017fe, 0x9100c3ff, 0xd65f03c0)
+    }
+
     private mutating func childShape(_ child: WordRecord.Embedded, storage: Bool, register: Int, text: inout Bytes) {
         guard let table = child.table else {
             loadImmediate(storage ? child.optionalShape : child.shape, register: register, text: &text)
@@ -2542,6 +2565,8 @@ extension ELFMetadata {
                 text.words(0xaa0803e0, 0x91000281 | (offset << 10))
                 loadImmediate(group.shape, register: 2, text: &text)
                 tailCall("ftls1_record_copy", text: &text, strings: &strings)
+            } else if let child = record.embeddedField(i), child.directLists == true {
+                directListChild(child, offset: offset, store: false, text: &text, strings: &strings)
             } else if let child = record.embeddedField(i), child.flagSpare {
                 flagChild(child, offset: offset, store: false, text: &text)
             } else if record.embeddedField(i)?.tagList == true {
@@ -2613,6 +2638,8 @@ extension ELFMetadata {
                     text.words(0xaa0003e1, 0x91000280 | (offset << 10))
                     loadImmediate(group.shape, register: 2, text: &text)
                     tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
+                } else if let child = record.embeddedField(i), child.directLists == true {
+                    directListChild(child, offset: offset, store: true, text: &text, strings: &strings)
                 } else if let child = record.embeddedField(i), child.flagSpare {
                     flagChild(child, offset: offset, store: true, text: &text)
                 } else if record.embeddedField(i)?.tagList == true {

@@ -452,9 +452,14 @@ public enum SwiftSymbol {
 
     static func wrappedField(module: String, record: String, field: String, type: String, enumeration: Bool = false) -> String? {
         var words = Words()
-        guard let module = words.encode(module), let parent = words.encode(record),
-              let member = words.encode(field) else { return nil }
-        var symbol = "$s" + module + parent + "V" + member + "AA"
+        guard let module = words.encode(module) else { return nil }
+        var symbol = "$s" + module
+        for part in record.split(separator: ".") {
+            guard let owner = words.encode(String(part)) else { return nil }
+            symbol += owner + "V"
+        }
+        guard let member = words.encode(field) else { return nil }
+        symbol += member + "AA"
         let parts = type.split(separator: ".")
         if !enumeration && parts.count == 2 && parts[0] == record {
             symbol = String(symbol.dropLast(2)) + "AC"
