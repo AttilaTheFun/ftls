@@ -125,13 +125,21 @@ struct Index: Sendable {
     var protocolSources: [String: String] = [:]
     var classSources: [String: String] = [:]
 
-    init(_ trees: [FileTree], target: Target, module: NativeModule? = nil, checking: Configuration.TypeChecking = .explicit) throws {
+    init(_ trees: [FileTree], target: Target, module: NativeModule? = nil,
+         checking: Configuration.TypeChecking = .explicit, wasmImports: WasmImports? = nil) throws {
         for tree in trees {
             try tree.checkDeclarationSupport(allowReaders: target == .arm64(.linux) && module?.enumBodies == false)
         }
         try Self.checkEntryType(trees)
-        try self.init(trees, for: target, module: module, checking: checking)
+        try self.init(trees, for: target, module: module, checking: checking, wasmImports: wasmImports)
         if let module { try publish(module, trees: trees) }
+    }
+
+    /// The final Wasm image only needs function signatures and export names.
+    /// Each contributing target has already been checked in its own index.
+    init(wasmDefinitions: [Declaration]) {
+        target = .wasm
+        declarations = wasmDefinitions
     }
 
     // A free main selected by the linker cannot satisfy a type's
@@ -204,7 +212,8 @@ struct Index: Sendable {
         }
     }
 
-    private init(_ trees: [FileTree], for target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
+    private init(_ trees: [FileTree], for target: Target, module: NativeModule?,
+                 checking: Configuration.TypeChecking, wasmImports: WasmImports?) throws {
         self.target = target
         if trees.contains(where: { !$0.rootClasses.isEmpty }) {
             try indexClasses(trees, module)
@@ -219,8 +228,8 @@ struct Index: Sendable {
                 }
             }
         }
-        if module?.runtime == true || trees.contains(where: { $0.needsValues }) {
-            try indexValues(trees, module, checking: checking)
+        if wasmImports != nil || module?.runtime == true || trees.contains(where: { $0.needsValues }) {
+            try indexValues(trees, module, checking: checking, wasmImports: wasmImports)
             return
         }
         for tree in trees {
@@ -246,8 +255,9 @@ struct Index: Sendable {
         return values!.imports[slot - declarations.count].signature
     }
 
-    private mutating func indexValues(_ trees: [FileTree], _ module: NativeModule?, checking: Configuration.TypeChecking) throws {
-        let index = try ValueIndex(trees, target: target, module: module, checking: checking)
+    private mutating func indexValues(_ trees: [FileTree], _ module: NativeModule?,
+                                      checking: Configuration.TypeChecking, wasmImports: WasmImports? = nil) throws {
+        let index = try ValueIndex(trees, target: target, module: module, checking: checking, wasmImports: wasmImports)
         values = index
         names.removeAll()
         declarations = try index.functions.indices.map(index.declaration)

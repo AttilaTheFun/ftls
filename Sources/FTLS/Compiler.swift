@@ -653,10 +653,26 @@ public struct CompilationSession: ~Copyable {
         return Artifact(bytes: bytes, metrics: metrics)
     }
 
+    /// A package target has its own lookup and checking context. Encode only
+    /// the bodies here, after binding imports to positions in the final image.
+    mutating func compileWasmTarget(_ environment: WasmEnvironment, reuseBodies: Bool) throws -> WasmObject {
+        var metrics = Metrics()
+        let trees = try parseFiles(&metrics)
+        let start = ContinuousClock.now
+        let index = try Index(trees, target: .wasm, checking: compiler.configuration.typeChecking,
+                              wasmImports: environment.imports)
+        let (exports, calls) = try environment.resolve(trees, index)
+        metrics.functions = index.declarations.count
+        metrics.indexingNS = elapsed(start)
+        if !reuseBodies { valueCache = nil }
+        let artifact = try assembleValues(trees, index, index.values!, metrics, wasmCalls: calls)
+        return WasmObject(definitions: index.declarations, exports: exports, artifact: artifact)
+    }
+
     private mutating func assembleValues(_ trees: [FileTree], _ index: Index, _ values: ValueIndex,
-                                         _ initial: Metrics) throws -> Artifact {
+                                         _ initial: Metrics, wasmCalls: [Int]? = nil) throws -> Artifact {
         var metrics = initial
-        let recording = reusable && valueModule
+        let recording = reusable && (valueModule || wasmCalls != nil)
         var start = ContinuousClock.now
         let files = recording ? trees.map(ValueCache.File.init) : []
         let imports = recording ? values.imports.map(\.symbol) : []
@@ -665,7 +681,7 @@ public struct CompilationSession: ~Copyable {
         if recording { entries.reserveCapacity(index.declarations.count) }
         metrics.indexingNS += elapsed(start)
         start = .now
-        var encoder = ModuleEncoder(index, configuration: compiler.configuration)
+        var encoder = ModuleEncoder(index, configuration: compiler.configuration, chunkSize: wasmCalls?.count)
         let offset = encoder.codeOffset
         var optimizer = ValueOptimizer()
         metrics.encodingNS = elapsed(start)
@@ -707,14 +723,21 @@ public struct CompilationSession: ~Copyable {
             } else { body = checked }
             metrics.checkingAndIRNS += elapsed(start)
             start = .now
-            try encoder.append(body, declaration: declaration, file: values.functions[slot].tree.file)
+            try encoder.append(body, declaration: declaration, file: values.functions[slot].tree.file,
+                               wasmCalls: wasmCalls)
             metrics.encodingNS += elapsed(start)
         }
         start = .now
         let snapshot = recording ? ValueCache(files: files, imports: imports, code: encoder.copyBodies(from: offset),
                                                entries: entries, optimizer: optimizer) : nil
         metrics.encodingNS += elapsed(start)
-        let bytes = try finish(encoder, metrics: &metrics)
+        let bytes: [UInt8]
+        if wasmCalls != nil {
+            guard case .wasm(let chunk) = encoder.finishChunk() else { preconditionFailure("expected Wasm bodies") }
+            bytes = chunk
+        } else {
+            bytes = try finish(encoder, metrics: &metrics)
+        }
         if recording { valueCache = snapshot }
         return Artifact(bytes: bytes, metrics: metrics)
     }

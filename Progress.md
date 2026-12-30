@@ -5992,3 +5992,43 @@ prefixes, including the headless client's empty prefix.
 SwiftPM passed 285 compiler, ten inventory and 64 differential tests
 with all 160 selected source files matching. Both Bazel tests, the
 persistent worker and ARM64 and Wasm checks with both drivers passed.
+
+### Resolved Swift package targets in one Wasm image
+
+A host can supply a library product, target dependencies and Swift
+source files to [WasmPackageSession](README.md#link-a-swift-package-in-memory).
+FTLS checks imports against the direct dependencies, compiles the
+reachable targets and emits one Wasm module in memory. Only the root
+module's public functions are exported. The first supported boundary
+is a nonthrowing scalar function without overloads or public default
+arguments. The host resolves the manifest and supplies the sources.
+
+The two-target ScoreKit fixture matched separately compiled stock
+Swift modules in Node at four inputs for the initial graph, a body
+edit, a function index change and restoration. With optimization
+both enabled and disabled, all eight incremental images exactly
+matched fresh builds and had no imports. A separate call budget
+test trapped at four and succeeded at five on two consecutive
+calls to the same instance. Unit tests also cover graph and import
+errors, reuse, source identity and recovery after a rejected edit.
+
+SwiftPM passed 291 tests. Both Bazel tests passed and the toolchain
+test passed again with the persistent worker. The stock compiler
+still builds FTLS itself.
+
+### Compiler bootstrap baseline
+
+The Wasm-hosted compiler is built by stock Swift. With the sources
+from the [launch settings change](#visorlaunchsettings-in-visorheadless),
+FTLS could not compile either of its two modules for Linux ARM64 or
+Wasm. Both targets stopped on the SourceParser conformance of
+ConditionalParser in FTLSCore and the UInt32 raw type of Condition
+in FTLS. Neither build produced a second compiler.
+
+An isolated check of each of the nine FTLSCore files found four
+first diagnostics at SourceParser conformances, two at trailing
+closures passed to withUTF8, one at ~Copyable, one at guard var
+and one at an enum declaration. Two of the 47 FTLS files stopped
+at CompilerPlugin conformances. Isolated checks omit sibling
+declarations. Use them to locate syntax and type-checking work,
+then verify progress with whole modules.

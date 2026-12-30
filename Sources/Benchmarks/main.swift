@@ -120,6 +120,8 @@ struct Benchmarks: AsyncParsableCommand {
     @Flag(help: "Include native object compilation by available toolchains.")
     var compare = false
     @Flag(help: "Check ARM64 execution without requiring Node.") var nativeOnly = false
+    @Flag(help: "Verify linked Wasm packages against Swift and Node without running benchmarks.")
+    var wasmPackageOnly = false
     @Flag(help: "Measure only the generated workloads.") var generatedOnly = false
     @Flag(help: "Compare resident, mapped and buffered linking on a balanced call tree.") var linkOnly = false
 
@@ -133,6 +135,10 @@ struct Benchmarks: AsyncParsableCommand {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: temp) }
+        if wasmPackageOnly {
+            try verifyWasmPackage(root, temp)
+            return
+        }
         if linkOnly {
             try measureCallTree(count: functions, runs: runs, temp: temp)
             return

@@ -1,0 +1,286 @@
+import FTLSCore
+
+/// Compile one product of an already resolved Swift package. The host supplies
+/// target membership and file contents. No manifest or filesystem is accessed.
+/// Each target has a separate compiler session and imports only direct dependencies.
+public struct WasmPackageSession: ~Copyable {
+    /// A selected single-target library product. The package identity, product
+    /// name and resolved Swift module name need not match.
+    public struct Product: Equatable, Sendable {
+        public let package: String
+        public let name: String
+        public let target: String
+
+        public init(package: String, name: String, target: String) {
+            self.package = package
+            self.name = name
+            self.target = target
+        }
+    }
+
+    public struct Target: Sendable {
+        public let name: String
+        public let dependencies: [String]
+        public let sources: [SourceFile]
+
+        public init(_ name: String, dependencies: [String] = [], sources: [SourceFile]) {
+            self.name = name
+            self.dependencies = dependencies
+            self.sources = sources
+        }
+    }
+
+    public struct Module: Sendable {
+        public let name: String
+        public let exports: [String]
+        public let metrics: Metrics
+    }
+
+    public struct Build: Sendable {
+        public let product: Product
+        /// Dependency order, with the requested root last. Only the root's
+        /// public functions are exposed by the linked WebAssembly instance.
+        public let modules: [Module]
+        public let bytes: [UInt8]
+    }
+
+    public private(set) var lastSuccessfulBuild: Build?
+    public let product: Product
+    private let order: [String]
+    private let targets: [String: State]
+    private var owners: [String: String]
+    private let configuration: Configuration
+
+    public init(product: Product, targets: [Target], configuration: Configuration = .init()) throws {
+        guard !product.package.isEmpty, !product.name.isEmpty else {
+            throw Self.error("expected a package identity and product name")
+        }
+        guard configuration.wasmFloatBatch == nil,
+              !configuration.wasmFuelPerCall || configuration.wasmFuel != nil else {
+            throw Self.error("Wasm packages require a fuel budget for per-call metering and do not support batch adapters")
+        }
+        var states: [String: State] = [:], owners: [String: String] = [:]
+        for target in targets {
+            let name = target.name
+            guard isIdentifier(name), !["_", "Swift", "Foundation", "Builtin"].contains(name),
+                  states[name] == nil else {
+                throw Self.error("invalid or duplicate Swift target '\(name)'")
+            }
+            guard Set(target.dependencies).count == target.dependencies.count else {
+                throw Self.error("duplicate dependency of target '\(name)'")
+            }
+            for source in target.sources {
+                try Self.checkPath(source)
+                guard owners.updateValue(name, forKey: source.name) == nil else {
+                    throw source.error(0, "duplicate package source")
+                }
+            }
+            states[name] = try State(target, configuration)
+        }
+        // Explicit stack so a deep dependency chain cannot exhaust a Wasm stack.
+        var pending = targets.reversed().map { ($0.name, false) }
+        pending.append((product.target, false))
+        var active = Set<String>(), done = Set<String>()
+        var order: [String] = []
+        while let (name, leaving) = pending.popLast() {
+            if done.contains(name) { continue }
+            guard let target = states[name] else { throw Self.error("missing Swift target '\(name)'") }
+            if leaving {
+                active.remove(name)
+                done.insert(name)
+                // Validate the whole graph, but build just the product closure.
+                if order.last != product.target { order.append(name) }
+            } else {
+                guard active.insert(name).inserted else { throw Self.error("cyclic target dependency at '\(name)'") }
+                pending.append((name, true))
+                for child in target.dependencies.reversed() { pending.append((child, false)) }
+            }
+        }
+        self.configuration = configuration
+        self.product = product
+        self.order = order
+        self.targets = states
+        self.owners = owners
+    }
+
+    private static func error(_ message: String) -> CompilerDiagnostic {
+        SourceFile(name: "<package>", source: "").error(0, message)
+    }
+
+    private static func checkPath(_ source: SourceFile) throws {
+        let path = source.name.utf8
+        guard source.name.hasSuffix(".swift"), source.name != "Package.swift",
+              path.allSatisfy({ $0 >= 32 && $0 != 127 && $0 != 92 && $0 != 58 }),
+              path.split(separator: 47, omittingEmptySubsequences: false).allSatisfy({
+                  !$0.isEmpty && $0.first != 46
+              }) else {
+            throw source.error(0, "expected a project-relative Swift source path")
+        }
+    }
+
+    /// Replace a source or add it to a target. Graph edits require a new session.
+    public mutating func update(_ source: SourceFile, in target: String) throws {
+        try Self.checkPath(source)
+        guard let state = targets[target] else { throw Self.error("missing Swift target '\(target)'") }
+        if let owner = owners[source.name], owner != target {
+            throw source.error(0, "source already belongs to target '\(owner)'")
+        }
+        try state.update(source)
+        owners[source.name] = target
+    }
+
+    public mutating func remove(_ path: String) throws {
+        guard let entry = owners.index(forKey: path), owners[entry].key.utf8.elementsEqual(path.utf8),
+              let state = targets[owners[entry].value] else {
+            throw Self.error("unknown package source '\(path)'")
+        }
+        owners.remove(at: entry)
+        state.filenames.removeValue(forKey: path.split(separator: "/").last!)
+        state.session.remove(path)
+        state.object = nil
+    }
+
+    /// A failed edit may leave useful parsed files in individual sessions.
+    /// Publish a new immutable image only once all targets have succeeded.
+    public mutating func compile() throws -> Build {
+        var definitions: [Declaration] = [], modules: [Module] = []
+        var chunks: [[UInt8]] = []
+        for name in order {
+            try Task.checkCancellation()
+            let target = targets[name]!
+            var imports = WasmImports()
+            for child in target.dependencies { imports[child] = targets[child]!.object!.exports }
+            let input = WasmEnvironment(module: name, first: definitions.count, imports: imports)
+            let (object, metrics) = try target.compile(input)
+            let root = name == product.target
+            if root && object.exports.isEmpty {
+                throw Self.error("root target '\(name)' requires a public scalar function")
+            }
+            for var declaration in object.definitions {
+                declaration.hidden = !root || !declaration.function.isPublic
+                definitions.append(declaration)
+            }
+            modules.append(Module(name: name, exports: object.exports.map(\.name), metrics: metrics))
+            chunks.append(object.artifact.bytes)
+        }
+        var image = WebAssembly(Index(wasmDefinitions: definitions), configuration: configuration,
+                                includeHeader: true, cachedHeader: nil)
+        for chunk in chunks { image.reuse(chunk[...]) }
+        let result = Build(product: product, modules: modules, bytes: image.finish())
+        lastSuccessfulBuild = result
+        return result
+    }
+
+    private final class State {
+        let dependencies: [String]
+        var session: CompilationSession
+        var environment: WasmEnvironment?
+        var object: WasmObject?
+        var filenames = [Substring: String]()
+
+        init(_ target: Target, _ configuration: Configuration) throws {
+            dependencies = target.dependencies
+            let parser = ConditionalParser(os: "WASI", architecture: "wasm32", modules: Set(dependencies),
+                                           defines: ["SWIFT_PACKAGE"])
+            session = Compiler(configuration: configuration, parser: parser).makeSession()
+            for file in target.sources { try update(file) }
+        }
+
+        func update(_ source: SourceFile) throws {
+            // Swift uses the basename to distinguish file-private declarations.
+            // Reject aliases before changing a valid incremental session.
+            let name = source.name.split(separator: "/").last!
+            if let existing = filenames[name], !existing.utf8.elementsEqual(source.name.utf8) {
+                throw source.error(0, "filename '\(name)' already used by '\(existing)' in this target")
+            }
+            filenames[name] = source.name
+            session.update(source)
+            object = nil
+        }
+
+        func compile(_ input: WasmEnvironment) throws -> (WasmObject, Metrics) {
+            let unchanged = input == environment
+            if unchanged, let object {
+                var metrics = Metrics()
+                metrics.functions = object.definitions.count
+                metrics.declarationsReused = metrics.functions
+                metrics.functionsReused = metrics.functions
+                return (object, metrics)
+            }
+            // A signature, argument label, export slot or target base change
+            // invalidates encoded calls even if all client sources are identical.
+            let result = try session.compileWasmTarget(input, reuseBodies: unchanged)
+            environment = input
+            object = result
+            return (result, result.artifact.metrics)
+        }
+    }
+}
+
+struct WasmExport: Sendable, Equatable {
+    let name: String
+    let labels: [String]
+    let signature: Signature
+    let slot: Int
+}
+
+typealias WasmImports = [String: [WasmExport]]
+
+struct WasmObject {
+    let definitions: [Declaration]
+    let exports: [WasmExport]
+    let artifact: Artifact
+}
+
+struct WasmEnvironment: Equatable {
+    let module: String
+    let first: Int
+    let imports: WasmImports
+
+    func resolve(_ trees: [FileTree], _ index: Index) throws -> ([WasmExport], [Int]) {
+        guard let source = trees.first?.file else {
+            throw SourceFile(name: "<package>", source: "").error(0, "no Swift sources in target '\(module)'")
+        }
+        for tree in trees {
+            if tree.importsFoundation {
+                throw tree.file.error(0, "Wasm packages do not support Foundation host imports")
+            }
+            if let offset = tree.publicTypeOffset ??
+                tree.records.first(where: { tree.publicNominals.contains($0.name) })?.offset ??
+                tree.enumerations.first(where: { tree.publicNominals.contains(tree.text($0)) }).map({ Int(tree[$0].offset) }) {
+                throw tree.file.error(offset, "public types in Wasm packages are unsupported")
+            }
+        }
+        var exports: [WasmExport] = []
+        let values = index.values!
+        for (slot, decl) in index.declarations.enumerated() where decl.function.isPublic {
+            let fn = decl.function, info = values.functions[slot]
+            // Require exact Swift spellings. A record lowered to one lane is
+            // not interchangeable with a public parameter of that scalar type.
+            guard fn.kind == .free, !fn.isThrowing, fn.name == decl.symbol,
+                  info.parameters.allSatisfy({ $0.defaultValue == nil }),
+                  (try? info.tree.signature(of: fn, for: .wasm)) == decl.signature else {
+                throw info.tree.file.error(fn.offset, "expected a non-overloaded public scalar Wasm function without defaults")
+            }
+            exports.append(WasmExport(name: fn.name, labels: info.parameters.map(\.label),
+                                      signature: decl.signature, slot: first + slot))
+        }
+        // The IR numbers local definitions first, then imported functions.
+        guard values.wasmImportSlots.count == values.imports.count else {
+            throw source.error(0, "unsupported Wasm host import")
+        }
+        let calls = Array(first..<(first + index.declarations.count)) + values.wasmImportSlots
+        return (exports, calls)
+    }
+}
+
+extension ImportedFunction {
+    init(wasmModule: String, export: WasmExport) {
+        module = wasmModule
+        name = export.name
+        symbol = wasmModule + "." + export.name
+        labels = export.labels
+        signature = export.signature
+        stringParameters = []
+    }
+}

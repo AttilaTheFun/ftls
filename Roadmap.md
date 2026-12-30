@@ -5,6 +5,34 @@ Prioritize Swift features that block Visor, especially those also used
 by Isomer and Shaker. Defer compiler and generated-code optimization
 while these features are missing.
 
+## One Swift package across hosts
+
+Use the same project directory, manifest and Swift sources in each build.
+A native build can use the Apple SDK. A distribution build selects the
+Apple or Isomer toolchain in Bazel. Inside Shaker, compile in memory and
+link the selected Isomer modules to the Wasm guest. Keep unsupported
+features visible in diagnostics and retain the working guest on a failed edit.
+
+1. Start from a [resolved product](Progress.md#resolved-swift-package-targets-in-one-wasm-image).
+   Track per-target edits and link scalar library calls in a single Wasm
+   image. Compare incremental results byte for byte with clean builds.
+2. Link view actions to library targets. Verify dependency edits and state
+   recovery with the same project in the native and browser players.
+3. Read static Package.swift declarations and list products before compiling.
+   Let the host supply pinned dependencies and grant workspace directories.
+   Check package identities, imports and cycles. Keep manifest execution
+   outside the untrusted compiler worker.
+4. Add target build conditions, resources and SDK modules. Broaden the
+   interface beyond scalars as real packages require. Check a project with
+   system SwiftUI and with Isomer before changing the default compiler.
+
+A Wasm build of FTLS can be bootstrapped by stock Swift. Track self-hosting
+separately by compiling FTLSCore and FTLS using FTLS itself and running the
+resulting compiler against the same fixtures. The [bootstrap check](Progress.md#compiler-bootstrap-baseline)
+points first to user-defined protocol conformances and UInt32 raw
+enums. Track borrowing, noncopyable storage and nonescaping closures
+in the front end against the original source files.
+
 ## Swift applications and Shaker
 
 1. **Build VisorHeadless on Linux ARM64.** Use the pinned Bazel graph
