@@ -190,7 +190,8 @@ struct Parser: ~Copyable {
                         if try !take("_") { _ = try name() }
                         let local = token.text == ":" ? label : try name().text
                         try require(":")
-                        parameters.append(.init(label: label, name: local, type: try typeName()))
+                        let callback = token.text == "@" ? try protocolCallback() : nil
+                        parameters.append(.init(label: label, name: local, type: try typeName(), callback: callback))
                     } while try take(",")
                     try require(")")
                 }
@@ -203,6 +204,22 @@ struct Parser: ~Copyable {
             try separator()
         }
         tree.protocols.append(.init(name: type, mainActor: mainActor, bases: bases, requirements: requirements))
+    }
+
+    mutating func protocolCallback() throws -> ProtocolDecl.Callback {
+        var attributes: [String] = []
+        while try take("@") { attributes.append(try name().text) }
+        try require("(")
+        var inputs: [String] = []
+        if try !take(")") {
+            repeat { inputs.append(try typeName()) } while try take(",")
+            try require(")")
+        }
+        try require("->")
+        guard let callback = ProtocolDecl.Callback(inputs: inputs, attributes: attributes) else {
+            throw error("expected @escaping @Sendable callback with optional @MainActor")
+        }
+        return callback
     }
 
     mutating func enumeration(owner: String, isPublic: Bool = false, restricted: Bool = false, entry: Int? = nil) throws {

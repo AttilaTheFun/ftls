@@ -127,15 +127,34 @@ public struct Directive: Sendable {
 
 /// Public protocol requirements retain source order for Swift witness dispatch.
 public struct ProtocolDecl: Equatable, Codable, Sendable {
+    /// An escaping, Sendable, synchronous function parameter. The enclosing
+    /// parameter's type names its result. Isolation belongs to the callback
+    /// independently of the method receiving it.
+    public struct Callback: Equatable, Codable, Sendable {
+        public let inputs: [String]
+        public let mainActor: Bool
+
+        public init?(inputs: [String], attributes: [String]) {
+            let names = Set(attributes)
+            guard names.count == attributes.count,
+                  names == ["escaping", "Sendable"] || names == ["escaping", "MainActor", "Sendable"]
+            else { return nil }
+            self.inputs = inputs
+            self.mainActor = names.contains("MainActor")
+        }
+    }
+
     public struct Parameter: Equatable, Codable, Sendable {
         public let label: String
         public let name: String
         public let type: String
+        public let callback: Callback?
 
-        public init(label: String, name: String, type: String) {
+        public init(label: String, name: String, type: String, callback: Callback? = nil) {
             self.label = label
             self.name = name
             self.type = type
+            self.callback = callback
         }
     }
 
@@ -162,6 +181,10 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     public let mainActor: Bool
     public let bases: [String]
     public let requirements: [Requirement]
+
+    public var hasCallbacks: Bool {
+        requirements.contains { $0.parameters.contains { $0.callback != nil } }
+    }
 
     public init(name: String, mainActor: Bool, bases: [String], requirements: [Requirement]) {
         self.name = name

@@ -2498,6 +2498,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try write("Protocols.swift", """
         @MainActor public protocol Visitor {
             func visit(_ text: String)
+            func subscribe(samples: @escaping @Sendable ([Float]) -> Void,
+                           level: @escaping @MainActor @Sendable (Double) -> Void) async throws
+            func deliver()
         }
         @MainActor public protocol Source: AnyObject {
             var name: String { get }
@@ -2577,7 +2580,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         import WireABI
         @MainActor final class Client: Visitor, Source {
             var name = "input"
+            private var samples: (@Sendable ([Float]) -> Void)?
+            private var level: (@MainActor @Sendable (Double) -> Void)?
             func visit(_ text: String) { name = text }
+            func subscribe(samples: @escaping @Sendable ([Float]) -> Void,
+                           level: @escaping @MainActor @Sendable (Double) -> Void) async throws {
+                self.samples = samples
+                self.level = level
+            }
+            func deliver() {
+                samples?([0.25, 0.5])
+                level?(0.75)
+            }
             func fetch(limit: Int) async throws -> String {
                 if limit == 0 { throw Refusal(name) }
                 return String(name.prefix(limit))
@@ -2589,6 +2603,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 guard let visitor = object as? any Visitor, let source = object as? any Source,
                       let plus = marker as? any Marker else { fatalError("protocol cast") }
                 visitor.visit("changed")
+                var received = 0.0
+                try await visitor.subscribe(samples: { precondition($0 == [0.25, 0.5]) },
+                                            level: { received = $0 })
+                precondition(received == 0)
+                visitor.deliver()
+                precondition(received == 0.75)
                 let output = try await source.fetch(limit: 3)
                 precondition(source.name == "changed" && output == "cha" && plus.score(1) == 2)
                 do {

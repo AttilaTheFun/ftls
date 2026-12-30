@@ -260,8 +260,19 @@ private struct Adapter: ~Copyable {
                 guard p.attributes.isEmpty, p.modifiers.isEmpty, p.ellipsis == nil, p.defaultValue == nil else {
                     throw error(p, "unsupported protocol parameter")
                 }
-                parameters.append(.init(label: p.firstName.text, name: (p.secondName ?? p.firstName).text,
-                                        type: spelling(p.type)))
+                let label = p.firstName.text, name = (p.secondName ?? p.firstName).text
+                if let attributed = p.type.as(AttributedTypeSyntax.self) {
+                    guard attributed.specifiers.isEmpty,
+                          let fn = attributed.baseType.as(FunctionTypeSyntax.self), fn.effectSpecifiers == nil,
+                          fn.parameters.allSatisfy({ $0.firstName == nil && $0.ellipsis == nil && $0.inoutKeyword == nil }),
+                          let callback = ProtocolDecl.Callback(
+                            inputs: fn.parameters.map { spelling($0.type) },
+                            attributes: attributed.attributes.map { String(spelling($0).dropFirst()) })
+                    else { throw error(p, "expected a synchronous @escaping @Sendable callback") }
+                    parameters.append(.init(label: label, name: name, type: spelling(fn.returnClause.type), callback: callback))
+                } else {
+                    parameters.append(.init(label: label, name: name, type: spelling(p.type)))
+                }
             }
             let result = fn.signature.returnClause.map { spelling($0.type) } ?? "Void"
             requirements.append(.init(name: fn.name.text, parameters: parameters, result: result,

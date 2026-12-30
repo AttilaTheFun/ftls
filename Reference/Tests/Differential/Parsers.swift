@@ -321,6 +321,11 @@ func rejection(_ source: String) {
 
 @Test func protocolRequirements() throws {
     let file = SourceFile(name: "Requirements.swift", source: """
+        public protocol Stream: AnyObject {
+            func start(heard: @escaping @Sendable ([Float]) -> Void,
+                       level: @escaping @MainActor @Sendable (Double) -> Void) async throws
+            func stop(_ finished: @escaping @Sendable () -> Void)
+        }
         @MainActor public protocol Visitor {
             func visit(_ text: String)
         }
