@@ -5243,5 +5243,63 @@ ten named phases agreed. Separate launches for Inspector, model
 refusal and sign-in reached the expected states on their first
 reads in both builds.
 
-The headless link still does not require the internal `Envelope.json`
-entry point. FTLS continues to diagnose that missing getter.
+At this revision the headless link succeeded without the internal
+`Envelope.json` entry point. FTLS diagnosed the missing getter.
+
+### Borrowed Envelope getter on Linux ARM64
+
+`Envelope.json` now has a callable entry point in the FTLS
+VisorProtocol object. The getter borrows a 457-word receiver.
+Reusing outgoing argument and result slots lets it fit in the
+wrapper's stack frame. A converting initializer still requires
+space for the incoming payload and retains its 248-word limit.
+See [wide records](Documentation/Architecture.md#borrowing-wide-records-on-linux-arm64).
+
+The Sessions container used Bazel 9.3.1 and rules_swift's Swift
+6.4.2 on Linux ARM64. All configurations used Visor `a382febf`,
+the same 1,428 Swift inputs, cache configuration, toolchain and
+workspace, with test-result caching disabled. The two stock builds
+had identical compile and link commands and byte-identical executables.
+Both stock controls agreed on first reads, static screens and phases.
+
+The Envelope build and both stock controls each ran and passed
+83 tests, skipped 12 and failed zero. All 34 argument rows and
+the [skipped tests and reasons](#containerbox-in-visorheadless)
+matched. The 18 first reads, 13 static screens and ten named
+phases agreed across all three runs.
+
+The application link retained the AgentProgramChoice source split.
+FTLS supplied 127 of 135 VisorProtocol files and 146 implementations
+plus four descriptor-only files out of 348 across VisorHeadless.
+There were 203 direct application objects. Stock Swift still emitted
+all nine binary modules. All five mixed libraries used Swift 5 mode.
+No other direct application object referenced the getter. Calls inside
+one object and indirect calls are outside that check.
+
+Two stock callers exercised the getter using the actual application
+objects. One compiled as a primary file in VisorProtocol. The other
+used `@testable import VisorProtocol` with the stock module. Each
+linked against the 135 stock objects, then the FTLS object with
+eight stock primaries and the FTLS runtime. Both referenced the
+getter directly at `-Onone` and `-O`. The 100 results per configuration
+matched, covering the required field alone, all fields together,
+the remaining 89 fields separately and nine mixed patterns. The
+callers check that the local socket is omitted, sort object keys
+recursively and preserve array order.
+
+An earlier standalone Swift 6.4 comparison used the same cases.
+Its original same-module fixture omitted initializer arguments and
+failed to link against stock whole-module output because it referenced
+missing default argument generators. That fixture now supplies the
+arguments explicitly. The importing caller exercises the defaults.
+
+Disassembly of the application object showed 457 loads, eight integer
+and eight floating-point argument registers, and 441 spills. The
+all-integer fixture checked offsets at widths 247, 248, 249, 455,
+457, 499 and 500. At 500 the final spill reads byte offset 3,992
+and writes 3,928. Width 501 was rejected. Separate encoding checks
+accept word index 4,095 and reject 4,096 and larger indices.
+
+SwiftPM passed 253 tests. The ten inventory and 49 differential
+tests passed, as did both Bazel test targets, the persistent worker
+check and ARM64 and Wasm correctness checks with both drivers.
