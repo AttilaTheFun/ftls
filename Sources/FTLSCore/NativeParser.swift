@@ -614,7 +614,11 @@ struct Parser: ~Copyable {
             return tree.append(.uninitialized, at: binding.offset, text: binding.text, children: [type])
         }
         try require("=")
-        let rhs = try expression().id
+        let rhs: NodeID
+        if token.text == "switch" {
+            rhs = try statement()
+            guard tree[rhs].kind == .selection else { throw error("expected a switch expression") }
+        } else { rhs = try expression().id }
         return tree.append(mutable ? .variable : .constant, at: binding.offset,
                            text: binding.text, children: [type, rhs])
     }

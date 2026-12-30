@@ -4308,3 +4308,34 @@ Both Bazel test targets passed uncached. The mixed toolchain test also
 passed with the FTLS worker enabled. The native String checks passed
 with both drivers. Integer and snapshot checks exercised ARM64 and
 Node's Wasm engine, including traps and recovery.
+
+### Boolean tuple switches in local bindings
+
+A switch can initialize a local binding. Patterns on tuples of two to
+eight Booleans check arity and component types. Only unguarded literal
+combinations count toward exhaustiveness. Fast and Compatible infer the
+result from the first arm. Explicit requires a result type.
+
+On Visor `fb1113e8`, a standalone replay adding
+`AgentProxyEntryInfo.swift` to the 98 protocol files now parses the
+switch at 45:19. Native module emission stops at 43:16, the declaration
+of the optional String getter `opens`. The diagnostic misleadingly asks
+for a record initializer. The body also needs String array membership
+and slice joining.
+
+The linked split at this revision stayed at **114 of 345** with the
+same files and all nine modules emitted by stock. Stock and mixed each
+passed 95 uncached tests. All 18 first screen reads, seven ordered
+states, six ConnectForm frames and 152 separate caller results matched.
+The linked app still uses the stock implementation of `opens`.
+
+SwiftPM passed 234 compiler, 10 inventory and 42 differential tests.
+The SwiftSyntax and native parsers agreed on a local switch binding.
+All eight combinations of two Boolean inputs and a guard matched
+stock Swift on ARM64 and Wasm at both optimization levels. Both
+uncached Bazel targets and the separate FTLS worker test passed.
+
+In a separate ARM64 check, a stock caller retained batches of Strings
+from two inferred switch bindings and printed them in reverse order.
+All 256 results matched stock byte for byte in Fast and Compatible,
+with optimization enabled and disabled.

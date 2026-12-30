@@ -598,12 +598,25 @@ extension ValueChecker {
     }
 
     private func selectionExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
-        guard let expected else { throw error(id, "switch requires a result type") }
-        let result = allocate(expected)
+        var destination = expected.map(allocate)
         _ = try lowerSwitch(id) { node in
-            initializeResult(result, from: try require(node, expected))
+            let mark = temporaries.count
+            if let destination {
+                initializeResult(destination, from: try require(node, destination.type))
+            } else {
+                // Infer once from the first arm. Each subsequent arm must
+                // produce that type without probing or re-emitting its body.
+                guard configuration.typeChecking != .explicit else { throw error(id, "switch requires a result type") }
+                let first = try expr(node)
+                guard first.type != .void else { throw error(node, "expected a switch result") }
+                let result = allocate(first.type)
+                initializeResult(result, from: first)
+                destination = result
+            }
+            _ = endOperands(mark, preserving: .void)
             return false
         }
+        guard let result = destination else { throw error(id, "expected a switch arm") }
         return index.managed(result.type) ? try acceptOwned(result, at: id) : result
     }
 

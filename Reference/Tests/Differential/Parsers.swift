@@ -222,6 +222,19 @@ func rejection(_ source: String) {
         """#)])
 }
 
+@Test func tupleSwitchBinding() throws {
+    try compare([SourceFile(name: "Tuple.swift", source: """
+        public func pick(_ a: Bool, _ b: Bool) -> Int32 {
+            let selected: Int32 = switch (a, b) {
+            case (false, false): 10
+            case (true, false), (false, true): 20
+            case (true, true): 30
+            }
+            return selected
+        }
+        """)])
+}
+
 @Test func switchRanges() throws {
     try compare([SourceFile(name: "Ranges.swift", source: #"""
         func position(_ c: Unicode.Scalar) -> UInt32? {

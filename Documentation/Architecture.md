@@ -71,8 +71,9 @@ work. Use an explicit return or a single result expression.
   Scalar lowering handles other lane types, unsupported patterns and
   unoptimized builds.
 - Additional constructs include compound assignments, conditional expressions,
-  guard with an exiting else, integer switch expressions with a default and
-  one expression per arm, floating squareRoot and isFinite, single-level
+  guard with an exiting else, integer switch expressions with a default,
+  switches on two to eight Boolean components with literal tuple patterns,
+  floating squareRoot and isFinite, single-level
   optionals, nil, optional promotion, forced unwrap and lazy nil coalescing
   with a nonoptional fallback. Chained `??` associates to the right.
 - `for i in lower..<upper` accepts integer bounds of the same type.

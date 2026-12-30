@@ -3,6 +3,42 @@ import Testing
 
 private let fast = Compiler(configuration: .init(typeChecking: .fast))
 
+@Test func booleanTupleSwitches() throws {
+    let source = """
+        public func pick(_ a: Bool, _ b: Bool) -> Int32 {
+            let selected: Int32 = switch (a, b) {
+            case (false, false): 10
+            case (true, false), (false, true): 20
+            case (true, true): 30
+            }
+            return selected
+        }
+        """
+    _ = try Compiler().compile(source, to: .wasm)
+    let inferred = source.replacingOccurrences(of: "selected: Int32", with: "selected")
+        .replacingOccurrences(of: "-> Int32", with: "-> Int")
+    for profile in [Configuration.TypeChecking.fast, .compatible] {
+        _ = try Compiler(configuration: .init(typeChecking: profile)).compile(inferred, to: .arm64(.linux))
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        try Compiler(configuration: .init(typeChecking: .explicit)).compile(inferred)
+    }
+    for (from, to) in [
+        ("case (true, true): 30", ""),
+        ("case (true, true): 30", "case (true, true) where b: 30"),
+        ("case (true, true): 30", "case (true, true): false"),
+        ("(true, true)", "(false, true)"),
+        ("(true, true)", "(true, true, true)"),
+        ("(true, true)", "(1, true)"),
+        ("(a, b)", "(a, 1)"),
+        ("(true, true)", "(true, b)"),
+        ("case (true, true): 30", "case (true, true): return 30"),
+    ] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(invalid, to: .wasm) }
+    }
+}
+
 @Test(arguments: [
     "func f(_ n: Int) { while n > 0 { switch n { case 1: if n > 1 { break }; continue; default: break } } }",
     "struct A { private var x: Int }\nfunc f(_ a: A) -> Int { a.x }",
