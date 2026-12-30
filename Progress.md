@@ -4311,14 +4311,31 @@ Node's Wasm engine, including traps and recovery.
 
 ### Boolean tuple switches in local bindings
 
-The first refusal on VisorProtocol at `0e0ab3e1` is a local binding in
-`AgentProxyEntryInfo.opens`. A switch can now initialize that kind of
-binding. Boolean tuple cases check arity and component types. Only
-unguarded combinations count toward exhaustiveness. Fast and Compatible
-infer the result from the first arm. Explicit requires a result type.
+A switch can initialize a local binding. Patterns on tuples of two to
+eight Booleans check arity and component types. Only unguarded literal
+combinations count toward exhaustiveness. Fast and Compatible infer the
+result from the first arm. Explicit requires a result type.
 
-The parser comparison and stock differential cover grouped cases and a
-guard that can fail before a later match. Execution is pending on a
-clean machine. The remainder of the getter also needs String array
-membership, slice joining and an optional String result on a mixed
-record. No additional linked application file is claimed.
+On Visor `fb1113e8`, a standalone replay adding
+`AgentProxyEntryInfo.swift` to the 98 protocol files now parses the
+switch at 45:19. Native module emission stops at 43:16, the declaration
+of the optional String getter `opens`. The diagnostic misleadingly asks
+for a record initializer. The body also needs String array membership
+and slice joining.
+
+The linked split at this revision stayed at **114 of 345** with the
+same files and all nine modules emitted by stock. Stock and mixed each
+passed 95 uncached tests. All 18 first screen reads, seven ordered
+states, six ConnectForm frames and 152 separate caller results matched.
+The linked app still uses the stock implementation of `opens`.
+
+SwiftPM passed 234 compiler, 10 inventory and 42 differential tests.
+The SwiftSyntax and native parsers agreed on a local switch binding.
+All eight combinations of two Boolean inputs and a guard matched
+stock Swift on ARM64 and Wasm at both optimization levels. Both
+uncached Bazel targets and the separate FTLS worker test passed.
+
+In a separate ARM64 check, a stock caller retained batches of Strings
+from two inferred switch bindings and printed them in reverse order.
+All 256 results matched stock byte for byte in Fast and Compatible,
+with optimization enabled and disabled.

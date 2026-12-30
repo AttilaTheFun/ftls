@@ -26,10 +26,11 @@ while these features are missing.
    raises this to 114 of 345. Internal JSON getters and initializers
    called from stock primary files block a further 23 protocol files.
    Check those calls before narrowing the stock partition. Compare first reads
-   and the same sequence of named states on moving screens. Implement
-   tuple switches, imported conformances and the expanded settings
-   record. Check default argument calls across primary files when
-   moving a type.
+   and the same sequence of named states on moving screens. With
+   [Boolean tuple switches](Progress.md#boolean-tuple-switches-in-local-bindings)
+   parsed, finish the optional String getter in `AgentProxyEntryInfo`.
+   Implement imported conformances and the expanded settings record.
+   Check default argument calls across primary files when moving a type.
 
    Six VisorServices implementations now exercise Linux Error and
    CustomStringConvertible witnesses and shared tags for multiple empty
