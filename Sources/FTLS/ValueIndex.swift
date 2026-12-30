@@ -93,6 +93,7 @@ struct Callable: Sendable {
     let owner: ValueType?
     let parameters: [Parameter]
     let result: ValueType
+    var borrowedGetter: Int?
 
     var receiver: ValueType? {
         switch function.kind {
@@ -400,9 +401,9 @@ struct ValueIndex: Sendable {
                 try layout(fileTypes[tree.file.name]?[record.name] ?? record.name, path: [])
             }
         }
-        let protocols = Set(trees.flatMap(\.protocols).map(\.name))
+        let protocols = Dictionary(uniqueKeysWithValues: trees.flatMap(\.protocols).map { ($0.name, $0) })
         for tree in trees {
-            for ext in tree.publicExtensions where !protocols.contains(ext.owner) {
+            for ext in tree.publicExtensions where protocols[ext.owner] == nil {
                 throw tree.file.error(ext.offset, "expected a local public protocol for this extension")
             }
             for fn in tree.readWriteProperties {
@@ -413,7 +414,12 @@ struct ValueIndex: Sendable {
             }
             for fn in tree.functions {
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
-                if protocols.contains(fn.owner) {
+                if let param = fn.parameters.first(where: { tree.text(tree.children($0).first!).hasPrefix("any ") }) {
+                    let name = String(tree.text(tree.children(param).first!).dropFirst(4))
+                    try declareReader(tree, fn, param, name, protocols[name])
+                    continue
+                }
+                if protocols[fn.owner] != nil {
                     try declareDefault(tree, fn)
                     continue
                 }
@@ -539,6 +545,9 @@ struct ValueIndex: Sendable {
                 }
                 try dependency.validate()
                 for item in dependency.exports {
+                    if let owner = item.borrowedProtocol {
+                        throw tree.file.error(Int(tree[node].offset), "importing borrowed 'any \(owner)' calls is unsupported")
+                    }
                     guard linked.insert(item.symbol).inserted, let signature = item.signature(on: dependency.platform) else {
                         throw tree.file.error(Int(tree[node].offset), "conflicting import '\(item.symbol)'")
                     }
@@ -842,6 +851,49 @@ struct ValueIndex: Sendable {
             }
         }
         layouts[type] = layout
+    }
+
+    /// An opaque existential is passed indirectly at the Swift boundary.
+    /// Admit only the use checked here. No conversion, escape, implicit
+    /// copy or lookup through the ordinary scalar overload set is safe.
+    private mutating func declareReader(_ tree: FileTree, _ fn: Function, _ param: NodeID,
+                                        _ name: String, _ decl: ProtocolDecl?) throws {
+        func unsupported(_ feature: String) -> CompilerDiagnostic {
+            tree.file.error(fn.offset, "unsupported \(feature) for borrowed 'any \(name)' in '\(fn.name)'")
+        }
+        guard let decl, target == .arm64(.linux), resolve(name, file: tree.file.name) == nil else {
+            throw unsupported("unknown or imported protocol")
+        }
+        guard !decl.mainActor else { throw unsupported("@MainActor witness call") }
+        guard !decl.bases.contains("AnyObject") else { throw unsupported("class-bound protocol") }
+        guard fn.kind == .free, fn.isPublic, fn.parameters.count == 1, tree.children(param).count == 1,
+              fn.result == "Bool", !fn.isThrowing else {
+            throw unsupported("signature (expected a public, synchronous, nonthrowing Bool function with one unlabeled argument)")
+        }
+        let statements = tree.children(fn.body)
+        guard statements.count == 1, var expr = statements.first else { throw unsupported("body (expected one getter)") }
+        if tree[expr].kind == .exit {
+            let parts = tree.children(expr)
+            guard parts.count == 1, let value = parts.first else { throw unsupported("return") }
+            expr = value
+        }
+        let member = tree.text(expr)
+        guard tree[expr].kind == .member, tree.children(expr).count == 1, let base = tree.children(expr).first,
+              tree[base].kind == .reference, tree.text(base) == tree.text(param) else {
+            throw unsupported("expression (expected a direct Bool getter on '\(tree.text(param))')")
+        }
+        guard let ordinal = decl.requirements.firstIndex(where: { $0.name == member && $0.getter }),
+              decl.requirements[ordinal].result == "Bool", ordinal < 4095 else {
+            throw unsupported("requirement '\(member)' (expected a synchronous Bool getter)")
+        }
+        // Entry zero holds the conformance descriptor. Writable callback
+        // properties also occupy setter and modify entries.
+        let preceding = decl.requirements.prefix(ordinal)
+        let slot = 1 + ordinal + 2 * preceding.count { $0.callbackProperty?.settable == true }
+        guard slot < 4096 else { throw unsupported("witness table offset") }
+        let pointer = Parameter(label: "_", type: .scalar(.nativeUInt), defaultValue: nil)
+        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: [pointer],
+                                  result: .bool, borrowedGetter: slot))
     }
 
     /// Self and the generic context are borrowed and unused. Leave these

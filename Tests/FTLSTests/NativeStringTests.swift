@@ -1206,6 +1206,53 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func borrowedBoolGetter() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Gates", runtime: true))
+    let api = "public protocol Availability { var isAvailable: Bool { get } }"
+    let reader = "public func available(_ candidate: any Availability) -> Bool { candidate.isAvailable }"
+    var session = compiler.makeSession()
+    let call = SourceFile(name: "Caller.swift", source: reader)
+    session.update(call)
+    session.update(SourceFile(name: "API.swift", source: api))
+    let bytes = try session.compile(to: target).bytes
+    let snapshot = session.moduleInterface
+    let module = try #require(snapshot)
+    #expect(module.version == 87)
+    #expect(module.exports.first?.symbol == "$s5Gates9availableySbAA12Availability_pF")
+    let data = try JSONEncoder().encode(module)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    #expect(try decoded.swiftDeclarations().contains("any `Availability`"))
+    for (from, to) in [("any Availability", "any Missing"), ("\"version\":87", "\"version\":84"),
+                       ("\"mainActor\":false", "\"mainActor\":true"), ("_pF", "_pX")] {
+        let json = String(decoding: data, as: UTF8.self)
+        let bad = json.replacingOccurrences(of: from, with: to)
+        #expect(bad != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let moved = SourceFile(name: "API.swift", source: api.replacingOccurrences(
+        of: "var isAvailable", with: "var first: Bool { get } ; var isAvailable"))
+    session.update(moved)
+    let edited = try session.compile(to: target).bytes
+    let fresh = try compiler.compile(sources: [call, moved], to: target)
+    #expect(edited != bytes)
+    #expect(edited == fresh.bytes)
+    for decl in ["@MainActor " + api, api.replacingOccurrences(of: "Availability", with: "Availability: AnyObject"),
+                 api.replacingOccurrences(of: "Bool", with: "Int"), api.replacingOccurrences(of: "isAvailable", with: "other")] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(decl + "\n" + reader, to: target) }
+    }
+    for (from, to) in [("_ candidate", "candidate"), ("candidate.isAvailable", "candidate.isAvailable()"),
+                       ("candidate.isAvailable", "other.isAvailable"), ("candidate.isAvailable", "true"),
+                       ("any Availability", "any Missing"), ("-> Bool", "throws -> Bool"),
+                       ("-> Bool", "-> Int"), ("_ candidate: any Availability", "_ candidate: any Availability, _ x: Int")] {
+        let source = api + "\n" + reader.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(api + "\n" + reader, to: .wasm) }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(api + "\n" + reader, to: .arm64(.macOS)) }
+}
+
 @Test func protocolDefaultBodies() throws {
     let compiler = Compiler(module: NativeModule("Services", runtime: true))
     let decl = "@MainActor public protocol Sink { func flush() ; func capacity() -> Int }"

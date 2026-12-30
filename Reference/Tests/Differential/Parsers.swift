@@ -319,6 +319,20 @@ func rejection(_ source: String) {
     #expect(a == b)
 }
 
+@Test func borrowedProtocolGetter() throws {
+    let source = """
+        public protocol Gate {
+            func close()
+            var open: Bool { get }
+        }
+        public func read(_ gate: any Gate) -> Bool { return gate.open }
+        """
+    let module = NativeModule("Doors", runtime: true)
+    let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
+    #expect(native == reference)
+}
+
 @Test func protocolRequirements() throws {
     let file = SourceFile(name: "Requirements.swift", source: """
         public protocol Stream: AnyObject {

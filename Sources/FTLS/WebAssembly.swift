@@ -380,6 +380,7 @@ struct WebAssembly: ~Copyable {
             case .get(let i): instructions.load(i, body)
             case .packed(let op): instructions.packed(op, body)
             case .set(let i): instructions.local(0x21, i)
+            case .witnessBool: preconditionFailure("Swift witnesses require Linux ARM64")
             case .call(let i): instructions.local(0x10, i < definitionCount ? i + importCount : i - definitionCount)
             case .exit: instructions.byte(0x0f)
             case .select: instructions.byte(0x1b)
