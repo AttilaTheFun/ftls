@@ -5095,3 +5095,65 @@ read. The two launches are recorded separately in `first-digests.tsv`
 and `model.tsv`.
 The independent Swift clients also agreed on 152 outputs, 76 status
 JSON cases, 43 box and session cases and four protocol calls.
+
+### ContainerBox in VisorHeadless
+
+At Visor `a382febf`, the only file that changed compilers was
+`ContainerBox.swift`. FTLS now supplies 126 of 135 VisorProtocol
+files and 145 application implementations plus four descriptor-only
+files out of 348. The link dropped the stock primary object, taking
+the direct application object count from 205 to 204. Stock Swift
+still emits all nine modules. All five mixed modules use Swift 5
+language mode.
+
+The FTLS object and both headless executables define the initializer,
+equality, the folder getter and the three public static methods.
+No other direct application object references a ContainerBox symbol.
+The independent Swift client calls the initializer, getter, `isName`
+and `isSession` directly. The getter calls the static folder helper.
+The isolated comparison exercises generic equality as well.
+
+The unchanged `ContainerBox.swift` from Visor `a382febf` also ran in
+isolation on Linux ARM64. An independent Swift caller used stock
+declarations and stock code, stock declarations and FTLS code,
+then the FTLS interface and FTLS code. All three combinations ran
+at `-Onone` and `-O`. The six outputs matched byte for byte.
+Each contains 731 rows for name and session predicates, 224 rows
+for the folder getter, flag and optional Double, and one layout row.
+The client checks folder bytes, generic equality including NaN,
+copy independence and the default nil argument. Both compilers
+reported size 49, stride 56, alignment 8 and field offsets 0, 16,
+32 and 40.
+
+Stock and mixed builds each ran **83** tests, skipped **12** and
+failed **0**. The 83 passes include 42 feature map, 30 chat, six
+message cache and five client protocol tests. The passing names,
+skip reasons and 34 parameter rows matched across builds. Swift
+Testing includes the 12 skips in its total of 95. The table lists
+the skipped feature map checks.
+
+| Skipped check | Why the headless test skips it |
+| --- | --- |
+| Sessions → Migrate sheet, another computer | The fixture has one computer. It needs a second connected computer that supports migration. |
+| Sessions → Archived Sessions | There is no archived session. The fixture does not handle the archive command or swipe. |
+| Archived Sessions → Unarchive | The test cannot reach Archived Sessions to swipe a row. |
+| Model sheet → All Models | The fixture lists every model, so the sheet omits the link to the full catalog. |
+| Session chat → Approval controls | The fixture starts with a pending tool approval. The driver cannot trigger a new request. |
+| Session chat → Question sheet | The question is already pending when the fixture opens. The driver cannot trigger its arrival. |
+| Session chat → Fork or Branch | The fixture computer opens an empty session instead of a fork. |
+| Session chat → Scroll to an incoming row | Headless List exposes no scroll geometry and does not respond to programmatic scrolling or a swipe. |
+| Session chat → Subagent | The transcript contains no subagent row. |
+| Restore a session → Import | The driver cannot select a file in the system picker. |
+| Export a session → Save | The driver cannot choose a destination in the system save panel. |
+| File menu → Export or Import | The Isomer host has no menu bar for the driver to operate. |
+
+All 18 first screen reads matched. The 13 static screens and ten
+named phases also matched. In the separate launches for Inspector,
+model refusal and sign-in, both builds reached the expected states
+on the first read. The independent clients matched on 152 general
+outputs, 76 status JSON cases, 43 box and session cases and four
+protocol calls.
+
+One internal entry point is still missing. FTLS reports that a
+stock caller cannot link to `Envelope.json` for this record layout.
+The current headless link succeeds without that call.
