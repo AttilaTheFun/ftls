@@ -1232,7 +1232,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             // Keep the packed initializer restricted to scalar arguments.
             if let list {
                 guard list.element == "String", list.nullable == true, list.dictionary != true,
-                      additionalLists == nil, !parameters.contains(list.index) else { return false }
+                      additionalLists == nil, tagField(list.index) == nil, !parameters.contains(list.index) else { return false }
             }
             guard isNullableString(0), Set(tags.compactMap(\.payload)).count == 1,
                   fields.indices.allSatisfy({ isNullableString($0) || isOptionalBool($0) ||

@@ -1084,6 +1084,21 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     old["version"] = 82
     let invalidVersion = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: old))
     #expect(throws: CompilerDiagnostic.self) { try invalidVersion.swiftDeclarations() }
+    // A payload tag is wider than a byte, so it needs a separate
+    // overlap check when importing an array descriptor.
+    var overlap = try #require(JSONSerialization.jsonObject(with: arrayData) as? [String: Any])
+    var entries = try #require(overlap["wordRecords"] as? [[String: Any]])
+    let edit = try #require(entries.firstIndex { $0["name"] as? String == "Edit" })
+    let list = try #require(entries[edit]["list"] as? [String: Any])
+    var tag = try #require(entries[edit]["nested"] as? [String: Any])
+    tag["index"] = try #require(list["index"] as? Int)
+    var tags = try #require(entries[edit]["additionalTags"] as? [[String: Any]])
+    tags.append(tag)
+    entries[edit]["additionalTags"] = tags
+    overlap["wordRecords"] = entries
+    let malformed = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: overlap))
+    #expect(throws: CompilerDiagnostic.self) { try malformed.swiftDeclarations() }
+
     for type in ["[String]", "[String:String]?", "[Labels]?", "[String]?\n    public var other: [String]?"] {
         let invalid = array.replacingOccurrences(of: "names: [String]?", with: "names: " + type)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
