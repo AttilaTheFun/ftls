@@ -5366,6 +5366,9 @@ SwiftPM passed 266 tests. All ten inventory and 54 differential
 tests passed, including both parsers on 135 original files.
 The ARM64 and Wasm correctness checks passed. A separate record
 fixture matched on 1,112 cases per configuration.
+Both repository Bazel test targets passed. The Bazel-built
+driver passed the same ARM64 and Wasm checks. The toolchain
+test passed again with the persistent FTLS worker.
 
 ### AgentProgramChoice in VisorHeadless
 
