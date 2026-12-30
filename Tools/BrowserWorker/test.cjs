@@ -1994,6 +1994,56 @@ struct Probe: View {
                 check(records().map(r=>r.id).join() === original);
                 apply(2,0,[]); // An identical replacement still selects both slots.
 
+                // Single-row writes keep the vector's existing mask bit.
+                // All rejection paths must leave the entire page intact.
+                const actions = source.replace("results = []; round = 0", `
+                    results.append(ResultRow(id: round, points: -1, leader: true))
+                    round += 1
+                }
+                Button("Edit") {
+                    results[round] = ResultRow(id: 7, points: round)`);
+                const edit = await snapshot(actions,512);
+                check(edit.half(4) === 6);
+                const page = new Uint8Array(edit.b.buffer);
+                function commit() {
+                    page.copyWithin(8192,8448,8704);
+                    page.copyWithin(9216,12800,14848);
+                    return edit.records().filter(r=>r.op===3 && r.args[0]===1n).map(r=>r.id);
+                }
+                function setRound(n) {
+                    edit.put(8192,n);
+                    edit.put(8448,n);
+                }
+                refuse(edit,3); // Empty collection.
+                check(edit.g.ftls_action3_0() === 3);
+                const ids = commit();
+                refuse(edit,3); // Index 1 would duplicate ID 7 at index 0.
+                setRound(3);
+                refuse(edit,3); // End index.
+                refuse(edit,2); // Duplicate append.
+                setRound(0xffffffff);
+                refuse(edit,3);
+                setRound(0x7fffffff);
+                refuse(edit,2); // Later scalar overflow.
+                setRound(0);
+                check(edit.g.ftls_action3_3() === 2 && edit.cell(8456)===3n);
+                check(edit.cell(12800)===7n && edit.cell(12808)===0n && edit.cell(12816)===0n);
+                check(commit().join()===ids.join());
+                for (let n=3;n<32;n++) {
+                    setRound(100+n);
+                    check(edit.g.ftls_action3_2() === 3 && edit.cell(8456)===BigInt(n+1));
+                    check(edit.cell(8448)===BigInt(101+n));
+                    const p=12800+64*n;
+                    check(edit.cell(p)===BigInt(100+n) && edit.cell(p+8)===0xffffffffn && edit.cell(p+16)===1n);
+                    check(page.subarray(p+24,14848).every(x=>x===0));
+                    check(commit().slice(0,3).join()===ids.join());
+                }
+                refuse(edit,2); // Full vector, fresh key.
+                const tight = await snapshot(actions,5);
+                tight.put(8200,3);
+                for (let i=0;i<3;i++) tight.put(9216+64*i,i+1);
+                refuse(tight,2);
+
                 // A guest may return a mask missing the array bit even
                 // when it changed only the rows and left the count equal.
                 // Standings ends its three actions with i32.const 3, end.

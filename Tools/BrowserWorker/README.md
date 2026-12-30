@@ -472,8 +472,9 @@ Reject a switch to a plain Bool. Also require 3.6 for optional enum slots,
 bounded Int sets and writes to size slots. Validate enum identity and
 case order on reload. Check both set banks in signed order and the zero
 tail, including after an insert that leaves the count unchanged. A size
-write covers width and height together. Dynamic rows and the new view
-operations are reserved for later implementations. Reject any unsupported use before install.
+write covers width and height together. An append or an indexed row
+replacement requires 3.6. Read the entire candidate vector and count
+as for a 3.5 replacement. Reject any unsupported use before install.
 Every frame uses the schema’s minor version.
 
 [Typed view helpers](../../Documentation/SharedViews.md#typed-helper-calls)

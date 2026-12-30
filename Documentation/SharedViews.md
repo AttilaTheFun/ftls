@@ -612,7 +612,7 @@ outside 0...case count and noncanonical Bool values.
 Reserve one unit of fuel for that assignment. Each action writes at most 32
 distinct slots. A replacement clears exactly 256 candidate cells and
 sets at most 256 literal cells. No work depends on an unbounded count.
-Append, removeAll (including filter removal), filter assignment,
+In 3.5, append, removeAll (including filter removal), filter assignment,
 subscript mutation and editing one field are unsupported. Refuse
 them with a diagnostic naming the unsupported mutation. Check the
 known row count against 32 and the tighter snapshot limits at compile
@@ -634,7 +634,7 @@ limits, tap events and optional viewport pair. The current compiler
 enables the optional Bool, optional enum, bounded set and writable
 size additions, clip, shadow, opacity and scale operations 35, 36, 37
 and 39, font operations 40 and 41, multiline alignment 42 and
-background safe area coverage 48. Dynamic rows are pending.
+background safe area coverage 48. It can also write individual rows.
 
 **State descriptors.** The following tags extend the 3.5 state types.
 The initial cell and both state banks use the same encoding. Validate
@@ -684,10 +684,35 @@ and preserve both installed banks on any failure.
   of .zero, CGSize.zero or CGSize(width:height:) with two signed finite
   literals in −65536...65536. Require 3.6 for a declared size write
   even if the value is always zero. Read-only sizes still require 3.3.
-  A type 7 writer may build rows
-  dynamically under the same 3.5 bounds. Include every possible write
-  in the declared mask. Only publish fully validated candidates. When
-  unsupported, reject the declared capability even on an inactive path.
+* A type 7 writer may append one memberwise record or replace one row
+  by index. Both require minor 6 and use the complete 3.5 candidate
+  span, count and mask bit. There is no additional wire operation.
+  The host must validate the whole candidate vector before redraw.
+
+For example, with a record slot `tiles` and an Int slot `nextID`,
+`tiles.append(Tile(id: nextID, row: 1, col: 0, value: 2))` followed
+by `nextID += 1` uses the original ID. The index in `tiles[selected] = …`
+is a zero-based position, independent of the row's ID. Fields accept
+the same literals and omitted defaults as a full replacement, plus
+matching Int, Bool or optional enum state. An index accepts an Int
+literal or Int state. A read of a slot already assigned in this action
+is refused. Each slot can still be written only once per action.
+
+Before writing anything the guest checks the current count, field
+ranges, key uniqueness and scalar inputs. An append needs room in both
+the record bank and the largest possible snapshot. An indexed write
+needs an existing position. The key must differ from every other row's
+key. The old key at the replaced index can stay. Charge one unit per
+row during validation, one per row during the new key check and one
+for the edit. After all checks succeed, clear the 256 candidate cells,
+copy declared fields of live rows, then store the new row. Preserve
+the current bank, zero all padding and unused rows, and return the
+vector bit even when the count is unchanged. On any trap, including
+overflow in a later scalar update, neither bank changes.
+
+Field assignments, multiple writes to the same vector, filtered removal
+and arbitrary Swift expressions in a record argument still require
+further compiler support.
 
 **View operations.** Use the previous completed target ID, empty text
 and the exact argument counts below. All numeric values must be finite.
