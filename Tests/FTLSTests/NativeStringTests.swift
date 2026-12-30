@@ -1980,3 +1980,59 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
         }
     }
 }
+
+@Test func packedBooleanDefaultsAndLayout() throws {
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let source = """
+        public struct Options: Equatable, Sendable {
+            public var x: Bool
+            public var y: Bool
+            public init(x: Bool = false, y: Bool = true) {
+                self.x = x
+                self.y = y
+            }
+            public static let first = Options()
+            public static let second: Options = Options(x: true, y: false)
+            public static let both = Options(x: true)
+            public static let neither = Options(y: false)
+        }
+        """
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Options.swift", source: source))
+    let baseline = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 90)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("Swift.Bool = false"))
+    #expect(declarations.contains("Swift.Bool = true"))
+    #expect(declarations.contains("public static var `neither`: `Options`"))
+    let data = try JSONEncoder().encode(api)
+    let json = String(decoding: data, as: UTF8.self)
+    for (from, to) in [("\"version\":90", "\"version\":89"), ("\"trueDefaults\":2", "\"trueDefaults\":4"),
+                       ("\"defaults\":3", "\"defaults\":1")] {
+        let bad = json.replacingOccurrences(of: from, with: to)
+        #expect(bad != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let edited = source.replacingOccurrences(of: "y: Bool = true", with: "y: Bool = false")
+    session.update(SourceFile(name: "Options.swift", source: edited))
+    let changed = try session.compile(to: target)
+    #expect(changed.bytes != baseline.bytes)
+    let fresh = try compiler.compile(sources: [SourceFile(name: "Options.swift", source: edited)], to: target)
+    #expect(changed.bytes == fresh.bytes)
+    for (from, to) in [
+        ("y: Bool = true", "y: Bool"),
+        ("Options(y: false)", "Options(z: false)"),
+        ("x: Bool = false", "x: Bool = decide()"),
+        ("self.x = x", "self.x = !x"),
+        ("Equatable", "Hashable"),
+        ("Equatable", "Codable, Equatable"),
+        ("var x: Bool", "var x: Bool?"),
+    ] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+}
