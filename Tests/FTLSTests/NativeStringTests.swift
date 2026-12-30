@@ -481,6 +481,51 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func nullableStringWitnessLayout() throws {
+    let source = """
+        public struct Revision: Codable, Equatable, Sendable {
+            public var first: String?
+            public var second: String?
+            public var fixed: Bool
+            public init(first: String? = nil, second: String? = nil, fixed: Bool = false) {
+                self.first = first
+                self.second = second
+                self.fixed = fixed
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    let file = "Revision.swift"
+    session.update(SourceFile(name: file, source: source))
+    let first = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 93)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.components(separatedBy: "Swift.String? = nil").count == 3)
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (from, to) in [("\"version\":93", "\"version\":10"),
+                       ("\"nullableStrings\":3", "\"nullableStrings\":7"),
+                       ("\"nullableStrings\":3", "\"nullableStrings\":2")] {
+        let bad = json.replacingOccurrences(of: from, with: to)
+        #expect(bad != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    // A required reference takes priority even when it comes last.
+    let required = source.replacingOccurrences(of: "second: String? = nil", with: "second: String")
+        .replacingOccurrences(of: "var second: String?", with: "var second: String")
+    session.update(SourceFile(name: file, source: required))
+    let next = try session.compile(to: .arm64(.linux))
+    #expect(first.bytes != next.bytes)
+    let changed = session.moduleInterface
+    #expect(changed?.version != 93)
+    session.update(SourceFile(name: file, source: source))
+    let restored = try session.compile(to: .arm64(.linux))
+    #expect(restored.bytes == first.bytes)
+}
+
 @Test func managedRecordSignatures() throws {
     let source = #"""
         public struct Letter: Codable, Hashable {
@@ -517,7 +562,11 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     _ = try compiler.compile(leading, to: .arm64(.linux))
     let allNullable = leading.replacingOccurrences(of: "body: String = \"\"", with: "body: String? = nil")
         .replacingOccurrences(of: "var body: String", with: "var body: String?")
-    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(allNullable, to: .arm64(.linux)) }
+    // The first optional object word can supply nonzero spare values.
+    // It is at offset 16 here, after an Int and the title's payload.
+    _ = try compiler.compile(allNullable, to: .arm64(.linux))
+    let unsupported = allNullable.replacingOccurrences(of: "number: Int", with: "number: Int?")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(unsupported, to: .arm64(.linux)) }
     let literal = source.replacingOccurrences(of: "body: String = \"\"", with: "body: String = \"text\"")
     session.update(SourceFile(name: "Letter.swift", source: literal))
     _ = try session.compile(to: .arm64(.linux))
