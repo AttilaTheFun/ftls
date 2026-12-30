@@ -404,6 +404,12 @@ private extension WasmBuffer {
     // bank is immutable for this call. Local 3 holds its end, local 4
     // the row to replace (or the end for an append).
     mutating func prepareRow(_ edit: SnapshotPlan.RowEdit, plan: SnapshotPlan, slot: Int, key: Int) {
+        // A set insertion keeps its membership bit in local 2 until
+        // commit. A row depending on a prior scalar write can scan
+        // after that insertion. Preserve the bit beneath the scan.
+        let preserveMembership = plan.setSlot != nil && !edit.forwarded.isEmpty
+        if preserveMembership { local(0x20, 2) }
+        defer { if preserveMembership { local(0x21, 2) } }
         validateRows(plan, slot: slot, key: key)
         func checkInput(_ input: SnapshotPlan.Source, limit: UInt64, code: inout WasmBuffer) {
             let source: Int

@@ -4140,6 +4140,10 @@ starts from the beginning. Clean verification is pending.
 
 ### Reading an earlier write in a row action
 
+The row scan preserves the result of an earlier set insertion until
+commit. The combined fixture compares every byte on a late duplicate
+row trap, insertion into a sorted set and insertion of an existing key.
+
 An append or indexed replacement can read the result of an earlier
 scalar assignment in the same action. The guest retains that value
 in a local until the complete row passes validation. Regression cases
