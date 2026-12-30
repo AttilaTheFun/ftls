@@ -5037,10 +5037,16 @@ and `-O` on Linux ARM64.
 
 A standalone Swift client imported the FTLS interface for 125 files.
 A second client used the stock module, the FTLS object and ten stock
-primary objects. All 105 original lines matched. All 80 added JSON
-round trips passed. The first raw difference was dictionary order.
-Sorting only the top-level key-value pairs matched every line.
-With deterministic hashing the original bytes matched directly.
+primary objects. The first 105 lines matched byte for byte. All 80
+JSON round trips passed. Their output differed only in top-level
+key order, which stock Swift also leaves unspecified. Sorting those
+pairs preserved every byte within each pair and the text following
+the object. With deterministic hashing, all 185 lines matched byte
+for byte without sorting.
+
+The FTLS interface for the 125 files still lacks a Swift entry point
+for the internal `Envelope.json` getter. A stock caller that needs
+that symbol cannot link against this object.
 
 SwiftPM passed 248 tests and the reference suites passed 10 and 47.
 Both Bazel targets and the separate worker test passed. Both drivers
@@ -5048,5 +5054,29 @@ passed the native and Wasm correctness checks. A stock client also
 checked swapped Boolean initializer assignments through static storage
 and ordinary calls.
 
-These checks do not change the VisorHeadless count. The linked
-baseline remains 143 implementations and four protocol files of 348.
+### ContainerDisk in VisorHeadless
+
+At Visor `a382febf`, FTLS now supplies the implementation of
+`ContainerDisk.swift`. VisorProtocol reaches 125 of 135 files.
+The other ten, including `ContainerDisk+JSON.swift`, still use
+stock Swift. The mixed app moves from 143 to 144 implementations
+plus the same four descriptor-only files out of 348. The link
+drops from 206 to 205 direct application objects. Stock Swift
+still emits all nine complete application modules. The five
+mixed modules retain Swift 5 language mode.
+
+The stock JSON extension references the FTLS initializer.
+`ContainerStatus.swift` references the FTLS type metadata and
+Equatable conformance. The JSON getter and failable initializer
+used by `ContainerStatus+JSON.swift` still come from stock Swift.
+The link audit found no direct references to `warning` or
+`isSuspect` in the other objects. The separate clients exercised
+both getters.
+
+The stock and mixed builds each passed 95 tests. The four suites
+covered 54 feature map cases, 30 chat cases, six message cache
+cases and five client protocol cases.
+All 18 first screen reads matched before phase selection. The
+13 static screens and ten named phases matched as well.
+The independent Swift clients also agreed on 152 outputs, 76 status
+JSON cases, 43 box and session cases and four protocol calls.
