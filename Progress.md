@@ -4903,3 +4903,23 @@ SwiftPM passed 240 tests and the reference suites passed 10 and 44.
 Both drivers passed the alignment check, the other Linux ARM64
 checks and independent Wasm execution. The two uncached Bazel test
 targets and the separate compiler worker test passed.
+
+### Main-actor getters
+
+A public `@MainActor` function can read a synchronous Bool requirement
+through a borrowed `any P` on Linux ARM64. Interface 88 carries the
+function's isolation even when the protocol itself is unisolated.
+Both parsers reject a plain reader on an isolated protocol. An edit
+that removes the annotation causes a fresh check across source files.
+
+In Swift 5 and 6 modes, stock Swift rejected the unisolated read and
+the off-actor call through both the stock and FTLS interfaces. An
+on-actor client supplied a class conforming to an unconstrained protocol.
+Its getter checked the executor and counted one call per read for 32
+alternating values. The compiler emits no hop or asynchronous call.
+
+With the unchanged `VisorNetworkService.swift` from Visor `a382febf`,
+a separate isolated reader of `hasVPN` now reaches the class constraint
+diagnostic. Stock Swift passes that protocol value in two registers.
+Supporting that layout is a separate step. Linked coverage stays at
+142 implementations plus four declaration-only files out of 348.
