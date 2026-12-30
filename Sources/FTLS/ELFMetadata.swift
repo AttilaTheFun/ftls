@@ -2096,14 +2096,14 @@ extension ELFMetadata {
             recordMethod(name, start, text.count, strings: &strings)
             return
         }
-        if record.extended {
+        if record.extended && !record.directStringLists {
             extendedInitializer(record, symbol: symbol, text: &text, strings: &strings)
             recordMethod(name, start, text.count, strings: &strings)
             return
         }
         var register = 0
         if record.managed != nil {
-            // The Swift initializer consumes every String parameter. Save
+            // The Swift initializer consumes each String and Array. Save
             // each bridge object while the FTLS body borrows it. The body
             // writes its independently owned result to x8. Direct returns
             // need a scratch buffer while the bridge references are released.
@@ -2119,6 +2119,9 @@ extension ELFMetadata {
                     text.words(0xf90003e0 | ((5 + count) << 10) | (register + 1))
                     count += 1
                     register += 1
+                } else if record.isList(i) {
+                    text.words(0xf90003e0 | ((5 + count) << 10) | register)
+                    count += 1
                 }
                 register += 1
             }
@@ -2486,8 +2489,8 @@ extension ELFMetadata {
                 text.words(0xaa0803e0, 0x91000281 | (offset << 10))
                 childShape(child, storage: true, register: 2, text: &text)
                 tailCall("ftls1_record_copy", text: &text, strings: &strings)
-            } else if record.directTagList && record.isList(i) {
-                text.words(0xaa0103e0)
+            } else if !record.indirect && record.isList(i) {
+                if slot != 0 { text.words(0xaa0003e0 | (slot << 16)) }
                 tailCall("swift_bridgeObjectRetain", text: &text, strings: &strings)
             } else if record.isList(i) {
                 text.words(0xf9400280 | (slot << 10))

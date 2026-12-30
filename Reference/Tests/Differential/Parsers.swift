@@ -1066,6 +1066,35 @@ func applicationSources() throws {
     #expect(try snapshot(NativeParser().parse(file)) == snapshot(SwiftSyntaxParser().parse(file)))
 }
 
+@Test func directStringListRecord() throws {
+    let source = """
+        public struct Folder: Codable, Equatable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+        }
+        public struct Group: Codable, Equatable {
+            public var paths: [String]
+            public var label: String
+            public var other: [String]
+            public init(paths: [String], label: String, other: [String]) {
+                self.paths = paths
+                self.label = label
+                self.other = other
+            }
+        }
+        """
+    let module = NativeModule("Collections", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(source, to: .arm64(.linux))
+    let right = try reference.compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
 @Test func explicitDecoderKeys() throws {
     let source = """
         public struct Row: Codable {

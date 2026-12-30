@@ -633,6 +633,50 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func directStringLists() throws {
+    let source = """
+        public struct Folder: Codable, Equatable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+        }
+        public struct Group: Codable, Equatable {
+            public var paths: [String]
+            public var label: String
+            public var other: [String]
+            public init(paths: [String], label: String, other: [String]) {
+                self.paths = paths
+                self.label = label
+                self.other = other
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Collections", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Lists.swift", source: source))
+    let first = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 98)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public var `other`: [Swift.String]"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let old = json.replacingOccurrences(of: "\"version\":98", with: "\"version\":97")
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(old.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    for invalid in ["[String]?", "[String:String]", "[Int]"] {
+        let edit = source.replacingOccurrences(of: "paths: [String]", with: "paths: " + invalid)
+        session.update(SourceFile(name: "Lists.swift", source: edit))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+    session.update(SourceFile(name: "Lists.swift", source: source))
+    let recovered = try session.compile(to: .arm64(.linux))
+    #expect(first.bytes == recovered.bytes)
+}
+
 @Test func keyedDecoderRequiresMatchingReads() throws {
     let code = """
         public struct Row: Codable {

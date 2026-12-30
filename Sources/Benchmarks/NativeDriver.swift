@@ -2389,6 +2389,24 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.path = path
             }
         }
+        public struct Folder: Codable, Equatable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+        }
+        public struct Group: Codable, Equatable {
+            public var paths: [String]
+            public var label: String
+            public var other: [String]
+            public init(paths: [String], label: String, other: [String]) {
+                self.paths = paths
+                self.label = label
+                self.other = other
+            }
+        }
         public struct SavedPaths: Codable, Equatable {
             public var name: String
             public var title: String
@@ -3684,6 +3702,29 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let pairBytes = try JSONEncoder().encode(pair)
         let pairCopy = try JSONDecoder().decode(BundlePair.self, from: pairBytes)
         precondition(pairCopy == pair && Set([pairCopy, pair, edited]).count == 2)
+        func checkLists<T: Codable & Equatable>(_ input: T) throws {
+            let encoded = try JSONEncoder().encode(input)
+            let value = try JSONDecoder().decode(T.self, from: encoded)
+            let erased: Any = value
+            let values: [T?] = [nil, input, value, nil]
+            precondition(erased as? T == input)
+            precondition(values[0] == nil && values[1] == values[2] && values[3] == nil)
+        }
+        precondition(MemoryLayout<Folder>.size == 24 && MemoryLayout<Group>.size == 32)
+        for items in [[], [long], ["", "é", long, long]] {
+            let folder = Folder(label: long, paths: items)
+            let group = Group(paths: items, label: long, other: [])
+            try checkLists(folder)
+            try checkLists(group)
+            var x = folder
+            var y = group
+            x[keyPath: \Folder.paths].append("!")
+            y[keyPath: \Group.other].append(long)
+            precondition(x != folder && folder.paths == items && x.label == folder.label)
+            precondition(y != group && group.other.isEmpty && y.paths == items && group.label == long)
+            try checkLists(x)
+            try checkLists(y)
+        }
         for record: [String: Any] in [
             ["name": long], ["name": long, "label": NSNull(), "folders": NSNull()],
             ["name": long, "title": "ignored", "paths": [false]],

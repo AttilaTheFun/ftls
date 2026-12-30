@@ -854,6 +854,19 @@ struct WordRecord: Codable, Equatable, Sendable {
         !hasCoders && fields.count == 2 && strings == 1 && nullableStrings == 0 && wrapper == nil &&
             nested?.index == 1 && nested?.nullable != true && nested?.external != true && parameters == [0, 1]
     }
+    // One String and up to two owned Array references fit in x0...x3.
+    // All fields are full words, with no discriminators or padding.
+    var directStringLists: Bool {
+        (2...3).contains(fields.count) && strings.nonzeroBitCount == 1 &&
+            nullableStrings == 0 && booleans == 0 && optional == 0 &&
+            lists.count == fields.count - 1 && lists.allSatisfy {
+                $0.element == "String" && $0.nullable != true && $0.dictionary != true && $0.enumeration != true
+            } && (strings | listMask) == (1 << fields.count) - 1 &&
+            parentName == nil && nested == nil && embedded == nil && wrapper == nil &&
+            stringFields == nil && numeric == nil && realMask == nil && unsigned64Mask == nil &&
+            parameters == Array(fields.indices) && storedDefaults == nil &&
+            coding.map(\.index) == parameters && coding.allSatisfy { $0.key != nil && !$0.decodeDefault }
+    }
     func isList(_ i: Int) -> Bool { arrayField(i) != nil }
     func isOptionalList(_ i: Int) -> Bool { arrayField(i)?.nullable == true }
     var packed: Bool {
@@ -1278,7 +1291,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                   boolPair.defaults < 4, boolPair.trueDefaults & ~boolPair.defaults == 0,
                   fields.indices.allSatisfy({ spelling($0) == "Bool" }),
                   members?.allSatisfy({ $0.form == .staticBoolPair }) != false else { return false }
-        } else if extended && !directPair && !directTagList {
+        } else if extended && !directPair && !directTagList && !directStringLists {
             // A nonoptional String or an Array supplies 4096 spare values.
             guard indirect, strings != 0,
                   lists.contains(where: { $0.nullable != true }) || strings & ~nullableStrings != 0 ||

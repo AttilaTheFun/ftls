@@ -200,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.directStringLists }) == true { return 98 }
         if records?.contains(where: { record in
             record.coding.contains { entry in
                 (entry.fallback != nil || entry.read != nil) && record.fields.indices.contains(entry.index) &&
