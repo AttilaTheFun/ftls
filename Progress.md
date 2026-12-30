@@ -4161,4 +4161,15 @@ values at its position in the sequence.
 Regression cases cover the 128-assignment limit, an overflow before
 an overwrite, fuel exhaustion, repeated toggles and scalar writes
 on both sides of an append. Execution on a clean machine is pending.
-Multiple writes to the record collection remain unsupported.
+
+### Sequential record edits
+
+A snapshot action can clear a vector and append twice through calls to
+the same method. Each edit sees the current count, keys and scalar
+values. The guest checks every step before publishing any candidate
+cells. This uses the existing 3.6 representation.
+
+Regression cases cover key reuse, a duplicate before a clear, an invalid
+second index, exhaustion of capacity or fuel and a reset on a full bank.
+Execution on a clean machine is pending. The original Game2048 spawn
+method still needs argument passing, searches and local control flow.

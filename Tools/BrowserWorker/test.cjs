@@ -2139,6 +2139,54 @@ struct Probe: View {
                 check(repeated.cell(12800)===4n && repeated.cell(12808)===4n && repeated.cell(12816)===1n);
                 check(repeated.cell(8192)===3n && repeated.cell(8200)===0n && repeated.cell(8208)===0n);
 
+                // Each call sees the preceding count and scalar values.
+                // Inspect the candidate without committing it to the host.
+                const batchSource = source.replace("results = []; round = 0", `
+                    results = []; round = 0; add(); add()
+                }
+                Button("Replace") {
+                    add()
+                    results[0] = ResultRow(id: 9, points: round)
+                    results.append(ResultRow(id: 0, points: 23))
+                }
+                Button("Duplicate") {
+                    add()
+                    results.append(ResultRow(id: 0, points: 23))
+                    results = []
+                }
+                Button("Bounds") {
+                    add()
+                    results[1] = ResultRow(id: 5, points: 4)
+                }
+                Button("Grow") {
+                    add(); add()`).replace(/}\s*$/, `
+                    private func add() {
+                        results.append(ResultRow(id: round, points: round))
+                        round += 1
+                    }
+                }`);
+                const batch = await snapshot(batchSource,512);
+                check(batch.g.ftls_action3_2()===3);
+                check(batch.cell(8448)===2n && batch.cell(8456)===2n);
+                check(batch.cell(12800)===0n && batch.cell(12808)===0n);
+                check(batch.cell(12864)===1n && batch.cell(12872)===1n);
+                check(batch.g.ftls_action3_3()===3);
+                check(batch.cell(8448)===1n && batch.cell(8456)===2n);
+                check(batch.cell(12800)===9n && batch.cell(12808)===1n);
+                check(batch.cell(12864)===0n && batch.cell(12872)===23n);
+                refuse(batch,4); // A later clear cannot hide a duplicate.
+                refuse(batch,5); // The new count is one.
+                batch.put(8200,31);
+                for (let i=0;i<31;i++) batch.put(9216+64*i,i+2);
+                refuse(batch,6); // Only the second append exceeds capacity.
+                batch.put(8200,32);
+                batch.put(9216+64*31,0);
+                check(batch.g.ftls_action3_2()===3); // Clear frees key 0.
+                check(batch.cell(8200)===32n && batch.cell(8456)===2n);
+                check(batch.cell(12800)===0n && batch.cell(12864)===1n);
+                check(new Uint8Array(batch.b.buffer,12928,1920).every(x=>x===0));
+                refuse(await snapshot(batchSource,5),2);
+
                 // A guest may return a mask missing the array bit even
                 // when it changed only the rows and left the count equal.
                 // Standings ends its three actions with i32.const 3, end.
