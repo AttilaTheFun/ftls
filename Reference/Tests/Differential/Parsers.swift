@@ -1565,7 +1565,7 @@ func applicationSources() throws {
                 }
             }
         }
-        public struct Roster: Codable, Equatable {
+        public struct Roster: Codable, Equatable, Sendable {
             public var before: [String]
             public var label: String
             public var after: [String]
@@ -1573,6 +1573,38 @@ func applicationSources() throws {
                 self.before = before
                 self.label = label
                 self.after = after
+            }
+        }
+        public struct Device: Equatable, Sendable {
+            public struct Limits: Equatable, Sendable {
+                public var i0: Int?
+                public var i1: Int?
+                public var i2: Int?
+                public var i3: Int?
+                public var i4: Int?
+                public var i5: Int?
+                public var i6: Int?
+                public var i7: Int?
+                public var i8: Int?
+                public var i9: Int?
+                public var i10: Int?
+                public var i11: Int?
+                public var i12: Int?
+                public var i13: Int?
+                public var note: String
+                public init(note: String) { self.note = note }
+                public static func warning(value x: Int, above y: Int) -> String? {
+                    if x > y { return "High" }
+                    return nil
+                }
+            }
+            public var name: String
+            public var limits: Limits?
+            public var members: Roster?
+            public var active: Bool
+            public init(name: String, active: Bool) {
+                self.name = name
+                self.active = active
             }
         }
         extension Roster {

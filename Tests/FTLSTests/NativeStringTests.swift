@@ -2519,6 +2519,69 @@ func payloadGetterWidths(_ width: Int) throws {
     }
 }
 
+@Test func directOptionalListChildAndIntegerText() throws {
+    let source = #"""
+        public struct Folder: Codable, Equatable, Sendable {
+            public var label: String
+            public var paths: [String]
+            public init(label: String, paths: [String]) {
+                self.label = label
+                self.paths = paths
+            }
+        }
+        public struct Registry: Equatable, Sendable {
+            public var name: String
+            public var folder: Folder?
+            public var active: Bool
+            public var note: String?
+            public init(name: String, active: Bool, note: String?) {
+                self.name = name
+                self.active = active
+                self.note = note
+            }
+            public var hasFolder: Bool { folder != nil }
+        }
+        extension Registry {
+            public static func reason(limit x: Int, in bound: Int) -> String? {
+                guard x >= bound else { return nil }
+                return "Limit \(x) at \(bound)"
+            }
+            public static func message(_ x: Int) -> String? {
+                x == 0 ? nil : "nonzero"
+            }
+        }
+        """#
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Registry.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 109)
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let object = try #require(objects["Registry.swift"])
+    for suffix in ["6reason5limit2inSSSgSi_SitFZ", "7messageySSSgSiFZ",
+                   "6folderAA6FolderVSgvg", "6folderAA6FolderVSgvs"] {
+        #expect(object.contains("$s5Model8RegistryV" + suffix + "\0"))
+    }
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (old, new) in [("\"version\":109", "\"version\":107"),
+                       ("\"directLists\":true", "\"directLists\":false"),
+                       ("\"directLists\":true", "\"directLists\":true,\"required\":true")] {
+        let invalid = json.replacingOccurrences(of: old, with: new)
+        #expect(invalid != json)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+    }
+    for replacement in ["Int = 0)", "Int) throws"] {
+        let unsupported = source.replacingOccurrences(of: "in bound: Int)", with: "in bound: " + replacement)
+        session.update(SourceFile(name: "Registry.swift", source: unsupported))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+}
+
 @Test func optionalFlagRecordField() throws {
     let source = """
         public struct Sample: Equatable, Sendable {
