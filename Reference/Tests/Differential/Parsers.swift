@@ -335,6 +335,11 @@ func rejection(_ source: String) {
     let first = try Compiler(module: module).compile(isolated, to: .arm64(.linux))
     let second = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(isolated, to: .arm64(.linux))
     #expect(first == second)
+    let bound = isolated.replacingOccurrences(of: "protocol Gate", with: "protocol Gate: AnyObject")
+    let pair = try Compiler(module: module).compile(bound, to: .arm64(.linux))
+    let other = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(bound, to: .arm64(.linux))
+    #expect(pair == other)
+    #expect(pair != first)
     for parser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
         let compiler = Compiler(parser: parser, module: module)
         #expect(throws: CompilerDiagnostic.self) {

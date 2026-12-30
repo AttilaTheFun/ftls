@@ -1239,7 +1239,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let fresh = try compiler.compile(sources: [call, moved], to: target)
     #expect(edited != bytes)
     #expect(edited == fresh.bytes)
-    for decl in ["@MainActor " + api, api.replacingOccurrences(of: "Availability", with: "Availability: AnyObject"),
+    for decl in ["@MainActor " + api,
                  api.replacingOccurrences(of: "Bool", with: "Int"), api.replacingOccurrences(of: "isAvailable", with: "other")] {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(decl + "\n" + reader, to: target) }
     }
@@ -1252,6 +1252,57 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(api + "\n" + reader, to: .wasm) }
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(api + "\n" + reader, to: .arm64(.macOS)) }
+}
+
+@Test func classBoundGetterLayout() throws {
+    let compiler = Compiler(module: NativeModule("Gates", runtime: true))
+    let target = Target.arm64(.linux)
+    let api = "public protocol Availability { var isAvailable: Bool { get } }"
+    let plain = SourceFile(name: "API.swift", source: api)
+    let bound = SourceFile(name: plain.name, source: api.replacingOccurrences(
+        of: "Availability", with: "Availability: AnyObject"))
+    let read = SourceFile(name: "Call.swift", source:
+        "public func available(_ item: any Availability) -> Bool { item.isAvailable }")
+    var session = compiler.makeSession()
+    session.update(read)
+    session.update(plain)
+    _ = try session.compile(to: target)
+    let original = session.moduleInterface
+    var caller = [UInt8]()
+    try session.emitObjects { path, bytes in
+        if path == read.name { caller = Array(bytes) }
+    }
+    #expect(!caller.isEmpty)
+    session.update(bound)
+    let changed = try session.compile(to: target).bytes
+    let fresh = try compiler.compile(sources: [read, bound], to: target)
+    #expect(changed == fresh.bytes)
+    var updated = [UInt8]()
+    try session.emitObjects { path, bytes in
+        if path == read.name { updated = Array(bytes) }
+    }
+    #expect(!updated.isEmpty && updated != caller)
+    let current = session.moduleInterface
+    let module = try #require(current)
+    #expect(module.version == 89)
+    #expect(module.exports.first?.symbol == original?.exports.first?.symbol)
+    let data = try JSONEncoder().encode(module)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    #expect(try decoded.swiftDeclarations().contains("AnyObject"))
+    let json = String(decoding: data, as: UTF8.self)
+    for (from, to) in [("\"version\":89", "\"version\":87"), ("\"classBound\":true", "\"classBound\":false"),
+                       ("[\"AnyObject\"]", "[]")] {
+        let bad = json.replacingOccurrences(of: from, with: to)
+        #expect(bad != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    session.update(plain)
+    _ = try session.compile(to: target)
+    #expect(session.moduleInterface == original)
+    try session.emitObjects { path, bytes in
+        if path == read.name { #expect(Array(bytes) == caller) }
+    }
 }
 
 @Test func borrowedGetterIsolation() throws {

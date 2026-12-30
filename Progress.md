@@ -4928,3 +4928,31 @@ Swift 6.4.2 on Linux ARM64 passed 241 SwiftPM tests and the two
 reference suites of 10 and 44 tests. Both drivers passed the isolated
 calls and refusals, other native checks and independent Wasm execution.
 Both uncached Bazel targets and the separate worker test passed.
+
+### Class-bound getters
+
+On Linux ARM64, interface 89 records the two-word layout for a
+borrowed `any P` where `P: AnyObject`. An edit adding or removing
+the class constraint changes the reader object even though the
+getter expression and Swift symbol are unchanged.
+
+At Visor `a382febf` a separate `@MainActor` reader compiled alongside
+the original `VisorNetworkService.swift` calls `hasVPN`. A stock Swift
+module supplied the conforming class and a subclass that overrides the
+getter. Each run checked 128 results per class, one invocation per
+read, main-actor isolation, balanced reference counts and deallocation.
+The 256 output lines matched across 12 runs covering Swift 5 and 6,
+`-Onone` and `-O`, and three combinations of headers and objects.
+Those combinations were stock throughout, stock headers with FTLS
+objects, and FTLS headers and objects.
+
+This exercise stops at the protocol boundary. The full
+`AgentServerConnection` caller is still stock Swift. Linked Visor
+coverage remains 142 implementations and four declaration-only
+files out of 348.
+
+The SwiftPM and Bazel drivers both exercised the two layouts with
+a class and overriding subclass from a separate module. Both passed
+the native and independent Wasm checks. SwiftPM passed 242 tests.
+The reference suites passed 10 and 44. Both uncached Bazel targets
+and the separate worker test passed.

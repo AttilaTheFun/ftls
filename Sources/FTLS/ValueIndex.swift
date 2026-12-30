@@ -93,7 +93,7 @@ struct Callable: Sendable {
     let owner: ValueType?
     let parameters: [Parameter]
     let result: ValueType
-    var borrowedGetter: Int?
+    var borrowedGetter: (slot: Int, layout: BorrowedLayout)?
 
     var receiver: ValueType? {
         switch function.kind {
@@ -857,7 +857,7 @@ struct ValueIndex: Sendable {
         layouts[type] = layout
     }
 
-    /// An opaque existential is passed indirectly at the Swift boundary.
+    /// Opaque existentials are indirect. Class-bound values are a pair.
     /// Admit only the use checked here. No conversion, escape, implicit
     /// copy or lookup through the ordinary scalar overload set is safe.
     private mutating func declareReader(_ tree: FileTree, _ fn: Function, _ param: NodeID,
@@ -868,10 +868,14 @@ struct ValueIndex: Sendable {
         guard let decl, target == .arm64(.linux), resolve(name, file: tree.file.name) == nil else {
             throw unsupported("unknown or imported protocol")
         }
+        // Today only AnyObject and Sendable bases are allowed, and
+        // requirements carry no isolation of their own. Resolve inherited
+        // and per-requirement isolation here before admitting refinements
+        // or @MainActor / nonisolated members.
         if decl.mainActor && fn.mainActorOffset == nil {
             throw tree.file.error(fn.offset, "reading a @MainActor requirement of '\(name)' requires a @MainActor function")
         }
-        guard !decl.bases.contains("AnyObject") else { throw unsupported("class-bound protocol") }
+        let layout: BorrowedLayout = decl.bases.contains("AnyObject") ? .classBound : .opaque
         guard fn.kind == .free, fn.isPublic, fn.parameters.count == 1, tree.children(param).count == 1,
               fn.result == "Bool", !fn.isThrowing else {
             throw unsupported("signature (expected a public, synchronous, nonthrowing Bool function with one unlabeled argument)")
@@ -897,9 +901,11 @@ struct ValueIndex: Sendable {
         let preceding = decl.requirements.prefix(ordinal)
         let slot = 1 + ordinal + 2 * preceding.count { $0.callbackProperty?.settable == true }
         guard slot < 4096 else { throw unsupported("witness table offset") }
-        let pointer = Parameter(label: "_", type: .scalar(.nativeUInt), defaultValue: nil)
-        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: [pointer],
-                                  result: .bool, borrowedGetter: slot))
+        let storage: ValueType = layout == .opaque ? .scalar(.nativeUInt) :
+            .tuple(layout.parameters.map { TupleElement(label: nil, type: .scalar($0)) })
+        let input = Parameter(label: "_", type: storage, defaultValue: nil)
+        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: [input],
+                                  result: .bool, borrowedGetter: (slot, layout)))
     }
 
     /// Self and the generic context are borrowed and unused. Leave these

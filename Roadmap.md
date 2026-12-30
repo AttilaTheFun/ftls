@@ -54,8 +54,9 @@ while these features are missing.
    [Linked text cleanup](Progress.md#linked-visor-text-cleanup) reaches
    142 implementations plus four descriptor-only files out of 348.
    [Main-actor getters](Progress.md#main-actor-getters) preserve isolation
-   in the caller's Swift interface. Next, support class-bound protocols
-   for calls such as `network.hasVPN` in AgentServerConnection.
+   in the caller's Swift interface. A [class-bound reader](Progress.md#class-bound-getters)
+   can call `hasVPN` on VisorNetworkService. Compiling the containing
+   AgentServerConnection still requires classes and stored services.
    Before accepting asynchronous callbacks, verify ownership across
    suspension on normal return, error and cancellation.
    For each new pin, [compare language modes](Progress.md#correction-to-the-mixed-visor-language-mode)

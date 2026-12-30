@@ -1429,8 +1429,8 @@ private func verifyBorrowedGetter(_ temp: URL, _ driver: String) throws {
 
 /// Check isolation in the producer, across the interface and in an
 /// independently compiled Swift witness. No executor hop is needed.
-private func verifyIsolatedGetter(_ temp: URL, _ driver: String) throws {
-    let dir = temp.appendingPathComponent("Isolated")
+private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Bool) throws {
+    let dir = temp.appendingPathComponent(classBound ? "ClassBound" : "Isolated")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func write(_ name: String, _ source: String) throws -> String {
         let file = dir.appendingPathComponent(name)
@@ -1451,7 +1451,13 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String) throws {
             throw Failure("expected isolation error for \(name) from \(command): \(message)")
         }
     }
-    let api = try write("Status.swift", "@MainActor public protocol Status { var online: Bool { get } }")
+    let constraint = classBound ? ": AnyObject" : ""
+    let api = try write("Status.swift", """
+        @MainActor public protocol Status\(constraint) {
+            var onChange: (@MainActor () -> Void)? { get set }
+            var online: Bool { get }
+        }
+        """)
     let read = "public func active(_ item: any Status) -> Bool { item.online }"
     let good = try write("Read.swift", "@MainActor " + read)
     let bad = try write("Bad.swift", read)
@@ -1459,26 +1465,51 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String) throws {
         import Network
         func invalid(_ value: any Status) -> Bool { active(value) }
         """)
-    let client = try write("Use.swift", """
+    let model = try write("Connection.swift", """
         import Network
-        @MainActor final class Connection: Status {
-            var flag = false
-            var reads = 0
-            var online: Bool {
+        @MainActor public class Connection: Status {
+            public init() {}
+            public var onChange: (@MainActor () -> Void)?
+            public var flag = false
+            public var reads = 0
+            public var online: Bool {
                 MainActor.preconditionIsolated()
                 reads += 1
                 return flag
             }
         }
+        public final class Inverted: Connection {
+            public override var online: Bool { !super.online }
+        }
+        """)
+    let client = try write("Use.swift", """
+        import Network
+        import Models
         \u{40}main struct Run {
             @MainActor static func main() {
-                let connection = Connection()
-                for index in 1...32 {
-                    connection.flag.toggle()
-                    let result = active(connection)
-                    precondition(result == connection.flag && connection.reads == index)
-                }
+                precondition(MemoryLayout<any Status>.size == \(classBound ? 2 : 5) * MemoryLayout<Int>.size)
+                check(false)
+                check(true)
                 print("isolated")
+            }
+            @MainActor @inline(never) static func check(_ inverted: Bool) {
+                weak var observed: Connection?
+                do {
+                    let connection = inverted ? Inverted() : Connection()
+                    observed = connection
+                    let value: any Status = connection
+                    withExtendedLifetime(value) {
+                        let before = _getRetainCount(connection)
+                        for index in 1...32 {
+                            connection.flag.toggle()
+                            let result = active(value)
+                            precondition(result == (connection.flag != inverted) && connection.reads == index)
+                        }
+                        let after = _getRetainCount(connection)
+                        precondition(before == after)
+                    }
+                }
+                precondition(observed == nil)
             }
         }
         """)
@@ -1503,17 +1534,24 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String) throws {
             }
             let consumer = ["swiftc", "-swift-version", mode, "-parse-as-library", "-I", folder.path]
             try reject(consumer + ["-typecheck", off], "active")
+            let models = folder.appendingPathComponent("Models").path
+            try run(consumer + ["-module-name", "Models", "-emit-module", "-emit-module-path",
+                                models + ".swiftmodule", "-c", model, "-o", models + ".o"])
             let executable = folder.appendingPathComponent("use").path
-            try linkNative(consumer + [client, object, "-o", executable])
-            guard try run([executable]) == "isolated" else { throw Failure("isolated witness") }
+            for opt in ["-Onone", "-O"] {
+                try linkNative(consumer + [opt, client, models + ".o", object, "-o", executable])
+                guard try run([executable]) == "isolated" else { throw Failure("isolated witness") }
+            }
         }
     }
-    print("MainActor Bool witness checks passed in Swift 5 and 6")
+    let kind = classBound ? "Class-bound" : "MainActor"
+    print("\(kind) Bool witness checks passed in Swift 5 and 6")
 }
 
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     try verifyBorrowedGetter(temp, driver)
-    try verifyIsolatedGetter(temp, driver)
+    try verifyIsolatedGetter(temp, driver, classBound: false)
+    try verifyIsolatedGetter(temp, driver, classBound: true)
     let dir = temp.appendingPathComponent("WireABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
     func path(_ name: String) -> String { dir.appendingPathComponent(name).path }

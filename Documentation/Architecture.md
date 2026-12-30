@@ -152,6 +152,15 @@ alignment as well as size. The call preserves x20, uses it for Swift
 self, passes the metadata and witness table in x0 and x1, and reads
 the low bit of the result. Ownership stays with the caller.
 
+Interface 89 distinguishes a class-bound protocol from an opaque
+protocol with a class conformer. A local `P: AnyObject` passes the
+object in x0 and the witness table in x1. The caller of the getter
+borrows the object as Swift self in x20 and loads its dynamic metadata
+from the object header into x0. The table remains in x1. There is no
+inline buffer or box projection on this path. The symbol alone cannot
+distinguish the layouts. The reader's recorded layout must match the
+protocol constraint, including after an edit in another file.
+
 ### Bounded arrays in standalone functions
 
 Standalone ARM64 and Wasm code accepts `[Int]`, arrays of plain
