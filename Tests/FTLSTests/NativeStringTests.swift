@@ -2072,7 +2072,15 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
             }
         }
         """
-    _ = try compiler.compile(source, to: .arm64(.linux))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Endpoint.swift", source: source))
+    _ = try session.compile(to: .arm64(.linux))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    let text = try api.swiftDeclarations()
+    #expect(text.contains("Swift.RawRepresentable"))
+    #expect(!text.contains("func ==") && !text.contains("__derived_struct_equals"))
+    #expect(!text.contains("func hash(") && !text.contains("var hashValue"))
     for (from, to) in [
         ("self.rawValue = rawValue", "self.rawValue = rawValue.uppercased()"),
         ("decode(String.self)", "decode(Int.self)"),
@@ -2097,12 +2105,17 @@ func protocolArgumentForwarding(_ optimize: Bool) throws {
     let compiler = Compiler(module: NativeModule("Values", runtime: true))
     var session = compiler.makeSession()
     session.update(SourceFile(name: "Handle.swift", source: source))
-    _ = try session.compile(to: .arm64(.linux))
+    let object = String(decoding: try session.compile(to: .arm64(.linux)).bytes, as: UTF8.self)
     let snapshot = session.moduleInterface
     let api = try #require(snapshot)
     let declarations = try api.swiftDeclarations()
     #expect(api.version == 21)
     #expect(declarations.contains("Swift.Hashable"))
+    #expect(declarations.contains("@_implements(Swift.Equatable, ==(_:_:)) public static func __derived_struct_equals"))
+    #expect(!declarations.contains("func =="))
+    for name in ["23__derived_struct_equals", "2eeoi"] {
+        #expect(object.contains("$s6Values6HandleV" + name + "ySbAC_ACtFZ\0"))
+    }
     #expect(!declarations.contains("Codable"))
     #expect(!declarations.contains("Decoder"))
     #expect(!declarations.contains("Encoder"))

@@ -2057,10 +2057,15 @@ struct WordRecord: Codable, Equatable, Sendable {
             source += "  public init(from decoder: any Swift.Decoder) throws\n"
             source += "  public func encode(to encoder: any Swift.Encoder) throws\n"
         }
-        if equatable {
-            source += "  public static func == (a: \(quoted(leafName)), b: \(quoted(leafName))) -> Swift.Bool\n"
+        // String-backed RawRepresentable records inherit the standard
+        // library's generic equality and hashing implementations.
+        if equatable && rawString != true {
+            // The synthesized witness has a different symbol from an
+            // explicit operator declaration in a textual interface.
+            source += "  @_implements(Swift.Equatable, ==(_:_:)) public static func __derived_struct_equals"
+            source += "(_ a: \(quoted(leafName)), _ b: \(quoted(leafName))) -> Swift.Bool\n"
         }
-        if hashable {
+        if hashable && rawString != true {
             source += "  public var hashValue: Swift.Int { get }\n"
             source += "  public func hash(into hasher: inout Swift.Hasher)\n"
         }

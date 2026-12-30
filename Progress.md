@@ -6032,3 +6032,19 @@ and one at an enum declaration. Two of the 47 FTLS files stopped
 at CompilerPlugin conformances. Isolated checks omit sibling
 declarations. Use them to locate syntax and type-checking work,
 then verify progress with whole modules.
+
+### Record equality with a stock Swift provider
+
+A reverse link check reproduced an existing failure on the compiler
+sources from `43311bd5`. At both -Onone and -O, a stock Swift consumer
+of an FTLS interface asked for an explicit equality operator when
+the provider had synthesized a different entry point. Both links
+failed. The interface now names the synthesized witness for ordinary
+records. For the supported String-backed RawRepresentable case it
+leaves equality and hashing to the standard library.
+
+Stock Swift 5 and 6 language modes exercised both providers and
+both interfaces at both optimization levels. The checks include
+direct and indirect records, generic dispatch, hashing, set
+membership and the original notification identifier. The interface
+fix left its emitted object byte-identical in both modes.

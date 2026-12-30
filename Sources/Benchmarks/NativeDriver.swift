@@ -1808,6 +1808,18 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         try FileManager.default.createDirectory(atPath: path(sub), withIntermediateDirectories: true)
     }
     let source = #"""
+        public struct Symbol: RawRepresentable, Codable, Hashable {
+            public let rawValue: String
+            public init(rawValue: String) { self.rawValue = rawValue }
+            public init(from input: Decoder) throws {
+                rawValue = try input.singleValueContainer().decode(String.self)
+            }
+            public func encode(to output: Encoder) throws {
+                var box = output.singleValueContainer()
+                try box.encode(rawValue)
+            }
+        }
+
         public struct Revision: Codable, Equatable, Sendable {
             public var first: String?
             public var second: String?
@@ -2337,6 +2349,24 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         """#
     try source.write(toFile: path("Options.swift"), atomically: true, encoding: .utf8)
     try client.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+    // Check the reverse pairing on records alone. The main fixture also
+    // uses payload enums, whose operator symbols follow a separate path.
+    try """
+        import Model
+        @inline(never) func same<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
+        @inline(never) func hash<T: Hashable>(_ value: T) -> Int { value.hashValue }
+        for text in ["", "short", String(repeating: "long 🦦", count: 64)] {
+            let x = Comment(number: 7, title: text)
+            let y = Comment(number: 7, title: text + "!")
+            precondition(x == x && x != y && same(x, x) && !same(x, y))
+            precondition(Options(x: true) == Options(x: true, y: true))
+            precondition(Device.Limits(note: text) != Device.Limits(note: text + "!"))
+            let token = Symbol(rawValue: text), other = Symbol(rawValue: text + "!")
+            precondition(token != other && same(token, token))
+            precondition(Set([token, token, other]).count == 2 && token.hashValue == hash(token))
+        }
+        print("record equality")
+        """.write(toFile: path("Equality.swift"), atomically: true, encoding: .utf8)
     let flags = ["-swift-version", "5", "-parse-as-library", "-module-name", "Model", "-c", path("Options.swift")]
     try run(["swiftc"] + flags + ["-emit-module", "-emit-module-path", path("stock/Model.swiftmodule"),
                                    "-o", path("stock/Model.o")])
@@ -2356,6 +2386,9 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                             "-o", path("client")])
             guard try run([path("client")]) == "packed Bool pairs" else { throw Failure("packed Bool pair ABI") }
         }
+        try linkNative(["swiftc", mode, "-swift-version", "5", "-I", path("fast"), path("Equality.swift"),
+                        path("stock/Model.o"), "-o", path("equality")])
+        guard try run([path("equality")]) == "record equality" else { throw Failure("record equality ABI") }
     }
     print("Packed Bool pair checks passed")
 }
