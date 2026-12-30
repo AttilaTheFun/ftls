@@ -445,8 +445,10 @@ final class ValueChecker {
     private func rangeLoop(_ id: NodeID, _ range: NodeID, _ block: NodeID,
                            localResult: Value? = nil, earlyExit: Value? = nil) throws {
         if localResult != nil && tree[range].kind != .binary { throw error(range, "expected a local integer range") }
-        if index.runtime && (tree[range].kind == .reference || tree[range].kind == .member ||
-                             tree[range].kind == .transform || tree[range].kind == .invoke) {
+        if index.runtime, localResult == nil,
+           tree[range].kind == .reference || tree[range].kind == .member ||
+           tree[range].kind == .transform || tree[range].kind == .invoke ||
+           tree[range].kind == .array || (tree[range].kind == .binary && tree.text(range) == "+") {
             return try arrayLoop(id, range, block)
         }
         let low: NodeID, high: NodeID, inclusive: Bool, descending: Bool

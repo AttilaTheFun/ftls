@@ -2203,6 +2203,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 return prefix + ":" + (list ?? "none")
             }
         }
+        public func picked(_ head: String, _ words: [String]) -> String? {
+            var local = words
+            for word in [head] + local where !word.isEmpty {
+                local.append("added")
+                for prefix in ["+", "-"] where word.hasPrefix(prefix) {
+                    return word
+                }
+            }
+            return nil
+        }
         public func joinedPrefix(_ values: [String], _ count: Int) -> String {
             values.dropLast(count).joined(separator: "|")
         }
@@ -3775,6 +3785,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(values[0] == nil && values[1] == values[2] && values[3] == nil)
         }
         precondition(MemoryLayout<Folder>.size == 24 && MemoryLayout<Group>.size == 32)
+        for head in ["", "+", long] {
+            for tail in [[], ["a", "", "b"], ["", "-" + long, "+"], ["+" + long]] {
+                let expected = ([head] + tail).first { $0.hasPrefix("+") || $0.hasPrefix("-") }
+                precondition(picked(head, tail) == expected)
+            }
+        }
         for items in [[], [long], ["", "é", long, long]] {
             let folder = Folder(label: long, paths: items)
             let group = Group(paths: items, label: long, other: [])

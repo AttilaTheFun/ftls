@@ -2,6 +2,34 @@ import Foundation
 import FTLS
 import Testing
 
+@Test func arrayExpressionLoops() throws {
+    let source = """
+        public func picked(_ head: String, _ words: [String]) -> String? {
+            var local = words
+            for word in [head] + local where !word.isEmpty {
+                local.append("added")
+                for prefix in ["+", "-"] where word.hasPrefix(prefix) {
+                    return word
+                }
+            }
+            return nil
+        }
+        public func total(_ values: [Int]) -> Int {
+            var result = 0
+            for n in values + [1, 2] { result += n }
+            return result
+        }
+        """
+    for platform in [ARM64Platform.linux, .macOS] {
+        let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Lists", runtime: true))
+        _ = try compiler.compile(source, to: .arm64(platform))
+        for invalid in ["head + head", "1 + 2", "[head] + [42]", "[]"] {
+            let text = source.replacingOccurrences(of: "[head] + local", with: invalid)
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: .arm64(platform)) }
+        }
+    }
+}
+
 @Test func arrayInterfaces() async throws {
     let input = SourceFile(name: "Sources.swift", source: """
         public func fill(_ value: UInt8, count: Int) -> [UInt8] {

@@ -594,6 +594,16 @@ func rejection(_ source: String) {
         public func parseName(_ text: String) -> String? {
             Request.Payload(text)?.name
         }
+        public func picked(_ head: String, _ words: [String]) -> String? {
+            var local = words
+            for word in [head] + local where !word.isEmpty {
+                local.append("added")
+                for prefix in ["+", "-"] where word.hasPrefix(prefix) {
+                    return word
+                }
+            }
+            return nil
+        }
         public func walk(_ words: [String]) -> String {
             var pending = words
             var result = ""
