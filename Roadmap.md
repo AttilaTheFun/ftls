@@ -58,9 +58,11 @@ while these features are missing.
    can call `hasVPN` on VisorNetworkService. Compiling the containing
    AgentServerConnection still requires classes and stored services.
    [SessionStarting](Progress.md#stored-boolean-records-in-visorclient)
-   exercises static storage and two packed Boolean fields. Prioritize
-   the remaining VisorProtocol sources. Tackle
-   ContainerDisk, ContainerBox and AgentProgramChoice before the larger
+   exercises static storage and two packed Boolean fields.
+   [ContainerDisk](Progress.md#containerdisk-in-visorheadless) brings
+   VisorProtocol to 125 of 135 files and the app to 144 implementations
+   plus four descriptor-only files out of 348. Prioritize the ten remaining
+   VisorProtocol files. Tackle ContainerBox and AgentProgramChoice before the larger
    nested records and their JSON extensions. Verify all original source
    paths and the absence of stock VisorProtocol objects in the final link.
    Reassess VisorServices after that.

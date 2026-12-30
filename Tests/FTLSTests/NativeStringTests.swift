@@ -1981,6 +1981,72 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func flagsAfterOptionalDouble() throws {
+    let source = #"""
+        public struct Reading: Equatable, Sendable {
+            public var live: Bool
+            public var count: Int
+            public var sample: Double?
+            public var muted: Bool
+            public var ready: Bool
+            public var dirty: Bool
+            public init(live: Bool, count: Int = 0, sample: Double? = nil, muted: Bool = false,
+                        ready: Bool = true, dirty: Bool = false) {
+                self.live = live
+                self.count = count
+                self.sample = sample
+                self.muted = muted
+                self.ready = ready
+                self.dirty = dirty
+            }
+            public var visible: Bool { live && !muted && ready || dirty }
+            public var title: String? {
+                guard visible else { return nil }
+                if dirty { return "Waiting for an update" }
+                return "Showing \(count) sample\(count == 1 ? "" : "s")"
+            }
+        }
+        """#
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Reading.swift", source: source))
+    let baseline = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 91)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("Swift.Double? = nil"))
+    #expect(declarations.contains("Swift.Int = 0"))
+    #expect(declarations.contains("Swift.Bool = true"))
+    #expect(declarations.contains("Swift.String? { get }"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (from, to) in [("\"version\":91", "\"version\":90"), ("\"booleans\":57", "\"booleans\":56"),
+                       ("\"trueDefaults\":16", "\"trueDefaults\":2"),
+                       ("\"optionalRealMask\":4", "\"optionalRealMask\":2")] {
+        let bad = json.replacingOccurrences(of: from, with: to)
+        #expect(bad != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let edited = source.replacingOccurrences(of: "ready: Bool = true", with: "ready: Bool = false")
+    let file = SourceFile(name: "Reading.swift", source: edited)
+    session.update(file)
+    let changed = try session.compile(to: target)
+    // No call in this module consumes the default. Only clients see it.
+    let after = session.moduleInterface
+    let updated = try #require(after)
+    #expect(try updated.swiftDeclarations() != declarations)
+    #expect(changed.bytes == baseline.bytes)
+    let fresh = try compiler.compile(sources: [file], to: target)
+    #expect(changed.bytes == fresh.bytes)
+    for (from, to) in [("Double?", "Int?"), ("Equatable", "Hashable"), ("Equatable", "Equatable, Codable"),
+                       ("Int = 0", "Int = 5"), ("muted: Bool", "muted: Bool?")] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+}
+
 @Test func packedBooleanDefaultsAndLayout() throws {
     let compiler = Compiler(module: NativeModule("Model", runtime: true))
     let source = """

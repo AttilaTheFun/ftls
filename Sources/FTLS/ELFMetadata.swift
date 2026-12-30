@@ -1289,6 +1289,20 @@ extension ELFMetadata {
     // into the private lane order before assigning the two register banks.
     mutating func managedMethod(_ member: WordRecord.Member, signature: Signature, owner: WordRecord, records: [String: WordRecord],
                                 name: String, slot: Int, text: inout Bytes, strings: inout Bytes) {
+        if owner.scalarFlags != nil {
+            let start = text.count
+            scalarArguments(owner, packed: true, text: &text)
+            textRelocations.quads(text.count, ((1 + localCount + slot) << 32) | 283, 0)
+            text.words(0x94000000)
+            if member.form == .optionalText {
+                // Swift represents String?.none with a zero object word.
+                text.words(0x394003e9, 0xf94007e0, 0xf9400be1)
+                text.words(0x7100013f, 0x9a9f1000, 0x9a9f1021)
+            }
+            text.words(0xf9401ffe, 0x910103ff, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         if case .nestedText(let type) = member.form, let child = records[type] {
             let start = text.count
             text.words(0xa9bf7bf4, 0xaa0003f4)
@@ -1961,9 +1975,51 @@ extension ELFMetadata {
         text.words(0x12000000, 0x12000021, 0x2a012000) // and w0,w0,#1 ; and w1,w1,#1 ; orr w0,w0,w1,lsl #8
     }
 
+    // Swift passes initializer arguments separately but coalesces the
+    // tag and trailing flags in a receiver. FTLS always takes a presence
+    // bit, the payload in d0, and individual general-purpose flag registers.
+    private func scalarArguments(_ record: WordRecord, packed: Bool, text: inout Bytes) {
+        let payload = record.optional.trailingZeroBitCount
+        let tag = payload + 1
+        // Seven result lanes at most, followed by LR.
+        text.words(0xd10103ff, 0xf9001ffe, 0x910003e8)
+        text.words(0x12000000, 0x9e670000 | (payload << 5)) // and w0,w0,#1 ; fmov d0,xPayload
+        text.words(0x7200001f | (tag << 5), 0x1a9f17e0 | payload) // tst wTag,#1 ; cset wPresence,eq
+        if packed {
+            // Read the shared register last into itself.
+            for i in (tag..<record.fields.count).reversed() {
+                let bit = 8 * (i - payload)
+                text.words(0x53000000 | (bit << 16) | (bit << 10) | (tag << 5) | i)
+            }
+        } else {
+            for i in tag..<record.fields.count {
+                text.words(0x12000000 | ((i + 1) << 5) | i) // and wI,w(I+1),#1
+            }
+        }
+    }
+
     private mutating func recordInitializer(_ record: WordRecord, symbol: Int, name: String,
                                             text: inout Bytes, strings: inout Bytes) {
         let start = text.count
+        if record.scalarFlags != nil {
+            scalarArguments(record, packed: false, text: &text)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000)
+            let payload = record.optional.trailingZeroBitCount
+            let tag = payload + 1
+            text.words(0x394003e0) // ldrb w0,[sp]
+            if payload == 2 { text.words(0xf94007e1) } // ldr x1,[sp,#8]
+            text.words(0xf94003e0 | (tag << 10) | payload)
+            text.words(0x394003e0 | (payload << 13) | tag, 0x52000000 | (tag << 5) | tag)
+            for i in tag..<record.fields.count {
+                let bit = 8 * (i - payload)
+                text.words(0x394003e9 | ((i + 1) << 13)) // ldrb w9,[sp,#lane]
+                text.words(0x2a090000 | (bit << 10) | (tag << 5) | tag) // orr wTag,wTag,w9,lsl #bit
+            }
+            text.words(0xf9401ffe, 0x910103ff, 0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         if record.boolPair != nil {
             text.words(0xf81f0ffe, 0x12000000, 0x12000021)
             textRelocations.quads(text.count, (symbol << 32) | 283, 0)
@@ -2135,7 +2191,7 @@ extension ELFMetadata {
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)
         text.words(0x14000000)
-        if record.boolPair != nil {
+        if record.boolPair != nil || record.scalarFlags != nil {
             // The first Bool contributes all 254 extra inhabitants. Its
             // byte alone distinguishes nil, even when byte 1 is undefined.
             text.words(0x39400000, 0x71000400, 0x1a9f8000)
@@ -2149,7 +2205,7 @@ extension ELFMetadata {
         text.words(0x10000044)
         textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
         text.words(0x14000000)
-        if record.boolPair != nil {
+        if record.boolPair != nil || record.scalarFlags != nil {
             text.words(0x11000421, 0x39000001) // add w1,w1,#1 ; strb w1,[x0]
         } else if let spare {
             if !reduced { text.words(0x51000421) }
@@ -2171,7 +2227,8 @@ extension ELFMetadata {
             return offset
         }
         parts[rw].data.quads(size, (size + 7) & ~7)
-        if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, reduced ? 4095 : 4096) }
+        if record.scalarFlags != nil { parts[rw].data.words(size > 24 ? 0x20007 : 7, 254) }
+        else if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, reduced ? 4095 : 4096) }
         else { parts[rw].data.words(size > 24 ? 0x20007 : 7, 0) }
         return offset
     }
@@ -2411,9 +2468,9 @@ extension ELFMetadata {
                     text.words(0xaa0003e0 | (slot << 16), 0xaa0003e1 | ((slot + 1) << 16))
                 }
                 tailCall("ftls1_string_copy", text: &text, strings: &strings)
-            } else if record.boolPair != nil {
-                let bit = offset * 8
-                text.words(0x53000000 | (bit << 16) | (bit << 10), 0xd65f03c0) // ubfx w0,w0,#bit,#1
+            } else if byte && (record.boolPair != nil || record.scalarFlags != nil) {
+                let bit = (offset % 8) * 8
+                text.words(0x53000000 | (bit << 16) | (bit << 10) | (slot << 5), 0xd65f03c0)
             } else if byte && !record.indirect {
                 text.words(0x53001c00 | (slot << 5), 0xd65f03c0)
             } else if byte {
@@ -2719,7 +2776,7 @@ extension ELFMetadata {
 
     private mutating func recordProtocols(_ record: WordRecord, module: String, prefix: String, descriptor: Int, value: Int,
                                           keys: Int, text: inout Bytes, strings: inout Bytes) {
-        let count = record.words
+        let count = record.scalarFlags == nil ? record.words : (record.size + 7) / 8
         let selfType = record.parentName == nil ? "AC" : "AE"
         if record.hasCoders {
             let decoder = record.rawString == true ? "ftls1_record_decodeString" : "ftls1_record_decode"
@@ -2788,6 +2845,10 @@ extension ELFMetadata {
             // Never compare the unspecified payload of nil or alignment
             // padding. Reconstitute both values for the field-wise helper.
             text.words(0xd10143ff, 0xf90023fe) // reserve 80, save LR at 64
+            if record.scalarFlags != nil {
+                // Only bit zero of a standalone i1 argument is defined.
+                text.words(0x12000000, 0x12000000 | (count << 5) | count)
+            }
             for i in 0..<count {
                 text.words(0xf90003e0 | (i << 10) | i, 0xf90013e0 | (i << 10) | (count + i))
             }
