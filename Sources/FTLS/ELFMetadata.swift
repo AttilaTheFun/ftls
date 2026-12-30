@@ -76,6 +76,7 @@ struct ELFMetadata {
     // Local function slot to ELF symbol. Only the once callback calls
     // the literal builder directly. Regular callers share its storage.
     private(set) var storedGetters: [Int: Int] = [:]
+    private var defaultAliases: [String: [String]] = [:]
     var localCount: Int { locals.count / 24 }
     var sectionCount: Int { parts.count * 2 }
 
@@ -445,7 +446,7 @@ struct ELFMetadata {
                       let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
                     throw SourceFile(name: module, source: "").error(0, "missing record initializer")
                 }
-                stringDefaults(record, initializer: name, text: &text, strings: &strings)
+                try stringDefaults(record, module: module, initializer: name, text: &text, strings: &strings)
                 if record.hasPayload {
                     let args = record.parameters.compactMap { WordRecord.FactoryParameter(field: $0, in: record) }
                     guard args.count == record.parameters.count else {
@@ -1693,8 +1694,14 @@ extension ELFMetadata {
                 text.words(0x94000000, 0xaa0003e1, 0xa8c17be0, 0xd65f03c0)
             } else if member.form == .constant || member.staticWords != nil { text.words(0xd65f03c0) }
             else { tailCall(bytes == 8 ? "swift_bridgeObjectRetain" : "ftls1_string_copy", text: &text, strings: &strings) }
-            if member.form == .staticStrings { storedGetters[slot] = firstGlobal + globals.count / 24 }
+            if member.storedLiteral { storedGetters[slot] = firstGlobal + globals.count / 24 }
             recordMethod(name, getter, text.count, strings: &strings)
+            // Both entry points take no arguments and return an owned value.
+            // Give same-module callers a weak, hidden alias of the getter.
+            for alias in defaultAliases[name] ?? [] {
+                globals.words(strings.string(alias), 0x00010222)
+                globals.quads(getter, text.count - getter)
+            }
             return
         case .string:
             // Swift takes the enum argument before the borrowed String receiver.
@@ -1772,10 +1779,18 @@ extension ELFMetadata {
     // Other primaries in the same module can call a hidden generator for
     // each omitted argument. Its ordinal follows the parameter list even
     // when the stored properties are declared in a different order.
-    private mutating func stringDefaults(_ record: WordRecord, initializer: String,
-                                         text: inout Bytes, strings: inout Bytes) {
+    private mutating func stringDefaults(_ record: WordRecord, module: String, initializer: String,
+                                         text: inout Bytes, strings: inout Bytes) throws {
         guard let managed = record.managed else { return }
         for (position, field) in record.parameters.enumerated() {
+            if let key = record.storedArguments?[field] {
+                guard let member = record.members?.first(where: { $0.name == key && $0.storedLiteral }),
+                      let getter = SwiftSymbol.recordMember(module: module, owner: record.name, member: member) else {
+                    throw SourceFile(name: module, source: "").error(0, "missing static argument getter")
+                }
+                defaultAliases[getter, default: []].append(SwiftSymbol.initializerDefault(initializer, position: position))
+                continue
+            }
             guard managed.defaults & (1 << field) != 0, record.spelling(field) == "String" else { continue }
             let value = record.defaultStrings?[field] ?? ""
             let start = text.count

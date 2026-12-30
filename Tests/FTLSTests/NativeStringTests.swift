@@ -633,6 +633,70 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     }
 }
 
+@Test func storedArgumentGetters() throws {
+    let source = """
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+        }
+        """
+    let client = SourceFile(name: "Use.swift", source: """
+        public func readDefault() -> [String] {
+            Paths().paths
+        }
+        public func nameOfDefault() -> String {
+            Paths().folder
+        }
+        """)
+    let compiler = Compiler(module: NativeModule("Model", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    let file = SourceFile(name: "Paths.swift", source: source)
+    session.update(client)
+    session.update(file)
+    let initial = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 99)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("= `Paths`.`root`"))
+    #expect(declarations.contains("= `Paths`.`fallback`"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    let old = json.replacingOccurrences(of: "\"version\":99", with: "\"version\":98")
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(old.utf8))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    var objects: [String: String] = [:]
+    try session.emitObjects { name, bytes in objects[name] = String(decoding: bytes, as: UTF8.self) }
+    let caller = try #require(objects[client.name])
+    let owner = try #require(objects[file.name])
+    for symbol in ["4rootSSvgZ", "8fallbackSaySSGvgZ"] {
+        #expect(caller.contains("$s5Model5PathsV" + symbol + "\0"))
+        #expect(!caller.contains(symbol + "_ftls"))
+    }
+    for suffix in ["_", "0_"] {
+        #expect(owner.contains("$s5Model5PathsV6folder5pathsACSS_SaySSGtcfcfA" + suffix + "\0"))
+    }
+    for invalid in ["Other.root", "Paths.missing", "Paths.fallback", "Paths().folder"] {
+        let edited = source.replacingOccurrences(of: "Paths.root", with: invalid)
+        session.update(SourceFile(name: file.name, source: edited))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    let edited = SourceFile(name: file.name, source: source.replacingOccurrences(of: "Paths.", with: "Self."))
+    session.update(edited)
+    let changed = try session.compile(to: target)
+    let fresh = try compiler.compile(sources: [client, edited], to: target)
+    #expect(changed.bytes == fresh.bytes)
+    session.update(file)
+    let restored = try session.compile(to: target)
+    #expect(restored.bytes == initial.bytes)
+}
+
 @Test func directStringLists() throws {
     let source = """
         public struct Folder: Codable, Equatable {

@@ -73,7 +73,7 @@ struct ObjectFile {
             let decl = index.declarations[slot]
             let body = bodies[slot]
             let start = table.text.count
-            let builder = decl.recordMember?.form == .staticStrings
+            let builder = decl.recordMember?.storedLiteral == true
             let name = builder ? decl.symbol + "_ftls" : decl.symbol
             let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
             table.entries.append(Entry(offset: start, size: body.words.count * 4, name: symbol, hidden: builder || decl.hidden))

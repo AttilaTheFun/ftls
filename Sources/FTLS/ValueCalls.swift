@@ -1234,6 +1234,16 @@ extension ValueChecker {
            let slot = getter(key, owner: owner, static: true), index.functions[slot].result == p.type {
             return try emitCall(slot, nil, [], at: id)
         }
+        if !inDefault, callee.initializer, let owner = callee.owner,
+           let record = index.wordRecords[owner.name], let defaults = record.storedArguments,
+           let node = p.defaultValue, callee.tree[node].kind == .member,
+           let position = callee.parameters.firstIndex(where: { $0.defaultValue == node }),
+           record.parameters.indices.contains(position), let key = defaults[record.parameters[position]],
+           callee.tree.text(node) == key, let base = callee.tree.children(node).first,
+           callee.tree[base].kind == .reference, ["Self", owner.name].contains(callee.tree.text(base)),
+           let slot = getter(key, owner: owner, static: true), index.functions[slot].result == p.type {
+            return try emitCall(slot, nil, [], at: id)
+        }
         let stringArray = p.defaultValue.map { node in
             p.type.name == "[String]" && callee.tree[node].kind == .array &&
                 callee.tree.children(node).allSatisfy { callee.tree[$0].kind == .string }

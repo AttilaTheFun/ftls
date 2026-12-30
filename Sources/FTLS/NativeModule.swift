@@ -200,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.storedArguments != nil }) == true { return 99 }
         if records?.contains(where: { $0.directStringLists }) == true { return 98 }
         if records?.contains(where: { record in
             record.coding.contains { entry in
@@ -499,6 +500,11 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
                 if let key = record.integerDefault, record.members?.contains(.init(constant: key)) != true {
                     throw file.error(0, "missing integer default getter")
+                }
+                for (i, key) in record.storedArguments ?? [:] {
+                    guard record.fields.indices.contains(i), record.members?.contains(where: {
+                        $0.name == key && $0.form == (record.isString(i) ? .staticString : .staticStrings)
+                    }) == true else { throw file.error(0, "missing or mismatched static default getter") }
                 }
                 if record.customDescription == true, !record.fields.contains("description"),
                    record.members?.contains(where: { $0.name == "description" && $0.form == .directText }) != true {
@@ -953,7 +959,7 @@ extension Index {
                             continue
                         }
                         declarations[slot].signature.swiftTuple = member.form == .staticString
-                        declarations[slot].linkName = symbol + "_ftls"
+                        declarations[slot].linkName = member.storedLiteral ? symbol : symbol + "_ftls"
                         declarations[slot].recordMember = member
                         continue
                     }
@@ -961,15 +967,16 @@ extension Index {
                        let member = WordRecord.Member(values.functions[slot], record: record, records: values.wordRecords),
                        let symbol = SwiftSymbol.recordMember(module: module.name, owner: record.name, member: member) {
                         recordMembers[record.name, default: []].append(member)
-                        if member.form == .staticStrings {
+                        if member.storedLiteral {
                             // Other primaries call the once-initialized getter.
+                            declarations[slot].signature.swiftTuple = member.form == .staticString
                             declarations[slot].linkName = symbol
                             declarations[slot].recordMember = member
                         } else if member.form == .optionalTextTransform {
                             declarations[slot].signature.nullableResult = true
                             declarations[slot].linkName = symbol
-                        } else if member.wrapsReceiver || member.typeMember || member.form == .staticString {
-                            if member.form == .recordText || member.form == .renderText || member.form == .staticString { declarations[slot].signature.swiftTuple = true }
+                        } else if member.wrapsReceiver || member.typeMember {
+                            if member.form == .recordText || member.form == .renderText { declarations[slot].signature.swiftTuple = true }
                             if case .nestedText = member.form { declarations[slot].signature.swiftTuple = true }
                             declarations[slot].linkName = symbol + "_ftls"
                             declarations[slot].recordMember = member

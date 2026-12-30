@@ -2389,6 +2389,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.path = path
             }
         }
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+        }
         public struct Folder: Codable, Equatable {
             public var label: String
             public var paths: [String]
@@ -3150,6 +3160,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         """)
     try write("UnitReaders.swift", """
         public func remoteUnits() -> [String] { Meter.units }
+        public func readDefault() -> [String] {
+            Paths().paths
+        }
+        public func nameOfDefault() -> String {
+            Paths().folder
+        }
         """)
     try write("FieldNames.swift", """
         import Foundation
@@ -3702,6 +3718,18 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let pairBytes = try JSONEncoder().encode(pair)
         let pairCopy = try JSONDecoder().decode(BundlePair.self, from: pairBytes)
         precondition(pairCopy == pair && Set([pairCopy, pair, edited]).count == 2)
+        let pathDefaults = Paths.fallback
+        precondition(pathDefaults == ["a", "the second default path", "a"])
+        precondition(nameOfDefault() == Paths.root && Paths().folder == "a long default folder value")
+        var customized = Paths(folder: long)
+        pathDefaults.withUnsafeBufferPointer { buffer in
+            for paths in [readDefault(), customized.paths, Paths().paths] {
+                paths.withUnsafeBufferPointer { other in precondition(other.baseAddress == buffer.baseAddress) }
+            }
+        }
+        customized.paths.append(long)
+        precondition(customized.folder == long && readDefault() == pathDefaults)
+        precondition(Paths(paths: []).folder == Paths.root && Paths().paths == pathDefaults)
         func checkLists<T: Codable & Equatable>(_ input: T) throws {
             let encoded = try JSONEncoder().encode(input)
             let value = try JSONDecoder().decode(T.self, from: encoded)

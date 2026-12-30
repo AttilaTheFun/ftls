@@ -1066,6 +1066,34 @@ func applicationSources() throws {
     #expect(try snapshot(NativeParser().parse(file)) == snapshot(SwiftSyntaxParser().parse(file)))
 }
 
+@Test func staticArgumentDefaults() throws {
+    let sources = [SourceFile(name: "Paths.swift", source: """
+        public struct Paths: Codable, Equatable {
+            public var folder: String
+            public var paths: [String]
+            public static let root = "a long default folder value"
+            public static let fallback = ["a", "the second default path", "a"]
+            public init(folder: String = Paths.root, paths: [String] = Paths.fallback) {
+                self.folder = folder
+                self.paths = paths
+            }
+        }
+        """), SourceFile(name: "Use.swift", source: """
+        public func readDefault() -> [String] {
+            Paths().paths
+        }
+        public func nameOfDefault() -> String {
+            Paths().folder
+        }
+        """)]
+    let module = NativeModule("Model", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(sources: sources, to: .arm64(.linux))
+    let right = try reference.compile(sources: sources, to: .arm64(.linux))
+    #expect(left.bytes == right.bytes)
+}
+
 @Test func directStringListRecord() throws {
     let source = """
         public struct Folder: Codable, Equatable {

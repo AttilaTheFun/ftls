@@ -153,6 +153,11 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         init?(_ info: Callable, record: WordRecord, records: [String: WordRecord]) {
             name = info.function.name
+            if info.function.kind == .typeGetter, info.result == .string,
+               info.tree.storedGetterOffsets.contains(info.function.offset), record.directStringLists {
+                form = .staticString
+                return
+            }
             if info.function.kind == .typeGetter, info.result == .array(.string),
                info.tree.storedGetterOffsets.contains(info.function.offset),
                record.parentName == nil, record.managed != nil, !record.directTagList {
@@ -376,6 +381,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
         }
 
+        var storedLiteral: Bool { form == .staticString || form == .staticStrings }
         var usesStringLayout: Bool {
             switch form {
             case .sliceInit, .staticString, .indirectText, .optionalSelf, .selfValue, .optionalText, .select, .parse, .convert: true
@@ -457,7 +463,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return records.contains { $0.name == type && Self.canReturnRecord(owner, $0) }
             case .listGetter(let type): return owner.usesTable && owner.indirect && records.contains { $0.name == type }
             case .indirectText: return owner.stringLayout || owner.nestedParser
-            case .staticString: return owner.stringLayout || owner.hasRequiredNested
+            case .staticString: return owner.stringLayout || owner.hasRequiredNested || owner.directStringLists
             case .staticStrings: return owner.parentName == nil && owner.managed != nil && !owner.directTagList
             case .optionalText: return owner.optionalTextReceiver
             case .optionalSelf, .selfValue, .select: return owner.stringLayout
@@ -681,6 +687,8 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
     var arrayDefault: ArrayDefault?
     var integerDefault: String?
+    // Field index to the name of a public static let on this type.
+    var storedArguments: [Int: String]?
     var defaultCase: String?
     var flagGetters: [String]?
     struct List: Codable, Equatable, Sendable {
@@ -1200,6 +1208,14 @@ struct WordRecord: Codable, Equatable, Sendable {
         if let integerDefault {
             guard let i = fields.firstIndex(of: integerDefault), spelling(i) == "Int",
                   managed != nil, (managed!.defaults & (1 << i)) != 0 else { return false }
+        }
+        if let storedArguments {
+            guard !storedArguments.isEmpty, let managed, parentName == nil else { return false }
+            for (i, key) in storedArguments {
+                guard fields.indices.contains(i), parameters.contains(i), isIdentifier(key), key != "_",
+                      managed.defaults & (1 << i) != 0, defaultStrings?[i] == nil, arrayDefault?.index != i,
+                      spelling(i) == "String" || spelling(i) == "[String]" else { return false }
+            }
         }
         let simpleMembers = members?.allSatisfy { member in
             if member.readsRecord || member.returnsRecord || member.typeMember { return true }
@@ -1730,6 +1746,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         var others: [IntDefault] = []
         var texts: [Int: String] = [:]
         var integerDefault: String?
+        var storedArguments: [Int: String] = [:]
         var defaultCase: String?
         var optionalDoubleParameter: Int?
         var parameters: [Int] = memberwise ? [0, 1] : []
@@ -1762,6 +1779,15 @@ struct WordRecord: Codable, Equatable, Sendable {
                     arrayDefault = ArrayDefault(index: i, values: tree.children(node).map {
                         String(tree.text($0).dropFirst().dropLast())
                     })
+                case .member where ["String", "[String]"].contains(tree.text(declared)):
+                    guard let base = tree.children(node).first, tree[base].kind == .reference,
+                          tree.text(base) == name || tree.text(base) == "Self",
+                          tree.functions.contains(where: {
+                              $0.owner == name && $0.name == tree.text(node) && $0.isPublic &&
+                                  $0.kind == .typeGetter && $0.result == tree.text(declared) &&
+                                  tree.storedGetterOffsets.contains($0.offset)
+                          }) else { return nil }
+                    storedArguments[i] = tree.text(node)
                 case .member where tree.text(declared) == "Int" && tree.text(node) == fields[i]:
                     guard integerDefault == nil, let base = tree.children(node).first,
                           tree[base].kind == .reference, tree.text(base) == "Self",
@@ -1822,7 +1848,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                         optionalRealMask: (strings != 0 || flags != nil) && doubles != 0 ? doubles : nil,
                         optionalInt64Mask: optionalWide == 0 ? nil : optionalWide,
                         unsigned64Mask: unsignedWide == 0 ? nil : unsignedWide, arrayDefault: arrayDefault,
-                        integerDefault: integerDefault, defaultCase: defaultCase,
+                        integerDefault: integerDefault, storedArguments: storedArguments.isEmpty ? nil : storedArguments,
+                        defaultCase: defaultCase,
                         stringFields: groups.isEmpty ? nil : groups, literalDefault: literalDefault,
                         otherIntegers: others.isEmpty ? nil : others, defaultStrings: texts.isEmpty ? nil : texts,
                         embedded: embedded, additionalEmbedded: otherChildren.isEmpty ? nil : otherChildren, list: arrays.first,
@@ -1907,6 +1934,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 return parameter + (isOptionalDouble(i) ? " = nil" : " = 0")
             }
             guard let managed, managed.defaults & (1 << i) != 0 else { return parameter }
+            if let key = storedArguments?[i] { return parameter + " = " + quoted(name) + "." + quoted(key) }
             if let value = defaultStrings?[i] { return parameter + " = \"" + value + "\"" }
             if let other = otherIntegers?.first(where: { $0.index == i }) { return parameter + " = " + String(other.value) }
             if let literalDefault, literalDefault.index == i { return parameter + " = " + String(literalDefault.value) }
