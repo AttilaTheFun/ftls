@@ -4178,3 +4178,17 @@ Regression cases cover key reuse, a duplicate before a clear, an invalid
 second index, exhaustion of capacity or fuel and a reset on a full bank.
 Execution on a clean machine is pending. The original Game2048 spawn
 method still needs argument passing, searches and local control flow.
+
+### Internal String getters across Swift primary files
+
+Linux ARM64 uses the Swift name and return convention for an internal
+String extension getter returning String. Split objects use hidden
+visibility on its definition and on references from the same module.
+Private and fileprivate members retain local names. The public Swift
+interface excludes the internal member.
+
+The mixed Bazel test calls a trimming getter from a stock primary.
+The native fixture checks ELF symbols and clients of whole and split
+objects. The VisorUI overlay now also selects String+Trimmed.swift.
+It has the same blob at Visor `9087f9d6` and `0e0ab3e1`. The linked
+count, application checks and clean test results are pending.

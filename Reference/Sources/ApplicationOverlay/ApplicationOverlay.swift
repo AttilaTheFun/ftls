@@ -590,7 +590,7 @@ private struct Overlay {
 
             package(default_visibility = ["//visibility:public"])
 
-            VALUES = ["Sources/SessionSelection.swift"]
+            VALUES = ["Sources/SessionSelection.swift", "Sources/String+Trimmed.swift"]
 
             ftls_mixed_library(
                 name = "visor_ui",
@@ -863,7 +863,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Argument(help: "storybook or visor.") var application: Application
     @Option(help: "Disposable clean checkout of the pinned app revision.") var checkout: String
     @Option(help: "Path to the FTLS checkout.") var ftls: String
-    @Flag(help: "Compile VisorUI session selection alongside --mixed-cache.") var mixedUI = false
+    @Flag(help: "Compile VisorUI session selection and String trimming alongside --mixed-cache.") var mixedUI = false
     @Flag(help: "Include three MessageCache files alongside --mixed-client.") var mixedCache = false
     @Flag(help: "Compile five VisorClient implementations with FTLS alongside --mixed-services.") var mixedClient = false
     @Flag(help: "Compile six VisorServices implementations with FTLS alongside --whole-protocol.") var mixedServices = false
@@ -936,7 +936,7 @@ struct ApplicationOverlay: ParsableCommand {
             if mixedUI {
                 try verifyInputs("libraries/visor_ui/Sources", count: 103)
                 try overlay.mixedUI()
-                print("VisorUI implementations split between FTLS (1) and official Swift (102).")
+                print("VisorUI implementations split between FTLS (2) and official Swift (101).")
             }
             if mixedCache {
                 try verifyInputs("libraries/message_cache/Sources", count: 10)

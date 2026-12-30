@@ -850,6 +850,19 @@ extension Index {
                     }
                     continue
                 }
+                // Internal String extension getters are visible to other
+                // primaries in the same module. Keep them out of its API.
+                if platform == .linux, !fn.isPublic, fn.owner == "String", fn.kind == .getter,
+                   tree.restrictions[fn.offset] == nil, fn.result == "String",
+                   let info = values?.functions[slot], info.receiver == .string, info.result == .string {
+                    guard let symbol = SwiftSymbol.stringGetter(module: module.name, name: fn.name) else {
+                        throw tree.file.error(fn.offset, "unsupported String property name")
+                    }
+                    declarations[slot].linkName = symbol
+                    declarations[slot].hidden = true
+                    declarations[slot].signature.swiftString = true
+                    continue
+                }
                 guard fn.isPublic else {
                     declarations[slot].linkName = prefix + "local_\(slot)"
                     continue

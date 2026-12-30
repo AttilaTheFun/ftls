@@ -380,6 +380,7 @@ func rejection(_ source: String) {
         }
         extension String {
             var nonemptyName: String? { self.isEmpty ? nil : self }
+            var folded: String { self.lowercased() }
         }
         public func cleanNames(_ words: [String]?) -> [String] {
             words?.compactMap(\.nonemptyName) ?? []

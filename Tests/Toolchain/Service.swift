@@ -11,3 +11,9 @@ public func defaultLabels(_ override: String?) -> Labels {
     if let override { return Labels(detail: override) }
     return Labels()
 }
+
+// The stock Swift primary sees the internal getter through the module.
+// Its definition must come from the FTLS object for ServiceValue.swift.
+public func trimLabel(_ value: String) -> String {
+    value.edgeTrimmed
+}

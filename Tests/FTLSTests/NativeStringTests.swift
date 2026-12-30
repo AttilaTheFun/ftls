@@ -2,6 +2,30 @@ import Foundation
 import FTLS
 import Testing
 
+@Test func internalStringProperty() throws {
+    let compiler = Compiler(module: NativeModule("TextKit", runtime: true))
+    var session = compiler.makeSession()
+    let source = """
+        extension String {
+            var folded: String { self.lowercased() }
+            private var hidden: String { self }
+            fileprivate var other: String { self }
+        }
+        public func fold(_ s: String) -> String { s.folded }
+        """
+    session.update(SourceFile(name: "Text.swift", source: source))
+    let bytes = try session.compile(to: .arm64(.linux)).bytes
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    let text = try api.swiftDeclarations()
+    #expect(text.contains("func `fold`"))
+    #expect(!text.contains("folded"))
+    let object = String(decoding: bytes, as: UTF8.self)
+    #expect(object.contains("$sSS7TextKitE6foldedSSvg"))
+    #expect(!object.contains("$sSS7TextKitE6hiddenSSvg"))
+    #expect(!object.contains("$sSS7TextKitE5otherSSvg"))
+}
+
 @Test func foundationSearchVisibility() throws {
     let compiler = Compiler(configuration: Configuration(typeChecking: .compatible),
                             module: NativeModule("Search", runtime: true))

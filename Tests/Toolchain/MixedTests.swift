@@ -39,6 +39,16 @@ import Testing
     #expect(choice.sessionID == path)
 }
 
+@Test func mixedStringGetter() {
+    let long = String(repeating: "🌿 Title ", count: 20) + "end"
+    for text in ["", "Title", "a b", "e\u{301}", long] {
+        for edges in ["", " ", "\t", "\r\n", "\u{2003}\n"] {
+            let result = trimLabel(edges + text + edges)
+            #expect(result.utf8.elementsEqual(text.utf8))
+        }
+    }
+}
+
 @Test func mixedStringDefaults() {
     let value = defaultLabels(nil)
     #expect(value.label == "")
