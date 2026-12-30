@@ -4991,3 +4991,36 @@ five inputs including nil, Unicode and embedded newlines. SwiftPM
 passed 246 tests, the reference suites passed 10 and 45, and both
 Bazel test targets and the separate worker test passed. Both drivers
 passed the correctness harness including independent Wasm execution.
+
+### Stored Boolean records in VisorClient
+
+The Linux ARM64 mixed VisorHeadless build at `a382febf` moves
+`SessionStarting.swift` from stock primaries to FTLS. VisorClient
+now has six FTLS implementations out of 69. Across the app this
+brings the count from 142 to 143 implementations plus the same
+four files containing protocol declarations, out of 348. The link
+has 206 direct application objects, down from 207. All nine full
+modules still come from stock Swift. The five mixed modules retain
+Swift 5 language mode.
+
+The original source declares two Bool fields, default arguments and
+a static instance. Stock Swift 6.4.2 passes the pair as one 16-bit
+value. Its value witnesses report size and stride two, alignment one
+and 254 spare values in the first byte. Interface 90 records the
+[layout and initializer defaults](Documentation/Architecture.md#two-boolean-fields-on-linux-arm64).
+
+A separate client checks all four combinations, optional nesting,
+generic and concrete equality, reflection, mutation and stable storage.
+It uses stock and generated interfaces with the FTLS object, plus the
+stock control, at `-Onone` and `-O`. The compiler checks passed with
+247 SwiftPM tests, 10 inventory and 46 differential tests, two Bazel
+tests, the separate compiler worker test and the correctness harness
+from both build systems including independent Wasm execution.
+
+Both VisorHeadless builds passed 95 tests. All 18 first reads, 13
+static screens and ten named phases matched. Independent Swift clients
+matched 152 outputs, 76 status JSON cases, 43 box and session cases
+and four protocol calls. Stock primaries for AgentServer and
+ComposeSessionSheet reference the FTLS addressor for `inFolders`.
+ComposeSessionSheet also references concrete equality. These references
+establish linkage. The separate client exercises the calls directly.

@@ -22,6 +22,12 @@ struct WordRecord: Codable, Equatable, Sendable {
     var hasCoders: Bool { codable ?? true }
     var rawString: Bool?
     var members: [Member]?
+    // The two independent Bool lanes share one i16 in Swift's direct ABI.
+    struct BoolPair: Codable, Equatable, Sendable {
+        let defaults: UInt128
+        let trueDefaults: UInt128
+    }
+    var boolPair: BoolPair?
 
     struct Member: Codable, Equatable, Sendable {
         enum Form: Codable, Equatable, Sendable {
@@ -32,7 +38,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case datedPredicate(first: String, type: String, second: String)
             case recordQuery(first: String, type: String, second: String)
             case staticText, constant, staticString
-            case staticInt64, staticIntegers(words: Int)
+            case staticInt64, staticIntegers(words: Int), staticBoolPair
             case indirectText, directText, optionalSelf, selfValue, optionalText
             case select(label: String, type: String, text: Bool)
             case testText, testWrapped(String, String), lookupWrapped(String, String, String)
@@ -52,9 +58,12 @@ struct WordRecord: Codable, Equatable, Sendable {
         init?(integerGetter info: Callable, owner: WordRecord) {
             let fn = info.function
             guard fn.kind == .typeGetter, fn.isPublic, info.tree.storedGetterOffsets.contains(fn.offset),
-                  owner.integerLayout else { return nil }
+                  owner.integerLayout || owner.boolPair != nil else { return nil }
             name = fn.name
-            if info.result == .scalar(.i64) { form = .staticInt64 }
+            if owner.boolPair != nil {
+                guard info.result == .record(owner.name) else { return nil }
+                form = .staticBoolPair
+            } else if info.result == .scalar(.i64) { form = .staticInt64 }
             else if info.result == .record(owner.name) { form = .staticIntegers(words: owner.words) }
             else { return nil }
         }
@@ -414,6 +423,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .optionalSelf, .selfValue, .select: return owner.stringLayout
             case .staticInt64: return owner.integerLayout
             case .staticIntegers(let words): return owner.integerLayout && words == owner.words
+            case .staticBoolPair: return owner.boolPair != nil
             case .constant: return owner.integerDefault == name
             case .staticText: return owner.embedded != nil
             case .transform(_, let type, let tag):
@@ -440,6 +450,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         var enumType: String? {
             switch form {
+            case .staticBoolPair: nil
             case .select(_, let type, _), .predicate(let type): type
             case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .nestedText, .textTransform, .optionalTextTransform, .pairInit, .stringLookup, .convert, .indirectText, .directText, .optionalSelf, .selfValue, .optionalText, .staticString, .parse, .staticInt64, .staticIntegers: nil
             case .datedPredicate, .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
@@ -491,7 +502,7 @@ struct WordRecord: Codable, Equatable, Sendable {
                 let result = text ? "Swift.String" : "`\(owner)`"
                 return "  public func \(base)(\(arg) value: `\(type)`) -> \(result)?\n"
             case .staticInt64: return "  public static var \(base): Swift.Int64 { get }\n"
-            case .staticIntegers: return "  public static var \(base): `\(owner)` { get }\n"
+            case .staticIntegers, .staticBoolPair: return "  public static var \(base): `\(owner)` { get }\n"
             case .constant: return "  public static var \(base): Swift.Int { get }\n"
             case .staticText: return "  public static func \(base)(_ text: Swift.String) -> Swift.String\n"
             case .transform(let label, let item, _):
@@ -518,7 +529,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
 
     var integerLayout: Bool {
-        parentName == nil && managed == nil && optional == 0 && (1...4).contains(words)
+        parentName == nil && managed == nil && boolPair == nil && optional == 0 && (1...4).contains(words)
     }
 
     var singleString: Bool {
@@ -854,7 +865,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     var listMask: UInt128 { lists.reduce(0) { $0 | (1 << $1.index) } }
     var strings: UInt128 { managed?.strings ?? 0 }
-    var booleans: UInt128 { managed?.booleans ?? 0 }
+    var booleans: UInt128 { boolPair == nil ? managed?.booleans ?? 0 : 3 }
     var nullableStrings: UInt128 { managed?.nullableStrings ?? 0 }
     var hasProjectionSpare: Bool {
         strings & ~nullableStrings != 0 || embeddedField(0)?.required == true ||
@@ -900,7 +911,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     // Packed byte fields can share a register in a direct result.
     // Only use the indirect wrapper when storage exceeds four words.
     var indirect: Bool { size > 32 }
-    var needsWrapper: Bool { optional != 0 || managed != nil }
+    var needsWrapper: Bool { optional != 0 || managed != nil || boolPair != nil }
     var words: Int { slot(fields.count) }
     func isString(_ i: Int) -> Bool { strings & (1 << i) != 0 }
     func isBool(_ i: Int) -> Bool { booleans & (1 << i) != 0 }
@@ -1166,7 +1177,15 @@ struct WordRecord: Codable, Equatable, Sendable {
             ((!directPair && !directStringTag && !directTagList) || labels.count != parameters.count ||
             !labels.allSatisfy(isIdentifier) || labels.allSatisfy({ $0 == "_" })) { return false }
         if let defaultCase, nested?.cases.contains(defaultCase) != true { return false }
-        if extended && !directPair && !directTagList {
+        if let boolPair {
+            guard fields.count == 2, parameters == [0, 1], parentName == nil,
+                  initializerLabels == nil, managed == nil, numeric == nil, optional == 0,
+                  equatable, !hashable, !hasCoders, optionalBooleans == nil, storedDefaults == nil,
+                  nested == nil, list == nil, embedded == nil, errorConformance == nil,
+                  boolPair.defaults < 4, boolPair.trueDefaults & ~boolPair.defaults == 0,
+                  fields.indices.allSatisfy({ spelling($0) == "Bool" }),
+                  members?.allSatisfy({ $0.form == .staticBoolPair }) != false else { return false }
+        } else if extended && !directPair && !directTagList {
             // A nonoptional String or an Array supplies 4096 spare values.
             guard indirect, strings != 0,
                   lists.contains(where: { $0.nullable != true }) || strings & ~nullableStrings != 0 || (hasPayload && isNullableString(0)),
@@ -1660,18 +1679,22 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             parameters.append(i)
         }
-        guard strings != 0 || booleans == 0 else { return nil }
+        let pair: BoolPair?
+        if strings == 0 && booleans != 0 {
+            guard booleans == 3, fields.count == 2, storedDefaults == 0 else { return nil }
+            pair = BoolPair(defaults: defaults, trueDefaults: trueDefaults)
+        } else { pair = nil }
         let managed = strings == 0 && arrays.isEmpty ? nil : Managed(strings: strings, booleans: booleans, defaults: defaults,
                                                     trueDefaults: trueDefaults,
                                                     nullableStrings: nullableStrings == 0 ? nil : nullableStrings)
-        let numeric = wide != 0 || (doubles != 0 || defaults != 0) && managed == nil
+        let numeric = wide != 0 || (doubles != 0 || defaults != 0) && managed == nil && pair == nil
             ? Numeric(int64: wide, doubles: doubles, defaults: defaults) : nil
         let namespace = name.split(separator: ".").first.map { tree.publicNamespaces.contains(String($0)) } == true
         let type = Self(name: name, enumParent: namespace ? true : nil, fields: fields, mutable: mutable, optional: optional,
                         parameters: parameters, managed: managed,
                         coding: coding, sendable: bases.contains("Sendable"),
                         hashable: bases.contains("Hashable"), equatable: record.equatable,
-                        codable: codable ? nil : false, rawString: raw ? true : nil, nested: child,
+                        codable: codable ? nil : false, rawString: raw ? true : nil, boolPair: pair, nested: child,
                         presenceFlag: presenceFlag, storedDefaults: storedDefaults == 0 || managed == nil ? nil : storedDefaults,
                         optionalBooleans: optionalBooleans == 0 ? nil : optionalBooleans,
                         additionalTags: extraTags.isEmpty ? nil : extraTags, numeric: numeric,
@@ -1754,6 +1777,9 @@ struct WordRecord: Codable, Equatable, Sendable {
             let argument = label == "_" ? "_ value" + String(i) : quoted(label)
             let parameter = argument + ": " + type(i)
             if optionalDoubleParameter == i { return parameter + "? = nil" }
+            if let boolPair, boolPair.defaults & (1 << i) != 0 {
+                return parameter + (boolPair.trueDefaults & (1 << i) != 0 ? " = true" : " = false")
+            }
             if let numeric, numeric.defaults & (1 << i) != 0 {
                 return parameter + (isOptionalDouble(i) ? " = nil" : " = 0")
             }
@@ -1878,7 +1904,6 @@ extension FileTree {
                   property.type == nil || property.type == property.owner else { continue }
             let constructors = functions.filter { $0.owner == property.owner && $0.kind == .initializer }
             guard constructors.count == 1, let initFn = constructors.first, !initFn.isThrowing,
-                  initFn.parameters.count == children(call).count,
                   children(initFn.body).allSatisfy({ statement in
                       guard self[statement].kind == .assign, text(statement) == "=",
                             let lhs = children(statement).first, let base = memberBase(lhs, text(lhs)),
@@ -1886,6 +1911,15 @@ extension FileTree {
                             let rhs = children(statement).last, self[rhs].kind == .reference else { return false }
                       return initFn.parameters.contains { text($0) == text(rhs) }
                   }) else { continue }
+            // Missing arguments are safe only for literal defaults. Leave
+            // labels, types and the binding of omitted arguments to the
+            // ordinary call checker, including the all-default case.
+            let boolPair = initFn.parameters.count == 2 && initFn.parameters.allSatisfy { parameter in
+                let parts = children(parameter)
+                guard let type = parts.first, text(type) == "Bool" else { return false }
+                return parts.count == 2 || (parts.count == 3 && self[parts.last!].kind == .boolean)
+            }
+            guard boolPair || initFn.parameters.count == children(call).count else { continue }
             let literals = Set(functions.compactMap { fn -> String? in
                 guard fn.owner == property.owner, fn.kind == .typeGetter, storedGetterOffsets.contains(fn.offset),
                       fn.result == "Int" || fn.result == "Int64",
@@ -1894,6 +1928,7 @@ extension FileTree {
             })
             func constant(_ id: NodeID) -> Bool {
                 switch self[id].kind {
+                case .boolean: boolPair
                 case .integer: true
                 case .reference: literals.contains(text(id))
                 case .argument: children(id).allSatisfy(constant)

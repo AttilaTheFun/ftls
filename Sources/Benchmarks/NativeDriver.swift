@@ -1577,7 +1577,95 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
     print("\(kind) Bool witness checks passed in Swift 5 and 6")
 }
 
+private func verifyBoolPair(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("Pair")
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    for sub in ["stock", "fast"] {
+        try FileManager.default.createDirectory(atPath: path(sub), withIntermediateDirectories: true)
+    }
+    let source = """
+        public struct Options: Equatable, Sendable {
+            public var x: Bool
+            public var y: Bool
+            public init(x: Bool = false, y: Bool = true) {
+                self.x = x
+                self.y = y
+            }
+            public static let first = Options()
+            public static let second: Options = Options(x: true, y: false)
+            public static let both = Options(x: true)
+            public static let neither = Options(y: false)
+        }
+        """
+    let client = #"""
+        import Model
+
+        import Glibc
+
+        // Resolve the addressor separately. Redeclaring it under its Swift
+        // symbol would collide with the serialized Builtin.RawPointer result.
+        let firstAddress = unsafeBitCast(dlsym(nil, "$s5Model7OptionsV5firstACvau")!,
+                                         to: (@convention(thin) () -> UnsafePointer<Options>).self)
+
+        @inline(never) func compare<T: Equatable>(_ a: T, _ b: T, _ expected: Bool) {
+            precondition((a == b) == expected)
+            let elements: [T??] = [nil, .some(nil), .some(.some(a)), .some(.some(b))]
+            precondition(elements[0] != elements[1] && elements[1] != elements[2])
+            precondition((elements[2] == elements[3]) == expected)
+            precondition(MemoryLayout<T>.size == 2 && MemoryLayout<T>.stride == 2)
+            precondition(MemoryLayout<T>.alignment == 1 && MemoryLayout<T??>.stride == 2)
+            let copy: Any = a
+            precondition(copy as? T == a)
+        }
+        let start = firstAddress()
+        precondition(start == firstAddress() && start.pointee == Options.first)
+        let flags = [Options.neither, Options.second, Options.first, Options.both]
+        precondition(MemoryLayout<Options>.offset(of: \.x) == 0)
+        precondition(MemoryLayout<Options>.offset(of: \.y) == 1)
+        for (i, item) in flags.enumerated() {
+            let x = i & 1 != 0, y = i & 2 != 0
+            precondition(item.x == x && item.y == y)
+            precondition(item == Options(x: x, y: y))
+            for (j, other) in flags.enumerated() {
+                compare(item, other, i == j)
+                precondition((item == other) == (i == j))
+            }
+            var changed = item
+            changed.x.toggle()
+            changed[keyPath: \.y] = !y
+            precondition(changed == flags[3 - i])
+            precondition(Mirror(reflecting: item).children.compactMap { $0.value as? Bool } == [x, y])
+        }
+        precondition(start.pointee == Options())
+        print("packed Bool pairs")
+        """#
+    try source.write(toFile: path("Options.swift"), atomically: true, encoding: .utf8)
+    try client.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+    let flags = ["-swift-version", "5", "-parse-as-library", "-module-name", "Model", "-c", path("Options.swift")]
+    try run(["swiftc"] + flags + ["-emit-module", "-emit-module-path", path("stock/Model.swiftmodule"),
+                                   "-o", path("stock/Model.o")])
+    try run([driver, "--compatible", "--ftls-runtime"] + flags + [
+        "-emit-module-interface-path", path("fast/Model.swiftinterface"), "-o", path("fast/Model.o")])
+    try run(["swiftc", "-frontend", "-compile-module-from-interface", path("fast/Model.swiftinterface"),
+             "-module-name", "Model", "-o", path("fast/Model.swiftmodule")])
+    let runtime = root.appendingPathComponent("Sources/FTLSRuntime")
+    let files = try FileManager.default.contentsOfDirectory(at: runtime, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
+    try run(["swiftc", "-parse-as-library", "-module-name", "Support", "-whole-module-optimization",
+             "-c", "-o", path("Support.o")] + files)
+    for mode in ["-Onone", "-O"] {
+        for (headers, implementation) in [("stock", "stock"), ("stock", "fast"), ("fast", "fast")] {
+            try linkNative(["swiftc", mode, "-swift-version", "5", "-I", path(headers), path("main.swift"),
+                            path(implementation + "/Model.o"), path("Support.o"), "-Xlinker", "--export-dynamic",
+                            "-o", path("client")])
+            guard try run([path("client")]) == "packed Bool pairs" else { throw Failure("packed Bool pair ABI") }
+        }
+    }
+    print("Packed Bool pair checks passed")
+}
+
 private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
+    try verifyBoolPair(root, temp, driver)
     try verifyBorrowedGetter(temp, driver)
     try verifyIsolatedGetter(temp, driver, classBound: false)
     try verifyIsolatedGetter(temp, driver, classBound: true)

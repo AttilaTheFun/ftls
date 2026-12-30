@@ -1279,3 +1279,29 @@ func applicationSources() throws {
         }
     }
 }
+
+@Test func storedBooleanRecordConstants() throws {
+    let source = """
+        public struct Options: Equatable, Sendable {
+            public var x: Bool
+            public var y: Bool
+            public init(x: Bool = false, y: Bool = true) {
+                self.x = x
+                self.y = y
+            }
+            public static let first = Options()
+            public static let second: Options = Options(x: true, y: false)
+            public static let both = Options(x: true)
+            public static let neither = Options(y: false)
+        }
+        """
+    let file = SourceFile(name: "Options.swift", source: source)
+    let module = NativeModule("Model", runtime: true)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let left = try native.parse(file)
+    let right = try reference.parse(file)
+    #expect(snapshot(left) == snapshot(right))
+    let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}

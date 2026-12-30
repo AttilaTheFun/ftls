@@ -57,8 +57,9 @@ while these features are missing.
    in the caller's Swift interface. A [class-bound reader](Progress.md#class-bound-getters)
    can call `hasVPN` on VisorNetworkService. Compiling the containing
    AgentServerConnection still requires classes and stored services.
-   Prioritize the remaining VisorProtocol sources. After string lexing,
-   start static storage with VisorClient's SessionStarting. Tackle
+   [SessionStarting](Progress.md#stored-boolean-records-in-visorclient)
+   exercises static storage and two packed Boolean fields. Prioritize
+   the remaining VisorProtocol sources. Tackle
    ContainerDisk, ContainerBox and AgentProgramChoice before the larger
    nested records and their JSON extensions. Verify all original source
    paths and the absence of stock VisorProtocol objects in the final link.
@@ -74,8 +75,8 @@ while these features are missing.
    Six VisorServices implementations now exercise Linux Error and
    CustomStringConvertible witnesses and shared tags for multiple empty
    cases. The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
-   now includes five VisorClient implementations, three MessageCache
-   values and two VisorUI files. Check each expansion against the
+   at `a382febf` covers six VisorClient implementations, three
+   MessageCache values and two VisorUI files. Check each expansion against the
    linked headless app and tests. For internal members, verify calls
    from stock primary files as well as the symbol in the executable.
 
