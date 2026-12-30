@@ -161,6 +161,30 @@ inline buffer or box projection on this path. The symbol alone cannot
 distinguish the layouts. The reader's recorded layout must match the
 protocol constraint, including after an edit in another file.
 
+### Two Boolean fields on Linux ARM64
+
+Interface 90 describes a top-level Equatable struct with two public
+Bool fields and a public initializer with matching labels in field
+order. It preserves which arguments have literal defaults and the
+value of each default. The record can also conform to Sendable.
+Hashing, coding and optional fields need other layouts or witnesses.
+
+Each field occupies one byte, with size and stride two and alignment
+one for the pair. The Swift initializer takes two Boolean arguments
+and returns one 16-bit value. Internally FTLS keeps two scalar lanes.
+The public wrapper places the low bit of each lane at bit 0 or 8.
+Concrete equality receives packed values. The Equatable witness reads
+two bytes from each address. The first byte supplies 254 spare values,
+starting at 2, so a generic optional check never reads the second byte
+of a nil value.
+
+A public static let may call the same record's initializer with Boolean
+literals or omitted literal defaults. The initializer must only assign
+parameters to fields. The call checker validates argument binding.
+The static addressor uses Swift's once token to publish two bytes at
+a stable address. The getter loads the same halfword. The generated
+interface exposes a read-only static property.
+
 ### Bounded arrays in standalone functions
 
 Standalone ARM64 and Wasm code accepts `[Int]`, arrays of plain
