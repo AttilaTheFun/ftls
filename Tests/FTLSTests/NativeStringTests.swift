@@ -2012,7 +2012,8 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     var session = compiler.makeSession()
     session.update(SourceFile(name: "Reading.swift", source: source))
     let baseline = try session.compile(to: target)
-    let api = try #require(session.moduleInterface)
+    let current = session.moduleInterface
+    let api = try #require(current)
     #expect(api.version == 91)
     let declarations = try api.swiftDeclarations()
     #expect(declarations.contains("Swift.Double? = nil"))
