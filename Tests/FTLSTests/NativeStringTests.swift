@@ -2,6 +2,30 @@ import Foundation
 import FTLS
 import Testing
 
+@Test func stringGetterVisibilityAcrossEdits() throws {
+    let compiler = Compiler(module: NativeModule("TextKit", runtime: true))
+    var session = compiler.makeSession()
+    let client = SourceFile(name: "Use.swift", source: "public func read(_ s: String) -> String { s.folded }")
+    let shared = "extension String { var folded: String { self.lowercased() } }"
+    session.update(client)
+    session.update(SourceFile(name: "Text.swift", source: shared))
+    let baseline = try session.compile(to: .arm64(.linux)).bytes
+    for access in ["private", "fileprivate"] {
+        let member = shared.replacingOccurrences(of: "var folded", with: "\(access) var folded")
+        for restricted in ["\(access) \(shared)", member] {
+            let standalone = restricted + "\npublic func identity(_ s: String) -> String { s }"
+            let localObject = try compiler.compile(standalone, to: .arm64(.linux))
+            #expect(!String(decoding: localObject, as: UTF8.self).contains("$sSS7TextKitE6foldedSSvg"))
+            // Changing only visibility must invalidate the other file's call.
+            session.update(SourceFile(name: "Text.swift", source: restricted))
+            #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+            session.update(SourceFile(name: "Text.swift", source: shared))
+            let recovered = try session.compile(to: .arm64(.linux)).bytes
+            #expect(recovered == baseline)
+        }
+    }
+}
+
 @Test func internalStringProperty() throws {
     let compiler = Compiler(module: NativeModule("TextKit", runtime: true))
     var session = compiler.makeSession()
