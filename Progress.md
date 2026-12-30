@@ -1,7 +1,7 @@
 # Milestone 1 · Swift to WebAssembly
 
 [Milestone PR #1](https://github.com/AttilaTheFun/ftls/pull/1) merged
-on 2026-12-26 after Nimbus verification. The hosted PR and main jobs passed.
+on 2026-12-26 after Nimbus verification. The hosted PR check passed.
 
 - [x] Shared SwiftPM and Bazel targets, library and swiftc executable
 - [x] SwiftSyntax adapter, file-local AST, declaration index and Explicit checker
@@ -5934,3 +5934,24 @@ at 7:12. It also needs String and optional storage, visibility rules,
 record fields, callbacks, didSet and dictionary access. These are
 compiler probes. The last verified VisorHeadless link remains 155
 implementations and four descriptor-only files out of 348.
+
+### Shared MainActor class instances on Linux ARM64
+
+Both parsers accept up to eight public static let instances of the
+enclosing final MainActor class, initialized by its public init().
+Each has its own once token and retained reference. An addressor and
+an owning getter share that storage. Interface 120 carries the names,
+rejects unsupported layouts and checks isolation at imported reads.
+
+Swift 6.4.2 and FTLS exported the same public symbols at -Onone and -O.
+All 16 provider, access and interface combinations passed 4,096 rounds
+each, checking shared identity, distinct instances, mutation, weak
+lifetime and independent allocations. Both drivers reject nonisolated
+access. SwiftPM passed 284 compiler, ten inventory and 63 differential
+tests with 159/159 selected sources. Both Bazel tests, the persistent
+worker and both drivers’ ARM64 and Wasm checks passed.
+
+The unchanged VisorNotificationHandler advances from the shared
+property at 7:12 to private(set) at 10:12. The optional String, setter
+access, notification records, callbacks, didSet and dictionary reads
+still need work. No new application file is counted from this probe.

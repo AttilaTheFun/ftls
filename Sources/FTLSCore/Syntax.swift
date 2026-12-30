@@ -243,6 +243,8 @@ public struct RootClass: Codable, Equatable, Sendable {
     public let type: String
     /// Absent for nonisolated classes and pre-isolation interfaces.
     public let mainActor: Bool?
+    /// Public static let properties initialized by calling this class's init().
+    public let staticInstances: [String]?
     /// Absent for immutable storage in existing module interfaces.
     public let mutable: Bool?
     public enum Initial: Codable, Equatable, Sendable {
@@ -285,6 +287,11 @@ public struct RootClass: Codable, Equatable, Sendable {
     public var hasLayout: Bool { additional != nil || initializer != nil }
     public var validLayout: Bool {
         let storage = fields
+        if let names = staticInstances {
+            guard mainActor == true, parameters.isEmpty, (1...8).contains(names.count),
+                  Set(names).count == names.count, names.allSatisfy(Self.accepts),
+                  Set(names).isDisjoint(with: storage.map(\.name)) else { return false }
+        }
         let required = storage.indices.filter { storage[$0].initial == nil }
         guard mainActor != false, mutable != false, additional?.isEmpty != true, storage.count <= 8,
               storage.allSatisfy({ $0.initial == nil || $0.initial?.type == $0.type }),
@@ -296,7 +303,8 @@ public struct RootClass: Codable, Equatable, Sendable {
 
     /// Shared check for the direct assignments recognized by both parsers.
     public init?(name: String, fields: [Field], arguments: [(label: String, name: String, type: String)],
-                 assignments: [(field: String, argument: String)], mainActor: Bool = false) {
+                 assignments: [(field: String, argument: String)], mainActor: Bool = false,
+                 staticInstances: [String] = []) {
         guard let first = fields.first, fields.count <= 8, arguments.count <= fields.count,
               arguments.count == assignments.count, Set(arguments.map(\.name)).count == arguments.count else { return nil }
         var order: [Parameter] = []
@@ -308,6 +316,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         }
         self.name = name
         self.mainActor = mainActor ? true : nil
+        self.staticInstances = staticInstances.isEmpty ? nil : staticInstances
         field = first.name
         type = first.type
         mutable = first.mutable ? true : nil
@@ -323,6 +332,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         self.type = type
         self.mutable = mutable ? true : nil
         mainActor = nil
+        staticInstances = nil
         initial = nil
         additional = nil
         initializer = nil

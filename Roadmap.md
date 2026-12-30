@@ -94,8 +94,9 @@ while these features are missing.
    work across modules, including [multiple fields and labeled initialization](Progress.md#class-storage-and-labeled-initialization-on-linux-arm64).
    [Synchronous MainActor classes](Progress.md#synchronous-mainactor-classes-on-linux-arm64)
    now check isolation across module boundaries. [Stored integer defaults](Progress.md#stored-integer-defaults-on-linux-arm64)
-   support an explicit zero-argument initializer. Follow VisorNotificationHandler
-   through its shared instance, String and optional storage and restricted
+   support an explicit zero-argument initializer, including for [shared MainActor
+   instances](Progress.md#shared-mainactor-class-instances-on-linux-arm64).
+   Follow VisorNotificationHandler through String and optional storage and restricted
    setters. Cover nonescaping
    closures before storing escaping callbacks. All 28 classes in the
    audited build are final, so defer subclass dispatch.

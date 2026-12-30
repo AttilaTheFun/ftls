@@ -7,6 +7,7 @@ public enum SwiftSymbol {
     struct ClassSymbols {
         let owner, initializer: String
         let fields: [(property: String, fieldType: String)]
+        let instances: [String]
     }
 
     static func rootClass(module: String, _ item: RootClass) -> ClassSymbols? {
@@ -36,7 +37,13 @@ public enum SwiftSymbol {
         }
         let args = item.parameters
         if args.isEmpty {
-            return ClassSymbols(owner: prefix, initializer: prefix + "ACycf", fields: properties)
+            var instances = [String]()
+            for name in item.staticInstances ?? [] {
+                var getter = words
+                guard isIdentifier(name), let property = getter.encode(name) else { return nil }
+                instances.append(prefix + property + "ACv")
+            }
+            return ClassSymbols(owner: prefix, initializer: prefix + "ACycf", fields: properties, instances: instances)
         }
         var symbol = prefix
         if args.allSatisfy({ $0.label == "_" }) { symbol += "y" }
@@ -57,7 +64,7 @@ public enum SwiftSymbol {
             if i == 0 && (args.count > 1 || arg.label != "_") { encoder.tokens.append(.literal("_")) }
         }
         if args.count > 1 || args[0].label != "_" { encoder.tokens.append(.literal("t")) }
-        return ClassSymbols(owner: prefix, initializer: symbol + encoder.render() + "cf", fields: properties)
+        return ClassSymbols(owner: prefix, initializer: symbol + encoder.render() + "cf", fields: properties, instances: [])
     }
 
     public static func function(module: String, name: String, labels: [String],

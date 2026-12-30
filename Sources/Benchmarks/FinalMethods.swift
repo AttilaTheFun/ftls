@@ -370,6 +370,67 @@ func verifyClassDefaults(_ temp: URL, _ driver: String) throws {
     print("Class default checks passed")
 }
 
+func verifyStaticInstances(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("StaticInstances")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    func write(_ name: String, _ source: String) throws {
+        try source.write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", #"""
+        @MainActor
+        public final class Handler {
+            public static let shared = Handler()
+            public static let second: Handler = Handler()
+            public var value = 0
+            public init() {}
+            public func bump() -> Int { value = value + 1; return value }
+            public func primary() -> Handler { Handler.shared }
+        }
+        """#)
+    try write("Access.swift", #"""
+        import Cells
+        @MainActor
+        public final class Accessor {
+            public var calls = 0
+            public init() {}
+            public func primary() -> Handler { Handler.shared }
+            public func update() -> Int {
+                calls = calls + 1
+                return Handler.shared.bump()
+            }
+        }
+        """#)
+    try write("main.swift", #"""
+        import Cells
+        import Access
+        @MainActor @inline(never) func check() {
+            let helper = Accessor()
+            let first = helper.primary()
+            precondition(first === Handler.shared)
+            precondition(first !== Handler.second)
+            precondition(Handler.second.primary() === first)
+            weak var alive = Handler.second
+            for n in 1...4096 {
+                precondition(first === helper.primary())
+                precondition(helper.update() == n)
+                precondition(Handler.shared.value == n && helper.calls == n)
+                precondition(Handler.second.value == 0 && alive === Handler.second)
+                precondition(Handler().value == 0)
+            }
+        }
+        check()
+        print("4096 static passes")
+        """#)
+    try checkClassModules(dir, driver, sources: ["Cells.swift"], expected: "4096 static passes")
+    try write("Bad.swift", "import Cells\npublic func read() -> Handler { Handler.shared }")
+    let flags = ["-swift-version", "6", "-parse-as-library", "-module-name", "Outside"]
+    for headers in ["stock", "ftls"] {
+        try expectIsolationError(["swiftc"] + flags + ["-I", path(headers), "-typecheck", path("Bad.swift")], "shared")
+    }
+    print("Static instance checks passed")
+}
+
 private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String) throws {
     func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
     let implementations = ["stock", "ftls"]

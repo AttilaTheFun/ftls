@@ -1939,3 +1939,30 @@ func applicationSources() throws {
         #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
     }
 }
+
+@Test func staticClassInstances() throws {
+    let text = """
+        @MainActor public final class Handler {
+            public static let shared = Handler()
+            public var value = 0
+            public static let other: Handler = Handler()
+            public init() {}
+            public func primary() -> Handler { Handler.shared }
+        }
+        """
+    let file = SourceFile(name: "Handler.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.rootClasses.first?.staticInstances == ["shared", "other"])
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
+    for (old, new) in [("other:", "shared:"), ("static let", "static var"), ("Handler()", "Other()"),
+                       ("Handler()", "Handler(1)"), ("@MainActor ", "")] {
+        let bad = SourceFile(name: file.name, source: text.replacingOccurrences(of: old, with: new))
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(bad) }
+        #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
+    }
+}

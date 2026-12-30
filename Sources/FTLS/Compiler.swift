@@ -165,6 +165,10 @@ extension Index {
             guard let s = SwiftSymbol.rootClass(module: module, item) else {
                 preconditionFailure("unvalidated class in native module")
             }
+            for (name, symbol) in zip(item.staticInstances ?? [], s.instances) {
+                result.append((item.name + "." + name, symbol + "gZ"))
+                result.append((item.name + "." + name + ".address", symbol + "au"))
+            }
             for (field, symbols) in zip(item.fields, s.fields) {
                 let name = item.name + "." + field.name
                 if field.initial != nil { result.append((name + ".initial", symbols.property + "pfi")) }

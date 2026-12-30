@@ -67,11 +67,21 @@ private struct Adapter: ~Copyable {
             throw error(decl.classKeyword, "expected a public final root class")
         }
         let members = Array(decl.memberBlock.members)
-        var fields: [RootClass.Field] = [], offsets: [Int] = []
+        var fields: [RootClass.Field] = [], offsets: [Int] = [], instances: [String] = []
         for member in members {
             guard let storage = member.decl.as(VariableDeclSyntax.self) else { break }
             if let modifier = storage.modifiers.first(where: { $0.name.text == "static" }) {
-                throw error(modifier, "static class members are unsupported")
+                let tokens = storage.tokens(viewMode: .sourceAccurate).map(\.text)
+                guard mainActor, instances.count < 8, let first = storage.bindings.first,
+                      let name = first.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
+                      RootClass.accepts(name) else { throw error(modifier, "expected a static let on a @MainActor class") }
+                var header = ["public", "static", "let", name]
+                if first.typeAnnotation != nil { header += [":", decl.name.text] }
+                guard tokens == header + ["=", decl.name.text, "(", ")"] else {
+                    throw error(modifier, "expected static let initialized with this class's init()")
+                }
+                instances.append(name)
+                continue
             }
             guard let binding = storage.bindings.first,
                   let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier,
@@ -99,8 +109,9 @@ private struct Adapter: ~Copyable {
             fields.append(.init(field.text, type, mutable: storage.bindingSpecifier.text == "var", initial: initial))
             offsets.append(base + (annotation ?? field).offset)
         }
-        guard members.count > fields.count,
-              let initDecl = members[fields.count].decl.as(InitializerDeclSyntax.self),
+        let initIndex = fields.count + instances.count
+        guard members.count > initIndex,
+              let initDecl = members[initIndex].decl.as(InitializerDeclSyntax.self),
               let body = initDecl.body else { throw error(decl.name, "expected a class initializer") }
         var header = ["public", "init", "("]
         var args: [(label: String, name: String, type: String)] = []
@@ -130,11 +141,12 @@ private struct Adapter: ~Copyable {
         header.append("}")
         guard initDecl.tokens(viewMode: .sourceAccurate).map(\.text) == header,
               let item = RootClass(name: decl.name.text, fields: fields, arguments: args,
-                                   assignments: assignments, mainActor: mainActor) else {
+                                   assignments: assignments, mainActor: mainActor,
+                                   staticInstances: instances) else {
             throw error(initDecl, "expected one matching initializer parameter per stored field")
         }
         var destroyed = false
-        for member in members.dropFirst(fields.count + 1) {
+        for member in members.dropFirst(initIndex + 1) {
             if let method = member.decl.as(FunctionDeclSyntax.self) {
                 let modifiers = method.modifiers.map(\.trimmedDescription)
                 guard modifiers == ["public"] || modifiers == ["public", "final"] else {

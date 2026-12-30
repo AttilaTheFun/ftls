@@ -123,6 +123,7 @@ struct ValueIndex: Sendable {
             let setter: Int?
         }
         let fields: [String: Field]
+        let instances: [String: Int]
     }
     private(set) var classes: [String: ClassEntry] = [:]
     private(set) var retainObject = 0
@@ -661,8 +662,15 @@ struct ValueIndex: Sendable {
                     }
                     fields[field.name] = .init(type: field.type, getter: getter, setter: setter)
                 }
+                var instances = [String: Int]()
+                for (name, symbol) in zip(item.staticInstances ?? [], symbols.instances) {
+                    instances[name] = imports.count
+                    imports.append(.init(payload: symbol + "gZ",
+                                         Signature(parameters: [word], result: word, context: .method)))
+                }
                 classes[item.name] = ClassEntry(module: owner, item: item, local: owner == module.name,
-                                                metadata: slot, allocate: slot + 1, fields: fields)
+                                                metadata: slot, allocate: slot + 1, fields: fields,
+                                                instances: instances)
                 types[item.name] = .object(item.name)
             }
         }
