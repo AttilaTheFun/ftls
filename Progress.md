@@ -5300,6 +5300,34 @@ SwiftPM passed 264 tests and the ARM64 and Wasm correctness
 checks passed. The ten inventory and 54 differential tests
 passed with parser agreement on all 135 original sources.
 
+### ContainerStatus in the protocol module
+
+The first diagnostic on `ContainerStatus.routes` was misleading.
+A standalone record with the same optional dictionary compiled.
+The layout failed earlier on `ContainerDisk?`. Stock Swift on
+Linux ARM64 uses byte value 2 in the first Bool for nil. The
+optional and its payload both occupy 26 bytes with stride 32.
+Interface version 106 records the spare byte for optional scalar
+records with a leading Bool, an Int field if present, a
+Double? payload and one to three trailing Bool fields. The
+child must be omitted from the containing initializer parameters.
+
+At Visor `a382febf`, FTLS emitted both unchanged ContainerStatus
+files, reaching 133 of 135 VisorProtocol files in the standalone
+check. The mixed client used stock primary objects only for
+`ServerControls.swift` and `ServerControls+JSON.swift`. A second
+client used the generated interface and no stock protocol objects.
+Both matched stock Swift on 320 cases at each of `-Onone` and
+`-O`. Checks included five container states, optional disk values,
+agent choices, routes, mutations and JSON round trips.
+
+Separate fixtures matched on 640 cases for the disk layout and
+768 across six layouts, including flags next to the optional.
+SwiftPM ran 265 tests, the inventory suite ran ten and the
+differential suite ran 54. All passed, including parser agreement
+on all 135 original files. ARM64 and Wasm correctness checks passed.
+The linked VisorHeadless count is unchanged pending a Bazel run.
+
 ### AgentProgramChoice in VisorHeadless
 
 At Visor `a382febf` on Linux ARM64 with Swift 6.4.2, the Bazel

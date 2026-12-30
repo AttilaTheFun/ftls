@@ -75,9 +75,9 @@ while these features are missing.
    exercise the unchanged validator and both sides of its JSON
    boundary in a standalone mixed module. Keep this separate from
    the linked application count. The [ContainerAgentProgram check](Progress.md#containeragentprogram-in-the-protocol-module)
-   brings that standalone module to 131 of 135. Close the remaining
-   gaps in ContainerStatus and ServerControls with
-   their JSON extensions. Verify all original source paths and
+   brings that standalone module to 131 of 135. The [ContainerStatus check](Progress.md#containerstatus-in-the-protocol-module)
+   reaches 133 of 135. Finish ServerControls and its JSON
+   extension. Verify all original source paths and
    the absence of stock VisorProtocol objects in the final link.
    Reassess VisorServices after that.
 
