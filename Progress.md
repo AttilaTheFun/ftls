@@ -5755,3 +5755,51 @@ SwiftPM passed 275 compiler tests, ten inventory tests and 57
 differential tests, including all 159 selected original files. Both
 Bazel targets, the persistent worker and the independent ARM64 and
 Wasm checks with both drivers passed.
+
+### User deinitializers on Linux ARM64
+
+Both parsers lower a synchronous deinit after the initializer of a
+supported final class. The destroying entry calls a hidden body in the
+class's own object with borrowed self, then releases the current strong
+field. Early returns rejoin the same cleanup path. A deinitializer can
+read stored properties explicitly or implicitly. Passing self as a
+value, isolated deinit, stored callbacks and inheritance remain unsupported.
+
+The strong setter now installs the new value, ends its tracked access
+and releases the previous owner. In a Swift 6.4.2 library-evolution
+client the old value's deinit read the new value through a global.
+Stock -Onone releases inside the tracked access and aborts. Stock -O
+uses an instantaneous check and reads the replacement. FTLS follows
+the latter behavior at both levels. The ordinary overlapping accesses
+from the previous test still abort.
+
+Each stock and FTLS provider passed 12,288 lifetime checks per level,
+covering a normal exit, early return and cascading release. A separate
+module call recorded the final value while the object was live. Stock
+Swift can eliminate a dead final store at -O. Three separately emitted
+FTLS objects also passed with the client compiled against either
+interface. A 128-object chain released in order. Adjacent observer stack
+frames were 240 bytes apart with FTLS, 272 with stock -Onone and 224
+with stock -O in this Linux ARM64 probe.
+
+In 64 thread handoffs per combination, the releasing thread executed
+deinit. A callback temporarily retained and released the object.
+Holding that reference past deinit triggered the runtime's non-zero
+retain count abort for both providers. These tests exercise the
+runtime through a stock client. FTLS does not lower weak storage.
+
+The first optimized stock client promoted the root to stack storage.
+LeakSanitizer reported one 32-byte weak-reference allocation per round
+with both providers. A non-inlined factory kept the root on the heap,
+confirmed in emitted IR. All eight address and thread sanitizer runs
+then passed without suppression. The sanitizers instrument stock
+code. Positive controls detected the deliberate race and stale read.
+
+The linked VisorHeadless count remains 155 implementations and four
+descriptor-only files out of 348. The application still needs final
+methods, more stored fields, callbacks and main-actor isolation.
+
+SwiftPM passed 276 compiler tests, ten inventory tests and 58
+differential tests including all 159 selected files. Both Bazel tests,
+the persistent worker and independent ARM64 and Wasm checks using
+both drivers passed.

@@ -95,7 +95,7 @@ private let box = """
         ("self.value = value", "self.value = value; work()", 3, "work"),
         ("self.value = value", "self.value = 42", 3, "value"),
         ("value: Int", "self: Int", 2, "self"),
-        ("value }\n}", "value }\n    deinit {}\n}", 4, "deinit"),
+        ("value }\n}", "value }\n    isolated deinit {}\n}", 4, "isolated"),
         ("value }\n}", "value }\n    func test() {}\n}", 4, "func")
     ] {
         let bad = point.replacingOccurrences(of: from, with: to)
@@ -110,6 +110,54 @@ private let box = """
                   "func build() -> Point { Point(value: 2) }", "extension Point { func read() -> Int { value } }"] {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(point + "\n" + extra, to: .arm64(.linux)) }
     }
+}
+
+@Test func classDeinitializerBodies() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let trace = SourceFile(name: "Point.swift", source: point.replacingOccurrences(of: "let", with: "var"))
+    func input(_ member: String) -> SourceFile {
+        SourceFile(name: "Box.swift", source: String(box.dropLast()) + "    " + member + "\n}")
+    }
+    let first = input("deinit { let p: Point = item; p.value = p.value + 1 }")
+    let second = input("deinit { let p: Point = self.item; if p.value < 1 { return }; p.value = 0 }")
+    var session = compiler.makeSession()
+    session.update(trace)
+    session.update(first)
+    let original = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.exports.isEmpty)
+    #expect(try !api.swiftDeclarations().contains("deinit.body"))
+    let symbols = try session.definitions()
+    #expect(!symbols[0].contains { $0.contains("deinit_") })
+    #expect(symbols[1].filter { $0.contains("deinit_Box") }.count == 1)
+    var objects: [String: String] = [:]
+    try session.emitObjects { file, bytes in objects[file] = String(decoding: bytes, as: UTF8.self) }
+    #expect(objects["Box.swift"]?.contains("deinit_Box") == true)
+    #expect(objects["Point.swift"]?.contains("deinit_Box") == false)
+    session.update(second)
+    let changed = try session.compile(to: target)
+    #expect(try changed.bytes == compiler.compile(sources: [trace, second], to: target).bytes)
+    #expect(original.bytes != changed.bytes)
+    for member in ["deinit { throw self }", "deinit { let escaped: Box = self }", "deinit { return 1 }",
+                   "deinit async {}", "isolated deinit {}", "deinit { nope() }", "deinit {} deinit {}",
+                   "deinit { self.item = Point(1) }", "deinit { self.deinit() }"] {
+        session.update(input(member))
+        do {
+            _ = try session.compile(to: target)
+            Issue.record("accepted \(member)")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.file == "Box.swift" && error.line == 4, "\(error)")
+        }
+        #expect(session.moduleInterface == nil)
+    }
+    session.update(input(""))
+    let removed = try session.compile(to: target)
+    #expect(removed.bytes != original.bytes)
+    session.update(first)
+    let restored = try session.compile(to: target)
+    #expect(restored.bytes == original.bytes)
 }
 
 @Test func mutableClassProperties() throws {

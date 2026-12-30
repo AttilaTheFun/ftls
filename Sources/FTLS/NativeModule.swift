@@ -1057,6 +1057,11 @@ extension Index {
             }
             for fn in tree.functions {
                 defer { slot += 1 }
+                if fn.kind == .deinitializer {
+                    declarations[slot].linkName = prefix + "deinit_\(fn.owner)"
+                    declarations[slot].hidden = true
+                    continue
+                }
                 if let i = protocolIndices[fn.owner] {
                     if let forward = values?.functions[slot].forward {
                         let req = protocols[i].requirements[forward.requirement]

@@ -195,7 +195,7 @@ struct Index: Sendable {
             for node in tree.enumerations where tree.text(node) == "Int" || classSources[tree.text(node)] != nil {
                 throw tree.file.error(Int(tree[node].offset), "enum conflicts with class layout")
             }
-            for fn in tree.functions where classSources[fn.owner] != nil {
+            for fn in tree.functions where classSources[fn.owner] != nil && fn.kind != .deinitializer {
                 throw tree.file.error(fn.offset, "unsupported extension member '\(fn.owner).\(fn.name)'")
             }
         }

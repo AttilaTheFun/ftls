@@ -68,7 +68,6 @@ private struct Adapter: ~Copyable {
         }
         let members = Array(decl.memberBlock.members)
         guard members.count >= 2 else { throw error(decl.name, "expected one stored property and an initializer") }
-        if members.count > 2 { throw error(members[2], "unsupported additional class member") }
         guard let storage = members[0].decl.as(VariableDeclSyntax.self),
               let binding = storage.bindings.first,
               let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
@@ -90,6 +89,18 @@ private struct Adapter: ~Copyable {
         guard tokens == ["public", "init", "(", "_", parameter, ":", type.text, ")", "{",
                          "self", ".", field, "=", parameter, "}"] else {
             throw error(initDecl, "unsupported class initializer")
+        }
+        if members.count > 2 {
+            guard let destructor = members[2].decl.as(DeinitializerDeclSyntax.self),
+                  destructor.attributes.isEmpty, destructor.modifiers.isEmpty,
+                  destructor.effectSpecifiers == nil, let body = destructor.body else {
+                throw error(members[2], "expected a synchronous deinitializer")
+            }
+            if members.count > 3 { throw error(members[3], "unsupported additional class member") }
+            let code = try block(body)
+            tree.functions.append(Function(name: "deinit.body", offset: destructor.deinitKeyword.offset, parameters: [],
+                                           result: "Void", body: code, owner: decl.name.text, kind: .deinitializer,
+                                           endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
         }
         tree.recordClass(RootClass(name: decl.name.text, field: field, type: type.text,
                                    mutable: storage.bindingSpecifier.text == "var"),

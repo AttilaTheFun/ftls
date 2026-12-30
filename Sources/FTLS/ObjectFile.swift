@@ -170,8 +170,13 @@ struct ObjectFile {
             }
             let protocols = (api.protocols ?? []).filter { source == nil || index.protocolSources[$0.name] == source }
             let classes = (api.rootClasses ?? []).filter { source == nil || index.classSources[$0.name] == source }
+            var destructors: [String: Int] = [:]
+            for slot in definitions where index.declarations[slot].function.kind == .deinitializer {
+                let owner = index.declarations[slot].function.owner
+                destructors[owner] = table.entries[slot - definitions.lowerBound].offset
+            }
             try metadata.emit(module: api.name, owners: owners, records: records, protocols: protocols,
-                              classes: classes,
+                              classes: classes, destructors: destructors,
                               initializers: initializers, identityGetters: identityGetters,
                               descriptionGetters: descriptionGetters, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count, needsRecordTable: needsRecordTable)

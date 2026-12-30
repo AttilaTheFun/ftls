@@ -89,8 +89,9 @@ while these features are missing.
    stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)
    check borrowed and owned returns, cleanup across control flow and
    propagation of thrown errors. [Mutable class fields](Progress.md#mutable-root-class-properties-on-linux-arm64)
-   support dynamic exclusivity across modules. Add user initialization
-   and destruction, then final and virtual calls. Cover nonescaping
+   support dynamic exclusivity across modules. [User deinitializers](Progress.md#user-deinitializers-on-linux-arm64)
+   run before stored fields are released. Add final methods, more
+   general initialization and virtual calls. Cover nonescaping
    closures before storing escaping callbacks.
    Test with address and thread sanitizers where supported. Then add
    main-actor isolation, followed by suspended calls in VisorAgentServer

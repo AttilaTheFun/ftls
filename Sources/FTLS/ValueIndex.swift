@@ -99,7 +99,7 @@ struct Callable: Sendable {
 
     var receiver: ValueType? {
         switch function.kind {
-        case .method, .mutatingMethod, .getter, .subscriptGetter: owner
+        case .method, .mutatingMethod, .getter, .subscriptGetter, .deinitializer: owner
         default: nil
         }
     }
@@ -1149,6 +1149,15 @@ struct ValueIndex: Sendable {
             integerInitializers[parameter.label] = functions.count
         }
         let info = Callable(tree: tree, function: fn, owner: owner, parameters: parameters, result: result)
+        if fn.kind == .deinitializer {
+            // Only the destroying entry can invoke this body. It is never
+            // a source-level method, even for a call from inside the class.
+            guard case .object = owner, result == .void, parameters.isEmpty else {
+                throw error("unsupported deinitializer")
+            }
+            functions.append(info)
+            return
+        }
         if fn.isThrowing && !decoder {
             guard case .object(let name) = result, classes[name] != nil else {
                 throw error("throwing functions require a class result")

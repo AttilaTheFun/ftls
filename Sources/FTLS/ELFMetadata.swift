@@ -409,8 +409,14 @@ struct ELFMetadata {
         begin(write: true)
         if strong { text.words(0xf9400a80) }
         text.words(0xf9000a93) // transfer the consumed argument before releasing the old field
-        if strong { call("swift_release") }
+        if strong { text.words(0xaa0003f3) } // preserve the old owner in x19
         end()
+        // A user deinit may read the replacement through another reference
+        // to self. Finish the tracked store before running arbitrary code.
+        if strong {
+            text.words(0xaa1303e0)
+            call("swift_release")
+        }
         text.words(0xa8c37bf3, 0xd65f03c0)
         finish("s", setter)
 
@@ -427,7 +433,7 @@ struct ELFMetadata {
 
     /// Fixed-layout native root classes. The two header words belong to the
     /// runtime. Only the payload at offset 16 is touched here.
-    private mutating func emitClass(_ item: RootClass, module: String, strings: inout Bytes,
+    private mutating func emitClass(_ item: RootClass, destructor: Int?, module: String, strings: inout Bytes,
                                     text: inout Bytes) throws {
         guard let s = SwiftSymbol.rootClass(module: module, item.name, field: item.field, type: item.type) else {
             throw SourceFile(name: module, source: "").error(0, "unsupported class symbols")
@@ -486,6 +492,13 @@ struct ELFMetadata {
         recordMethod(s.initializer + "C", allocate, text.count, strings: &strings)
 
         let destroy = text.count
+        if let destructor {
+            // Borrow self in x0 for the checked body while all fields are
+            // live. Both ordinary and early returns rejoin field cleanup.
+            text.words(0xa9bf7bf4, 0xaa1403e0)
+            let delta = (destructor - text.count) / 4
+            text.words(0x94000000 | (delta & 0x3ffffff), 0xa8c17bf4)
+        }
         if strong {
             text.words(0xa9bf7bf4, 0xf9400a80) // preserve self and LR
             let release = external("swift_release", strings: &strings)
@@ -536,7 +549,7 @@ struct ELFMetadata {
     }
 
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord], protocols: [ProtocolDecl],
-                       classes: [RootClass],
+                       classes: [RootClass], destructors: [String: Int],
                        initializers: [String: (Int, Signature)], identityGetters: [String: IdentityGetter],
                        descriptionGetters: [String: Int], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int, needsRecordTable: Bool) throws {
@@ -594,7 +607,7 @@ struct ELFMetadata {
         _ = parts[ro].data.string(module)
         for decl in protocols { try emitProtocol(decl, module: module, strings: &strings) }
         for item in classes {
-            try emitClass(item, module: module, strings: &strings, text: &text)
+            try emitClass(item, destructor: destructors[item.name], module: module, strings: &strings, text: &text)
         }
         for record in records {
             exported = true

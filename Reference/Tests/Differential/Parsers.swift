@@ -467,6 +467,30 @@ func rejection(_ source: String) {
     }
 }
 
+@Test func deinitializerBodies() throws {
+    let source = """
+        public final class Point {
+            public var value: Int
+            public init(_ value: Int) { self.value = value }
+            deinit { self.value = value + 1 }
+        }
+        public final class Box {
+            public let point: Point
+            public init(_ point: Point) { self.point = point }
+            deinit { let p: Point = self.point; if p.value == 0 { return }; p.value = 4 }
+        }
+        """
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
+    #expect(native == reference)
+    for modifier in ["isolated deinit", "deinit async", "deinit {} deinit", "public deinit", "@MainActor deinit"] {
+        let bad = SourceFile(name: "Cells.swift", source: source.replacingOccurrences(of: "deinit", with: modifier))
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(bad) }
+        #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
+    }
+}
+
 @Test func mutableRootClasses() throws {
     let source = """
         public final class Point {

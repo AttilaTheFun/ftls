@@ -435,6 +435,15 @@ struct Parser: ~Copyable {
         guard token.text == "}" else { throw error("unsupported initializer statement '\(token.text)'") }
         try require("}")
         try separator()
+        if token.text == "deinit" {
+            let start = token.offset
+            try advance()
+            guard token.text == "{" else { throw error("expected a synchronous deinit body") }
+            let body = try block()
+            tree.functions.append(Function(name: "deinit.body", offset: start, parameters: [], result: "Void",
+                                           body: body, owner: owner.text, kind: .deinitializer, endOffset: blockEnd))
+            try separator()
+        }
         guard token.text == "}" else { throw error("unsupported additional class member '\(token.text)'") }
         try require("}")
         tree.recordClass(RootClass(name: owner.text, field: field.text, type: type.text, mutable: mutable),
