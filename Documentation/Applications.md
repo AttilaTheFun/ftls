@@ -464,7 +464,7 @@ audit_partition VisorUI visor_ui VisorHeadless
 
 The `imports` attribute supplies FTLS interfaces to the worker.
 MessageCache receives VisorProtocol. VisorUI receives VisorProtocol and
-the FTLS subset of VisorClient. These four files do not call any APIs
+the FTLS subset of VisorClient. These five files do not call any APIs
 from those imports. VisorUI also lists AgentUI, NavigationUI and SwiftUI
 in `mixed_imports`. Bazel checks the names against the Swift modules
 available to the official frontend, including SwiftPM product groups.

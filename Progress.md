@@ -4237,6 +4237,45 @@ source now stops at 262:50 on the labeled tuple returned by `plan(_:)`.
 The reset fixture exercises the storage operations. The game's own
 spawn method still needs arguments, searches and local control flow.
 
+## VisorHeadless at fb1113e8
+
+The Linux ARM64 baseline at FTLS `a848851a` links **113 of 345**
+unchanged Visor implementations. The earlier 140 of 343 run used a
+different Visor revision. Both runs used Swift 6.4.2. A disposable
+Bazel overlay assigns primary files without editing the Swift sources.
+The overlay here uses a separate protocol file list from the older
+`--whole-protocol` example in Applications.md.
+
+| Module | Linked through FTLS | Total | First obstacle in a whole-module replay |
+| --- | ---: | ---: | --- |
+| VisorProtocol | 98 | 132 | Tuple switch in `AgentProxyEntryInfo.opens` |
+| VisorServices | 6 | 20 | `@MainActor` on `VisorDictationService` |
+| MessageCache | 3 | 10 | The `MemoryStorage` class |
+| VisorClient | 5 | 69 | `AccountAuthenticator` conformance to `AgentServerAuthenticator` |
+| VisorUI | 1 | 103 | `AccountSection` conformance to `View` |
+| Headless, Camera, Pasteboard, SpeechModels | 0 | 11 | Stock only, no standalone replay |
+
+The first split compiled 121 protocol files through FTLS but failed
+to link. The stock `ContainerStatus+JSON.swift` object needs the
+internal `json` getter and `init(json:)` on both `AgentRouteCatalog`
+and `ContainerAntigravity`. Moving those definitions and their
+dependencies to stock required 23 additional stock primary files.
+The failed split earns no linked coverage.
+
+The successful split links five FTLS objects. The audit traced sources
+through Bazel actions, inputs and linker arguments. It found all 280
+explicit function bodies, 2,121 strong text symbols and 15 weak default
+argument generators. Stock Swift emits all nine modules. Neither
+executable has a writable executable segment.
+
+Both executables passed 95 uncached tests. All 18 first screen reads
+matched. A separate comparison checked the full JSON at approval in
+chat and six ordered states in turn, including both visits to the
+responding state. All seven matched. Six ConnectForm responses and
+152 results from a separately linked Swift caller also matched.
+These checks exercise part of the linked code. The caller and
+standalone compiler replays contribute no files to the total.
+
 ### Internal String getters across Swift primary files
 
 Linux ARM64 uses the Swift name and return convention for an internal
@@ -4247,6 +4286,25 @@ interface excludes the internal member.
 
 The mixed Bazel test calls a trimming getter from a stock primary.
 The native fixture checks ELF symbols and clients of whole and split
-objects. The VisorUI overlay now also selects String+Trimmed.swift.
-It has the same blob at Visor `9087f9d6` and `0e0ab3e1`. The linked
-count, application checks and clean test results are pending.
+objects. The VisorUI overlay now also selects `String+Trimmed.swift`.
+It has the same blob at Visor `9087f9d6`, `0e0ab3e1` and `fb1113e8`.
+
+At `fb1113e8` that file alone changed compiler. The linked count rose
+from 113 to **114 of 345**, including two of 103 VisorUI files. The
+five FTLS objects now supply 281 explicit functions and 2,122 strong
+text symbols. Stock still emits all nine modules.
+
+Twelve stock VisorUI objects reference the hidden getter. LLDB traced
+the getter during the same six ConnectForm frames before and after the
+change. Each trace recorded 60 calls in the same order, including 22
+from ConnectForm. The traced responses matched the untraced ones.
+Stock and mixed each passed all 95 uncached tests. Their 18 first
+reads, seven named states and 152 separate caller results matched.
+Adding `AgentProxyEntryInfo.swift` in a standalone replay still stops at
+45:19 on the tuple switch.
+
+SwiftPM passed 233 compiler, 10 inventory and 41 differential tests.
+Both Bazel test targets passed uncached. The mixed toolchain test also
+passed with the FTLS worker enabled. The native String checks passed
+with both drivers. Integer and snapshot checks exercised ARM64 and
+Node's Wasm engine, including traps and recovery.

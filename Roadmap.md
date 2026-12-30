@@ -21,18 +21,23 @@ while these features are missing.
    Linux ARM64 headless build at the earlier pin covers the 126-file
    protocol module. The [clean run](Progress.md#clean-application-verification)
    on Visor `0e0ab3e1` linked 125 of 130 protocol files through
-   FTLS and 140 of 343 across the application. Measure the new
-   baseline separately when the revision changes. Compare first reads
+   FTLS and 140 of 343 across the application. The [new baseline](Progress.md#visorheadless-at-fb1113e8)
+   at `fb1113e8` links 113 of 345. The [internal String getter](Progress.md#internal-string-getters-across-swift-primary-files)
+   raises this to 114 of 345. Internal JSON getters and initializers
+   called from stock primary files block a further 23 protocol files.
+   Check those calls before narrowing the stock partition. Compare first reads
    and the same sequence of named states on moving screens. Implement
    tuple switches, imported conformances and the expanded settings
    record. Check default argument calls across primary files when
    moving a type.
+
    Six VisorServices implementations now exercise Linux Error and
    CustomStringConvertible witnesses and shared tags for multiple empty
    cases. The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
    now includes five VisorClient implementations, three MessageCache
-   values and the first VisorUI value. Check each expansion against the
-   linked headless app and tests.
+   values and two VisorUI files. Check each expansion against the
+   linked headless app and tests. For internal members, verify calls
+   from stock primary files as well as the symbol in the executable.
 
    Start with classes and ARC in MessageCache and imported protocol
    requirements in VisorServices. Check ownership and witness calls
