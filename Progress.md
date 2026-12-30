@@ -4870,3 +4870,36 @@ SwiftPM passed 240 tests. The reference suites passed 10 and 44.
 The two uncached Bazel targets and separate worker test passed.
 Both drivers passed the cross-module calls at `-Onone` and `-O`,
 the other Linux ARM64 checks and independent Wasm execution.
+
+### Linked Visor text cleanup
+
+At Visor `a382febf` the mixed headless build moves from **141 to
+142 implementation files out of 348**, with four declaration-only
+files in both runs. Only `VisorTextCleanup.swift` changed compiler.
+The mixed build has 207 direct object inputs, down from 208. All six
+service protocols register once in each binary. Requirement flags
+and order match. All five mixed modules retain Swift 5 throughout.
+Stock Swift emits all nine full modules.
+
+The linked app contains the FTLS `VisorCleanupCheck.accepts(_:for:)`.
+A separate Bazel client calls it on 960 inputs per build. They cover
+empty and trimmed strings, Unicode graphemes and both length limits.
+The client checks results against the expected threshold. These
+checks do not exercise speech recognition or the async cleanup method.
+
+Both headless builds passed 95 tests. Seventeen of 18 first reads
+matched. Sign-in showed chat on the first mixed read and the identical
+alert on read two. All 13 static screens, ten named phases, six
+ConnectForm frames and the four clients matched.
+
+The borrowed getter check now includes a 16-byte SIMD value with
+16-byte alignment. It fits the three-word buffer by size. Its first
+word is zero, while the container starts with a nonzero box reference.
+The test wraps the protocol value to inspect the container. Passing
+it directly to `withUnsafeBytes` implicitly opens the existential
+and exposes only the payload.
+
+SwiftPM passed 240 tests and the reference suites passed 10 and 44.
+Both drivers passed the alignment check, the other Linux ARM64
+checks and independent Wasm execution. The two uncached Bazel test
+targets and the separate compiler worker test passed.

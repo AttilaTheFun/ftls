@@ -51,7 +51,10 @@ while these features are missing.
    let a stock conformer use a default emitted by FTLS. The
    [borrowed getter](Progress.md#borrowed-protocol-getters) exercises
    the opposite call direction on inline, boxed and class conformers.
-   Next, preserve actor isolation and support class-bound protocols.
+   [Linked text cleanup](Progress.md#linked-visor-text-cleanup) reaches
+   142 implementations plus four descriptor-only files out of 348.
+   Next, preserve actor isolation and support class-bound protocols
+   for calls such as `network.hasVPN` in AgentServerConnection.
    Before accepting asynchronous callbacks, verify ownership across
    suspension on normal return, error and cancellation.
    For each new pin, [compare language modes](Progress.md#correction-to-the-mixed-visor-language-mode)
