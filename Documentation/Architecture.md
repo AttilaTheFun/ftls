@@ -209,6 +209,28 @@ stored byte offsets, skips padding and ignores the payload of nil.
 For a present Double, opposite signs of zero compare equal and NaN
 compares unequal to itself.
 
+### String helpers on Linux ARM64 records
+
+Interface 92 records the argument labels and result type of a public
+static method taking one or two Strings and returning String or Bool.
+These methods use Swift's argument and result registers directly. The
+symbol includes the struct context and the static method suffix. The
+interface preserves each external label, including an unlabeled
+argument. Private helpers stay inside the implementation.
+
+An instance getter returning String can also borrow an indirect
+record with a compact field layout containing Strings, Bools, Ints
+and optional Doubles. The wrapper reads the receiver through Swift's
+context register. It expands each optional Double into a presence
+flag and a floating-point argument before calling the body. The two
+words of the returned String already occupy Swift's result registers.
+
+For `text.unicodeScalars.allSatisfy { … }`, the compiler evaluates
+the String once and uses the owned scalar array from scalar iteration.
+The predicate sees one Unicode scalar at a time in source order.
+An empty input returns true. The first false result exits the loop
+without evaluating the predicate for any subsequent scalar.
+
 ### Bounded arrays in standalone functions
 
 Standalone ARM64 and Wasm code accepts `[Int]`, arrays of plain

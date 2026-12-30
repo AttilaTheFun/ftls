@@ -61,9 +61,14 @@ while these features are missing.
    exercises static storage and two packed Boolean fields.
    [ContainerDisk](Progress.md#containerdisk-in-visorheadless) brings
    VisorProtocol to 125 of 135 files and the app to 144 implementations
-   plus four descriptor-only files out of 348. Prioritize the ten remaining
-   VisorProtocol files. Tackle ContainerBox and AgentProgramChoice before the larger
-   nested records and their JSON extensions. Verify all original source
+   plus four descriptor-only files out of 348.
+   [ContainerBox](Progress.md#containerbox-in-visorheadless) brings
+   VisorProtocol to 126 of 135 and the app to 145 implementations.
+   Compare test names, skips and reasons alongside the failure count.
+   Prioritize the nine remaining VisorProtocol files. Check nested
+   optionals in AgentProgramChoice and the missing `Envelope.json`
+   getter separately before the larger nested records and their JSON
+   extensions. Verify all original source
    paths and the absence of stock VisorProtocol objects in the final link.
    Reassess VisorServices after that.
 

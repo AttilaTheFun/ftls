@@ -38,7 +38,27 @@ func invalidScalarOperands(_ body: String) {
     }
 }
 
+@Test func scalarViewPredicates() throws {
+    let source = #"""
+        public func plain(_ s: String) -> Bool {
+            s.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "-" }
+        }
+        public func bounded(_ s: String, _ limit: UInt32) -> Bool {
+            s.unicodeScalars.allSatisfy { item in item.value < limit }
+        }
+        """#
+    for optimize in [false, true] {
+        let compiler = Compiler(configuration: .init(optimize: optimize), module: NativeModule("Views", runtime: true))
+        for target in [Target.arm64(.linux), .arm64(.macOS)] {
+            _ = try compiler.compile(source, to: target)
+        }
+    }
+}
+
 @Test(arguments: [
+    #"public func f(_ s: String) -> Bool { s.unicodeScalars.allSatisfy { $0 == "xy" } }"#,
+    #"public func f(_ s: String) -> Bool { s.unicodeScalars.allSatisfy { $0.value } }"#,
+    #"public func f(_ s: String) -> Bool { s.unicodeScalars.allSatisfy { $0 == 65 } }"#,
     #"func f(_ s: String) { s.unicodeScalars.append("a") }"#,
     #"func f() { var s = ""; s.unicodeScalars.append("xy") }"#,
     #"func f(_ x: UInt32) -> Unicode.Scalar { Unicode.Scalar(x) }"#,

@@ -1575,6 +1575,7 @@ extension ELFMetadata {
         let start = text.count
         let symbol = 1 + localCount + slot
         switch member.form {
+        case .stringFunction: preconditionFailure() // direct Swift calling convention
         case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .textTransform, .optionalTextTransform, .nestedText, .datedPredicate, .renderText, .maybeFactory, .factory, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .predicate, .applying, .query, .staticText, .transform, .indirectText, .directText, .optionalSelf, .selfValue, .optionalText, .parse, .convert, .select: preconditionFailure()
         case .pairInit:
             // Save the consumed argument's owner and preserve the four

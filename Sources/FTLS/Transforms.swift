@@ -120,7 +120,18 @@ extension ValueChecker {
         if method == "map", let result = try rawCaseProjection(base, parameter: name, body: expression, at: id) {
             return result
         }
-        let receiver = try bound?.source ?? expr(base)
+        let receiver: Value
+        if let bound {
+            receiver = bound.source
+        } else if method == "allSatisfy", tree[base].kind == .member,
+                  tree.text(base) == "unicodeScalars", let text = tree.children(base).first,
+                  tree[text].kind == .string || hint(text) == .string {
+            // Use the same owned scalar snapshot as a for-in loop. Keep
+            // the original expression out of the per-element closure.
+            receiver = try materializeArray(base, at: id)
+        } else {
+            receiver = try expr(base)
+        }
         let slices = receiver.type == .splitParts
         if slices && !["first", "firstIndex", "allSatisfy", "contains"].contains(method) {
             throw error(id, "unsupported Substring array transform")

@@ -158,6 +158,10 @@ public enum SwiftSymbol {
         case .staticIntegers, .staticBoolPair: return stem + "ACvgZ"
         case .constant: return stem + "SivgZ"
         case .staticText: return stem + "yS2SFZ"
+        case .stringFunction(let labels, let predicate):
+            return encode(module: module, enumOwner: nil, name: member.name, labels: labels,
+                          parameters: Array(repeating: "String", count: labels.count),
+                          result: predicate ? "Bool" : "String", recordOwner: owner)
         case .transform(let label, let item, let tag):
             guard valid(label), let parameter = words.encode(label), let type = words.encode(item) else { return nil }
             return stem + parameter + "SayAA" + type + (tag ? "O" : "V") + "GSayACG_tFZ"
@@ -484,16 +488,17 @@ public enum SwiftSymbol {
     }
 
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
-                       parameters: [String], result: String, instance: Bool = false) -> String? {
+                       parameters: [String], result: String, instance: Bool = false, recordOwner: String? = nil) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
               labels.allSatisfy(isIdentifier) else { return nil }
         var words = Words()
         guard let context = words.encode(module) else { return nil }
         var text = "$s" + context
-        if let enumOwner {
-            guard isIdentifier(enumOwner), let type = words.encode(enumOwner) else { return nil }
-            text += type + "O"
+        let owner = enumOwner ?? recordOwner
+        if let owner {
+            guard enumOwner == nil || recordOwner == nil, isIdentifier(owner), let type = words.encode(owner) else { return nil }
+            text += type + (recordOwner == nil ? "O" : "V")
         }
         guard let identifier = words.encode(name) else { return nil }
         text += identifier
@@ -509,15 +514,15 @@ public enum SwiftSymbol {
         }
         if parameters.count == 1, parameters[0].hasPrefix("any ") {
             let protocolName = String(parameters[0].dropFirst(4))
-            guard enumOwner == nil, !instance, labels == ["_"], result == "Bool",
+            guard owner == nil, !instance, labels == ["_"], result == "Bool",
                   isIdentifier(protocolName), let type = words.encode(protocolName) else { return nil }
             return text + "SbAA" + type + "_pF"
         }
-        var encoder = Types(words: words, next: words.seen.count + (enumOwner == nil ? 0 : 1))
+        var encoder = Types(words: words, next: words.seen.count + (owner == nil ? 0 : 1))
         if let (first, second) = optionalStringPair(result) {
             guard parameters == ["String"], labels == ["_"], let a = words.encode(first),
                   let b = words.encode(second) else { return nil }
-            return text + "SS" + a + "_SS" + b + "tSgSSF" + (enumOwner == nil ? "" : "Z")
+            return text + "SS" + a + "_SS" + b + "tSgSSF" + (owner == nil ? "" : "Z")
         }
         if result == "Void" { text += "y" }
         else if !encoder.append(result) { return nil }
@@ -532,7 +537,7 @@ public enum SwiftSymbol {
                 encoder.tokens.append(.literal("t"))
             }
         } else { encoder.tokens.append(.literal("y")) }
-        return text + encoder.render() + (enumOwner == nil || instance ? "F" : "FZ")
+        return text + encoder.render() + (owner == nil || instance ? "F" : "FZ")
     }
 
     private static func standard(_ type: String) -> String? {

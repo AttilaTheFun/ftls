@@ -46,6 +46,7 @@ struct WordRecord: Codable, Equatable, Sendable {
             case datedPredicate(first: String, type: String, second: String)
             case recordQuery(first: String, type: String, second: String)
             case staticText, constant, staticString
+            case stringFunction(labels: [String], predicate: Bool)
             case staticInt64, staticIntegers(words: Int), staticBoolPair
             case indirectText, directText, optionalSelf, selfValue, optionalText
             case select(label: String, type: String, text: Bool)
@@ -158,6 +159,14 @@ struct WordRecord: Codable, Equatable, Sendable {
                 form = .recordBool
                 return
             }
+            if record.parentName == nil, record.managed != nil, record.embedded == nil,
+               info.function.kind == .typeMethod, !info.function.isThrowing,
+               (1...2).contains(info.parameters.count),
+               info.parameters.allSatisfy({ $0.type == .string && $0.defaultValue == nil }),
+               info.result == .bool || info.result == .string {
+                form = .stringFunction(labels: info.parameters.map(\.label), predicate: info.result == .bool)
+                return
+            }
             if info.function.kind == .typeMethod, info.function.isPublic, !info.function.isThrowing,
                info.parameters.count == 1, let arg = info.parameters.first, arg.type == .string,
                arg.label == "_", arg.defaultValue == nil, info.result == .optional(.string) {
@@ -265,6 +274,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                 if info.result == .scalar(.f64) { form = .recordDouble; return }
                 if info.result == .string { form = .recordText; return }
                 if info.result == .bool { form = .recordBool; return }
+            }
+            if record.compactTextReceiver, info.function.kind == .getter, !info.function.isThrowing,
+               info.parameters.isEmpty, info.result == .string {
+                form = .recordText
+                return
             }
             guard record.embedded != nil, info.parameters.allSatisfy({ $0.defaultValue == nil }) else { return nil }
             if record.indirect && record.usesTable && record.internalWords <= 248 && !info.function.isThrowing {
@@ -415,6 +429,10 @@ struct WordRecord: Codable, Equatable, Sendable {
                     $0.name == type && $0.usesTable && owner.internalWords + $0.internalWords <= 244
                 }
             case .recordBool where owner.scalarFlags != nil: return true
+            case .recordText where owner.compactTextReceiver: return true
+            case .stringFunction(let labels, _):
+                return owner.parentName == nil && owner.managed != nil && owner.embedded == nil &&
+                    (1...2).contains(labels.count) && labels.allSatisfy(isIdentifier)
             case .recordText, .recordInt, .recordDouble, .recordBool, .predicate:
                 return owner.usesTable && owner.indirect && owner.internalWords <= 248
             case .directText: return owner.singleString
@@ -465,7 +483,7 @@ struct WordRecord: Codable, Equatable, Sendable {
 
         var enumType: String? {
             switch form {
-            case .staticBoolPair: nil
+            case .staticBoolPair, .stringFunction: nil
             case .select(_, let type, _), .predicate(let type): type
             case .testText, .testWrapped, .lookupWrapped, .recordGetter, .sliceInit, .listGetter, .nestedText, .textTransform, .optionalTextTransform, .pairInit, .stringLookup, .convert, .indirectText, .directText, .optionalSelf, .selfValue, .optionalText, .staticString, .parse, .staticInt64, .staticIntegers: nil
             case .datedPredicate, .renderText, .factory, .maybeFactory, .staticUInt16, .recordQuery, .recordInt, .recordDouble, .recordBool, .recordText, .value, .list, .textGetter, .textMethod, .staticText, .constant, .transform, .applying, .query: nil
@@ -520,6 +538,13 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .staticIntegers, .staticBoolPair: return "  public static var \(base): `\(owner)` { get }\n"
             case .constant: return "  public static var \(base): Swift.Int { get }\n"
             case .staticText: return "  public static func \(base)(_ text: Swift.String) -> Swift.String\n"
+            case .stringFunction(let labels, let predicate):
+                let arguments = labels.enumerated().map { i, label in
+                    let name = label == "_" ? "_" : "`\(label)`"
+                    return "\(name) p\(i): Swift.String"
+                }
+                let result = predicate ? "Swift.Bool" : "Swift.String"
+                return "  public static func \(base)(" + arguments.joined(separator: ", ") + ") -> \(result)\n"
             case .transform(let label, let item, _):
                 return "  public static func \(base)(\(label == "_" ? "_" : "`\(label)`") values: [`\(owner)`]) -> [`\(item)`]\n"
             case .applying(let type): return "  public func \(base)(_ item: `\(type)`?) -> `\(owner)`\n"
@@ -559,6 +584,13 @@ struct WordRecord: Codable, Equatable, Sendable {
     var hasRequiredNested: Bool {
         embedded?.required == true && embedded?.index == 0 && embedded?.type.hasPrefix(name + ".") == true &&
             usesTable && internalWords <= 240
+    }
+
+    // The record_borrow helper accepts both relocated tables and compact
+    // field codes. Double? expands into a presence bit and an FP argument.
+    var compactTextReceiver: Bool {
+        parentName == nil && indirect && !usesTable && managed != nil && packed &&
+            fields.indices.allSatisfy { isString($0) || isBool($0) || isOptionalDouble($0) || spelling($0) == "Int" }
     }
 
     // Optional String getters return three private lanes. The receiver

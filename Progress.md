@@ -2844,13 +2844,20 @@ repository-wide linker change follows separately.
 
 ### Full-module blockers at Visor cc182ca2
 
+**VisorHeadless test counts.** Earlier entries used Swift Testing's
+run total as the number of passes. That total includes skipped tests.
+The historical summaries establish the number reported and whether
+the run succeeded. Only per-test results establish how many passed
+and how many were skipped.
+
 These are development results from the local integration branch at
 `6c2fa1761de1768f03620ca67aa05f2fc6e8de38`, ahead of the split change.
 With the VisorHeadless source and import lists at
 `cc182ca200b8e286dafcb22c8ea0299ce5366224`, both stock and mixed
-builds passed 95 tests and matched on 18 fixture screens. The five
-FTLS objects cover 145 of the 339 application Swift files, including
-all 126 VisorProtocol sources. Official Swift still imports that
+builds reported 95 tests with no failures and matched on 18 fixture
+screens. The five FTLS objects cover 145 of the 339 application
+Swift files, including all 126 VisorProtocol sources.
+Official Swift still imports that
 interface, compiles the remaining 194 files and emits the four mixed
 modules. Those four modules account for 183 of the 194 stock inputs.
 
@@ -3073,8 +3080,8 @@ the FTLS VisorProtocol interface to produce a binary Swift module.
 | VisorCamera | 1 |
 | VisorPasteboard | 1 |
 
-Both builds passed the same 95 uncached tests across client protocol
-(5), MessageCache (6), feature map (54) and chat (30). Separately,
+Both uncached runs passed. The totals include client protocol (5),
+MessageCache (6), feature map (54) and chat (30). Separately,
 at `b52285e7`, 126 individual FTLS protocol objects linked against the
 same Swift client as the single object. The interface and all 2,057
 lines still matched. These checks cover this Linux configuration only.
@@ -3191,7 +3198,8 @@ in the link. All 413 explicit manifest symbols and all 3,042 global
 text symbols counted across the FTLS objects were present. Neither
 executable had a writable executable load segment.
 
-The new mixed run and the saved stock run passed the same 95 tests.
+The new mixed run and the saved stock run each reported 95 tests
+with no failures.
 I launched both executables again. Seventeen of 18 initial JSON screens
 matched. The first model-refused listing differed only by the transient
 “Waiting for approval” label behind the sheet. Twenty more launches
@@ -4098,9 +4106,10 @@ same revision linked 140, including 125 of 130 protocol files. Stock
 still compiles 203 implementations and emits all nine modules. The
 earlier 141 of 339 result describes a different revision.
 
-Both mixed builds and stock passed 95 tests and matched on 18 ordinary
-screen responses. Of 388 explicit FTLS bodies before and 406 after,
-the same 123 in 53 files ran during fixture startup and inspection.
+Both mixed builds and stock reported 95 tests with no failures
+and matched on 18 ordinary screen responses. Of 388 explicit FTLS
+bodies before and 406 after, the same 123 in 53 files ran during
+fixture startup and inspection.
 Six instrumented screens showed different transient states from the
 ordinary runs. A separate caller linked to the same protocol objects
 exercised all three generators and 12 bodies in the recovered files.
@@ -4131,7 +4140,7 @@ functions. All 2,870 strong text symbols and 15 weak default argument
 generators were present. Stock emitted all nine modules. Neither
 executable had a writable executable load segment.
 
-Stock and mixed each passed 95 uncached tests. Three comparisons of
+Stock and mixed each passed the uncached test run. Three comparisons of
 whole screen responses used the same executables and sorted JSON keys.
 
 1. The first stopped at chat. Only mixed showed “Waiting for approval”.
@@ -4268,7 +4277,7 @@ explicit function bodies, 2,121 strong text symbols and 15 weak default
 argument generators. Stock Swift emits all nine modules. Neither
 executable has a writable executable segment.
 
-Both executables passed 95 uncached tests. All 18 first screen reads
+Both executables passed the uncached test run. All 18 first screen reads
 matched. A separate comparison checked the full JSON at approval in
 chat and six ordered states in turn, including both visits to the
 responding state. All seven matched. Six ConnectForm responses and
@@ -4298,7 +4307,7 @@ Twelve stock VisorUI objects reference the hidden getter. LLDB traced
 the getter during the same six ConnectForm frames before and after the
 change. Each trace recorded 60 calls in the same order, including 22
 from ConnectForm. The traced responses matched the untraced ones.
-Stock and mixed each passed all 95 uncached tests. Their 18 first
+Stock and mixed each passed the uncached test run. Their 18 first
 reads, seven named states and 152 separate caller results matched.
 Adding `AgentProxyEntryInfo.swift` in a standalone replay still stops at
 45:19 on the tuple switch.
@@ -4325,7 +4334,7 @@ and slice joining.
 
 The linked split at this revision stayed at **114 of 345** with the
 same files and all nine modules emitted by stock. Stock and mixed each
-passed 95 uncached tests. All 18 first screen reads, seven ordered
+passed the uncached test run. All 18 first screen reads, seven ordered
 states, six ConnectForm frames and 152 separate caller results matched.
 The linked app still uses the stock implementation of `opens`.
 
@@ -4362,7 +4371,7 @@ other eight modules kept their previous split. The five FTLS objects
 account for 389 explicit functions, 2,699 strong text symbols and 15
 default argument generators. Stock Swift still emits all nine modules.
 
-Stock and mixed builds each passed 95 uncached tests. All seven
+Stock and mixed builds each passed the uncached test run. All seven
 ordered chat and turn states, six ConnectForm frames and 152 results
 from the previous independent caller matched. A separate stock Swift
 caller exercised the two types through `ContainerStatus`, including
@@ -4407,7 +4416,7 @@ Stock Swift still emits all nine modules. The audit counted 393 explicit
 functions, 2,752 strong text symbols and 15 default argument generators
 across the five FTLS objects.
 
-Both VisorHeadless builds passed 95 uncached tests. First reads matched
+Both VisorHeadless builds passed the uncached test run. First reads matched
 on 17 of 18 screens. Inspector again lacked “Waiting for approval” on
 the first mixed read. The 15 static screens, eight named states and
 six ConnectForm frames matched. All 152 independent caller results and
@@ -4455,7 +4464,7 @@ reached 124 of 132. The five FTLS objects supply 404 explicit functions,
 2,863 strong text symbols and 15 default argument generators. Stock
 Swift still emits all nine Visor modules.
 
-Stock and mixed each passed 95 uncached tests. The first reads matched
+Stock and mixed each passed the uncached test run. The first reads matched
 on 17 of 18 screens. The initial mixed Inspector matched the earlier
 stock read without “Waiting for approval”. The 15 static screens,
 eight named states and six ConnectForm frames matched. The separate
@@ -4503,7 +4512,7 @@ also use stock. An isolated compile of `ContainerBox` stopped at its
 initializer and `ContainerBoxes` stopped at static initialization.
 The application link included 393 explicit functions and 2,755 strong
 text symbols from five FTLS objects, plus 15 default argument generators.
-Stock and mixed each passed 95 uncached tests. All 18 first reads,
+Stock and mixed each passed the uncached test run. All 18 first reads,
 15 static screens, eight named states and six ConnectForm frames
 matched. Separate callers agreed on all 152 outputs, 76 JSON cases and
 43 box and session cases.
@@ -4535,7 +4544,7 @@ direct inputs. The five FTLS objects now contribute 405 explicit
 functions, 2,874 strong text symbols and 15 default argument generators.
 Stock Swift still emits all nine Visor modules.
 
-Stock and mixed each passed 95 uncached tests. The independent clients
+Stock and mixed each passed the uncached test run. The independent clients
 matched stock on 152 outputs, 76 JSON cases and 43 box and session cases.
 Under LLDB the independent mixed client invoked the FTLS box settings
 factory 18 times, JSON getter 36 times and initializer 19 times. The
@@ -4614,7 +4623,7 @@ order. A separate rules_swift client exercised both protocols on four
 inputs. The headless tests establish linkage and app behavior. They
 do not establish delivery of device services.
 
-Stock and mixed each passed 95 tests. All 18 first reads matched, as
+Stock and mixed each passed the test run. All 18 first reads matched, as
 did 14 static screens, nine named phases across the four dynamic
 screens and six ConnectForm frames. The other clients still matched
 on 152 outputs, 76 JSON cases and 43 box and session cases.
@@ -4655,7 +4664,7 @@ The corrected Linux ARM64 run at Visor `a382febf` retained **140
 implementation files and two protocol declarations out of 348**.
 The list of 211 direct object paths was unchanged. Stock Swift still emitted
 all nine modules. The protocol records and requirement flags matched.
-Both builds passed 95 tests. We retained all 18 first reads per build.
+Both builds passed the test run. We retained all 18 first reads per build.
 We did not rerun the older Visor revisions.
 
 On the first read, **17 of 18** screens matched. Only stock showed
@@ -4724,7 +4733,7 @@ still use Swift 5 throughout. Stock Swift emits all nine full modules.
 The independent client supplies the conformances. Hardware access and
 FTLS-generated calls through protocol values remain unverified.
 
-Both headless builds passed 95 tests. All 18 first reads
+Both headless builds passed the test run. All 18 first reads
 matched in this run. The 13 static screens, ten named phases, six
 ConnectForm frames and four clients matched. The compiler suite passed
 238 tests and the reference suites passed 10 and 43. Both drivers
@@ -4814,7 +4823,7 @@ protocols registers once in both executables, with the same
 requirement flags and order. Stock Swift still emits all nine full
 modules. All five mixed modules retain Swift 5 throughout.
 
-Each headless build passed 95 tests. On the first read, 17 of 18
+Each headless build passed the test run. On the first read, 17 of 18
 screens matched. For sign-in the stock app showed the alert on read
 one. The mixed app showed chat and then the identical alert on read
 two. Both showed the approval label on read one.
@@ -4887,7 +4896,7 @@ empty and trimmed strings, Unicode graphemes and both length limits.
 The client checks results against the expected threshold. These
 checks do not exercise speech recognition or the async cleanup method.
 
-Both headless builds passed 95 tests. Seventeen of 18 first reads
+Both headless builds passed the test run. Seventeen of 18 first reads
 matched. Sign-in showed chat on the first mixed read and the identical
 alert on read two. All 13 static screens, ten named phases, six
 ConnectForm frames and the four clients matched.
@@ -4979,7 +4988,7 @@ scanning. The new first refusals are grouped below.
 
 These were compiler probes against the existing FTLS partitions.
 Linked coverage remains 142 implementations and four declaration-only
-files out of 348. The last linked comparison passed 95 tests on each
+files out of 348. The last linked comparison succeeded on each
 side, with 17 of 18 first reads matching and the same sign-in alert
 on read two. No headless application rebuild was used for this change.
 
@@ -5017,7 +5026,7 @@ stock control, at `-Onone` and `-O`. The compiler checks passed with
 tests, the separate compiler worker test and the correctness harness
 from both build systems including independent Wasm execution.
 
-Both VisorHeadless builds passed 95 tests. All 18 first reads, 13
+Both VisorHeadless builds passed the test run. All 18 first reads, 13
 static screens and ten named phases matched. Independent Swift clients
 matched 152 outputs, 76 status JSON cases, 43 box and session cases
 and four protocol calls. Stock primaries for AgentServer and
@@ -5073,10 +5082,78 @@ The link audit found no direct references to `warning` or
 `isSuspect` in the other objects. The separate clients exercised
 both getters.
 
-The stock and mixed builds each passed 95 tests. The four suites
-covered 54 feature map cases, 30 chat cases, six message cache
-cases and five client protocol cases.
-All 18 first screen reads matched before phase selection. The
-13 static screens and ten named phases matched as well.
+The stock and mixed builds each passed all four targets. The totals
+include skipped tests. Swift Testing reported 54 feature map
+cases, 30 chat cases, six message cache cases and five client
+protocol cases.
+All 18 first reads in the screen sweep matched before phase
+selection. The 13 static screens and ten named phases matched as
+well. In the separate `model-refused` phase check, stock Swift
+showed the waiting state on the first read. The mixed app showed
+the initial state once and the same waiting state on the second
+read. The two launches are recorded separately in `first-digests.tsv`
+and `model.tsv`.
 The independent Swift clients also agreed on 152 outputs, 76 status
 JSON cases, 43 box and session cases and four protocol calls.
+
+### ContainerBox in VisorHeadless
+
+At Visor `a382febf`, the only file that changed compilers was
+`ContainerBox.swift`. FTLS now supplies 126 of 135 VisorProtocol
+files and 145 application implementations plus four descriptor-only
+files out of 348. The link dropped the stock primary object, taking
+the direct application object count from 205 to 204. Stock Swift
+still emits all nine modules. All five mixed modules use Swift 5
+language mode.
+
+The FTLS object and both headless executables define the initializer,
+equality, the folder getter and the three public static methods.
+No other direct application object references a ContainerBox symbol.
+The independent Swift client calls the initializer, getter, `isName`
+and `isSession` directly. The getter calls the static folder helper.
+The isolated comparison exercises generic equality as well.
+
+The unchanged `ContainerBox.swift` from Visor `a382febf` also ran in
+isolation on Linux ARM64. An independent Swift caller used stock
+declarations and stock code, stock declarations and FTLS code,
+then the FTLS interface and FTLS code. All three combinations ran
+at `-Onone` and `-O`. The six outputs matched byte for byte.
+Each contains 731 rows for name and session predicates, 224 rows
+for the folder getter, flag and optional Double, and one layout row.
+The client checks folder bytes, generic equality including NaN,
+copy independence and the default nil argument. Both compilers
+reported size 49, stride 56, alignment 8 and field offsets 0, 16,
+32 and 40.
+
+Stock and mixed builds each ran **83** tests, skipped **12** and
+failed **0**. The 83 passes include 42 feature map, 30 chat, six
+message cache and five client protocol tests. The passing names,
+skip reasons and 34 parameter rows matched across builds. Swift
+Testing includes the 12 skips in its total of 95. The table lists
+the skipped feature map checks.
+
+| Skipped check | Why the headless test skips it |
+| --- | --- |
+| Sessions → Migrate sheet, another computer | The fixture has one computer. It needs a second connected computer that supports migration. |
+| Sessions → Archived Sessions | There is no archived session. The fixture does not handle the archive command or swipe. |
+| Archived Sessions → Unarchive | The test cannot reach Archived Sessions to swipe a row. |
+| Model sheet → All Models | The fixture lists every model, so the sheet omits the link to the full catalog. |
+| Session chat → Approval controls | The fixture starts with a pending tool approval. The driver cannot trigger a new request. |
+| Session chat → Question sheet | The question is already pending when the fixture opens. The driver cannot trigger its arrival. |
+| Session chat → Fork or Branch | The fixture computer opens an empty session instead of a fork. |
+| Session chat → Scroll to an incoming row | Headless List exposes no scroll geometry and does not respond to programmatic scrolling or a swipe. |
+| Session chat → Subagent | The transcript contains no subagent row. |
+| Restore a session → Import | The driver cannot select a file in the system picker. |
+| Export a session → Save | The driver cannot choose a destination in the system save panel. |
+| File menu → Export or Import | The Isomer host has no menu bar for the driver to operate. |
+
+All 18 first screen reads matched. The 13 static screens and ten
+named phases also matched. In the separate launches for Inspector,
+model refusal and sign-in, both builds reached the expected states
+on the first read. The independent clients matched on 152 general
+outputs, 76 status JSON cases, 43 box and session cases and four
+protocol calls.
+
+One internal entry point is still missing. FTLS reports that a
+stock caller cannot link to `Envelope.json` for this record layout.
+The current headless link succeeds without that call.

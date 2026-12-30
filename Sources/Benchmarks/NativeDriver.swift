@@ -749,6 +749,15 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
         func allowed(_ value: Substring) -> Bool {
             value.allSatisfy { isToken($0) || $0 == "-" }
         }
+        public func scalarToken(_ text: String) -> Bool {
+            text.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+        }
+        public func scalarLimit(_ text: String, _ limit: UInt32) -> Bool {
+            text.unicodeScalars.allSatisfy { item in item.value < limit }
+        }
+        public func scalarQuotients(_ text: String, _ numerator: UInt32) -> Bool {
+            text.unicodeScalars.allSatisfy { numerator / $0.value == 1 }
+        }
         public func tokenSuffix(_ s: String) -> Bool {
             let suffix = s.dropFirst()
             return allowed(suffix) && suffix.contains { $0.isLetter }
@@ -1011,6 +1020,11 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(traceOrderRaw(raw).utf8.elementsEqual(stockOrderRaw(raw).utf8))
         }
         if let flag = CommandLine.arguments.dropFirst().first {
+            if flag == "scalar-zero" {
+                // A passes, so the following NUL must reach the division.
+                print(scalarQuotients("A\0", 100))
+                exit(0)
+            }
             if flag == "drop-count" {
                 // A negative drop count must trap before trying to read
                 // the absent separator element.
@@ -1043,6 +1057,19 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(traceOrderBase(input) == stockOrderBase(input))
             precondition(traceOrderBack(input) == stockOrderBack(input))
             precondition(traceOrderReslice(input) == stockOrderReslice(input))
+        }
+        // A failed predicate must stop the loop before the zero divisor.
+        for input in ["", "ABC", "!\0", "A!\0", "🌱\0"] {
+            let expected = input.unicodeScalars.allSatisfy { 100 / $0.value == 1 }
+            precondition(scalarQuotients(input, 100) == expected)
+        }
+        for input in ["", "a0-z9", "A", "\0", "é", "e\u{301}", "😀", "\u{10ffff}", "👨‍👧",
+                      "!" + String(repeating: "x", count: 64), String(repeating: "x", count: 64) + "!"] {
+            let valid = input.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }
+            precondition(scalarToken(input) == valid)
+            for limit: UInt32 in [0, 128, 256, 0x10000, 0x10ffff, 0x110000] {
+                precondition(scalarLimit(input, limit) == input.unicodeScalars.allSatisfy { $0.value < limit })
+            }
         }
         for input in ["", "🎨", "1--", "1a2", "xa9", "1abc8", "xA", "xab-Z", "Éx", "x🍓", "xe\u{301}", "xabz", "x0a",
                       "x" + String(repeating: "abc-0", count: 512)] {
@@ -1159,7 +1186,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
                  root.appendingPathComponent("Sources/FTLSRuntime/PayloadCells.swift").path,
                  path("Text.o"), path("API.swift"), path("main.swift"), "-o", path("app")])
         guard try run([path("app")]) == "strings" else { throw Failure("String runtime result differs") }
-        for flag in ["closed", "half-open", "drop-count"] {
+        for flag in ["closed", "half-open", "drop-count", "scalar-zero"] {
             let probe = Process()
             probe.executableURL = URL(fileURLWithPath: path("app"))
             probe.arguments = [flag]
@@ -1631,6 +1658,34 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             }
         }
 
+        public struct Endpoint: Equatable, Sendable {
+            public var group: String
+            public var label: String
+            public var enabled: Bool
+            public var delay: Double?
+            public init(group: String, label: String, enabled: Bool, delay: Double? = nil) {
+                self.group = group
+                self.label = label
+                self.enabled = enabled
+                self.delay = delay
+            }
+            public var path: String { Self.path(group: group, label: label) }
+            public var description: String {
+                guard enabled else { return label }
+                if let delay, delay > 0 { return group }
+                return path
+            }
+            public static func path(group: String, label: String) -> String { group + "/" + label }
+            public static func copy(text: String) -> String { text }
+            public static func matches(_ text: String, label: String) -> Bool { text == label }
+            public static func accepts(_ text: String) -> Bool {
+                (1...12).contains(text.utf8.count) && plain(text)
+            }
+            private static func plain(_ text: String) -> Bool {
+                text.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "-" }
+            }
+        }
+
         public struct Event: Equatable {
             public var enabled: Bool
             public var time: Double?
@@ -1735,6 +1790,32 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                 precondition(e.active == (a && (b || c)) && e.time?.bitPattern == sample?.bitPattern)
                 check(e, e, same)
             }
+        }
+        @inline(never) func delayedPath(_ label: String) -> String {
+            let group = String(repeating: "λ", count: 20) + label
+            var value = Endpoint(group: group, label: label, enabled: true)
+            precondition(value.path == group + "/" + label && value.description == value.path)
+            precondition(value.path == Endpoint.path(group: group, label: label))
+            value.delay = -1
+            precondition(value.description == value.path)
+            value.delay = 2.5
+            precondition(value.description == group)
+            value.enabled = false
+            precondition(value.description == label)
+            value.enabled = true
+            return value.description
+        }
+        for label in ["", "a", "-", "z-y", "A", "é", "e\u{301}", "a1", "📱", "abcdefghijkl",
+                      "abcdefghijklm", String(repeating: "a", count: 200)] {
+            let expected = (1...12).contains(label.utf8.count) &&
+                label.unicodeScalars.allSatisfy { ("a"..."z").contains($0) || $0 == "-" }
+            precondition(Endpoint.accepts(label) == expected)
+            let copied = Endpoint.copy(text: label)
+            precondition(copied.utf8.elementsEqual(label.utf8))
+            precondition(Endpoint.matches(copied, label: label))
+            precondition(!Endpoint.matches(copied + "x", label: label))
+            let result = delayedPath(label)
+            precondition(result.utf8.elementsEqual((String(repeating: "λ", count: 20) + label).utf8))
         }
         print("packed Bool pairs")
         """#
