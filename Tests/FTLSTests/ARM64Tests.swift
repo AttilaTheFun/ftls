@@ -1,5 +1,16 @@
-import FTLS
+@testable import FTLS
 import Testing
+
+#if !arch(wasm32)
+@Test func scaledStackWordOffsets() {
+    #expect(ELFMetadata.stackWordOffset(0) == 0)
+    #expect(ELFMetadata.stackWordOffset(1) == 0x400)
+    #expect(ELFMetadata.stackWordOffset(4095) == 0x3ffc00)
+    for slot in [-1, 4096, 4097, Int.max] {
+        #expect(ELFMetadata.stackWordOffset(slot) == nil)
+    }
+}
+#endif
 
 @Test func targetSwitches() throws {
     let compiler = Compiler()

@@ -948,6 +948,13 @@ extension ELFMetadata {
         recordMethod(name, start, text.count, strings: &strings)
     }
 
+    // Single-register LDR/STR of X or D scales its unsigned imm12 by 8.
+    // Reject a word index that would change opcode bits when shifted.
+    static func stackWordOffset(_ index: Int) -> Int? {
+        guard (0...4095).contains(index) else { return nil }
+        return index << 10
+    }
+
     mutating func unionEntry(_ entry: UnionEntry?, symbol: String, slot: Int, layout: UnionLayout,
                              fields: [Field?], record: WordRecord? = nil, parameters: [Scalar] = [], consumes: Bool = false, infallible: Bool = false,
                              input: (layout: UnionLayout, fields: [Field?], accessor: String)? = nil,
@@ -993,18 +1000,19 @@ extension ELFMetadata {
             text.words(0x94000000)
             var gp = 0, fp = 0, stack = 0
             for (i, scalar) in parameters.enumerated() {
+                guard let source = Self.stackWordOffset(i) else { throw error }
                 if scalar.floating && fp < 8 {
-                    text.words(0xfd4003e0 | (i << 10) | fp)
+                    text.words(0xfd4003e0 | source | fp)
                     fp += 1
                 } else if !scalar.floating && gp < 8 {
-                    load(gp, i)
+                    text.words(0xf94003e0 | source | gp)
                     gp += 1
                 } else {
                     // After loading i, a spill must be below the next
                     // unread lane i + 1 and outside the result area.
-                    guard stack <= i, stack < spill else { throw error }
-                    load(9, i)
-                    text.words(0xf90003e9 | (stack << 10))
+                    guard stack <= i, stack < spill,
+                          let destination = Self.stackWordOffset(stack) else { throw error }
+                    text.words(0xf94003e9 | source, 0xf90003e9 | destination)
                     stack += 1
                 }
             }

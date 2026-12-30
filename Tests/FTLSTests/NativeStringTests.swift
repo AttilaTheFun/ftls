@@ -853,6 +853,13 @@ func payloadGetterWidths(_ width: Int) throws {
     let notes = session.entryPointNotes
     #expect(notes.isEmpty)
     #expect(String(decoding: object.bytes, as: UTF8.self).contains(symbol + "\0"))
+    if width == 500 {
+        // All 500 words here are integer arguments. Eight fit in registers.
+        // The final spill must copy slot 499 into 491 without truncating
+        // either scaled offset. LDR X9, [SP, #3992] then STR X9, [SP, #3928].
+        let lastSpill = Data([0xe9, 0xcf, 0x47, 0xf9, 0xe9, 0xaf, 0x07, 0xf9])
+        #expect(Data(object.bytes).range(of: lastSpill) != nil)
+    }
     let exposed = getter.replacingOccurrences(of: "var packet:", with: "public var packet:")
     session.update(SourceFile(name: "Get.swift", source: exposed))
     _ = try session.compile(to: target)
