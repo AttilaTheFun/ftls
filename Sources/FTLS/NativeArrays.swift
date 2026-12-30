@@ -58,6 +58,7 @@ extension ValueType {
 
 enum ArrayOperation: String, CaseIterable {
     case copy, release, make, count, get, set, append, removeFirst, equal, concat, dropFirst, insert, xor
+    case distinctCount
 
     // Index only the helpers the runtime exports. Only integers support XOR.
     static let entries = ArrayElement.allCases.flatMap { element in
@@ -78,7 +79,7 @@ enum ArrayOperation: String, CaseIterable {
         case .copy: return Signature(parameters: [ref], result: ref)
         case .release: return Signature(parameters: [ref], result: .void)
         case .make: return Signature(parameters: lanes + [i], result: ref)
-        case .count: return Signature(parameters: [ref], result: i)
+        case .count, .distinctCount: return Signature(parameters: [ref], result: i)
         case .get: return Signature(parameters: [ref, i], result: lanes[0], moreResults: Array(lanes.dropFirst()),
                                     swiftString: element == .string)
         case .set, .xor: return Signature(parameters: [ref, i] + lanes, result: ref)
@@ -105,6 +106,17 @@ extension ImportedFunction {
 }
 
 extension ValueChecker {
+    // Recognize an immediate standard Set(sequence) consumer only. The
+    // runtime constructs the Set and keeps its representation private.
+    func setSequence(_ id: NodeID) -> NodeID? {
+        guard index.runtime, tree[id].kind == .call, tree.text(id) == "Set",
+              tree.children(id).count == 1, let input = tree.children(id).first,
+              tree[input].kind != .argument, local("Set") == nil, localName != "Set",
+              localFunctions["Set"] == nil, index.overloads["Set"] == nil, resolve("Set") == nil,
+              !index.imports.contains(where: { $0.name == "Set" }) else { return nil }
+        return input
+    }
+
     func arrayCall(_ element: ArrayElement, _ op: ArrayOperation, _ inputs: Value...) {
         let slot = ArrayOperation.slots[element]![op]!
         for value in inputs { push(value) }

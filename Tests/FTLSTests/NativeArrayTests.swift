@@ -2,6 +2,34 @@ import Foundation
 import FTLS
 import Testing
 
+@Test func setCountOnArrays() throws {
+    let source = """
+        public func distinctString(_ values: [String]) -> Int { Set(values).count }
+        public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
+        public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }
+        public func distinctBool(_ values: [Bool]) -> Int { Set(values).count }
+        public func combined(_ a: [String], _ b: [String]) -> Int {
+            Set(a + b).count
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .fast), module: NativeModule("Lists", runtime: true))
+    let bytes = try compiler.compile(source, to: .arm64(.linux))
+    let object = String(decoding: bytes, as: UTF8.self)
+    for prefix in ["strings", "bytes", "ints", "bools"] {
+        #expect(object.contains("ftls1_\(prefix)_distinctCount\0"))
+    }
+    for invalid in [
+        "func f(_ Set: Int, _ a: [Int]) -> Int { Set(a).count }",
+        "func f(_ a: [Int]) -> Int { Set(items: a).count }",
+        "func f(_ a: [Int]) -> Int { Set(a, a).count }",
+        "func f(_ a: [Int]) -> Int { Set(a) }",
+        "func f() -> Int { Set([]).count }",
+        "func Set(_ a: [Int]) -> Int { 7 }\nfunc f(_ a: [Int]) -> Int { Set(a).count }"
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
 @Test func arrayExpressionLoops() throws {
     let source = """
         public func picked(_ head: String, _ words: [String]) -> String? {

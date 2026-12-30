@@ -17,6 +17,9 @@ public func bytesMake(_ value: UInt8, _ count: Int) -> [UInt8] {
 @_silgen_name("ftls1_bytes_count")
 public func bytesCount(_ input: [UInt8]) -> Int { input.count }
 
+@_silgen_name("ftls1_bytes_distinctCount")
+public func bytesDistinctCount(_ input: [UInt8]) -> Int { Set(input).count }
+
 @_silgen_name("ftls1_bytes_get")
 public func bytesGet(_ input: [UInt8], _ index: Int) -> UInt8 { input[index] }
 
@@ -72,6 +75,9 @@ public func intsMake(_ value: Int, _ count: Int) -> [Int] {
 
 @_silgen_name("ftls1_ints_count")
 public func intsCount(_ input: [Int]) -> Int { input.count }
+
+@_silgen_name("ftls1_ints_distinctCount")
+public func intsDistinctCount(_ input: [Int]) -> Int { Set(input).count }
 
 @_silgen_name("ftls1_ints_get")
 public func intsGet(_ input: [Int], _ index: Int) -> Int { input[index] }
@@ -129,6 +135,9 @@ public func boolsMake(_ value: Bool, _ count: Int) -> [Bool] {
 @_silgen_name("ftls1_bools_count")
 public func boolsCount(_ input: [Bool]) -> Int { input.count }
 
+@_silgen_name("ftls1_bools_distinctCount")
+public func boolsDistinctCount(_ input: [Bool]) -> Int { Set(input).count }
+
 @_silgen_name("ftls1_bools_get")
 public func boolsGet(_ input: [Bool], _ index: Int) -> Bool { input[index] }
 
@@ -179,6 +188,9 @@ public func stringsMake(_ value: String, _ count: Int) -> [String] {
 
 @_silgen_name("ftls1_strings_count")
 public func stringsCount(_ input: [String]) -> Int { input.count }
+
+@_silgen_name("ftls1_strings_distinctCount")
+public func stringsDistinctCount(_ input: [String]) -> Int { Set(input).count }
 
 @_silgen_name("ftls1_strings_get")
 public func stringsGet(_ input: [String], _ index: Int) -> String { input[index] }
@@ -244,6 +256,9 @@ public func scalarsMake(_ value: Unicode.Scalar, _ count: Int) -> [Unicode.Scala
 
 @_silgen_name("ftls1_scalars_count")
 public func scalarsCount(_ input: [Unicode.Scalar]) -> Int { input.count }
+
+@_silgen_name("ftls1_scalars_distinctCount")
+public func scalarsDistinctCount(_ input: [Unicode.Scalar]) -> Int { Set(input).count }
 
 @_silgen_name("ftls1_scalars_get")
 public func scalarsGet(_ input: [Unicode.Scalar], _ index: Int) -> Unicode.Scalar { input[index] }

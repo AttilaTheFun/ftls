@@ -557,12 +557,10 @@ extension ValueChecker {
                               .get(offset.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(offset.first), .end]
                 return result
             }
-            if name == "isSubset", args.map(\.label) == ["of"], index.runtime,
-               local("Set") == nil, localFunctions["Set"] == nil, index.overloads["Set"] == nil, resolve("Set") == nil,
-               tree[base].kind == .call, tree.text(base) == "Set", tree.children(base).count == 1,
-               tree[args[0].value].kind == .call, tree.text(args[0].value) == "Set", tree.children(args[0].value).count == 1 {
-                let a = try require(tree.children(base).first!, .array(.string))
-                let b = try require(tree.children(args[0].value).first!, .array(.string))
+            if name == "isSubset", args.map(\.label) == ["of"],
+               let lhs = setSequence(base), let rhs = setSequence(args[0].value) {
+                let a = try require(lhs, .array(.string))
+                let b = try require(rhs, .array(.string))
                 stringCall(.subset, a, b)
                 return scalar(.bool)
             }

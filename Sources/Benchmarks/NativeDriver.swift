@@ -2203,6 +2203,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 return prefix + ":" + (list ?? "none")
             }
         }
+        public func distinctString(_ values: [String]) -> Int { Set(values).count }
+        public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
+        public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }
+        public func distinctBool(_ values: [Bool]) -> Int { Set(values).count }
+        public func combined(_ a: [String], _ b: [String]) -> Int {
+            Set(a + b).count
+        }
         public func picked(_ head: String, _ words: [String]) -> String? {
             var local = words
             for word in [head] + local where !word.isEmpty {
@@ -3785,6 +3792,10 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             precondition(values[0] == nil && values[1] == values[2] && values[3] == nil)
         }
         precondition(MemoryLayout<Folder>.size == 24 && MemoryLayout<Group>.size == 32)
+        precondition(distinctString([]) == 0 && distinctString(["é", "e\u{301}", long, long]) == 2)
+        precondition(distinctUInt8([255, 0, 255]) == 2 && distinctBool([true, true, false]) == 2)
+        precondition(distinctInt([.min, .max, .min, 1]) == 3)
+        precondition(combined(["a", "b", long], [long, "a", ""]) == 4)
         for head in ["", "+", long] {
             for tail in [[], ["a", "", "b"], ["", "-" + long, "+"], ["+" + long]] {
                 let expected = ([head] + tail).first { $0.hasPrefix("+") || $0.hasPrefix("-") }

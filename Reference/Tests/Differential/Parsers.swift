@@ -594,6 +594,13 @@ func rejection(_ source: String) {
         public func parseName(_ text: String) -> String? {
             Request.Payload(text)?.name
         }
+        public func distinctString(_ values: [String]) -> Int { Set(values).count }
+        public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
+        public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }
+        public func distinctBool(_ values: [Bool]) -> Int { Set(values).count }
+        public func combined(_ a: [String], _ b: [String]) -> Int {
+            Set(a + b).count
+        }
         public func picked(_ head: String, _ words: [String]) -> String? {
             var local = words
             for word in [head] + local where !word.isEmpty {
