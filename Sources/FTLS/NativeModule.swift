@@ -29,6 +29,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         public let enumOwner: String?
         var storedText: Bool?
         var mainActor: Bool?
+        var classBound: Bool?
         var qualifiedName: String { enumOwner.map { $0 + "." + name } ?? name }
 
         public init(name: String, labels: [String], parameters: [String], result: String, symbol: String,
@@ -50,7 +51,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             if borrowedProtocol != nil {
                 guard platform == .linux, labels == ["_"], result == "Bool", enumOwner == nil,
                       name != "_", isIdentifier(name) else { return nil }
-                return Signature(parameters: [.nativeUInt], result: .bool)
+                return classBound == true ? BorrowedLayout.classBound.getterSignature : BorrowedLayout.opaque.getterSignature
             }
             let target = Target.arm64(platform)
             let optional = result.hasSuffix("?")
@@ -199,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if exports.contains(where: { $0.classBound != nil }) { return 89 }
         if exports.contains(where: { $0.mainActor != nil }) { return 88 }
         if exports.contains(where: { $0.borrowedProtocol != nil }) { return 87 }
         if let protocols {
@@ -545,12 +547,16 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
         }
         for fn in exports {
+            if let bound = fn.classBound, !bound || fn.borrowedProtocol == nil {
+                throw file.error(0, "invalid class-bound export '\(fn.name)'")
+            }
             if let isolated = fn.mainActor, !isolated || fn.borrowedProtocol == nil {
                 throw file.error(0, "invalid @MainActor export '\(fn.name)'")
             }
             if let owner = fn.borrowedProtocol {
                 guard let decl = protocols?.first(where: { $0.name == owner }),
-                      !decl.mainActor || fn.mainActor == true, !decl.bases.contains("AnyObject"),
+                      !decl.mainActor || fn.mainActor == true,
+                      decl.bases.contains("AnyObject") == (fn.classBound == true),
                       decl.requirements.contains(where: { $0.getter && $0.result == "Bool" }),
                       SwiftSymbol.function(module: name, name: fn.name, labels: fn.labels,
                                            parameters: fn.parameters, result: fn.result) == fn.symbol else {
@@ -1202,6 +1208,7 @@ extension Index {
                 var item = ModuleInterface.Export(name: name, labels: labels, parameters: types,
                                                   result: fn.result, symbol: symbol, enumOwner: owner)
                 if fn.mainActorOffset != nil { item.mainActor = true }
+                if values?.functions[slot].borrowedGetter?.layout == .classBound { item.classBound = true }
                 let managed = (types + [fn.result]).contains { $0 == "String" || $0 == "String?" || $0.first == "[" }
                 guard module.runtime || !managed,
                       module.enumBodies || fn.kind == .free || owner != nil, fn.parameters.allSatisfy({ tree.children($0).count <= 2 }),

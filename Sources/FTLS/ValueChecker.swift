@@ -185,8 +185,9 @@ final class ValueChecker {
 
     func check() throws -> Body {
         let fn = info.function
-        if let slot = info.borrowedGetter {
-            return Body(locals: [.nativeUInt], code: [.get(0), .witnessBool(slot), .exit])
+        if let (slot, layout) = info.borrowedGetter {
+            let locals = layout.parameters
+            return Body(locals: locals, code: locals.indices.map(Instruction.get) + [.witnessBool(slot, layout), .exit])
         }
         if tree.viewBodies || tree.liveView?.body == fn.body {
             // The snapshot body has already been checked in ValueIndex.

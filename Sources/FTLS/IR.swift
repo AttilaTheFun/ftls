@@ -242,11 +242,22 @@ enum Binary: String {
     }
 }
 
+/// A single-protocol existential at a Linux ARM64 Swift call boundary.
+enum BorrowedLayout: Sendable {
+    case opaque, classBound
+
+    var parameters: [Scalar] {
+        self == .classBound ? [.nativeUInt, .nativeUInt] : [.nativeUInt]
+    }
+
+    var getterSignature: Signature { Signature(parameters: parameters, result: .bool) }
+}
+
 /// Typed stack instructions. Control boundaries carry no live values except
 /// a Boolean produced by a short-circuiting conditional.
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
-    case witnessBool(Int)
+    case witnessBool(Int, BorrowedLayout)
     case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), absolute(Scalar), not
     case select(Scalar)
     case branch, booleanBranch, alternate, end, loop, test, repeatLoop, breakLoop, continueLoop
