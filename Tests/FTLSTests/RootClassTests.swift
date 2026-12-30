@@ -82,7 +82,7 @@ private let box = """
     }
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(point, to: .arm64(.linux)) }
     for (from, to, line, detail) in [
-        ("let", "var", 2, "var"), ("Int", "String", 2, "String"),
+        ("let value: Int", "var value: Int { didSet {} }", 2, "value"), ("Int", "String", 2, "String"),
         ("class Point", "class UInt32", 1, "UInt32"),
         ("value: Int", "value: Int?", 2, "value"),
         ("public let", "weak var", 2, "weak"),
@@ -110,6 +110,68 @@ private let box = """
                   "func build() -> Point { Point(value: 2) }", "extension Point { func read() -> Int { value } }"] {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(point + "\n" + extra, to: .arm64(.linux)) }
     }
+}
+
+@Test func mutableClassProperties() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let source = point + "\n" + box
+    let mutable = source.replacingOccurrences(of: "public let", with: "public var")
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Cells.swift", source: source))
+    let initial = try session.compile(to: target)
+    let immutable = session.moduleInterface
+    session.update(SourceFile(name: "Cells.swift", source: mutable))
+    let edited = try session.compile(to: target)
+    #expect(try edited.bytes == compiler.compile(sources: [SourceFile(name: "Cells.swift", source: mutable)], to: target).bytes)
+    #expect(edited.bytes != initial.bytes)
+    let api = session.moduleInterface
+    let module = try #require(api)
+    #expect(module.version == 114)
+    let declarations = try module.swiftDeclarations()
+    #expect(declarations.components(separatedBy: "final public var").count == 3)
+    let json = String(decoding: try JSONEncoder().encode(module), as: UTF8.self)
+    for bad in [json.replacingOccurrences(of: "114", with: "112"),
+                json.replacingOccurrences(of: "true", with: "false")] {
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let symbols = try session.definitions().flatMap { $0 }
+    let code = String(decoding: edited.bytes, as: UTF8.self)
+    for accessor in ["$s5Cells5PointC5valueSiv", "$s5Cells3BoxC4itemAA5PointCv"] {
+        for suffix in ["g", "s", "M"] {
+            #expect(symbols.contains(accessor + suffix))
+            #expect(code.contains(accessor + suffix))
+        }
+    }
+    #expect(code.contains("swift_beginAccess") && code.contains("swift_endAccess"))
+    let client = """
+        import Cells
+        public func replace(_ b: Box, _ p: Point) -> Int {
+            b.item = p
+            p.value = b.item.value
+            return p.value
+        }
+        """
+    let caller = Compiler(module: NativeModule("Access", dependencies: [module], runtime: true))
+    let calls = String(decoding: try caller.compile(client, to: target), as: UTF8.self)
+    #expect(calls.contains("$s5Cells3BoxC4itemAA5PointCvs"))
+    #expect(calls.contains("$s5Cells5PointC5valueSivs"))
+    let original = try #require(immutable)
+    let fixed = Compiler(module: NativeModule("Access", dependencies: [original], runtime: true))
+    #expect(throws: CompilerDiagnostic.self) { try fixed.compile(client, to: target) }
+    for (from, to, line) in [("p.value =", "p.value +=", 4), ("b.item =", "b.unknown =", 3),
+                             ("b.item = p", "b.item = 1", 3)] {
+        do {
+            _ = try caller.compile(client.replacingOccurrences(of: from, with: to), to: target)
+            Issue.record("accepted \(to)")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.line == line)
+        }
+    }
+    session.update(SourceFile(name: "Cells.swift", source: source))
+    let restored = try session.compile(to: target)
+    #expect(restored.bytes == initial.bytes)
 }
 
 @Test func borrowedClassArguments() throws {

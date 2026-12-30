@@ -405,8 +405,8 @@ struct Parser: ~Copyable {
         guard token.text == "{" else { throw error("unsupported class header at '\(token.text)'") }
         try require("{")
         guard try take("public") else { throw error("expected public class storage, found '\(token.text)'") }
-        guard token.text == "let" else { throw error("unsupported class member '\(token.text)', expected let") }
-        try require("let")
+        let mutable = try take("var")
+        if !mutable { try require("let") }
         let field = try className()
         try require(":")
         let type = try className()
@@ -437,7 +437,7 @@ struct Parser: ~Copyable {
         try separator()
         guard token.text == "}" else { throw error("unsupported additional class member '\(token.text)'") }
         try require("}")
-        tree.recordClass(RootClass(name: owner.text, field: field.text, type: type.text),
+        tree.recordClass(RootClass(name: owner.text, field: field.text, type: type.text, mutable: mutable),
                          at: owner.offset, fieldType: type.offset)
     }
 

@@ -42,6 +42,20 @@ func verifyReferenceCalls(_ temp: URL, _ driver: String) throws {
             let prior = Box(p)
             return Box(try checked(prior.item, fail, error))
         }
+        public func branch(_ p: Point, _ skip: Bool, _ fail: Bool, _ error: any Error) throws -> Box {
+            return skip ? Box(p) : try nested(p, fail, error)
+        }
+        public func short(_ p: Point, _ test: Bool, _ fail: Bool, _ error: any Error) throws -> Point {
+            if try test && checked(p, fail, error).value > 0 { return p }
+            return Point(-1)
+        }
+        public func pick(_ box: Box, _ q: Point) -> Point {
+            if q.value > 0 { return box.item }
+            return q
+        }
+        public func sibling(_ p: Point, _ fail: Bool, _ error: any Error) throws -> Point {
+            return pick(Box(p), try checked(p, fail, error))
+        }
         public func sum(_ limit: Int) -> Int {
             var total = 0
             for i in 0..<limit {
@@ -176,6 +190,28 @@ func verifyReferenceCalls(_ temp: URL, _ driver: String) throws {
                 let q = try nested(p, false, Fault.first(i))
                 precondition(q.item.value == (i > 0 ? i : i == 0 ? 1 : 2))
             case 9: precondition(sum(20) == 9)
+            case 11, 12, 13:
+                do {
+                    if tag == 11 { _ = try branch(p, false, true, Fault.first(i)) }
+                    if tag == 12 { _ = try short(p, true, true, Fault.first(i)) }
+                    if tag == 13 { _ = try sibling(p, true, Fault.first(i)) }
+                    preconditionFailure()
+                } catch Fault.first(let value) { precondition(value == i) }
+            case 14:
+                let q = try branch(p, true, true, Fault.first(i))
+                precondition(q.item === p)
+            case 15:
+                let q = try short(p, false, true, Fault.first(i))
+                precondition(q.value == -1)
+            case 16:
+                let q = try sibling(p, false, Fault.first(i))
+                precondition(q === p)
+            case 17:
+                let q = try branch(p, false, false, Fault.first(i))
+                precondition(q.item.value == (i > 0 ? i : i == 0 ? 1 : 2))
+            case 18:
+                let q = try short(p, true, false, Fault.first(i))
+                precondition(q === p)
             default: preconditionFailure()
             }
         }
@@ -210,6 +246,10 @@ func verifyReferenceCalls(_ temp: URL, _ driver: String) throws {
         }
         for i in 0..<64 { transfer(i) }
         report(10)
+        for tag in 11...18 {
+            for i in -500..<500 { try test(tag, i) }
+            report(Int32(tag))
+        }
         """#)
 
     try run(["clang", "-c", path("Probe.c"), "-o", path("Probe.o")])
@@ -232,7 +272,7 @@ func verifyReferenceCalls(_ temp: URL, _ driver: String) throws {
             try run(["swiftc", path("Client.o"), path(provider + ".o"), path("Probe.o"), "-o", binary] + linker)
             let output = try run([binary])
             let rows = output.split(separator: "\n").map { $0.split(separator: " ").compactMap { Int($0) } }
-            guard rows.count == 11 else { throw Failure("missing ownership paths") }
+            guard rows.count == 19 else { throw Failure("missing ownership paths") }
             for (tag, row) in rows.enumerated() {
                 guard row.count == 5, row[0] == tag, row[1] == row[4], row[1] + row[2] == row[3] else {
                     throw Failure("unbalanced class ownership at path \(tag)")
@@ -249,6 +289,11 @@ func verifyReferenceCalls(_ temp: URL, _ driver: String) throws {
                 // allocated. The loop visits six allocations per invocation.
                 guard rows[5][1] == 2000, rows[6][1] == 3000, rows[9][1] == 7000 else {
                     throw Failure("incorrect cleanup on an early exit")
+                }
+                // Throwing branches, skipped calls and successful calls. The
+                // first argument of pick is live across the throwing second.
+                guard rows[11...18].map({ $0[1] }) == [3000, 2000, 3000, 2000, 2000, 4000, 5000, 3000] else {
+                    throw Failure("incorrect allocation on a conditional or sibling path")
                 }
             }
             // Read a poisoned payload through the generated function. Also

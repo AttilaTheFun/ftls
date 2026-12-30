@@ -117,6 +117,7 @@ struct ValueIndex: Sendable {
         let metadata: Int
         let allocate: Int
         let getter: Int
+        let setter: Int?
     }
     private(set) var classes: [String: ClassEntry] = [:]
     private(set) var retainObject = 0
@@ -632,7 +633,13 @@ struct ValueIndex: Sendable {
                                      Signature(parameters: [field, word], result: word, context: .instance)))
                 imports.append(.init(payload: symbols.property + "g",
                                      Signature(parameters: [word], result: field, context: .instance)))
-                classes[item.name] = ClassEntry(module: owner, item: item, metadata: slot, allocate: slot + 1, getter: slot + 2)
+                let setter = item.mutable == true ? imports.count : nil
+                if setter != nil {
+                    imports.append(.init(payload: symbols.property + "s",
+                                         Signature(parameters: [field, word], result: .void, context: .instance)))
+                }
+                classes[item.name] = ClassEntry(module: owner, item: item, metadata: slot, allocate: slot + 1,
+                                                getter: slot + 2, setter: setter)
                 types[item.name] = .object(item.name)
             }
         }
