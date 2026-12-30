@@ -5267,6 +5267,10 @@ of arrays in `ContainerStatus.routes` and the nested public
 record `ServerControls.Settings`, respectively. These are the
 first diagnostics for those inputs. Further issues may follow.
 
+Both Bazel test targets passed. The Bazel driver passed the same
+ARM64 and Wasm correctness checks, and the toolchain test passed
+again using the persistent FTLS worker.
+
 ### AgentProgramChoice in VisorHeadless
 
 At Visor `a382febf` on Linux ARM64 with Swift 6.4.2, the Bazel
