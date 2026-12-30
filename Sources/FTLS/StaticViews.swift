@@ -706,7 +706,7 @@ struct ViewBody {
 
     private mutating func length(_ node: NodeID, inferred: Bool = false) throws -> Length {
         if tree[node].kind == .call, let helper = screen?.helpers[tree.text(node)] {
-            guard helper.returnsDimension else { throw error(node, "expected a CGFloat helper") }
+            guard helper.result == .dimension else { throw error(node, "expected a CGFloat helper") }
             return try withHelper(helper, at: node) { view, result in try view.length(result) }
         }
         if tree[node].kind == .binary, tree.text(node) == "??",
@@ -834,11 +834,14 @@ struct ViewBody {
         guard var result = statements.last else {
             throw error(helper.body, "expected one view result")
         }
+        if helper.result == .integer && statements.count != 1 {
+            throw error(result, "expected a single row lookup")
+        }
         let explicitReturn = tree[result].kind == .exit
         if explicitReturn {
             guard let value = tree.children(result).first else { throw error(result, "expected a returned result") }
             result = value
-        } else if helper.returnsDimension && statements.count > 1 {
+        } else if helper.result == .dimension && statements.count > 1 {
             throw error(result, "expected return in a multi-statement CGFloat helper")
         }
         let saved = (inputs, insideChild, geometry, item)
@@ -986,7 +989,7 @@ struct ViewBody {
         guard depth < 32, code.code.count < 80_000 else { throw error(id, "view builder exceeds lowering limit") }
         if snapshot != nil, tree[id].kind == .call || tree[id].kind == .reference,
            let helper = tree.liveView?.helpers[tree.text(id)] {
-            guard !helper.returnsDimension else { throw error(id, "expected a view result") }
+            guard helper.result == .view else { throw error(id, "expected a view result") }
             _ = try withHelper(helper, at: id) { view, result in
                 try view.emit(result, depth: depth + 1)
             }
@@ -1128,6 +1131,12 @@ struct ViewBody {
                            let slot = live.slots.firstIndex(where: { $0.name == tree.text(value) && $0.isInt }) {
                             if live.shared { try call(.keyInt, UInt64(slot)) }
                             else { try call(.keyInt) }
+                        } else if snapshot != nil, tree[value].kind == .call,
+                                  let helper = screen?.helpers[tree.text(value)], helper.result == .integer {
+                            let source = try withHelper(helper, at: value) { view, result in
+                                try view.rowSearch(result, contains: false)
+                            }
+                            try snapshot?.append(8, [0], source: source)
                         } else if tree[value].kind == .conditional {
                             try conditionalString(value)
                         } else if tree[value].kind == .call, tree.text(value) == "Image",
@@ -1395,9 +1404,102 @@ private extension ViewBody {
         return (field, item.record.fields[field].type)
     }
 
-    func snapshotCondition(_ expression: NodeID) throws -> (SnapshotPlan.Source, Bool) {
+    // Bind only scalar inputs and fields from the current record. Use the
+    // normal expression checker for types, short circuiting and comparisons.
+    private mutating func rowSearch(_ node: NodeID, contains: Bool) throws -> SnapshotPlan.Source {
+        guard let live = screen, let vector = snapshot?.vector, let site = snapshot?.records.count,
+              let record = live.slots[vector.slot].record, snapshot?.insideRows == false else {
+            throw error(node, "expected a record search outside ForEach")
+        }
+        let transform: NodeID
+        let projection: Int?
+        let fallback: UInt64
+        if contains {
+            transform = node
+            projection = nil
+            fallback = 0
+        } else {
+            guard tree[node].kind == .binary, tree.text(node) == "??",
+                  let chain = tree.children(node).first, tree[chain].kind == .optionalChain,
+                  let call = tree.children(chain).first, let member = tree.children(chain).last,
+                  tree[member].kind == .member, let base = tree.children(member).first,
+                  tree[base].kind == .chainInput,
+                  let field = record.fields.firstIndex(where: { $0.name == tree.text(member) }),
+                  case .int = record.fields[field].type, let rhs = tree.children(node).last else {
+                throw error(node, "expected first(where:) with an optional Int field and literal fallback")
+            }
+            transform = call
+            projection = field
+            fallback = try SnapshotPlan.intCell(rhs, tree: tree)
+        }
+        guard tree[transform].kind == .transform, let method = tree.children(transform).first,
+              tree.text(method) == (contains ? "contains" : "first"),
+              let base = tree.children(method).first, tree[base].kind == .reference, bound(base) == nil,
+              tree.text(base) == live.slots[vector.slot].name, let predicate = tree.children(transform).last else {
+            throw error(node, "expected a predicate on the record array")
+        }
+
+        let parameter = tree.text(transform)
+        let checker = layoutChecker()
+        let start = checker.body.code.count
+        checker.scopes = [[:]]
+        checker.boundProjections.removeAll(keepingCapacity: true)
+        layoutFields.removeAll(keepingCapacity: true)
+        var pending = [predicate]
+        while let part = pending.popLast() {
+            let name = tree.text(part)
+            switch tree[part].kind {
+            case .integer, .boolean: continue
+            case .member:
+                guard let receiver = tree.children(part).first, tree[receiver].kind == .reference,
+                      tree.text(receiver) == parameter, parameter != "_",
+                      let field = record.fields.firstIndex(where: { $0.name == name }) else {
+                    throw error(part, "expected a field of the predicate parameter")
+                }
+                let slot = loadRowField(field, checker).first
+                let type: ValueType
+                switch record.fields[field].type {
+                case .int: type = .scalar(.int)
+                case .bool: type = .bool
+                case .optionalEnum: throw error(part, "unsupported optional field in row predicate")
+                }
+                checker.boundProjections[part] = Value(type: type, first: slot, count: 1)
+            case .reference:
+                guard name != parameter, name != "$0", name != "_" else {
+                    throw error(part, "expected a field of the predicate parameter")
+                }
+                if checker.local(name) != nil { continue }
+                guard case .int(let source) = try input(part, as: .scalar(.int)) else {
+                    throw error(part, "expected an Int input")
+                }
+                let slot = try styleSelector(source, at: part, checker)
+                let value = Value(type: .scalar(.int), first: slot, count: 1)
+                checker.scopes[0][name] = Place(value: value, mutable: false)
+            case .binary where ["&&", "||", "==", "!=", "<", "<=", ">", ">="].contains(name),
+                 .prefix where name == "!" || name == "-":
+                pending += tree.children(part)
+            default: throw error(part, "unsupported row search predicate")
+            }
+        }
+        guard parameter != "$0" || !layoutFields.isEmpty else {
+            throw error(predicate, "use a row field or an explicit predicate parameter")
+        }
+        let match = try checker.require(predicate, .bool)
+        let result = checker.allocate(contains ? .bool : .scalar(.int))
+        try checkLayoutBudget(checker, at: node)
+        let search = SnapshotPlan.Search(match: match.first, result: result.first,
+                                         field: projection, fallback: fallback)
+        layoutRows.append(.init(record: site, code: start..<checker.body.code.count,
+                                fields: layoutFields, search: search))
+        return .computed(result.first)
+    }
+
+    mutating func snapshotCondition(_ expression: NodeID) throws -> (SnapshotPlan.Source, Bool) {
         let inverted = tree[expression].kind == .prefix && tree.text(expression) == "!"
         let test = inverted ? tree.children(expression).first! : expression
+        if tree[test].kind == .transform {
+            return (try rowSearch(test, contains: true), inverted)
+        }
         if let input = bound(test) {
             guard case .bool(let source) = input else { throw error(test, "expected a Bool view input") }
             return (source, inverted)

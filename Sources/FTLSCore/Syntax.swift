@@ -261,7 +261,9 @@ public struct FileTree: Sendable {
         public struct Helper: Sendable {
             public enum Kind: Sendable { case method, getter, view }
             public let kind: Kind
-            public let returnsDimension: Bool
+            public enum Result: Sendable { case view, dimension, integer }
+            public let result: Result
+            public var returnsDimension: Bool { result == .dimension }
             public let colorGetters: [(name: String, body: NodeID)]
             public let parameters: [NodeID]
             public let body: NodeID

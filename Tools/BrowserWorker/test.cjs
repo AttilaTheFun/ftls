@@ -752,6 +752,80 @@ struct Probe: View {
                 }
             }
 
+            async function testRowSearches() {
+                const source=String.raw`import SwiftUI
+                import Isomer
+                import Observation
+
+                struct Tile: Identifiable {
+                    let id: Int
+                    var row: Int
+                    var col: Int
+                    var value: Int
+                    var merging = false
+                }
+
+                struct Lookup: View {
+                    @State private var tiles: [Tile] = []
+                    @State private var selected = 0
+                    var body: some View {
+                        VStack {
+                            Text("Value \(value(at: selected, 2))")
+                            if tiles.contains(where: { $0.value >= 2048 }) {
+                                Text("Won")
+                            }
+                            ForEach(tiles) { tile in Text("Tile \(tile.value)") }
+                            Text("Origin \(value(at: 0, 0))")
+                        }
+                    }
+
+                    private func value(at row: Int, _ col: Int) -> Int {
+                        tiles.first { !$0.merging && $0.row == row && $0.col == col }?.value ?? 0
+                    }
+                }`;
+                const view=await snapshot(source,512);
+                function fill(v,rows,query) {
+                    for (const [slot,base] of [[8192,9216],[8448,12800]]) {
+                        v.put(slot,rows.length);
+                        v.put(slot+8,query>>>0);
+                        new Uint8Array(v.b.buffer,base,2048).fill(0);
+                        rows.forEach((row,i)=>row.forEach((value,j)=>v.put(base+64*i+8*j,value>>>0)));
+                    }
+                }
+                const ids=new Map();
+                function draw(rows,query,expected,won) {
+                    fill(view,rows,query);
+                    const before=new Uint8Array(view.b.buffer,0,16384).slice();
+                    const frame=view.records(), numbers=frame.filter(r=>r.op===8);
+                    check(before.every((x,i)=>view.b.getUint8(i)===x));
+                    check(view.half(4)===2 && view.half(16388)===2);
+                    check(numbers.map(r=>BigInt.asIntN(32,r.args[0])).join()===expected.join());
+                    check(frame.some(r=>r.text==="Won")===won);
+                    rows.forEach(([key],i)=>{
+                        const id=numbers[i+1].id;
+                        if (ids.has(key)) check(ids.get(key)===id);
+                        ids.set(key,id);
+                    });
+                }
+                const a=[-4,1,2,2048,0], b=[7,0,0,2,0], c=[3,1,2,4,0];
+                draw([],1,[0,0],false);
+                draw([a,b,c],1,[2048,2048,2,4,2],true);
+                draw([c,b,a],1,[4,4,2,2048,2],true);
+                draw([[3,1,2,4,1],b,a],1,[2048,4,2,2048,2],true);
+                draw([c,b],-1,[0,4,2,2],false);
+                // Two validated rows, two rendered rows, three searches.
+                // Moving the first two matches later costs one extra visit.
+                const tight=await snapshot(source,9);
+                fill(tight,[a,b],1);
+                check(tight.records().some(r=>r.text==="Won"));
+                fill(tight,[b,a],1);
+                let trapped=false;
+                try { tight.g.ftls_plan3(); } catch(e) { trapped=e instanceof WebAssembly.RuntimeError; }
+                check(trapped);
+                fill(tight,[a,b],1);
+                check(tight.records().some(r=>r.text==="Won"));
+            }
+
             async function testTileEffects() {
                 const source = String.raw`import SwiftUI
                 import Isomer
@@ -2274,6 +2348,7 @@ struct Probe: View {
                 await testPartitions();
                 await testClipAndShadow();
                 await testTileEffects();
+                await testRowSearches();
                 await testMultilineAlignment();
                 const {render,g,put,cell} = await compile(source);
                 const before = render();

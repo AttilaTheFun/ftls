@@ -4050,3 +4050,25 @@ passed. All 36 snapshot guests retained their previous bytes.
 
 This step leaves the screen interface and application coverage
 unchanged. The next step is reading a row from supplied screen state.
+
+## Search the current record bank
+
+The earlier compiler refused the Int helper result at 27:52.
+A Text interpolation now calls a row lookup with the same body as
+Game2048's `value(at:_:)`. A condition can check for a matching row.
+Both searches stop at the first match. They use the existing integer
+and condition records. Searches do not change the host interface.
+
+The 1,792-byte screen matched 396 stock Swift results across counts
+0 through 32, both storage orders and six row queries. It retained
+ForEach identities and recovered from duplicate keys. A tight fuel
+budget distinguished an early match from a later one. Swift 6.4.2
+also compiled all three lookup probes against the Isomer WASI SDK.
+The combined 3.6 screen passed 198 draws. A skipped search needed no
+fuel. The next valid draw recovered after fuel exhaustion.
+
+The unchanged game still stops at 242:30 on `resetGame()`. Dynamic
+row updates and action methods remain unsupported. SwiftPM passed
+225 compiler and 50 reference tests. Both uncached Bazel tests and
+both Chromium builds passed. Native and Worker bytes matched across
+39 guests including the previous 36 unchanged.

@@ -270,13 +270,14 @@ extension Parser {
             throw tree.file.error(key.offset, "duplicate, conflicting or excessive view helper")
         }
         var inputs: [NodeID] = []
-        var returnsDimension = false
+        var result: FileTree.LiveView.Helper.Result = .view
         switch kind {
         case .method:
             inputs = try parameterList(key, kind: .method)
             try require("->")
-            returnsDimension = try take("CGFloat")
-            if !returnsDimension { try expect("some", "View") }
+            if try take("CGFloat") { result = .dimension }
+            else if try take("Int") { result = .integer }
+            else { try expect("some", "View") }
         case .getter: try expect(":", "some", "View")
         case .view:
             try expect(":", "View", "{")
@@ -318,7 +319,7 @@ extension Parser {
             }
             try require("}")
         }
-        helpers[key.text] = .init(kind: kind, returnsDimension: returnsDimension, colorGetters: colors,
+        helpers[key.text] = .init(kind: kind, result: result, colorGetters: colors,
                                   parameters: inputs, body: body)
         try separator(atTopLevel: child)
     }

@@ -332,7 +332,7 @@ struct WebAssembly: ~Copyable {
             var loop = Buffer()
             encode(body, into: &loop, slots: &slots, metered: false, definitionCount: 0,
                    importCount: 0, range: row.code)
-            programs[row.record] = .init(fields: row.fields, instructions: loop.bytes)
+            programs[row.record] = .init(fields: row.fields, instructions: loop.bytes, search: row.search)
             start = row.code.upperBound
         }
         encode(body, into: &instructions, slots: &slots, metered: false, definitionCount: 0,

@@ -104,9 +104,10 @@ new language frontends.
    filters preserve keyed identities and draw order across groups.
    Extend the snapshot protocol with Shaker handling layout. Minor 6
    supports rounded board clips, card shadows, tile scale and opacity,
-   safe area coverage and multiline alignment. Next compare bounded
-   row searches, independent edits and calls between game helpers
-   with stock Swift. Stage state changes before committing a redraw.
+   safe area coverage and multiline alignment. Read-only searches use
+   the existing record bank. Compare independent row edits and calls
+   between game helpers with stock Swift. Stage state changes before
+   committing a redraw.
    Agree on input, lifecycle and animation operations with the host
    before implementing minor 7.
    Require deterministic move replay and a working host before calling
