@@ -1590,14 +1590,15 @@ extension ELFMetadata {
             text.words(0xf100007f, 0x1a9f07e1) // cmp x3,#0 ; cset w1,ne
             textRelocations.quads(text.count, (symbol << 32) | 282, 0)
             text.words(0x14000000)
-        case .staticUInt16, .value, .list, .constant, .staticString, .staticInt64, .staticIntegers:
+        case .staticUInt16, .value, .list, .constant, .staticString, .staticInt64, .staticIntegers, .staticBoolPair:
             // A client compiled against static let can call the addressor
             // directly. Publish stable storage and once-initialize the owned
             // value even when the first access comes from a different DSO.
             let data = Section.caches.rawValue
             parts[data].data.align(8)
             let token = parts[data].data.count
-            let bytes = member.staticWords.map { $0 * 8 } ?? (member.form == .value || member.form == .staticString ? 16 : 8)
+            let bytes = member.form == .staticBoolPair ? 2 :
+                member.staticWords.map { $0 * 8 } ?? (member.form == .value || member.form == .staticString ? 16 : 8)
             parts[data].data.zeroes(8 + bytes)
             let property = String(name.dropLast(2)) // ...v
             globals.words(strings.string(property + "pZ"), (Section.caches.index << 16) | 0x311)
@@ -1622,6 +1623,10 @@ extension ELFMetadata {
             textRelocations.quads(text.count, (symbol << 32) | 283, 0)
             // x0...x3 can all contain a direct integer record result.
             text.words(0x94000000, 0xa8c17be9) // ldp x9,lr,[sp],#16
+            if member.form == .staticBoolPair {
+                packBools(text: &text)
+                text.words(0x79000120) // strh w0,[x9]
+            }
             for word in 0..<(bytes / 8) { text.words(0xf9000120 | (word << 10) | word) }
             text.words(0xd65f03c0)
             let getter = text.count
@@ -1630,7 +1635,9 @@ extension ELFMetadata {
             text.u32(0x94000000 | (delta & 0x03ffffff))
             text.words(0xf84107fe)
             for word in (0..<(bytes / 8)).reversed() { text.words(0xf9400000 | (word << 10) | word) }
-            if tagList {
+            if member.form == .staticBoolPair {
+                text.words(0x79400000, 0xd65f03c0) // ldrh w0,[x0] ; ret
+            } else if tagList {
                 // Retain the array in x1 while preserving the discriminator.
                 text.words(0xa9bf7be0, 0xaa0103e0)
                 let retain = external("swift_bridgeObjectRetain", strings: &strings)
@@ -1948,9 +1955,24 @@ extension ELFMetadata {
         text.words(0x910003ff | (frame << 13), 0xd65f03c0)
     }
 
+    // Private results use two registers, Swift uses one i16 with each
+    // Bool in the low bit of its own byte. Never copy upper argument bits.
+    private func packBools(text: inout Bytes) {
+        text.words(0x12000000, 0x12000021, 0x2a012000) // and w0,w0,#1 ; and w1,w1,#1 ; orr w0,w0,w1,lsl #8
+    }
+
     private mutating func recordInitializer(_ record: WordRecord, symbol: Int, name: String,
                                             text: inout Bytes, strings: inout Bytes) {
         let start = text.count
+        if record.boolPair != nil {
+            text.words(0xf81f0ffe, 0x12000000, 0x12000021)
+            textRelocations.quads(text.count, (symbol << 32) | 283, 0)
+            text.words(0x94000000, 0xf84107fe)
+            packBools(text: &text)
+            text.words(0xd65f03c0)
+            recordMethod(name, start, text.count, strings: &strings)
+            return
+        }
         if record.directPair {
             // Save the consumed optional's object and LR. Reconstruct the
             // explicit tag before calling the four-lane initializer.
@@ -2113,7 +2135,11 @@ extension ELFMetadata {
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)
         text.words(0x14000000)
-        if let spare {
+        if record.boolPair != nil {
+            // The first Bool contributes all 254 extra inhabitants. Its
+            // byte alone distinguishes nil, even when byte 1 is undefined.
+            text.words(0x39400000, 0x71000400, 0x1a9f8000)
+        } else if let spare {
             text.words(0xf9400009 | (spare << 10), 0xf140053f) // ldr x9, [x0,#offset] ; cmp x9,#4096
             if !reduced { text.words(0x11000529) }
             text.words(0x1a9f3120) // csel w0,w9,wzr,lo
@@ -2123,7 +2149,9 @@ extension ELFMetadata {
         text.words(0x10000044)
         textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
         text.words(0x14000000)
-        if let spare {
+        if record.boolPair != nil {
+            text.words(0x11000421, 0x39000001) // add w1,w1,#1 ; strb w1,[x0]
+        } else if let spare {
             if !reduced { text.words(0x51000421) }
             else { text.words(0x2a0103e1) }
             text.words(0xf9000001 | (spare << 10)) // str x1,[x0,#offset]
@@ -2136,6 +2164,11 @@ extension ELFMetadata {
         let initializeBuffer = size > 24 ? bufferCopy : initialize
         for function in [initializeBuffer, destroy, initialize, assign, copy, takeAssign, get, store] {
             parts[rw].pointer(to: localCount, offset: function, absolute: true)
+        }
+        if record.boolPair != nil {
+            parts[rw].data.quads(2, 2)
+            parts[rw].data.words(0, 254) // alignment 1, POD, bitwise takable
+            return offset
         }
         parts[rw].data.quads(size, (size + 7) & ~7)
         if spare != nil { parts[rw].data.words(size > 24 ? 0x2030007 : 0x2010007, reduced ? 4095 : 4096) }
@@ -2378,6 +2411,9 @@ extension ELFMetadata {
                     text.words(0xaa0003e0 | (slot << 16), 0xaa0003e1 | ((slot + 1) << 16))
                 }
                 tailCall("ftls1_string_copy", text: &text, strings: &strings)
+            } else if record.boolPair != nil {
+                let bit = offset * 8
+                text.words(0x53000000 | (bit << 16) | (bit << 10), 0xd65f03c0) // ubfx w0,w0,#bit,#1
             } else if byte && !record.indirect {
                 text.words(0x53001c00 | (slot << 5), 0xd65f03c0)
             } else if byte {
@@ -2741,6 +2777,13 @@ extension ELFMetadata {
             }
             if needsKeys { address(.descriptors, keys, register: payload == nil ? 3 : 4, text: &text) }
             tailCall(equalityName, text: &text, strings: &strings)
+        } else if record.boolPair != nil {
+            // Concrete operands arrive packed. Witness operands are
+            // addresses, potentially unaligned, with only two live bytes.
+            text.words(0x4a010009, 0x5280202a, 0x6a0a013f, 0x1a9f17e0, 0xd65f03c0)
+            equal = text.count
+            text.words(0x79400000, 0x79400021)
+            text.u32(0x14000000 | (UInt32(truncatingIfNeeded: (compare - text.count) / 4) & 0x03ffffff))
         } else if record.optional != 0 || record.managed != nil {
             // Never compare the unspecified payload of nil or alignment
             // padding. Reconstitute both values for the field-wise helper.

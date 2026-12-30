@@ -200,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.boolPair != nil }) == true { return 90 }
         if exports.contains(where: { $0.classBound != nil }) { return 89 }
         if exports.contains(where: { $0.mainActor != nil }) { return 88 }
         if exports.contains(where: { $0.borrowedProtocol != nil }) { return 87 }
@@ -1049,7 +1050,7 @@ extension Index {
                     // Swift initializers consume arguments. FTLS borrows them.
                     // Swift and FTLS also use different optional layouts.
                     declarations[slot].signature.swiftRecord = record.managed != nil
-                    if record.directPair { declarations[slot].signature.swiftTuple = true }
+                    if record.directPair || record.boolPair != nil { declarations[slot].signature.swiftTuple = true }
                     if record.needsWrapper {
                         declarations[slot].linkName = symbol + "_ftls"
                     } else {
