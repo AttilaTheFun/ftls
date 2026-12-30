@@ -818,7 +818,11 @@ struct WordRecord: Codable, Equatable, Sendable {
         if usesTable || required {
             guard managed != nil, indirect, internalWords <= 240, size <= 2048 else { return nil }
             let spare: Int
-            if required, !hasCoders, parentName == nil, equatable,
+            if !required, parentName != nil, !hasCoders, equatable,
+               fields.indices.allSatisfy({ isString($0) || spelling($0) == "Int" || spelling($0) == "Int?" }),
+               let first = fields.indices.first(where: { isString($0) && !isNullableString($0) }) {
+                spare = offset(first) + 8
+            } else if required, !hasCoders, parentName == nil, equatable,
                fields.indices.allSatisfy({ isString($0) || isList($0) }),
                let first = fields.indices.first(where: {
                    (isString($0) && !isNullableString($0)) || (isList($0) && !isOptionalList($0))
