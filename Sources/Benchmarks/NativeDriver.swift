@@ -2077,7 +2077,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     }
     // Cross the former getter limit, a large nested layout, and the
     // upper bound for a record. Exercise whole and split-object calls.
-    for width in [247, 248, 249, 455, 499, 500] {
+    for width in [247, 248, 249, 455, 457, 499, 500] {
         let fixture = projectionFixture(width)
         edges += fixture.definition
         calls += fixture.client

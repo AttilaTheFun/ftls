@@ -810,7 +810,7 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(crowded, to: .arm64(.linux)) }
 }
 
-@Test(arguments: [247, 248, 249, 455, 499, 500, 501])
+@Test(arguments: [247, 248, 249, 455, 457, 499, 500, 501])
 func payloadGetterWidths(_ width: Int) throws {
     let compiler = Compiler(configuration: .init(typeChecking: .compatible),
                             module: NativeModule("Wire", runtime: true))
