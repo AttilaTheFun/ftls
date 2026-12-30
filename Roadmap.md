@@ -27,10 +27,13 @@ while these features are missing.
    bring 23 more protocol files across, for 137 of 345.
    [Boolean tuple switches](Progress.md#boolean-tuple-switches-in-local-bindings)
    and [optional String getters](Progress.md#optional-string-getters-on-mixed-records)
-   let FTLS link `AgentProxyEntryInfo`, reaching 138 of 345. Stock Swift
+   let FTLS link `AgentProxyEntryInfo`, reaching 138 of 345.
+   [Optional record fields](Progress.md#optional-record-fields-alongside-packed-enums-on-linux-arm64)
+   bring both settings files across, reaching 140 of 345. Stock Swift
    still emits all nine modules. Keep first reads alongside the ordered
-   chat, turn and Inspector states. Next, support the expanded settings
-   record and imported conformances.
+   chat, turn and Inspector states. Audit the box settings on Visor
+   `a382febf` separately. Use the [remaining module blockers](Progress.md#remaining-module-blockers-at-visor-fb1113e8)
+   to prioritize imported types, conformances and reference semantics.
    Check default argument calls across primary files when moving a type.
 
    Six VisorServices implementations now exercise Linux Error and
