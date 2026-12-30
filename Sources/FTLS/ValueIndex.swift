@@ -171,6 +171,7 @@ struct ValueIndex: Sendable {
     private(set) var snapshot: SnapshotPlan?
     private(set) var sharedPlan: [UInt8]?
     private(set) var imports: [ImportedFunction] = []
+    private(set) var wasmImportSlots: [Int] = []
     private(set) var functions: [Callable] = []
     private(set) var overloads: [String: [Int]] = [:]
 
@@ -184,7 +185,8 @@ struct ValueIndex: Sendable {
     // source's import. Unqualified Foundation names remain file-scoped.
     let hasFoundationExtensions: Bool
 
-    init(_ trees: [FileTree], target: Target, module: NativeModule?, checking: Configuration.TypeChecking) throws {
+    init(_ trees: [FileTree], target: Target, module: NativeModule?, checking: Configuration.TypeChecking,
+         wasmImports: WasmImports? = nil) throws {
         standalone = module == nil
         runtime = module?.runtime == true
         hasFoundationExtensions = trees.contains(where: \.importsFoundation)
@@ -590,6 +592,15 @@ struct ValueIndex: Sendable {
             for node in tree.moduleImports {
                 let name = tree.text(node)
                 guard seen.insert(name).inserted else { continue }
+                if let wasmImports {
+                    if name == "Swift" { continue }
+                    guard let exports = wasmImports[name] else {
+                        throw tree.file.error(Int(tree[node].offset), "no direct Wasm target dependency named '\(name)'")
+                    }
+                    imports += exports.map { ImportedFunction(wasmModule: name, export: $0) }
+                    wasmImportSlots += exports.map(\.slot)
+                    continue
+                }
                 var matches = module?.dependencies.filter { $0.name == name } ?? []
                 // Linux Swift 6 ships Synchronization in the toolchain.
                 // It is visible to named modules, with no callable API in

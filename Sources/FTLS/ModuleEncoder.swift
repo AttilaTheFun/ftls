@@ -33,10 +33,11 @@ struct ModuleEncoder: ~Copyable {
         }
     }
 
-    mutating func append(_ body: borrowing Body, declaration: Declaration, file: SourceFile) throws {
+    mutating func append(_ body: borrowing Body, declaration: Declaration, file: SourceFile,
+                         wasmCalls: [Int]? = nil) throws {
         switch index.target {
         case .wasm:
-            wasm.append(body, parameters: declaration.signature.parameters.count)
+            wasm.append(body, parameters: declaration.signature.parameters.count, callSlots: wasmCalls)
         case .arm64(let platform):
             var generator = try ARM64(platform: platform, index: index, declaration: declaration,
                                       file: file, body: body)

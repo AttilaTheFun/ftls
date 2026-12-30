@@ -156,6 +156,48 @@ offset, one-based line and UTF-8 column, and message. Cancellation is checked
 between files and functions. Source and tree data stay in the session until
 updated, removed or discarded.
 
+## Link a Swift package in memory
+
+Use `WasmPackageSession` for a resolved, single-target library product.
+The host supplies the package identity, product name, root module, direct
+target dependencies and project-relative Swift sources. FTLS does not read
+the filesystem, run a manifest or fetch remote dependencies.
+
+```swift
+import FTLS
+
+let path = "Sources/Arithmetic/Add.swift"
+var package = try WasmPackageSession(
+    product: .init(package: "scores", name: "ScoreKit", target: "GameLogic"),
+    targets: [
+        .init("GameLogic", dependencies: ["Arithmetic"], sources: [
+            .init(name: "Sources/GameLogic/Score.swift", source: """
+                import Arithmetic
+                public func score(_ n: Int32) -> Int32 { Arithmetic.add(n, by: 2) }
+                """)
+        ]),
+        .init("Arithmetic", sources: [
+            .init(name: path, source: "public func add(_ n: Int32, by d: Int32) -> Int32 { n + d }")
+        ]),
+    ])
+let original = try package.compile()
+try package.update(.init(name: path, source:
+    "public func add(_ n: Int32, by d: Int32) -> Int32 { n + d + 1 }"), in: "Arithmetic")
+let edited = try package.compile()
+```
+
+Each build contains one import-free Wasm module in `bytes` and per-target
+metrics in dependency order. Only the root's public functions are exported.
+The supported cross-module API is non-overloaded, nonthrowing free functions
+with scalar arguments and scalar or Void results. Public default arguments,
+public types, Foundation imports and batch adapters are unsupported.
+Body edits can reuse callers. Changed labels, signatures and function
+positions invalidate cached calls. After a diagnostic, `lastSuccessfulBuild`
+still holds the previous image. Start a new session for a changed graph.
+
+Run `swift run Benchmarks --wasm-package-only` to compare the
+[two-target package](Tests/WasmPackage) with stock Swift in Node.
+
 ## Check integer contracts
 
 Try `.build/debug/swiftc --prove --timings Tests/Proofs/Channels.swift -o /tmp/Channels.wasm`.

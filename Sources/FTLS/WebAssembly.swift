@@ -227,9 +227,11 @@ struct WebAssembly: ~Copyable {
             imports.unsigned(types.register(item.signature, in: &signatures))
         }
         functions.unsigned(count)
-        exports.unsigned(definitionCount + (batch == nil ? 0 : 2) + (sharedPlan == nil ? 0 : 1))
+        let visible = index.declarations.count { !$0.hidden }
+        exports.unsigned(visible + (batch == nil ? 0 : 2) + (sharedPlan == nil ? 0 : 1))
         for (slot, decl) in index.declarations.enumerated() {
             functions.unsigned(types.register(decl.signature, in: &signatures))
+            if decl.hidden { continue }
             let name = decl.symbol.utf8
             exports.unsigned(name.count)
             exports.bytes.append(contentsOf: name)
@@ -291,19 +293,19 @@ struct WebAssembly: ~Copyable {
         code.bytes.append(contentsOf: bytes)
     }
 
-    mutating func append(_ body: borrowing Body, parameters: Int) {
+    mutating func append(_ body: borrowing Body, parameters: Int, callSlots: [Int]? = nil) {
         code.chunk(Self.function(body, parameters: parameters, metered: metered,
-                                 definitionCount: definitionCount, importCount: importCount))
+                                 definitionCount: definitionCount, importCount: importCount, callSlots: callSlots))
     }
 
     static func function(_ body: borrowing Body, parameters: Int, metered: Bool,
-                         definitionCount: Int, importCount: Int) -> WasmBuffer {
+                         definitionCount: Int, importCount: Int, callSlots: [Int]? = nil) -> WasmBuffer {
         var instructions = Buffer()
         if metered { instructions.consumeFuel() }
         // Lazily allocate three reusable scratch slots per integer width.
         var slots = ScratchSlots(next: body.locals.count + body.packedCount)
         Self.encode(body, into: &instructions, slots: &slots, metered: metered,
-                    definitionCount: definitionCount, importCount: importCount)
+                    definitionCount: definitionCount, importCount: importCount, callSlots: callSlots)
         var function = declarations(body, parameters: parameters, slots: slots)
         function.bytes.append(contentsOf: instructions.bytes)
         function.byte(0x0b)
@@ -370,7 +372,7 @@ struct WebAssembly: ~Copyable {
 
     private static func encode(_ body: borrowing Body, into instructions: inout Buffer,
                                slots: inout ScratchSlots, metered: Bool, definitionCount: Int, importCount: Int,
-                               range: Range<Int>? = nil) {
+                               range: Range<Int>? = nil, callSlots: [Int]? = nil) {
         var conditionals = 0
         var loops: [Int] = []
         for position in range ?? body.code.indices {
@@ -381,7 +383,9 @@ struct WebAssembly: ~Copyable {
             case .packed(let op): instructions.packed(op, body)
             case .set(let i): instructions.local(0x21, i)
             case .witnessBool: preconditionFailure("Swift witnesses require Linux ARM64")
-            case .call(let i): instructions.local(0x10, i < definitionCount ? i + importCount : i - definitionCount)
+            case .call(let i):
+                let slot = callSlots?[i] ?? (i < definitionCount ? i + importCount : i - definitionCount)
+                instructions.local(0x10, slot)
             case .exit: instructions.byte(0x0f)
             case .select: instructions.byte(0x1b)
             case .drop: instructions.byte(0x1a)
