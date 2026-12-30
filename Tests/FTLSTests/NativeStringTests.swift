@@ -1023,7 +1023,37 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(api.version == 76)
     let decoded = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(api))
     #expect(try decoded.swiftDeclarations().contains("var `labels`: `Labels`?"))
-    for field in ["public var labels: Labels", "public var labels: Labels?\n    public var more: Labels?"] {
+    let pair = mixed.replacingOccurrences(of: "public var labels: Labels?",
+        with: "public var labels: Labels?\n    public var more: Labels?")
+    session.update(SourceFile(name: "Mixed.swift", source: pair))
+    _ = try session.compile(to: .arm64(.linux))
+    let pairSnapshot = session.moduleInterface
+    let pairAPI = try #require(pairSnapshot)
+    #expect(pairAPI.version == 82)
+    let data = try JSONEncoder().encode(pairAPI)
+    let imported = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try imported.swiftDeclarations()
+    #expect(declarations.contains("var `labels`: `Labels`?"))
+    #expect(declarations.contains("var `more`: `Labels`?"))
+
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var older = object
+    older["version"] = 76
+    let mismatched = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: older))
+    #expect(throws: CompilerDiagnostic.self) { try mismatched.swiftDeclarations() }
+
+    // Corrupt only the second embedded shape. The first still matches.
+    var records = try #require(object["wordRecords"] as? [[String: Any]])
+    let i = try #require(records.firstIndex { $0["name"] as? String == "Edit" })
+    var extra = try #require(records[i]["additionalEmbedded"] as? [[String: Any]])
+    try #require(extra.count == 1)
+    extra[0]["size"] = 56
+    records[i]["additionalEmbedded"] = extra
+    object["wordRecords"] = records
+    let stale = try JSONDecoder().decode(ModuleInterface.self, from: JSONSerialization.data(withJSONObject: object))
+    #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+
+    for field in ["public var labels: Labels", "public var labels: Labels?\n    public var more: Labels"] {
         let invalid = mixed.replacingOccurrences(of: "public var labels: Labels?", with: field)
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
     }

@@ -375,6 +375,22 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
                 return item
             }
         }
+        public struct Revision: Equatable {
+            public enum Limit: Equatable { case count(Int), reset, unknown(Value) }
+            public var label: String?
+            public var first: Labels?
+            public var bound: Limit?
+            public var second: Labels?
+            public init(label: String? = nil, bound: Limit? = nil) {
+                self.label = label
+                self.bound = bound
+            }
+            public static func update(_ group: Labels, second: Bool) -> Revision {
+                var item = Revision()
+                if second { item.second = group } else { item.first = group }
+                return item
+            }
+        }
         public struct Preferences: Equatable {
             public var title = ""
             public var state = State()
@@ -431,6 +447,9 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
         precondition(MemoryLayout<Edit>.size == 105 && MemoryLayout<Edit>.stride == 112)
         precondition(MemoryLayout<Edit>.offset(of: \\.labels) == 40)
         precondition(MemoryLayout<Edit>.offset(of: \\.upper) == 88)
+        print(MemoryLayout<Revision>.size, MemoryLayout<Revision>.stride,
+              MemoryLayout<Revision>.offset(of: \\.first)!, MemoryLayout<Revision>.offset(of: \\.bound)!,
+              MemoryLayout<Revision>.offset(of: \\.second)!)
         func equal<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
         for n in 0..<100 {
             let s = String(repeating: String(n), count: 32)
@@ -439,6 +458,25 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
             let nested = Value.table(["items": .list([.text(s)])])
             let record = Edit(value: nested)
             precondition(record.value == nested && record.labels == nil)
+            let left = Revision.update(Labels(title: s), second: false)
+            let right = Revision.update(Labels(title: s), second: true)
+            precondition(left.first?.title == s + "!" && left.second == nil)
+            precondition(right.first == nil && right.second?.title == s + "!")
+            precondition(left != right && !equal(left, right))
+            var both = left
+            both.second = right.second
+            both.bound = .unknown(nested)
+            var duplicate = Revision(bound: .unknown(nested))
+            duplicate.first = Labels(title: s)
+            duplicate.second = Labels(title: s)
+            precondition(both == duplicate && equal(both, duplicate))
+            duplicate.second?.second = s
+            precondition(both != duplicate && !equal(both, duplicate))
+            precondition(both.second?.second == "" && duplicate.first?.second == "")
+            duplicate.second = nil
+            precondition(both != duplicate && !equal(both, duplicate))
+            duplicate.bound = nil
+            precondition(duplicate == left && equal(duplicate, left))
             let edit = Edit.label(Labels(title: s))
             var copy = edit
             copy.labels?.first = s
@@ -481,7 +519,18 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
     let files = try FileManager.default.contentsOfDirectory(at: runtime, includingPropertiesForKeys: nil)
         .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
     try linkNative(["swiftc", "-j4", "-I", dir.path, path("main.swift"), path("Payloads.o"), "-o", path("client")] + files)
-    guard try run([path("client")]) == "ok" else { throw Failure("payload conversion or reflection failed") }
+    // Compile the same client against a separate stock module, so a
+    // matching declaration alone cannot hide an offset or stride error.
+    try FileManager.default.createDirectory(atPath: path("stock"), withIntermediateDirectories: false)
+    try run(["swiftc", "-parse-as-library", "-emit-module", "-module-name", "Payloads",
+             "-emit-module-path", path("stock/Payloads.swiftmodule"), "-c", path("Payloads.swift"),
+             "-o", path("stock/Payloads.o")])
+    try linkNative(["swiftc", "-I", path("stock"), path("main.swift"), path("stock/Payloads.o"),
+                    "-o", path("stock/client")])
+    let reference = try run([path("stock/client")])
+    guard reference.hasSuffix("ok"), try run([path("client")]) == reference else {
+        throw Failure("payload layout, conversion or reflection differs from stock Swift")
+    }
 }
 #endif
 

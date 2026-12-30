@@ -4427,3 +4427,23 @@ SwiftPM passed 236 compiler, 10 inventory and 42 differential tests.
 Both uncached Bazel targets and the separate FTLS worker test passed.
 Both drivers passed the ARM64 String tests and the integer and
 snapshot checks including independent Wasm execution.
+
+### Optional record fields alongside packed enums on Linux ARM64
+
+Visor main at `b34ca784` adds a second optional image setting to
+`ServerControlsChange`. It also changes the JSON conversion and the
+factory method. The comparison with `0e0ab3e1` shows six changed
+VisorProtocol source files. This is a source inspection. The linked
+baseline and application results for the earlier revision stay separate.
+
+Validate each optional child of a packed payload record. Each must use
+a compact indirect layout with its own spare representation and be absent
+from the initializer parameters. The existing descriptor table carries
+one entry per field. Interface version 82 distinguishes this combination
+from version 76 with just one embedded record.
+
+Added checks for stale second-child metadata, mismatched interface
+versions and required children. The Linux client compares stock and FTLS
+offsets, size and stride and exercises both concrete and generic equality,
+copying and clearing independent fields across a packed enum. Execution
+and the linked check on the newer Visor revision are pending.
