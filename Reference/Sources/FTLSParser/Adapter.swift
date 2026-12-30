@@ -67,15 +67,16 @@ private struct Adapter: ~Copyable {
             throw error(decl.classKeyword, "expected a public final root class")
         }
         let members = Array(decl.memberBlock.members)
-        guard members.count >= 2 else { throw error(decl.name, "expected one stored let and an initializer") }
+        guard members.count >= 2 else { throw error(decl.name, "expected one stored property and an initializer") }
         if members.count > 2 { throw error(members[2], "unsupported additional class member") }
         guard let storage = members[0].decl.as(VariableDeclSyntax.self),
               let binding = storage.bindings.first,
               let field = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
               let type = binding.typeAnnotation?.type.as(IdentifierTypeSyntax.self)?.name,
               RootClass.accepts(field), RootClass.accepts(type.text),
-              storage.tokens(viewMode: .sourceAccurate).map(\.text) == ["public", "let", field, ":", type.text] else {
-            throw error(members[0], "unsupported class storage, expected one public let")
+              ["let", "var"].contains(storage.bindingSpecifier.text),
+              storage.tokens(viewMode: .sourceAccurate).map(\.text) == ["public", storage.bindingSpecifier.text, field, ":", type.text] else {
+            throw error(members[0], "expected one public stored property")
         }
         guard let initDecl = members[1].decl.as(InitializerDeclSyntax.self),
               let parameter = initDecl.signature.parameterClause.parameters.first?.secondName?.text,
@@ -90,7 +91,8 @@ private struct Adapter: ~Copyable {
                          "self", ".", field, "=", parameter, "}"] else {
             throw error(initDecl, "unsupported class initializer")
         }
-        tree.recordClass(RootClass(name: decl.name.text, field: field, type: type.text),
+        tree.recordClass(RootClass(name: decl.name.text, field: field, type: type.text,
+                                   mutable: storage.bindingSpecifier.text == "var"),
                          at: base + decl.name.offset, fieldType: base + type.offset)
     }
 

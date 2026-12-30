@@ -909,6 +909,26 @@ final class ValueChecker {
     }
 
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
+        if tree[lhs].kind == .member, let base = tree.children(lhs).first, tree[base].kind == .reference,
+           let receiver = local(tree.text(base))?.value, case .object(let owner) = receiver.type {
+            guard let entry = index.classes[owner], entry.item.field == tree.text(lhs),
+                  let type = resolve(entry.item.type), let setter = entry.setter else {
+                throw error(lhs, "expected a mutable stored class property")
+            }
+            guard op == "=", localName == nil, !inDefault else {
+                throw error(lhs, "only direct class property assignment is supported")
+            }
+            try checkRead(receiver, at: base)
+            let mark = temporaries.count
+            let value = try require(rhs, type)
+            // The setter consumes its operand even if it aliases the old field.
+            if index.managed(type), !consumeTemporary(value) { push(ownedCopy(value)) }
+            else { push(value) }
+            push(receiver)
+            body.code.append(.call(index.functions.count + setter))
+            _ = endOperands(mark, preserving: .void)
+            return
+        }
         if tree[lhs].kind == .reference, local(tree.text(lhs)) == nil, let receiver,
            let storage = presenceStorage(tree.text(lhs), on: receiver.value) {
             guard op == "=", receiver.mutable, !inDefault, localName == nil else {

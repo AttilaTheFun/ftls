@@ -156,7 +156,7 @@ public struct TypeCheckResult: Sendable {
 }
 
 extension Index {
-    /// Include the public getter, allocating initializer and deallocator
+    /// Include the public accessors, allocating initializer and deallocator
     /// even though they have no free-standing function body in the tree.
     func classEntries(_ tree: FileTree) -> [(name: String, symbol: String)] {
         guard let module = interface?.name else { return [] }
@@ -166,6 +166,10 @@ extension Index {
                 preconditionFailure("unvalidated class in native module")
             }
             result.append((item.name + "." + item.field, s.property + "g"))
+            if item.mutable == true {
+                result.append((item.name + "." + item.field + ".set", s.property + "s"))
+                result.append((item.name + "." + item.field + ".modify", s.property + "M"))
+            }
             result.append((item.name + ".init", s.initializer + "C"))
             result.append((item.name + ".deinit", s.owner + "fD"))
         }

@@ -372,6 +372,59 @@ struct ELFMetadata {
         }
     }
 
+    /// Ordinary accesses use a tracked 32-byte buffer above saved x19 and LR.
+    /// The modify coroutine instead borrows the caller's frame across yield.
+    private mutating func mutableAccessors(_ property: String, strong: Bool,
+                                           text: inout Bytes, strings: inout Bytes) {
+        func call(_ name: String) {
+            classCall(name, at: text.count, strings: &strings)
+            text.words(0x94000000)
+        }
+        func begin(write: Bool) {
+            // x0 = &self.field, x1 = buffer, x2 = Tracking | action, x3 = nil
+            text.words(0x91004280, write ? 0xd2800422 : 0xd2800402, 0xaa1f03e3)
+            call("swift_beginAccess")
+        }
+        func end() {
+            text.words(0x910043e0) // add x0, sp, #16
+            call("swift_endAccess")
+        }
+        func finish(_ suffix: String, _ start: Int) {
+            helpers[property + suffix] = firstGlobal + globals.count / 24
+            recordMethod(property + suffix, start, text.count, strings: &strings)
+        }
+
+        let getter = text.count
+        text.words(0xa9bd7bf3, 0x910043e1) // save x19 and LR, buffer at sp + 16
+        begin(write: false)
+        text.words(0xf9400a80)
+        if strong { call("swift_retain") }
+        text.words(0xaa0003f3) // preserve owned result across endAccess
+        end()
+        text.words(0xaa1303e0, 0xa8c37bf3, 0xd65f03c0)
+        finish("g", getter)
+
+        let setter = text.count
+        text.words(0xa9bd7bf3, 0xaa0003f3, 0x910043e1)
+        begin(write: true)
+        if strong { text.words(0xf9400a80) }
+        text.words(0xf9000a93) // transfer the consumed argument before releasing the old field
+        if strong { call("swift_release") }
+        end()
+        text.words(0xa8c37bf3, 0xd65f03c0)
+        finish("s", setter)
+
+        let modify = text.count
+        text.words(0xa9bf7bfd, 0x910003fd, 0xaa0003e1) // frame pointer, caller's buffer to x1
+        begin(write: true)
+        // Return the resume address in x0 and the field address in x1.
+        text.words(0x10000080, 0x91004281, 0xa8c17bfd, 0xd65f03c0)
+        finish("M", modify)
+        // Both normal and unwind resume with the buffer in x0. The stored
+        // field was yielded in place and needs no writeback on either path.
+        tailCall("swift_endAccess", text: &text, strings: &strings)
+    }
+
     /// Fixed-layout native root classes. The two header words belong to the
     /// runtime. Only the payload at offset 16 is touched here.
     private mutating func emitClass(_ item: RootClass, module: String, strings: inout Bytes,
@@ -407,12 +460,16 @@ struct ELFMetadata {
         helpers[s.owner + "Ma"] = firstGlobal + globals.count / 24
         recordMethod(s.owner + "Ma", accessor, text.count, strings: &strings)
 
-        let getter = text.count
-        text.words(0xf9400a80) // ldr x0, [x20, #16]
-        if strong { tailCall("swift_retain", text: &text, strings: &strings) }
-        else { text.words(0xd65f03c0) }
-        helpers[s.property + "g"] = firstGlobal + globals.count / 24
-        recordMethod(s.property + "g", getter, text.count, strings: &strings)
+        if item.mutable == true {
+            mutableAccessors(s.property, strong: strong, text: &text, strings: &strings)
+        } else {
+            let getter = text.count
+            text.words(0xf9400a80) // ldr x0, [x20, #16]
+            if strong { tailCall("swift_retain", text: &text, strings: &strings) }
+            else { text.words(0xd65f03c0) }
+            helpers[s.property + "g"] = firstGlobal + globals.count / 24
+            recordMethod(s.property + "g", getter, text.count, strings: &strings)
+        }
 
         // The initializing entry consumes its argument. The allocating
         // entry fuses that same store after allocating with the metatype.
@@ -473,7 +530,7 @@ struct ELFMetadata {
         parts[refs].data.align(2)
         let fieldRef = parts[refs].data.string(strong ? String(s.fieldType.dropFirst(2)) : "Si")
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: ownerRef)
-        parts[fields].data.words(0, (12 << 16) | 1, 1, 0)
+        parts[fields].data.words(0, (12 << 16) | 1, 1, item.mutable == true ? 2 : 0)
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: fieldRef)
         parts[fields].pointer(to: Section.descriptors.symbol, offset: field)
     }

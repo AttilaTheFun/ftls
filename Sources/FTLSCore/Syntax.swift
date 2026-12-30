@@ -220,7 +220,7 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     }
 }
 
-/// A fixed-layout root class with one immutable word. Its explicit
+/// A fixed-layout root class with one stored word. Its explicit
 /// initializer transfers its only argument into that field.
 public struct RootClass: Codable, Equatable, Sendable {
     /// Only unescaped identifiers are supported in this grammar.
@@ -241,10 +241,13 @@ public struct RootClass: Codable, Equatable, Sendable {
     public let name: String
     public let field: String
     public let type: String
-    public init(name: String, field: String, type: String) {
+    /// Absent for immutable storage in existing module interfaces.
+    public let mutable: Bool?
+    public init(name: String, field: String, type: String, mutable: Bool = false) {
         self.name = name
         self.field = field
         self.type = type
+        self.mutable = mutable ? true : nil
     }
 }
 

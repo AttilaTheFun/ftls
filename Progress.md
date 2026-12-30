@@ -5710,3 +5710,48 @@ ARM64 calls. SwiftPM passed 274 compiler tests, ten inventory tests
 and 56 differential tests, including all 159 selected original files.
 Both Bazel targets and the persistent worker passed. Both drivers
 passed the ARM64 and independent Wasm checks.
+
+### Mutable root class properties on Linux ARM64
+
+A public final class can now store a single public var of type Int
+or a strong reference to another supported class. Both parsers
+preserve mutability. Module version 114 carries it across files and
+modules. Immutable declarations retain the previous encoding.
+
+The setter consumes its argument, installs it and releases the old
+value. A strong getter retains the result inside the access scope.
+Both use tracked runtime access checks. A stock Swift caller can
+also borrow the address through the modify coroutine. The caller
+supplies the access buffer, and both completion and unwind end
+the access. FTLS can assign directly to a field of a local reference
+or parameter. It still refuses compound property assignments,
+observers, private setters and general inout calls on these fields.
+
+Swift 6.4.2 clients using a fixed layout accessed the fields directly.
+The cross-module test therefore imports a library-evolution interface
+and checks the caller's undefined symbols for getters, setters and
+modify accessors. The same stock caller and FTLS helper ran against
+both providers at -Onone and -O. Each combination passed assignment,
+self-aliasing, swaps, replacement with weak lifetime checks and
+sequential access after a thrown edit. All 24 accessor overlaps aborted with
+the expected read or modification conflict. They include FTLS setters
+called from stock and FTLS code calling stock setters. A separate fixed-layout check
+against the FTLS provider trapped on 16 direct accesses using stock
+clients compiled against either interface at both levels. Those clients
+imported swift_beginAccess and no property accessor symbols.
+
+The ownership suite now covers 19 paths. It checks throws inside a
+conditional arm and a short-circuit expression, and a throwing second
+argument with an owned first argument. It also checks both skipped
+calls. Each provider balanced all 19 paths at both levels. FTLS
+allocated and destroyed 52,064 instances per run. Stock Swift did
+the same at -Onone and used 40,064 at -O.
+
+This is a cross-module compiler test. The last linked VisorHeadless
+count stays at 155 implementations and four descriptor-only files
+out of 348. User deinitializers and stored callbacks remain unsupported.
+
+SwiftPM passed 275 compiler tests, ten inventory tests and 57
+differential tests, including all 159 selected original files. Both
+Bazel targets, the persistent worker and the independent ARM64 and
+Wasm checks with both drivers passed.

@@ -223,6 +223,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if classes?.contains(where: { $0.mutable == true }) == true { return 114 }
         if exports.contains(where: { $0.classModules != nil }) { return 113 }
         if classes != nil { return 112 }
         if protocols?.contains(where: { decl in
@@ -453,7 +454,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 throw file.error(0, "invalid class list")
             }
             for item in rootClasses {
-                guard owners.insert(item.name).inserted, item.type == "Int" || classes.contains(item.type),
+                guard item.mutable != false, owners.insert(item.name).inserted, item.type == "Int" || classes.contains(item.type),
                       SwiftSymbol.rootClass(module: name, item.name, field: item.field, type: item.type) != nil else {
                     throw file.error(0, "invalid final class '\(item.name)'")
                 }
@@ -741,7 +742,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for item in rootClasses ?? [] {
             let type = item.type == "Int" ? "Swift.Int" : "`\(item.type)`"
             text += "final public class `\(item.name)` {\n"
-            text += "  final public let `\(item.field)`: \(type)\n"
+            let binding = item.mutable == true ? "var" : "let"
+            text += "  final public \(binding) `\(item.field)`: \(type)\n"
             text += "  public init(_ value: \(type))\n  deinit\n}\n"
         }
         for item in unions ?? [] { text += item.declarations }
