@@ -405,6 +405,18 @@ private let lookupSource = #"""
     }
     """#
 
+@Test func snapshotSearchAcrossNestedArms() throws {
+    let source = lookupSource
+        .replacingOccurrences(of: "var selected = 0", with: "var expanded = false")
+        .replacingOccurrences(of: #"Text("Value \(value(at: selected, 2))")"#, with: "if expanded {")
+        .replacingOccurrences(of: #"Text("Won")"#, with: #"Text("Won \(value(at: 1, 2))")"#)
+        .replacingOccurrences(of: #"ForEach(tiles) { tile in Text("Tile \(tile.value)") }"#,
+                              with: #"} else { Text("Hidden") }"#)
+    // The origin lookup follows the outer conditional and always runs.
+    let bytes = try Compiler.snapshotView(configuration: .init(wasmFuel: 8)).compile(source)
+    #expect(bytes.contains(Array("FTS3".utf8) + [2, 0]))
+}
+
 @Test func snapshotRowSearches() throws {
     let compiler = Compiler.snapshotView(configuration: .init(wasmFuel: 512))
     let test = "$0.value >= 2048"
@@ -682,11 +694,11 @@ private let standings = #"""
         }
     }
     for (operation, name) in [
-        ("results.append(\(first))", "append"), ("results.removeAll()", "removeAll"),
+        ("results.append()", "append"), ("results.removeAll()", "removeAll"),
         ("results.removeAll { $0.leader }", "removeAll"),
         ("results = results.filter { $0.leader }", "filter"),
         ("results[0].points = 12", "field update '.points'"),
-        ("results[0] = \(first)", "subscript update")
+        ("results[0] += \(first)", "subscript update")
     ] {
         try refused(standings.replacingOccurrences(of: "results = []", with: operation), name)
     }
@@ -716,6 +728,38 @@ private let standings = #"""
     let explicit = sample.replacingOccurrences(of: "value: 4)", with: "value: 4, merging: false, entering: nil)")
     #expect(try compiler.compile(sample) == compiler.compile(explicit))
     try refused(sample.replacingOccurrences(of: ".up", with: ".invalid"), "enum case", at: "invalid")
+}
+
+@Test func independentRowEdits() throws {
+    let compiler = Compiler.snapshotView()
+    func edit(_ operation: String) -> String {
+        standings.replacingOccurrences(of: "results = []; round = 0", with: operation)
+    }
+    let row = "ResultRow(id: round, points: -12, leader: true)"
+    let append = "results.append(\(row))"
+    for source in [append + "; round += 1", "results[round] = \(row)", "results[0] = \(row)"] {
+        let bytes = try compiler.compile(edit(source))
+        #expect(bytes.contains(Array("FTS3".utf8) + [6,0]))
+    }
+    for (operation, message) in [
+        ("round += 1; " + append, "earlier update"),
+        (append + "; " + append, "one assignment"),
+        ("results.append(row: \(row))", "memberwise"),
+        ("results.append(contentsOf: [\(row)])", "memberwise"),
+        ("results.append(ResultRow(id: round, points: 1, leader: round))", "state type"),
+        ("results.append(ResultRow(id: round, points: unknown))", "stored state"),
+        ("results[true] = \(row)", "Int literal"),
+        ("results[round + 1] = \(row)", "Int literal"),
+        ("results[results] = \(row)", "state type"),
+        ("results[-1] = Other(id: 1)", "memberwise")
+    ] {
+        do {
+            _ = try compiler.compile(edit(operation))
+            Issue.record("accepted \(operation)")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.message.contains(message), "\(operation) gave \(error)")
+        }
+    }
 }
 
 private let axisProbe = #"""

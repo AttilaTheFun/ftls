@@ -824,6 +824,41 @@ struct Probe: View {
                 check(trapped);
                 fill(tight,[a,b],1);
                 check(tight.records().some(r=>r.text==="Won"));
+
+                // A contains search inside an outer arm selects a nested
+                // first search. The following origin search must always
+                // restart at the beginning, even when both arms were skipped.
+                const nested = source
+                    .replace("var selected = 0","var expanded = false")
+                    .replace(String.raw`Text("Value \(value(at: selected, 2))")`, "if expanded {")
+                    .replace('Text("Won")',String.raw`Text("Won \(value(at: 1, 2))")`)
+                    .replace(String.raw`ForEach(tiles) { tile in Text("Tile \(tile.value)") }`,
+                             '} else { Text("Hidden") }');
+                const branches = await snapshot(nested,8);
+                let originID;
+                function verifyNested(v, rows, expanded, expected) {
+                    fill(v,rows,expanded);
+                    const frame=v.records(), ints=frame.filter(r=>r.op===8);
+                    check(ints.map(r=>BigInt.asIntN(32,r.args[0])).join()===expected.join());
+                    check(frame.some(r=>r.text==="Hidden")===!expanded);
+                    const last=ints[ints.length-1].id;
+                    if(originID!==undefined) check(last===originID);
+                    originID=last;
+                }
+                verifyNested(branches,[a,b],1,[2048,2]);
+                verifyNested(branches,[b,a],1,[2048,2]);
+                verifyNested(branches,[c,b],1,[2]);
+                verifyNested(branches,[a,b],0,[2]);
+                verifyNested(branches,[],1,[0]);
+                // Entry + two validated rows + one origin visit. No fuel
+                // remains for either search in the inactive outer arm.
+                const limited=await snapshot(nested,4);
+                verifyNested(limited,[b,a],0,[2]);
+                fill(limited,[b,a],1);
+                let exhausted=false;
+                try { limited.g.ftls_plan3(); } catch(e) { exhausted=e instanceof WebAssembly.RuntimeError; }
+                check(exhausted);
+                verifyNested(limited,[b,a],0,[2]);
             }
 
             async function testTileEffects() {
@@ -1993,6 +2028,56 @@ struct Probe: View {
                 apply(2,0,[]);
                 check(records().map(r=>r.id).join() === original);
                 apply(2,0,[]); // An identical replacement still selects both slots.
+
+                // Single-row writes keep the vector's existing mask bit.
+                // All rejection paths must leave the entire page intact.
+                const actions = source.replace("results = []; round = 0", `
+                    results.append(ResultRow(id: round, points: -1, leader: true))
+                    round += 1
+                }
+                Button("Edit") {
+                    results[round] = ResultRow(id: 7, points: round)`);
+                const edit = await snapshot(actions,512);
+                check(edit.half(4) === 6);
+                const page = new Uint8Array(edit.b.buffer);
+                function commit() {
+                    page.copyWithin(8192,8448,8704);
+                    page.copyWithin(9216,12800,14848);
+                    return edit.records().filter(r=>r.op===3 && r.args[0]===1n).map(r=>r.id);
+                }
+                function setRound(n) {
+                    edit.put(8192,n);
+                    edit.put(8448,n);
+                }
+                refuse(edit,3); // Empty collection.
+                check(edit.g.ftls_action3_0() === 3);
+                const ids = commit();
+                refuse(edit,3); // Index 1 would duplicate ID 7 at index 0.
+                setRound(3);
+                refuse(edit,3); // End index.
+                refuse(edit,2); // Duplicate append.
+                setRound(0xffffffff);
+                refuse(edit,3);
+                setRound(0x7fffffff);
+                refuse(edit,2); // Later scalar overflow.
+                setRound(0);
+                check(edit.g.ftls_action3_3() === 2 && edit.cell(8456)===3n);
+                check(edit.cell(12800)===7n && edit.cell(12808)===0n && edit.cell(12816)===0n);
+                check(commit().join()===ids.join());
+                for (let n=3;n<32;n++) {
+                    setRound(100+n);
+                    check(edit.g.ftls_action3_2() === 3 && edit.cell(8456)===BigInt(n+1));
+                    check(edit.cell(8448)===BigInt(101+n));
+                    const p=12800+64*n;
+                    check(edit.cell(p)===BigInt(100+n) && edit.cell(p+8)===0xffffffffn && edit.cell(p+16)===1n);
+                    check(page.subarray(p+24,14848).every(x=>x===0));
+                    check(commit().slice(0,3).join()===ids.join());
+                }
+                refuse(edit,2); // Full vector, fresh key.
+                const tight = await snapshot(actions,5);
+                tight.put(8200,3);
+                for (let i=0;i<3;i++) tight.put(9216+64*i,i+1);
+                refuse(tight,2);
 
                 // A guest may return a mask missing the array bit even
                 // when it changed only the rows and left the count equal.

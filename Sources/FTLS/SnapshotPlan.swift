@@ -76,6 +76,7 @@ struct SnapshotPlan: Sendable {
     private(set) var schema: [UInt8] = []
     private(set) var records: [Record] = []
     private(set) var actions: [UInt32] = []
+    private(set) var rowEdits: [Int: RowEdit] = [:]
     private(set) var replacements: [Int: [UInt64]] = [:]
     private(set) var optionalSlots: [(slot: Int, limit: UInt64)] = []
     private(set) var setSlot: Int?
@@ -247,6 +248,72 @@ struct SnapshotPlan: Sendable {
         return try .size(width: component(args.first!, "width"), height: component(args.last!, "height"))
     }
 
+    struct RowEdit: Sendable {
+        // An absent index appends at the checked end of the current bank.
+        let index: Source?
+        let fields: [Source]
+    }
+
+    private func rowEdit(_ mutation: NodeID, record: FileTree.LiveView.Record, live: FileTree.LiveView,
+                         earlier: ArraySlice<Int>, tree: FileTree) throws -> RowEdit {
+        func input(_ id: NodeID, as expected: FileTree.LiveView.Record.Field) throws -> Source {
+            let offset = Int(tree[id].offset)
+            if tree[id].kind == .reference, tree.text(id) != "nil" {
+                guard let slot = live.slots.firstIndex(where: { $0.name == tree.text(id) }) else {
+                    throw file.error(offset, "expected a literal or a stored state value")
+                }
+                guard !earlier.contains(slot) else {
+                    throw file.error(offset, "cannot read an earlier update to '\(tree.text(id))' in this action")
+                }
+                switch (expected, live.slots[slot].kind) {
+                case (.int, .int), (.bool, .bool): break
+                case (.optionalEnum(let a, let x), .optionalEnum(let b, let y)) where a == b && x == y: break
+                default: throw file.error(offset, "state type does not match the record input")
+                }
+                return .state(slot)
+            }
+            return .constant(try literalField(id, as: expected, tree: tree))
+        }
+        let lhs = tree.children(mutation).first!
+        let index = tree[mutation].kind == .assign ? try input(tree.children(lhs).last!, as: .int) : nil
+        let element = tree.children(mutation).last!
+        var fields = Array(repeating: Source.constant(0), count: record.fields.count)
+        try memberwise(element, record: record, tree: tree) { field, value in
+            fields[field] = try input(value, as: record.fields[field].type)
+        }
+        return RowEdit(index: index, fields: fields)
+    }
+
+    private func memberwise(_ element: NodeID, record: FileTree.LiveView.Record, tree: FileTree,
+                            assign: (Int, NodeID) throws -> Void) throws {
+        let offset = Int(tree[element].offset)
+        guard tree[element].kind == .call, tree.text(element) == record.name else {
+            throw file.error(offset, "expected a memberwise \(record.name) initializer")
+        }
+        var args = tree.children(element)[...]
+        for (index, field) in record.fields.enumerated() {
+            if case .fixedZero = record.initialization[index] { continue }
+            guard let arg = args.first, tree[arg].kind == .argument, tree.text(arg) == field.name,
+                  let value = tree.children(arg).first else {
+                if case .defaultZero = record.initialization[index] { continue }
+                throw file.error(offset, "expected argument '\(field.name)' in declaration order")
+            }
+            args = args.dropFirst()
+            try assign(index, value)
+        }
+        guard args.isEmpty else { throw file.error(offset, "unexpected record argument") }
+    }
+
+    private func literalField(_ id: NodeID, as field: FileTree.LiveView.Record.Field, tree: FileTree) throws -> UInt64 {
+        switch field {
+        case .int: return try Self.intCell(id, tree: tree)
+        case .bool:
+            guard tree[id].kind == .boolean else { throw file.error(Int(tree[id].offset), "expected Bool literal") }
+            return tree.text(id) == "true" ? 1 : 0
+        case .optionalEnum(_, let cases): return try Self.enumTag(id, cases: cases, tree: tree)
+        }
+    }
+
     private func replacement(_ array: NodeID, record: FileTree.LiveView.Record,
                              tree: FileTree) throws -> [UInt64] {
         let elements = tree.children(array)
@@ -256,38 +323,17 @@ struct SnapshotPlan: Sendable {
         var keys = Set<UInt64>()
         var result: [UInt64] = []
         for element in elements {
-            let offset = Int(tree[element].offset)
-            guard tree[element].kind == .call, tree.text(element) == record.name else {
-                throw file.error(offset, "expected a memberwise \(record.name) initializer")
-            }
-            var args = tree.children(element)[...]
             var row = Array(repeating: UInt64(0), count: 8)
-            for (index, field) in record.fields.enumerated() {
-                if case .fixedZero = record.initialization[index] { continue }
-                guard let arg = args.first, tree[arg].kind == .argument, tree.text(arg) == field.name,
-                      let value = tree.children(arg).first else {
-                    if case .defaultZero = record.initialization[index] { continue }
-                    throw file.error(offset, "expected argument '\(field.name)' in declaration order")
-                }
-                args = args.dropFirst()
+            try memberwise(element, record: record, tree: tree) { index, value in
                 let position = Int(tree[value].offset)
                 if tree[value].kind == .reference, tree.text(value) != "nil" {
                     throw file.error(position, "record fields require literals, cannot read '\(tree.text(value))'")
                 }
-                switch field.type {
-                case .int:
-                    row[index] = try Self.intCell(value, tree: tree)
-                    if index == record.key, !keys.insert(row[index]).inserted {
-                        throw file.error(position, "duplicate record id")
-                    }
-                case .bool:
-                    guard tree[value].kind == .boolean else { throw file.error(position, "expected Bool literal") }
-                    row[index] = tree.text(value) == "true" ? 1 : 0
-                case .optionalEnum(_, let cases):
-                    row[index] = try Self.enumTag(value, cases: cases, tree: tree)
+                row[index] = try literalField(value, as: record.fields[index].type, tree: tree)
+                if index == record.key, !keys.insert(row[index]).inserted {
+                    throw file.error(position, "duplicate record id")
                 }
             }
-            guard args.isEmpty else { throw file.error(offset, "unexpected record argument") }
             result += row
         }
         return result
@@ -337,6 +383,12 @@ struct SnapshotPlan: Sendable {
             guard let mutation = live.snapshotWrites[index], let value = tree.children(mutation).last else { continue }
             let offset = Int(tree[value].offset)
             switch live.slots[targets[index]].kind {
+            case .records(let record):
+                guard let range = updates.first(where: { $0.contains(index) }) else {
+                    throw file.error(offset, "missing record action")
+                }
+                rowEdits[index] = try rowEdit(mutation, record: record, live: live,
+                                              earlier: targets[range.lowerBound..<index], tree: tree)
             case .optionalBool: writes[index] = .tag(try optionalTag(value))
             case .optionalEnum(_, let cases): writes[index] = .tag(try Self.enumTag(value, cases: cases, tree: tree))
             case .size: writes[index] = try sizeValue(value, tree: tree)

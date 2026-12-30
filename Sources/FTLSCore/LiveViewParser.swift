@@ -241,7 +241,11 @@ extension Parser {
                         throw tree.file.error(Int(tree[mutation].offset), "expected one assignment per state slot")
                     }
                     if properties[target].record != nil {
-                        live.replacements[live.targets.count] = tree.children(mutation).last!
+                        if tree[mutation].kind == .invoke || tree[tree.children(mutation).first!].kind == .subscriptCall {
+                            live.snapshotWrites[live.targets.count] = mutation
+                        } else {
+                            live.replacements[live.targets.count] = tree.children(mutation).last!
+                        }
                     }
                     switch properties[target].kind {
                     case .optionalBool, .optionalEnum, .intSet, .size:
@@ -517,6 +521,18 @@ extension Parser {
     private mutating func liveAction(_ mutation: NodeID, properties: [FileTree.LiveView.Slot],
                                      slot: Int, shared: Bool) throws -> Int {
         let offset = Int(tree[mutation].offset)
+        if tree[mutation].kind == .invoke, tree.children(mutation).count == 2,
+           let method = tree.children(mutation).first, tree[method].kind == .member, tree.text(method) == "append",
+           let base = tree.children(method).first, tree[base].kind == .reference,
+           let target = properties.firstIndex(where: { $0.name == tree.text(base) && $0.record != nil }) {
+            return target
+        }
+        if tree[mutation].kind == .assign, tree.text(mutation) == "=",
+           let lhs = tree.children(mutation).first, tree[lhs].kind == .subscriptCall,
+           tree.children(lhs).count == 2, let base = tree.children(lhs).first, tree[base].kind == .reference,
+           let target = properties.firstIndex(where: { $0.name == tree.text(base) && $0.record != nil }) {
+            return target
+        }
         if tree[mutation].kind == .assign, let lhs = tree.children(mutation).first {
             try rejectCollectionMutation(lhs, properties: properties)
         } else {

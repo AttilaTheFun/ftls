@@ -310,7 +310,7 @@ private func verifyWasmFuel(_ temp: URL, driver: String?) throws {
 
 
 /// Execute the native compiler's snapshot guests in CI without a browser.
-/// A failed 3.5 action must leave the entire page, including scratch, alone.
+/// A failed 3.5 or 3.6 action must leave the entire page, including scratch, alone.
 private func verifySnapshotActions(_ temp: URL) throws {
     func guest(_ statements: String, fuel: UInt32) throws -> String {
         let source = #"""
@@ -367,8 +367,26 @@ private func verifySnapshotActions(_ temp: URL) throws {
         assert.equal(reset.cell(8448),9n);
         assert.equal(reset.cell(8456),0n);
         assert.equal(reset.cell(12800),0n);
+        refuse(load(3, 8, [7])); // The scalar update runs out of fuel after the edit.
+        refuse(load(4, 2147483647, [7]));
+        refuse(load(4, 7, [7]));
+        refuse(load(5, 1, [7]));
+        const appended = load(4, 8, [7]);
+        assert.equal(appended.act(),3);
+        assert.equal(appended.cell(8448),9n);
+        assert.equal(appended.cell(8456),2n);
+        assert.equal(appended.cell(12800),7n);
+        assert.equal(appended.cell(12864),8n);
+        const changed = load(5, 0, [7]);
+        assert.equal(changed.act(),2);
+        assert.equal(changed.cell(12800),9n);
+        assert.equal(changed.cell(12808),2n);
         """
     let reset = "results = []; round += 1"
-    try run(["node", "-e", script, guest(reset, fuel: 2), guest(reset, fuel: 512)])
+    var guests = try [guest(reset, fuel: 2), guest(reset, fuel: 512)]
+    let append = "results.append(Entry(id: round, points: 1)); round += 1"
+    guests += try [guest(append, fuel: 4), guest(append, fuel: 512),
+                   guest("results[round] = Entry(id: 9, points: 2)", fuel: 512)]
+    try run(["node", "-e", script] + guests)
     print("Snapshot action state and trap checks passed")
 }

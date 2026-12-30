@@ -2,7 +2,7 @@
 // Helper functions use the normal Swift expression checker and scalar ABI.
 extension WebAssembly {
     static func snapshot(_ plan: SnapshotPlan, values: ValueIndex, configuration: Configuration) throws -> [UInt8] {
-        let mutations = plan.targets.count - plan.replacements.count - plan.writes.count
+        let mutations = plan.targets.count - plan.replacements.count - plan.writes.count - plan.rowEdits.count
         guard values.imports.isEmpty, values.functions.count == mutations + 1,
               configuration.wasmFloatBatch == nil else {
             throw plan.file.error(0, "expected a standalone snapshot")
@@ -54,12 +54,17 @@ extension WebAssembly {
         for range in plan.updates {
             var action = WasmBuffer()
             let replacement = range.compactMap { plan.replacements[$0] }.first
-            if let set = plan.setSlot, range.contains(where: { plan.targets[$0] == set }) {
+            let edit = range.compactMap { plan.rowEdits[$0] }.first
+            if edit != nil { action.bytes = [1,5,0x7f] }
+            else if let set = plan.setSlot, range.contains(where: { plan.targets[$0] == set }) {
                 action.bytes = [1,3,0x7f] // replacement cursor, insertion index, membership
             } else if replacement != nil { action.bytes = [1,1,0x7f] } // scratch row cursor
             else { action.byte(0) }
             action.startSnapshot(fuel)
             if let validator { action.local(0x10, validator) }
+            if let edit, let vector = plan.vector {
+                action.prepareRow(edit, plan: plan, slot: vector.slot, key: vector.key)
+            }
             var mask: UInt32 = 0
             for update in range {
                 let target = plan.targets[update]
@@ -86,6 +91,13 @@ extension WebAssembly {
                         action.local(0x20, 2)
                         action.bytes += [0x45,0x6a] // count + !found
                     }
+                } else if let row = plan.rowEdits[update] {
+                    action.consumeFuel()
+                    action.readState(target)
+                    if row.index == nil {
+                        action.literal(.i32, 1)
+                        action.byte(0x6a)
+                    }
                 } else if let rows = plan.replacements[update] {
                     action.consumeFuel()
                     action.literal(.i32, UInt64(rows.count / 8))
@@ -99,6 +111,7 @@ extension WebAssembly {
             // Keep address/value pairs on the Wasm stack until all
             // checked mutations succeed. Targets are distinct, so reverse
             // store order is unobservable. Older guests retain their bytes.
+            if let edit { action.stageRow(edit) }
             if let replacement { action.replaceCells(replacement, start: 12_800, end: 14_848) }
             if plan.minor >= 3 {
                 for index in range.reversed() {
@@ -375,6 +388,72 @@ private extension WasmBuffer {
     mutating func loadCell(_ address: Int) {
         literal(.i32, UInt64(address))
         bytes += [0x29,3,0]
+    }
+
+    // Prepare one complete row before any candidate stores. The input
+    // bank is immutable for this call. Local 3 holds its end, local 4
+    // the row to replace (or the end for an append).
+    mutating func prepareRow(_ edit: SnapshotPlan.RowEdit, plan: SnapshotPlan, slot: Int, key: Int) {
+        validateRows(plan, slot: slot, key: key)
+        func checkInput(_ input: SnapshotPlan.Source, limit: UInt64, code: inout WasmBuffer) {
+            guard case .state(let source) = input else { return }
+            code.loadCell(8192 + 8 * source)
+            code.literal(.i64, limit)
+            code.byte(0x56) // i64.gt_u
+            code.trapIf()
+        }
+        for (field, input) in edit.fields.enumerated() {
+            checkInput(input, limit: plan.fieldLimits[field], code: &self)
+        }
+        if let index = edit.index {
+            checkInput(index, limit: UInt64(UInt32.max), code: &self)
+            readSource(index)
+            readState(slot)
+            byte(0x4f) // i32.ge_u also rejects negative indices
+            trapIf()
+            readSource(index)
+            literal(.i32, 6)
+            byte(0x74)
+            literal(.i32, 9216)
+            byte(0x6a)
+        } else {
+            readState(slot)
+            literal(.i32, UInt64(plan.maximumRows))
+            byte(0x4f)
+            trapIf()
+            local(0x20, 3)
+        }
+        local(0x21, 4)
+        beginScan(2, until: 3)
+        consumeFuel()
+        local(0x20, 2)
+        local(0x20, 4)
+        byte(0x47) // different row
+        readSource(.field(key))
+        readSource(edit.fields[key])
+        bytes += [0x46,0x71] // same key
+        trapIf()
+        endScan(2)
+    }
+
+    // The count, key and every scalar were checked above. Copy only
+    // described fields, keeping padding and the rest of the bank zero.
+    mutating func stageRow(_ edit: SnapshotPlan.RowEdit) {
+        replaceCells([], start: 12_800, end: 14_848)
+        beginScan(0, until: 3)
+        for field in edit.fields.indices {
+            local(0x20, 0)
+            local(0x20, 0)
+            bytes += [0x29,3,UInt8(field * 8),0x37,3]
+            unsigned(3584 + field * 8)
+        }
+        endScan(0)
+        for (field, input) in edit.fields.enumerated() {
+            local(0x20, 4)
+            readSource(input)
+            bytes += [0xad,0x37,3] // i64.extend_i32_u, i64.store
+            unsigned(3584 + field * 8)
+        }
     }
 
     mutating func validateRows(_ plan: SnapshotPlan, slot: Int, key: Int) {
