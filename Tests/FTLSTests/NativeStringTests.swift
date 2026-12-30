@@ -540,8 +540,34 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let compatible = Compiler(configuration: .init(typeChecking: .compatible),
                               module: NativeModule("Model", runtime: true))
     _ = try compatible.compile(required + "\n" + packet, to: .arm64(.linux))
-    #expect(throws: CompilerDiagnostic.self) {
-        try compatible.compile(source + "\n" + packet, to: .arm64(.linux))
+    do {
+        _ = try compatible.compile(source + "\n" + packet, to: .arm64(.linux))
+        Issue.record("published a failable initializer without a distinct failure representation")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.message == "failable initializer needs a required reference to represent failure")
+    }
+
+    // Changing the access level can keep a conversion local to FTLS.
+    // A stock primary file must not see a wrapper that returns a wrong value.
+    var local = compatible.makeSession()
+    local.update(SourceFile(name: "Conversion.swift", source:
+        packet.replacingOccurrences(of: "public init?", with: "init?")))
+    for model in [source, required, source] {
+        local.update(SourceFile(name: file, source: model))
+        let artifact = try local.compile(to: .arm64(.linux))
+        let notes = local.entryPointNotes
+        let symbol = "$s5Model8RevisionV6packetACSgAA6PacketO_tcfC"
+        let object = String(decoding: artifact.bytes, as: UTF8.self)
+        #expect(object.contains(symbol + "\0") == (model == required))
+        if model == required {
+            #expect(notes.isEmpty)
+        } else {
+            #expect(notes.count == 1)
+            let note = try #require(notes.first)
+            #expect(note.file == "Conversion.swift")
+            #expect(note.message.contains("Revision.init(packet:) has no Swift entry point"))
+            #expect(note.message.contains(symbol))
+        }
     }
 }
 
