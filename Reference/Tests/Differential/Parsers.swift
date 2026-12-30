@@ -60,6 +60,51 @@ private func compare(_ files: [SourceFile], configuration: Configuration = .init
     #expect(bytes == expected)
 }
 
+@Test func delimitedStrings() throws {
+    let source = ###"""
+        #if os(Linux)
+        public func read(_ name: String?) -> String {
+            """
+            “\(name ?? "the agent")” #if //
+              \("inner \(")")")…
+
+            #endif
+            /* \u{1f642} "quoted" \
+            text
+            """
+        }
+        public func raw(_ x: String) -> String { #"“\#(x)” // /* #if \n"# }
+        public func hashes(_ x: String) -> String {
+            ##"""
+            \#(literal) \##(x) \##n
+            """##
+        }
+        public func nested(_ x: String) -> String {
+            "π" + "\("…\(x)”)") /* // #if"
+        }
+        #else
+        let disabled = "\(")") // #if"
+        #endif
+        """###
+    let file = SourceFile(name: "Strings.swift", source: source)
+    let a = ConditionalParser(NativeParser(), os: "Linux", architecture: "arm64")
+    let b = ConditionalParser(SwiftSyntaxParser(), os: "Linux", architecture: "arm64")
+    let native = try a.parse(file)
+    let reference = try b.parse(file)
+    #expect(snapshot(native) == snapshot(reference))
+    let module = NativeModule("Lines", runtime: true)
+    let left = try Compiler(parser: a, module: module).compile(source, to: .arm64(.linux))
+    let right = try Compiler(parser: b, module: module).compile(source, to: .arm64(.linux))
+    #expect(left == right)
+    for parser in [a, b] {
+        for literal in ["\"\"\"x\n\"\"\"", "\"\"\"\nx\"\"\"", "\"\"\"\n x\n  \"\"\"",
+                        "\"\"\"\n  alpha\n \n  beta\n  \"\"\"", "\"\"\"\nx\\\n\"\"\"", "#\"unterminated\""] {
+            let bad = SourceFile(name: "Bad.swift", source: "func f() -> String { " + literal + " }")
+            #expect(throws: CompilerDiagnostic.self) { try parser.parse(bad) }
+        }
+    }
+}
+
 @Test func examples() throws {
     let directory = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent()

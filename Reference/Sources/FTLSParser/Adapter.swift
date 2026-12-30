@@ -326,8 +326,17 @@ private struct Adapter: ~Copyable {
               let literal = binding.initializer?.value else { return false }
         let string = literal.is(StringLiteralExprSyntax.self)
         if let text = literal.as(StringLiteralExprSyntax.self) {
-            guard text.openingPounds == nil, text.openingQuote.text == "\"",
-                  !text.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) else { return false }
+            guard !text.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) else { return false }
+            if text.openingPounds != nil || text.openingQuote.text == "\"\"\"" {
+                let value = try expr(literal)
+                let body = tree.append(.block, at: literal.offset, children: [value])
+                tree.storedGetterOffsets.insert(n.offset)
+                tree.functions.append(Function(name: n.identifier.text, offset: n.offset, parameters: [],
+                    result: binding.typeAnnotation.map { spelling($0.type) } ?? "String", body: body, owner: owner,
+                    kind: .typeGetter, endOffset: literal.endPositionBeforeTrailingTrivia.utf8Offset,
+                    isPublic: v.modifiers.contains { $0.name.text == "public" }))
+                return true
+            }
         } else if !literal.is(IntegerLiteralExprSyntax.self) {
             let value = try expr(literal)
             if let access { tree.restrictions[n.offset] = access }
@@ -1124,8 +1133,23 @@ private struct Adapter: ~Copyable {
         }
         if let literal = e.as(StringLiteralExprSyntax.self) {
             tree.needsValues = true
-            guard literal.openingPounds == nil, literal.openingQuote.text == "\"" else {
-                throw error(literal, "expected a single-line quoted string")
+            if literal.openingPounds != nil || literal.openingQuote.text == "\"\"\"" {
+                var holes: [(range: Range<Int>, value: NodeID)] = []
+                for segment in literal.segments {
+                    if segment.is(StringSegmentSyntax.self) { continue }
+                    guard let hole = segment.as(ExpressionSegmentSyntax.self),
+                          hole.expressions.count == 1, let argument = hole.expressions.first, argument.label == nil,
+                          argument.trailingComma == nil, holes.count < 256 else {
+                        throw error(segment, "expected one interpolation expression")
+                    }
+                    let start = base + hole.backslash.offset
+                    let end = base + hole.rightParen.endPositionBeforeTrailingTrivia.utf8Offset
+                    holes.append((start..<end, try expr(argument.expression)))
+                }
+                let end = base + literal.endPositionBeforeTrailingTrivia.utf8Offset
+                return try tree.appendDelimitedString(in: (base + literal.offset)..<end,
+                    pounds: literal.openingPounds?.text.utf8.count ?? 0,
+                    multiline: literal.openingQuote.text == "\"\"\"", holes: holes)
             }
             if literal.segments.contains(where: { $0.is(ExpressionSegmentSyntax.self) }) {
                 var parts: [NodeID] = []

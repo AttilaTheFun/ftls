@@ -1,6 +1,6 @@
 struct Token {
     enum Kind {
-        case identifier, integer, floating, string, interpolated, symbol, oper, end
+        case identifier, integer, floating, string, delimitedString, interpolated, symbol, oper, end
     }
 
     var kind: Kind = .end
@@ -9,6 +9,13 @@ struct Token {
     var newline = false
     var leadingSpace = false
     var trailingSpace = false
+    var delimiter = StringDelimiter()
+}
+
+struct StringDelimiter {
+    var pounds = 0
+    var multiline = false
+    var width: Int { pounds + (multiline ? 3 : 1) }
 }
 
 /// The source buffer cannot outlive NativeParser.parse's withUTF8 closure.
@@ -158,19 +165,26 @@ struct Lexer: ~Copyable {
         return floating ? .floating : .integer
     }
 
-    private mutating func quoted() throws -> Token.Kind {
-        let start = position
-        position += 1
+    private func pounds(_ count: Int, after distance: Int) -> Bool {
+        for i in 0..<count where peek(distance + i) != 35 { return false }
+        return true
+    }
+
+    private mutating func quoted(_ delimiter: StringDelimiter, start: Int) throws -> Token.Kind {
         while position < bytes.count {
             switch peek() {
             case 34:
-                position += 1
-                return .string
-            case 10, 13: throw file.error(start, "unterminated string literal")
-            case 92:
-                position += 1
+                if (!delimiter.multiline || (peek(1) == 34 && peek(2) == 34)),
+                   pounds(delimiter.pounds, after: delimiter.multiline ? 3 : 1) {
+                    position += delimiter.width
+                    return delimiter.width == 1 ? .string : .delimitedString
+                }
+            case 10, 13:
+                if !delimiter.multiline { throw file.error(start, "unterminated string literal") }
+            case 92 where pounds(delimiter.pounds, after: 1):
+                position += 1 + delimiter.pounds
                 if peek() == 40 { position += 1; return .interpolated }
-                guard position < bytes.count, peek() != 10, peek() != 13 else {
+                guard position < bytes.count, delimiter.multiline || (peek() != 10 && peek() != 13) else {
                     throw file.error(start, "unterminated escape")
                 }
             default: break
@@ -182,12 +196,32 @@ struct Lexer: ~Copyable {
 
     /// Resume immediately after a parsed interpolation. The expression
     /// parser owns matching parentheses, including those in nested calls.
-    mutating func stringTail() throws -> Token {
+    mutating func stringTail(_ delimiter: StringDelimiter) throws -> Token {
         let start = position
-        position -= 1 // quoted skips the delimiter, here the closing ')'
-        let kind = try quoted()
+        let kind = try quoted(delimiter, start: start - 1)
         let text = "\"" + String(decoding: bytes[start..<position], as: UTF8.self)
-        return Token(kind: kind, text: text, offset: start - 1)
+        return Token(kind: kind, text: text, offset: start - 1, delimiter: delimiter)
+    }
+
+    /// The condition pass has no expression parser to resume a suspended
+    /// string. Match parentheses only in code, leaving quotes and comments
+    /// to the normal lexer, even in inactive branches.
+    mutating func skipInterpolations(_ first: Token) throws {
+        var frames = [(delimiter: first.delimiter, depth: 1)]
+        while let frame = frames.last {
+            let token = try next()
+            let i = frames.count - 1
+            if token.kind == .end { throw file.error(first.offset, "unterminated interpolation") }
+            if token.kind == .interpolated {
+                guard frames.count < 64 else { throw file.error(token.offset, "excessive string nesting") }
+                frames.append((token.delimiter, 1))
+            } else if token.text == "(" {
+                frames[i].depth += 1
+            } else if token.text == ")" {
+                if frame.depth > 1 { frames[i].depth -= 1 }
+                else if try stringTail(frame.delimiter).kind != .interpolated { frames.removeLast() }
+            }
+        }
     }
 
     mutating func next() throws -> Token {
@@ -197,6 +231,7 @@ struct Lexer: ~Copyable {
         if start == bytes.count { return Token(offset: start, newline: newline) }
         let c = peek()
         let kind: Token.Kind
+        var delimiter = StringDelimiter()
         if c == 36 && (peek(1) == 48 || peek(1) == 49) && !digit(peek(2)) && !letter(peek(2)) {
             position += 2
             kind = .symbol
@@ -205,8 +240,15 @@ struct Lexer: ~Copyable {
             kind = .identifier
         } else if digit(c) {
             kind = try number()
-        } else if c == 34 {
-            kind = try quoted()
+        } else if c == 34 || c == 35 {
+            while peek() == 35 { position += 1 }
+            if peek() == 34 {
+                delimiter = StringDelimiter(pounds: position - start, multiline: peek(1) == 34 && peek(2) == 34)
+                position = start + delimiter.width
+                kind = try quoted(delimiter, start: start)
+            } else {
+                kind = .symbol
+            }
         } else if c == 46 && peek(1) == 46 && (peek(2) == 60 || peek(2) == 46) {
             position += 3
             kind = .oper
@@ -232,6 +274,6 @@ struct Lexer: ~Copyable {
         let after = peek()
         let trailing = space(after) || after == 47 && (peek(1) == 47 || peek(1) == 42)
         return Token(kind: kind, text: text, offset: start, newline: newline,
-                     leadingSpace: start > previous, trailingSpace: trailing)
+                     leadingSpace: start > previous, trailingSpace: trailing, delimiter: delimiter)
     }
 }

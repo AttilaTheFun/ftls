@@ -1160,6 +1160,30 @@ struct Parser: ~Copyable {
         return e
     }
 
+    mutating func delimitedString() throws -> Expression {
+        let previous = beforeBlock
+        beforeBlock = false
+        defer { beforeBlock = previous }
+        let start = token.offset
+        let delimiter = token.delimiter
+        var holes: [(range: Range<Int>, value: NodeID)] = []
+        var height = 1
+        while token.kind == .interpolated {
+            guard holes.count < 256 else { throw error("too many interpolation segments") }
+            let slash = lexer.position - 2 - delimiter.pounds
+            try advance()
+            let part = try expression()
+            height = max(height, part.height + 1)
+            guard height <= 64, token.text == ")" else { throw error("expected one interpolation expression") }
+            holes.append((slash..<lexer.position, part.id))
+            token = try lexer.stringTail(delimiter)
+        }
+        let id = try tree.appendDelimitedString(in: start..<lexer.position, pounds: delimiter.pounds,
+                                                multiline: delimiter.multiline, holes: holes)
+        try advance()
+        return Expression(id: id, height: height)
+    }
+
     mutating func interpolation() throws -> Expression {
         let previous = beforeBlock
         beforeBlock = false
@@ -1182,7 +1206,7 @@ struct Parser: ~Copyable {
             height = max(height, part.height + 1)
             guard height <= 64, token.text == ")" else { throw error("expected one interpolation expression") }
             parts.append(tree.append(.argument, at: start + bytes.count, children: [part.id]))
-            token = try lexer.stringTail()
+            token = try lexer.stringTail(StringDelimiter())
         }
         try advance()
         return Expression(id: tree.append(.interpolation, at: offset, children: parts), height: height)
@@ -1224,8 +1248,9 @@ struct Parser: ~Copyable {
         let first = token
         let kind: Operation
         switch first.kind {
-        case .interpolated:
+        case .interpolated, .delimitedString:
             tree.needsValues = true
+            if first.delimiter.width > 1 { return try delimitedString() }
             return try interpolation()
         case .string:
             tree.needsValues = true

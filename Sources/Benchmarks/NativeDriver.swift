@@ -713,7 +713,30 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             return t.log
         }
         """
-    let library = order + "\n" + #"""
+    let literals = ###"""
+        public func traceOrderLines(_ name: String?) -> String {
+            """
+            Message “\(name ?? "the agent")”…
+              before \("nested \(name ?? "fallback")") after
+
+            #if false
+            // text /* not a comment
+            joined \
+            lines \t \u{1F642} "quotes" \\
+            """
+        }
+        public func traceOrderRaw(_ name: String) -> String {
+            ##"""
+            "quoted" \n \#(name) \##(name) #if true
+             \##n\##t \##("more \(name)") // /*
+            """##
+        }
+        public func traceOrderNested(_ name: String?) -> String {
+            "Text \("“\(name ?? "none")”") // /* #if \(")")"
+        }
+        """###
+    let common = order + "\n" + literals
+    let library = common + "\n" + #"""
         public func characterRange(_ bounds: String, _ closed: Bool) -> Bool {
             let slice = Substring(bounds)
             guard let lower = slice.first, let upper = slice.last else { return false }
@@ -979,8 +1002,14 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
             ownedCandidate(x, hit) ?? ownedFallback(x)
         }
         """#
-    let host = order.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
+    let host = common.replacingOccurrences(of: "traceOrder", with: "stockOrder") + "\n" + #"""
         import Foundation
+        for name: String? in [nil, "", "Ω", "🧑‍🚀", "a\nlonger string with quotes \" …"] {
+            precondition(traceOrderLines(name).utf8.elementsEqual(stockOrderLines(name).utf8))
+            precondition(traceOrderNested(name).utf8.elementsEqual(stockOrderNested(name).utf8))
+            let raw = name ?? "\\n"
+            precondition(traceOrderRaw(raw).utf8.elementsEqual(stockOrderRaw(raw).utf8))
+        }
         if let flag = CommandLine.arguments.dropFirst().first {
             if flag == "drop-count" {
                 // A negative drop count must trap before trying to read

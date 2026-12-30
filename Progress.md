@@ -4956,3 +4956,38 @@ a class and overriding subclass from a separate module. Both passed
 the native and independent Wasm checks. SwiftPM passed 242 tests.
 The reference suites passed 10 and 44. Both uncached Bazel targets
 and the separate worker test passed.
+
+### String scanning across conditional compilation
+
+The conditional compilation pass now matches interpolation parentheses
+and resumes the original delimiter, including inside disabled branches.
+This keeps literal `#if`, `//` and `/*` after an interpolation out of the
+directive and comment scanners. Both parsers preserve the original
+UTF-8 coordinates of expressions. They normalize raw and multiline
+literal segments after the closing delimiter fixes the indentation.
+A completely empty line may omit indentation. A whitespace-only line
+must have the full prefix.
+
+At Visor `a382febf`, all ten string failures now pass conditional
+scanning. The new first refusals are grouped below.
+
+| Next requirement | Files |
+|---|---|
+| View conformance | AgentScreen, ComposeSessionSheet, SessionExportSheet, SignInCodeSheet, SuperCompactSheet, VisorRootView |
+| Main-actor members | VisorFixture, View+AttachmentPickers |
+| Class declarations | SQLiteStorage, ProgressDownload |
+
+These were compiler probes against the existing FTLS partitions.
+Linked coverage remains 142 implementations and four declaration-only
+files out of 348. The last linked comparison passed 95 tests on each
+side, with 17 of 18 first reads matching and the same sign-in alert
+on read two. No headless application rebuild was used for this change.
+
+The 348 source hashes and ownership entries matched the original
+census. The other 192 first diagnostics stayed the same. All 20
+acceptance and rejection cases agreed with Swift 6.4.2 on Linux
+ARM64. The native client compared UTF-8 bytes with stock Swift for
+five inputs including nil, Unicode and embedded newlines. SwiftPM
+passed 246 tests, the reference suites passed 10 and 45, and both
+Bazel test targets and the separate worker test passed. Both drivers
+passed the correctness harness including independent Wasm execution.

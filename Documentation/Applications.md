@@ -396,6 +396,23 @@ Swift still reads and checks declarations from the FTLS sources, which
 limits potential build savings. The FTLS partition must compile on
 its own. A refusal fails the build.
 
+### Async witness forwarding
+
+The first candidate at Visor `a382febf` is a main-actor function forwarding
+two escaping callbacks to an async throwing requirement. The stock
+reference uses the unchanged VisorMicrophone protocol. Compare reference
+counts with the same forwarding source compiled by stock Swift. Check
+normal completion, error, cancellation before entry and during suspension,
+two simultaneous calls resumed in reverse order and a detached caller.
+Verify that the client references the async descriptor even under
+optimization. Cross-module optimization can remove the call.
+
+The private handoff for this pin retains the design in
+`ftls-async-forwarding-01.md`, the direct control in
+`ftls-visor-a382febf-witnesses/StockControl` and the forwarding reference in
+`ftls-visor-a382febf-census/StockForward`. Stock Swift compiled the
+asynchronous bodies in both controls.
+
 ### VisorClient with package dependencies
 
 For this extension alone, use a disposable checkout at

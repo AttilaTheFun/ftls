@@ -57,8 +57,17 @@ while these features are missing.
    in the caller's Swift interface. A [class-bound reader](Progress.md#class-bound-getters)
    can call `hasVPN` on VisorNetworkService. Compiling the containing
    AgentServerConnection still requires classes and stored services.
-   Before accepting asynchronous callbacks, verify ownership across
-   suspension on normal return, error and cancellation.
+   Prioritize the remaining VisorProtocol sources. After string lexing,
+   start static storage with VisorClient's SessionStarting. Tackle
+   ContainerDisk, ContainerBox and AgentProgramChoice before the larger
+   nested records and their JSON extensions. Verify all original source
+   paths and the absence of stock VisorProtocol objects in the final link.
+   Reassess VisorServices after that.
+
+   Defer async witness forwarding until classes can use it. The Visor
+   census found that 11 of 14 first async refusals depend on stock class
+   owners. Preserve the [callback test plan](Documentation/Applications.md#async-witness-forwarding)
+   for when those calls become reachable.
    For each new pin, [compare language modes](Progress.md#correction-to-the-mixed-visor-language-mode)
    across the original target, both mixed Swift actions, the FTLS action
    and its generated interface before comparing results.
