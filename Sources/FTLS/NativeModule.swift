@@ -207,6 +207,16 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     public let platform: ARM64Platform
     public let exports: [Export]
 
+    /// Names supplied by a dependency can shadow unqualified attributes.
+    func declaresType(_ type: String) -> Bool {
+        if rootClasses?.contains(where: { $0.name == type }) == true { return true }
+        if protocols?.contains(where: { $0.name == type }) == true { return true }
+        if rawEnums?.contains(where: { $0.name == type }) == true { return true }
+        if wordRecords?.contains(where: { $0.name == type }) == true { return true }
+        if unions?.contains(where: { $0.name == type }) == true { return true }
+        return exports.contains { $0.enumOwner == type }
+    }
+
     public init(name: String, platform: ARM64Platform, exports: [Export]) {
         self.init(name: name, platform: platform, exports: exports, rawEnums: [])
     }
@@ -231,6 +241,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if classes?.contains(where: { $0.mainActor == true }) == true { return 117 }
         if classes?.contains(where: \.hasLayout) == true { return 116 }
         if exports.contains(where: { $0.classOwner != nil }) { return 115 }
         if classes?.contains(where: { $0.mutable == true }) == true { return 114 }
@@ -752,12 +763,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }
-        if exports.contains(where: { $0.mainActor == true }) ||
+        if rootClasses?.contains(where: { $0.mainActor == true }) == true ||
+            exports.contains(where: { $0.mainActor == true }) ||
             protocols?.contains(where: { $0.mainActor || $0.hasCallbacks || $0.requirements.contains(where: \.isAsync) }) == true {
             text += "import _Concurrency\n"
         }
         for item in protocols ?? [] { text += item.declaration }
         for item in rootClasses ?? [] {
+            if item.mainActor == true { text += "@_Concurrency.MainActor " }
             let storage = item.fields
             let types = storage.map { $0.type == "Int" ? "Swift.Int" : "`\($0.type)`" }
             text += "final public class `\(item.name)` {\n"

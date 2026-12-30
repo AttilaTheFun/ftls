@@ -114,6 +114,7 @@ struct ValueIndex: Sendable {
     struct ClassEntry: Sendable {
         let module: String
         let item: RootClass
+        let local: Bool
         let metadata: Int
         let allocate: Int
         struct Field: Sendable {
@@ -427,6 +428,17 @@ struct ValueIndex: Sendable {
         let protocols = Dictionary(uniqueKeysWithValues: trees.flatMap(\.protocols).map { ($0.name, $0) })
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             try indexClassEntries(trees, module)
+            for tree in trees {
+                for (item, location) in zip(tree.rootClasses, tree.classOffsets) where item.mainActor == true {
+                    guard protocols["MainActor"] == nil, resolve("MainActor", file: tree.file.name) == nil,
+                          !module.dependencies.contains(where: { dep in
+                              tree.moduleImports.contains { tree.text($0) == dep.name }
+                                  && dep.declaresType("MainActor")
+                          }) else {
+                        throw tree.file.error(location.name, "cannot resolve shadowed @MainActor")
+                    }
+                }
+            }
         }
         for tree in trees {
             for ext in tree.publicExtensions where protocols[ext.owner] == nil {
@@ -649,8 +661,8 @@ struct ValueIndex: Sendable {
                     }
                     fields[field.name] = .init(type: field.type, getter: getter, setter: setter)
                 }
-                classes[item.name] = ClassEntry(module: owner, item: item, metadata: slot, allocate: slot + 1,
-                                                fields: fields)
+                classes[item.name] = ClassEntry(module: owner, item: item, local: owner == module.name,
+                                                metadata: slot, allocate: slot + 1, fields: fields)
                 types[item.name] = .object(item.name)
             }
         }
@@ -1085,6 +1097,9 @@ struct ValueIndex: Sendable {
 
     private mutating func declare(_ tree: FileTree, _ fn: Function) throws {
         var owner = resolve(fn.owner, file: tree.file.name)
+        if case .object(let name) = owner, classes[name]?.local == false {
+            throw tree.file.error(fn.offset, "unsupported extension member of imported class '\(name)'")
+        }
         if owner == nil, runtime, target == .arm64(.linux), fn.owner.hasPrefix("Array<"), fn.owner.hasSuffix(">"),
            fn.kind == .method {
             let item = String(fn.owner.dropFirst(6).dropLast())

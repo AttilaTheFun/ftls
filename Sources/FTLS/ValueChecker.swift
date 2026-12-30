@@ -77,6 +77,19 @@ final class ValueChecker {
 
     func resolve(_ name: String) -> ValueType? { index.resolve(name, owner: info.owner, file: tree.file.name) }
 
+    /// An isolated class gives its instance methods the main actor. A
+    /// synchronous caller cannot hop there. The same module may still
+    /// read immutable Sendable storage without entering the actor.
+    func checkIsolation(_ entry: ValueIndex.ClassEntry, reading field: ValueIndex.ClassEntry.Field? = nil,
+                        at id: NodeID) throws {
+        guard entry.item.mainActor == true else { return }
+        if info.function.kind == .finalMethod, index.classes[info.function.owner]?.item.mainActor == true,
+           localName == nil, !inDefault { return }
+        if let field, entry.local, field.setter == nil,
+           field.type == "Int" || index.classes[field.type]?.item.mainActor == true { return }
+        throw error(id, "access to '\(entry.item.name)' requires a @MainActor context")
+    }
+
     func allocate(_ type: ValueType) -> Value {
         let first = body.locals.count
         let lanes = index.lanes(type)
@@ -916,13 +929,14 @@ final class ValueChecker {
             tree[lhs].kind == .member && tree[id].kind == .reference ? local(tree.text(id))?.value : nil
         }
         if let receiver = parent, case .object(let owner) = receiver.type {
-            guard let field = index.classes[owner]?.fields[tree.text(lhs)],
+            guard let entry = index.classes[owner], let field = entry.fields[tree.text(lhs)],
                   let type = resolve(field.type), let setter = field.setter else {
                 throw error(lhs, "expected a mutable stored class property")
             }
             guard op == "=", localName == nil, !inDefault else {
                 throw error(lhs, "only direct class property assignment is supported")
             }
+            try checkIsolation(entry, at: lhs)
             try checkRead(receiver, at: base ?? lhs)
             let mark = temporaries.count
             let value = try require(rhs, type)

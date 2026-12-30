@@ -241,6 +241,8 @@ public struct RootClass: Codable, Equatable, Sendable {
     public let name: String
     public let field: String
     public let type: String
+    /// Absent for nonisolated classes and pre-isolation interfaces.
+    public let mainActor: Bool?
     /// Absent for immutable storage in existing module interfaces.
     public let mutable: Bool?
     public struct Field: Codable, Equatable, Sendable {
@@ -264,7 +266,7 @@ public struct RootClass: Codable, Equatable, Sendable {
     public var hasLayout: Bool { additional != nil || initializer != nil }
     public var validLayout: Bool {
         let storage = fields
-        guard mutable != false, additional?.isEmpty != true, storage.count <= 8,
+        guard mainActor != false, mutable != false, additional?.isEmpty != true, storage.count <= 8,
               Set(storage.map(\.name)).count == storage.count, parameters.count == storage.count,
               parameters.map(\.field).sorted() == Array(storage.indices),
               parameters.allSatisfy({ $0.label == "_" || Self.accepts($0.label) }) else { return false }
@@ -273,7 +275,7 @@ public struct RootClass: Codable, Equatable, Sendable {
 
     /// Shared check for the direct assignments recognized by both parsers.
     public init?(name: String, fields: [Field], arguments: [(label: String, name: String, type: String)],
-                 assignments: [(field: String, argument: String)]) {
+                 assignments: [(field: String, argument: String)], mainActor: Bool = false) {
         guard let first = fields.first, fields.count <= 8, fields.count == arguments.count,
               fields.count == assignments.count, Set(arguments.map(\.name)).count == fields.count else { return nil }
         var order: [Parameter] = []
@@ -284,6 +286,7 @@ public struct RootClass: Codable, Equatable, Sendable {
             order.append(Parameter(label: arg.label, field: slot))
         }
         self.name = name
+        self.mainActor = mainActor ? true : nil
         field = first.name
         type = first.type
         mutable = first.mutable ? true : nil
@@ -297,6 +300,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         self.field = field
         self.type = type
         self.mutable = mutable ? true : nil
+        mainActor = nil
         additional = nil
         initializer = nil
     }

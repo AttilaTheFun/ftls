@@ -231,6 +231,80 @@ func verifyClassFields(_ temp: URL, _ driver: String) throws {
     print("Class field checks passed")
 }
 
+func verifyMainActorFinalClasses(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("MainActorClasses")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    func write(_ name: String, _ source: String) throws {
+        try (source + "\n").write(toFile: path(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", """
+        @MainActor
+        public final class Counter {
+            public let start: Int
+            public var value: Int
+            public init(start: Int, value: Int) {
+                self.start = start
+                self.value = value
+            }
+            public func increment() -> Int {
+                value = value + 1
+                return value
+            }
+        }
+        """)
+    // A nonisolated function can read this Sendable let only in its defining module.
+    try write("Initial.swift", "public func initial(_ counter: Counter) -> Int { counter.start }")
+    try write("Access.swift", """
+        import Cells
+        @MainActor
+        public final class Controller {
+            public var step: Int
+            public init(_ step: Int) { self.step = step }
+            public func update(_ counter: Counter) -> Int {
+                counter.value = counter.value + step
+                return counter.increment()
+            }
+            public func make(_ n: Int) -> Counter { Counter(start: n, value: n) }
+        }
+        """)
+    try write("main.swift", """
+        import Cells
+        import Access
+        @MainActor @inline(never) func check(_ n: Int) {
+            let controller = Controller(3)
+            let counter = controller.make(n)
+            precondition(counter.start == n && counter.value == n)
+            precondition(controller.update(counter) == n + 4 && counter.value == n + 4)
+            controller.step = 1
+            counter.value = n + 10
+            precondition(controller.update(counter) == n + 12)
+            precondition(counter.increment() == n + 13 && initial(counter) == n)
+        }
+        for n in 0..<4096 { check(n) }
+        print("4096 MainActor final class passes")
+        """)
+    try checkClassModules(dir, driver, sources: ["Cells.swift", "Initial.swift"],
+                          expected: "4096 MainActor final class passes")
+    let flags = ["-swift-version", "6", "-parse-as-library", "-module-name", "Outside"]
+    for (member, source) in [
+        ("start", "public func read(_ c: Counter) -> Int { c.start }"),
+        ("value", "public func read(_ c: Counter) -> Int { c.value }"),
+        ("value", "public func write(_ c: Counter) -> Int { c.value = 42; return 0 }"),
+        ("increment", "public func call(_ c: Counter) -> Int { c.increment() }"),
+        ("init", "public func make() -> Counter { Counter(start: 0, value: 0) }"),
+    ] {
+        try write("Outside.swift", "import Cells\n" + source)
+        let outside = path("Outside.swift")
+        for headers in ["stock", "ftls"] {
+            try expectIsolationError(["swiftc"] + flags + ["-I", path(headers), "-typecheck", outside], member)
+        }
+        try expectIsolationError([driver, "--compatible", "--ftls-runtime"] + flags +
+            ["--ftls-import", path("ftls/Cells.ftlsmodule"), "-c", outside, "-o", path("Outside.o")], "Counter")
+    }
+    print("MainActor final class checks passed")
+}
+
 private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String) throws {
     func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
     let implementations = ["stock", "ftls"]

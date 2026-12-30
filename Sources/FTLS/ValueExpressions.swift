@@ -195,12 +195,13 @@ extension ValueChecker {
 
     private func classField(_ parent: Value, at id: NodeID) throws -> Value {
         let name = tree.text(id)
-        guard case .object(let owner) = parent.type, let entry = index.classes[owner]?.fields[name],
-              let field = resolve(entry.type) else {
+        guard case .object(let owner) = parent.type, let entry = index.classes[owner],
+              let property = entry.fields[name], let field = resolve(property.type) else {
             throw error(id, "unknown stored class property '\(name)'")
         }
+        try checkIsolation(entry, reading: property, at: id)
         push(parent)
-        body.code.append(.call(index.functions.count + entry.getter))
+        body.code.append(.call(index.functions.count + property.getter))
         let result = allocate(field)
         pop(result)
         if index.managed(field) { return try acceptOwned(result, at: id) }

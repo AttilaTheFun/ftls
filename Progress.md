@@ -5871,3 +5871,34 @@ static and default initialization, String and optional storage, restricted
 setters, dictionary lookups, record fields, optional closures and didSet.
 These probes leave the last audited link at 155 implementations and
 four descriptor-only files out of 348.
+
+### Synchronous MainActor classes on Linux ARM64
+
+Both parsers accept @MainActor on supported public final root classes.
+The constructor, mutable storage and methods require the main actor.
+A nonisolated function can read immutable Sendable storage in its own
+module. For these classes that means Int or another main-actor class.
+A read through that reference checks each access separately. A client
+in a different module must be isolated even to read the immutable field.
+Module interface 117 records the actor on the class and the generated
+Swift declaration names _Concurrency.MainActor. The class does not
+change the call ABI and these synchronous methods never hop executors.
+User deinitializers on isolated classes, imported class extensions and
+unresolved or shadowed attributes remain unsupported.
+
+Swift 6.4.2 accepted the local immutable Int read. Both compilers refused
+construction, method calls, mutable reads and writes from nonisolated
+callers, plus the immutable read from another module. Stock clients
+repeated those checks with each interface. Across both interfaces,
+both helpers, both providers and two optimization levels, 16 combinations
+ran 4,096 rounds each. The isolation-only edit test checks a dependent
+file and recovery. SwiftPM passed 282 compiler tests, ten inventory and
+61 differential tests, including 159 original sources. Both Bazel tests,
+the worker and independent ARM64 and Wasm checks with both drivers passed.
+
+In the unchanged VisorNotificationHandler at a382febf the first diagnostic
+is now at line 7, column 12 on static storage for shared. The class also
+needs default initialization, String and optional storage, restricted
+setters, private fields, NotificationTarget, dictionary operations,
+callbacks and didSet. This standalone check leaves the audited link at
+155 implementations plus four descriptor-only files of 348.

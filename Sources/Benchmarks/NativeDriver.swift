@@ -1208,6 +1208,7 @@ func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     try verifyClassDestruction(temp, driver)
     try verifyFinalMethods(temp, driver)
     try verifyClassFields(temp, driver)
+    try verifyMainActorFinalClasses(temp, driver)
     try verifyRawEnums(root, temp, driver)
     #endif
 }
@@ -1672,6 +1673,25 @@ private func verifyBorrowedGetter(_ temp: URL, _ driver: String) throws {
     print("Borrowed Bool witness checks passed")
 }
 
+func expectIsolationError(_ command: [String], _ name: String) throws {
+    let check = Process()
+    check.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    check.arguments = command
+    let errors = Pipe()
+    check.standardError = errors
+    try check.run()
+    let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+    check.waitUntilExit()
+    guard check.terminationReason == .exit, check.terminationStatus == 1,
+          message.split(separator: "\n").contains(where: { line in
+              guard let prefix = line.range(of: "error:") else { return false }
+              let diagnostic = line[prefix.upperBound...]
+              return diagnostic.contains(name) && diagnostic.lowercased().contains("actor")
+          }) else {
+        throw Failure("expected isolation error for \(name) from \(command): \(message)")
+    }
+}
+
 /// Check isolation in the producer, across the interface and in an
 /// independently compiled Swift witness. No executor hop is needed.
 private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Bool) throws {
@@ -1681,20 +1701,6 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
         let file = dir.appendingPathComponent(name)
         try source.write(to: file, atomically: true, encoding: .utf8)
         return file.path
-    }
-    func reject(_ command: [String], _ name: String) throws {
-        let check = Process()
-        check.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        check.arguments = command
-        let errors = Pipe()
-        check.standardError = errors
-        try check.run()
-        let message = String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        check.waitUntilExit()
-        guard check.terminationReason == .exit, check.terminationStatus == 1,
-              message.contains("error:"), message.contains(name), message.lowercased().contains("actor") else {
-            throw Failure("expected isolation error for \(name) from \(command): \(message)")
-        }
     }
     let constraint = classBound ? ": AnyObject" : ""
     let api = try write("Status.swift", """
@@ -1761,8 +1767,8 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
     for mode in ["5", "6"] {
         let flags = ["-swift-version", mode, "-parse-as-library", "-module-name", "Network"]
         let fast = [driver, "--compatible", "--ftls-runtime"] + flags
-        try reject(["swiftc"] + flags + ["-typecheck", api, bad], "online")
-        try reject(fast + ["-c", api, bad, "-o", dir.appendingPathComponent("bad.o").path], "Status")
+        try expectIsolationError(["swiftc"] + flags + ["-typecheck", api, bad], "online")
+        try expectIsolationError(fast + ["-c", api, bad, "-o", dir.appendingPathComponent("bad.o").path], "Status")
         for producer in ["stock", "ftls"] {
             let folder = dir.appendingPathComponent("\(producer)-\(mode)")
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -1778,7 +1784,7 @@ private func verifyIsolatedGetter(_ temp: URL, _ driver: String, classBound: Boo
                          "-module-name", "Network", "-o", binary])
             }
             let consumer = ["swiftc", "-swift-version", mode, "-parse-as-library", "-I", folder.path]
-            try reject(consumer + ["-typecheck", off], "active")
+            try expectIsolationError(consumer + ["-typecheck", off], "active")
             let models = folder.appendingPathComponent("Models").path
             try run(consumer + ["-module-name", "Models", "-emit-module", "-emit-module-path",
                                 models + ".swiftmodule", "-c", model, "-o", models + ".o"])

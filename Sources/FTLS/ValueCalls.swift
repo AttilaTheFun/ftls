@@ -82,6 +82,9 @@ extension ValueChecker {
             throw error(id, "incorrect argument count or labels for '\(name)'")
         }
         if let api = item.referenceAPI {
+            if let owner = api.classOwner, let entry = index.classes[owner] {
+                try checkIsolation(entry, at: id)
+            }
             let inputs = try zip(args, api.parameters).map { arg, name -> Value in
                 guard let type = resolve(name) else { throw error(id, "unknown imported parameter type '\(name)'") }
                 return try require(arg.value, type)
@@ -168,6 +171,7 @@ extension ValueChecker {
                 return try callLocal(fn, inputs, at: id)
             }
             if let entry = index.classes[name] {
+                try checkIsolation(entry, at: id)
                 let storage = entry.item.fields, parameters = entry.item.parameters
                 guard args.map(\.label) == parameters.map(\.label), resolve(name) == .object(name) else {
                     throw error(id, "unsupported class initializer '\(name)'")
@@ -1324,6 +1328,9 @@ extension ValueChecker {
                   at id: NodeID) throws -> Value {
         let callee = index.functions[slot]
         guard visible(callee) else { throw error(id, "inaccessible member") }
+        if callee.function.kind == .finalMethod, let entry = index.classes[callee.function.owner] {
+            try checkIsolation(entry, at: id)
+        }
         guard callee.receiver == base?.type,
               inputs.elementsEqual(callee.parameters, by: { $0.type == $1.type }),
               !callee.mutates || writeback?.type == callee.receiver else {
