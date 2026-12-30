@@ -5331,6 +5331,42 @@ ARM64 and Wasm checks and the persistent worker passed its
 toolchain test. The linked VisorHeadless count is unchanged
 pending a separate application run.
 
+### All 135 VisorProtocol files in a standalone object
+
+On Linux ARM64 at Visor `a382febf`, a single FTLS invocation took
+all 135 original source paths and emitted one VisorProtocol
+object plus a textual Swift interface. The two additions were
+`ServerControls.swift` and `ServerControls+JSON.swift`. Interfaces
+107–109 cover optional direct records holding a String and one or
+two String arrays, optional nested records whose spare String
+follows integer fields, and static methods that take one or two
+Ints and return String?. Stored property symbols preserve each
+component of a nested owner.
+
+Three stock Swift clients used the stock module and object as
+the control. Each client then used the stock declarations with
+the FTLS object, followed by the FTLS interface imported by
+stock Swift with the same FTLS object. The two FTLS links used
+the FTLS runtime. At both `-Onone` and `-O`, output matched for
+384 ServerControls cases, 320 ContainerStatus cases and 384
+ContainerAgentProgram cases. The controls client checked nested
+settings, box mutations, limits, defaults, rejection of invalid
+input and JSON round trips. The 12 FTLS link maps show no
+stock VisorProtocol object. No executable had a writable and
+executable load segment.
+
+The clients cover a subset of Swift symbols. The stock
+object also defines field initialization, default argument and
+other compiler helpers absent from the FTLS symbol list. Stock
+Swift still compiled each client and imported the declarations.
+The VisorHeadless link and module emission require a separate
+Bazel audit before counting application coverage.
+
+SwiftPM passed 266 tests. All ten inventory and 54 differential
+tests passed, including both parsers on 135 original files.
+The ARM64 and Wasm correctness checks passed. A separate record
+fixture matched on 1,112 cases per configuration.
+
 ### AgentProgramChoice in VisorHeadless
 
 At Visor `a382febf` on Linux ARM64 with Swift 6.4.2, the Bazel

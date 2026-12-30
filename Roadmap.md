@@ -76,9 +76,10 @@ while these features are missing.
    boundary in a standalone mixed module. Keep this separate from
    the linked application count. The [ContainerAgentProgram check](Progress.md#containeragentprogram-in-the-protocol-module)
    brings that standalone module to 131 of 135. The [ContainerStatus check](Progress.md#containerstatus-in-the-protocol-module)
-   reaches 133 of 135. Finish ServerControls and its JSON
-   extension. Verify all original source paths and
-   the absence of stock VisorProtocol objects in the final link.
+   reaches 133 of 135. [ServerControls and its JSON extension](Progress.md#all-135-visorprotocol-files-in-a-standalone-object)
+   complete the standalone object. Verify all 135 original paths
+   under Bazel and the absence of stock VisorProtocol objects in
+   the application link. Audit stock module emission separately.
    Reassess VisorServices after that.
 
    Defer async witness forwarding until classes can use it. The Visor
