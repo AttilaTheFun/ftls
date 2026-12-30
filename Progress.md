@@ -5213,3 +5213,35 @@ two settings formats. All 108 encoded outputs matched byte for byte.
 The caller also checked that changing the admin container preserved
 the default container's choices. This exercises the settings subset
 in isolation. It adds no files to the VisorHeadless coverage count.
+
+### AgentProgramChoice in VisorHeadless
+
+At Visor `a382febf` on Linux ARM64 with Swift 6.4.2, the Bazel
+comparison used the same 1,428 Swift inputs as the ContainerBox run.
+Only `AgentProgramChoice.swift` changed compilers. FTLS supplied
+127 of 135 VisorProtocol files and **146 implementations plus four
+descriptor-only files out of 348** across the app. The stock primary
+object left the link, reducing the direct application object count
+from 204 to 203. Stock Swift still emitted all nine Visor modules.
+The five mixed modules used Swift 5 language mode throughout.
+
+The FTLS VisorProtocol object and both headless executables defined
+all seven checked symbols. No other direct application object had an
+undefined reference to the type. That leaves calls within the same
+object and indirect calls unmeasured. The independent Bazel client
+called the initializer and equality function directly in both builds
+and matched the standalone client's 177 outputs. Four other clients
+matched on 152 general outputs, 76 status JSON cases, 43 box and
+session cases and four protocol calls.
+
+Both builds ran **83** tests, skipped **12** and failed **0**.
+The 42 feature map, 30 chat, six message cache and five client
+protocol passes matched by name. The 34 argument rows and the
+[12 skipped checks and reasons](#containerbox-in-visorheadless)
+also matched. All 18 first screen reads, 13 static screens and
+ten named phases agreed. Separate launches for Inspector, model
+refusal and sign-in reached the expected states on their first
+reads in both builds.
+
+The headless link still does not require the internal `Envelope.json`
+entry point. FTLS continues to diagnose that missing getter.
