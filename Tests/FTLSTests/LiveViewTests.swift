@@ -161,6 +161,52 @@ private let probe = #"""
     }
     """#
 
+@Test func snapshotActionMethods() throws {
+    let compiler = Compiler.snapshotView()
+    func screen(_ calls: String, _ methods: String) -> String {
+        probe.replacingOccurrences(of: "count += 1; ready = !ready", with: calls)
+            .replacingOccurrences(of: "var body: some View {", with: "\(methods)\nvar body: some View {")
+    }
+    let direct = try compiler.compile(probe)
+    let nested = """
+        private func advance() { bump(); flip() }
+        private func flip() -> Void { ready = !ready }
+        private func bump() { count += 1 }
+        """
+    #expect(try compiler.compile(screen("advance()", nested)) == direct)
+    let twice = probe.replacingOccurrences(of: "Button(\"Next\")", with:
+        "Button(\"First\") { count += 1; ready = !ready }\nButton(\"Next\")")
+    let shared = screen("advance()", nested).replacingOccurrences(of: "Button(\"Next\")", with:
+        "Button(\"First\") { advance() }\nButton(\"Next\")")
+    #expect(try compiler.compile(shared) == compiler.compile(twice))
+    for (calls, methods, message) in [
+        ("advance(1)", nested, "without arguments"),
+        ("advance(); bump()", nested, "one assignment"),
+        ("advance()", "private func advance() { advance() }", "recursive action"),
+        ("advance()", "private func advance() { b() }\nprivate func b() { advance() }", "recursive action"),
+        ("advance()", "private func advance() { missing() }", "expected one assignment"),
+        ("advance()", "private func advance() { count = ready }", "scalar expression"),
+        ("advance()", "private func advance() {}", "number of state updates"),
+        ("advance(1)", "private func advance(_ n: Int) { count += n }", "parameters are unsupported"),
+        ("count += 1", nested, "unreferenced view helper")
+    ] {
+        do {
+            _ = try compiler.compile(screen(calls, methods))
+            Issue.record("accepted \(calls) with \(methods)")
+        } catch {
+            #expect(String(describing: error).contains(message))
+        }
+    }
+    func chain(_ count: Int) -> String {
+        (0..<count).map { i in
+            let body = i == count - 1 ? "count += 1; ready = !ready" : "step\(i+1)()"
+            return "private func step\(i)() { \(body) }"
+        }.joined(separator: "\n")
+    }
+    #expect(try compiler.compile(screen("step0()", chain(32))) == direct)
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(screen("step0()", chain(33))) }
+}
+
 @Test func snapshotEdits() throws {
     let compiler = Compiler.snapshotView()
     var session = compiler.makeSession()

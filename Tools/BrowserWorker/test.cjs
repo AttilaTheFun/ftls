@@ -2360,6 +2360,17 @@ struct Probe: View {
                 check(g.ftls_action3_0() === 3 && cell(8448) === 2n && cell(8456) === 0n);
                 const edited = await compile(source.replace("Next","Advance"));
                 check(edited.render()[0] === before[0]);
+                const methods = source.replace("count += 1; ready = !ready", "advance()")
+                    .replace(/}\s*$/, `
+    private func advance() { bump(); ready = !ready }
+    private func bump() { count += 1 }
+}`);
+                const delegated = await compile(methods);
+                check(delegated.render()[0] === before[0]);
+                check(delegated.g.ftls_action3_0() === 3);
+                check(delegated.cell(8448) === 1n && delegated.cell(8456) === 1n);
+                const cycle = await compiler.compile(methods.replace("bump();", "advance();"), {sharedView:3});
+                check(cycle.diagnostic && delegated.render()[0] === before[0]);
                 const low = await compile(source,2);
                 let trapped = false;
                 try { low.g.ftls_action3_0(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }

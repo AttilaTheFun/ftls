@@ -261,7 +261,7 @@ public struct FileTree: Sendable {
         public struct Helper: Sendable {
             public enum Kind: Sendable { case method, getter, view }
             public let kind: Kind
-            public enum Result: Sendable { case view, dimension, integer }
+            public enum Result: Sendable { case view, dimension, integer, action }
             public let result: Result
             public var returnsDimension: Bool { result == .dimension }
             public let colorGetters: [(name: String, body: NodeID)]
@@ -269,6 +269,7 @@ public struct FileTree: Sendable {
             public let body: NodeID
         }
         public internal(set) var helpers: [String: Helper] = [:]
+        public internal(set) var usedActionBodies: Set<NodeID> = []
         public let modifiers: [String: (method: Modifier, option: Int)]
         public internal(set) var updates: [Range<Int>] = []
         public internal(set) var dimensions: [(name: String, value: NodeID)] = []

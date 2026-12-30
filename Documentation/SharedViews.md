@@ -61,8 +61,18 @@ The screen can declare computed properties and methods returning
 Each child needs explicit stored input types followed by a single
 `body`. A helper returns one view, implicitly or with `return`.
 Use at most 64 distinct helper names and 32 inputs per declaration.
-Overloading, recursion, unused helpers, additional state owners and
-helper-defined actions are unsupported. Keep buttons on the root screen.
+Keep buttons on the root screen. Overloading, recursion, unused
+helpers and additional state owners are unsupported.
+
+A root button action can call a screen method such as `reset()`
+with no parameters and an omitted or explicit `Void` result. These
+methods can call one another directly. The compiler expands calls
+in statement order and checks the combined action, including the
+one-write-per-slot limit. Each screen permits 1024 action calls
+across all expanded buttons, with at most 32 active methods.
+There are no extra exports or host callbacks. Passing arguments,
+returning early and calling an action while rendering are unsupported.
+
 A screen allows 32 active helper expansions and 1024 calls in total,
 including methods that return dimensions. Expanded views also count
 toward the ordinary builder depth, operation and output limits.

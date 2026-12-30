@@ -4117,3 +4117,13 @@ array and an append beyond capacity. Clean verification is pending.
 
 This covers the shape of the free-cell list used by Game2048. The
 standalone probe does not run the view's spawn method or reset action.
+
+### Snapshot action methods
+
+A root button can call a parameterless screen method. Calls expand
+before state-write checks, with source locations retained for errors.
+The regression cases compare the resulting Wasm with inline actions,
+including two buttons calling the same method. Verification is pending.
+
+This is a prerequisite for resetGame. The full method needs further
+work, including calls with arguments and repeated writes to state.
