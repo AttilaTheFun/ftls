@@ -20,6 +20,7 @@ struct EnumDescriptor: Sendable {
 /// The object writer keeps its six original sections and appends each of these
 /// sections and its relocation table. No target addresses are known here.
 struct ELFMetadata {
+    typealias IdentityGetter = (offset: Int, slot: Int, signature: Signature)
     private enum Section: Int, CaseIterable {
         case descriptors, metadata, typeRefs, fields, registrations, conformances, associations, caches, protocols
 
@@ -372,7 +373,7 @@ struct ELFMetadata {
     }
 
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord], protocols: [ProtocolDecl],
-                       initializers: [String: (Int, Signature)], identityGetters: [String: Int],
+                       initializers: [String: (Int, Signature)], identityGetters: [String: IdentityGetter],
                        descriptionGetters: [String: Int], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int, needsRecordTable: Bool) throws {
         guard needsRecordTable || !owners.isEmpty || !records.isEmpty || !protocols.isEmpty else {
@@ -1363,7 +1364,7 @@ extension ELFMetadata {
             recordMethod(name, start, text.count, strings: &strings)
             return
         }
-        if member.usesStringLayout {
+        if member.usesStringLayout && !(member.form == .optionalText && owner.embedded != nil) {
             stringMethod(member, owner: owner, records: records, name: name, slot: slot, text: &text, strings: &strings)
             return
         }
@@ -1375,7 +1376,7 @@ extension ELFMetadata {
         case .testWrapped: result = nil; count = 4; boolean = false
         case .recordGetter(let type): result = records[type]; count = 0; boolean = false
         case .lookupWrapped(_, _, let type): result = records[type]; count = 2; boolean = false
-        case .datedPredicate, .recordQuery: result = nil; count = 0; boolean = false
+        case .datedPredicate, .recordQuery, .optionalText: result = nil; count = 0; boolean = false
         case .listGetter, .renderText, .recordInt, .recordDouble, .recordBool, .recordText: result = nil; count = 0; boolean = false
         case .predicate: result = nil; count = 1; boolean = false
         case .applying: result = owner; count = 1; boolean = false
@@ -2267,7 +2268,10 @@ extension ELFMetadata {
                 (record.isString($0) && !record.isNullableString($0))
         })
         let spare = record.directPair ? 2 : record.hasPayload ? 1 :
-            (required ?? nullable).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
+            (required ?? nullable).map { field in
+                let within = record.embeddedField(field)?.spareOffset ?? (record.isList(field) ? 0 : 8)
+                return (record.offset(field) + within) / 8
+            }
         let get = text.count
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)
@@ -2315,7 +2319,7 @@ extension ELFMetadata {
     }
 
     private mutating func emit(_ record: WordRecord, module: String, getTag: Int, storeTag: Int,
-                               identityGetter: Int?, descriptionGetter: Int?, text: inout Bytes, strings: inout Bytes) throws {
+                               identityGetter: IdentityGetter?, descriptionGetter: Int?, text: inout Bytes, strings: inout Bytes) throws {
         guard let prefix = SwiftSymbol.recordContext(module: module, name: record.name, enumParent: record.enumParent == true) else {
             throw SourceFile(name: module, source: "").error(0, "cannot encode struct name")
         }
@@ -2383,7 +2387,7 @@ extension ELFMetadata {
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
         parts[fields].data.words(0, 12 << 16, count)
         var rawGetter: Int?
-        var idGetter = identityGetter, descriptionGetter = descriptionGetter
+        var idGetter = identityGetter?.offset, descriptionGetter = descriptionGetter
         for (i, field) in record.fields.enumerated() {
             guard let base = SwiftSymbol.recordContext(module: module, name: record.name, member: field, enumParent: record.enumParent == true) else {
                 throw SourceFile(name: module, source: "").error(0, "unsupported stored property symbol")
@@ -2779,7 +2783,14 @@ extension ELFMetadata {
             var concreteGetter = idGetter
             if record.identity == .computed,
                let symbol = SwiftSymbol.recordContext(module: module, name: record.name, member: "id") {
-                if record.indirect {
+                if record.embedded != nil, let identityGetter {
+                    // Expand the whole borrowed receiver, including nested
+                    // fields, just as for any other computed String property.
+                    concreteGetter = text.count
+                    managedMethod(.init(recordText: "id"), signature: identityGetter.signature,
+                                  owner: record, records: [:], name: symbol + "SSvg",
+                                  slot: identityGetter.slot, text: &text, strings: &strings)
+                } else if record.indirect {
                     concreteGetter = text.count
                     let frame = (max(0, record.internalWords - 8) + 2) & ~1
                     text.words(0xd10003ff | (frame << 13), 0xf90003fe | ((frame - 1) << 10))

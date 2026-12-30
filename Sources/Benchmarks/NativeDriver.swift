@@ -1719,6 +1719,32 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             }
         }
 
+        public struct VersionList: Equatable, Sendable {
+            public var current: String?
+            public var history: [String]
+            public var chosen: String?
+            public init(current: String?, history: [String], chosen: String?) {
+                self.current = current
+                self.history = history
+                self.chosen = chosen
+            }
+        }
+        public enum CatalogKind: String, Sendable { case first, second }
+        public struct CatalogEntry: Identifiable, Equatable, Sendable {
+            public var kind: CatalogKind
+            public var versions: VersionList
+            public var previous: String?
+            public var tested: String
+            public var active = false
+            public var count = 0
+            public init(kind: CatalogKind, versions: VersionList, tested: String) {
+                self.kind = kind
+                self.versions = versions
+                self.tested = tested
+            }
+            public var id: String { kind.rawValue }
+            public var inUse: String? { versions.chosen ?? versions.current }
+        }
         public enum Packet: Equatable { case empty, count(Int), text(String) }
         public struct Roster: Codable, Equatable {
             public var before: [String]
@@ -1831,6 +1857,23 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition((values[2] == values[3]) == expected)
             let any: Any = x
             precondition(((any as! T) == y) == expected)
+        }
+        @inline(never) func catalogID<T: Identifiable>(_ item: T) -> String where T.ID == String { item.id }
+        for label in ["", "🌿", String(repeating: "α", count: 100)] {
+            for current: String? in [nil, label] {
+                let versions = VersionList(current: current, history: [label], chosen: nil)
+                let item = CatalogEntry(kind: .first, versions: versions, tested: label)
+                let erased: any Identifiable<String> = item
+                precondition(erased.id == "first" && item[keyPath: \.id] == "first" && item.inUse == current)
+                check(item.versions, versions, true)
+                var copy = item
+                copy.kind = .second
+                copy.versions.history.append(label)
+                copy.versions.chosen = "replacement"
+                check(item, copy, false)
+                precondition(catalogID(copy) == "second" && copy.inUse == "replacement")
+                precondition(item.versions == versions && copy.versions.history.count == 2)
+            }
         }
         precondition(MemoryLayout<Reading>.size == 28 && MemoryLayout<Reading>.stride == 32)
         precondition(Roster(packet: .empty) == nil && Roster(packet: .count(7)) == nil)

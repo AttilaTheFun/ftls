@@ -1515,6 +1515,32 @@ func applicationSources() throws {
                 return "Showing \(count) sample\(count == 1 ? "" : "s")"
             }
         }
+        public struct VersionList: Equatable, Sendable {
+            public var current: String?
+            public var history: [String]
+            public var chosen: String?
+            public init(current: String?, history: [String], chosen: String?) {
+                self.current = current
+                self.history = history
+                self.chosen = chosen
+            }
+        }
+        public enum CatalogKind: String, Sendable { case first, second }
+        public struct CatalogEntry: Identifiable, Equatable, Sendable {
+            public var kind: CatalogKind
+            public var versions: VersionList
+            public var previous: String?
+            public var tested: String
+            public var active: Bool = false
+            public var count: Int = 0
+            public init(kind: CatalogKind, versions: VersionList, tested: String) {
+                self.kind = kind
+                self.versions = versions
+                self.tested = tested
+            }
+            public var id: String { kind.rawValue }
+            public var inUse: String? { versions.chosen ?? versions.current }
+        }
         public enum Packet: Equatable { case empty, count(Int), text(String) }
         public struct Roster: Codable, Equatable {
             public var before: [String]

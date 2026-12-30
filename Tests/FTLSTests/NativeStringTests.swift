@@ -2519,6 +2519,62 @@ func payloadGetterWidths(_ width: Int) throws {
     }
 }
 
+@Test func identifiedManagedChild() throws {
+    let model = """
+        public struct VersionList: Equatable, Sendable {
+            public var current: String?
+            public var history: [String]
+            public var chosen: String?
+            public init(current: String?, history: [String], chosen: String?) {
+                self.current = current
+                self.history = history
+                self.chosen = chosen
+            }
+        }
+        public enum CatalogKind: String, Sendable { case first, second }
+        public struct CatalogEntry: Identifiable, Equatable, Sendable {
+            public var kind: CatalogKind
+            public var versions: VersionList
+            public var previous: String?
+            public var tested: String
+            public var active = false
+            public var count = 0
+            public init(kind: CatalogKind, versions: VersionList, tested: String) {
+                self.kind = kind
+                self.versions = versions
+                self.tested = tested
+            }
+            public var id: String { kind.rawValue }
+            public var inUse: String? { versions.chosen ?? versions.current }
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Model", runtime: true))
+    var session = compiler.makeSession()
+    for identified in [false, true] {
+        let source = identified ? model : model.replacingOccurrences(of: "Identifiable, ", with: "")
+            .replacingOccurrences(of: "public var id: String { kind.rawValue }", with: "")
+            .replacingOccurrences(of: "public var inUse: String? { versions.chosen ?? versions.current }", with: "")
+        session.update(SourceFile(name: "Catalog.swift", source: source))
+        _ = try session.compile(to: .arm64(.linux))
+        let current = session.moduleInterface
+        let api = try #require(current)
+        #expect(api.version == (identified ? 104 : 103))
+        let declarations = try api.swiftDeclarations()
+        #expect(declarations.contains("Identifiable") == identified)
+        #expect(declarations.contains("inUse") == identified)
+        let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+        for (old, new) in [("\"version\":\(api.version)", "\"version\":102"),
+                           ("\"spareOffset\":16", "\"spareOffset\":0"),
+                           ("\"spareOffset\":16", "\"spareOffset\":-8")] {
+            let invalid = json.replacingOccurrences(of: old, with: new)
+            #expect(invalid != json)
+            let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+            #expect(throws: CompilerDiagnostic.self) { try decoded.swiftDeclarations() }
+        }
+    }
+}
+
 @Test func directListPayloadProjections() throws {
     let model = """
         public enum Packet: Equatable { case empty, count(Int), text(String) }

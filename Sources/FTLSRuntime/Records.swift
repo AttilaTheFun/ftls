@@ -345,7 +345,8 @@ private struct RecordShape {
     }
     var spareOffset: Int? {
         guard let i = (0..<count).first(where: { code($0) == 4 || code($0) == 7 || code($0) == 15 }) else { return nil }
-        return offset(i) + (string(i) || code(i) == 15 ? 8 : 0)
+        if code(i) == 15 { return child(i)?.spareOffset.map { offset(i) + $0 } }
+        return offset(i) + (string(i) ? 8 : 0)
     }
     var optionalSize: Int { size + (spareOffset == nil ? 1 : 0) }
     func present(_ field: UnsafeRawPointer) -> Bool {

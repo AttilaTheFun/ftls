@@ -95,6 +95,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             form = .staticString
         }
 
+        init(recordText: String) {
+            name = recordText
+            form = .recordText
+        }
+
         init?(pair info: Callable, array: Bool) {
             guard info.function.isPublic, !info.function.isThrowing, info.parameters.count == 1,
                   let p = info.parameters.first, p.type == .string, p.defaultValue == nil else { return nil }
@@ -293,7 +298,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             guard record.embedded != nil, info.parameters.allSatisfy({ $0.defaultValue == nil }) else { return nil }
             if record.indirect && record.usesTable && record.internalWords <= 248 && !info.function.isThrowing {
-                if info.function.kind == .getter && info.result == .string {
+                if info.function.kind == .getter && info.result == .string &&
+                    (info.function.name != "id" || record.identity == nil) {
                     form = .recordText
                     return
                 }
@@ -611,6 +617,7 @@ struct WordRecord: Codable, Equatable, Sendable {
     // can include byte-sized flags and words interleaved with Strings.
     var optionalTextReceiver: Bool {
         if stringLayout || scalarFlags != nil || directStringLists { return true }
+        if embedded != nil && usesTable && indirect && internalWords <= 240 { return true }
         return indirect && parentName == nil && isString(0) && !isNullableString(0) && internalWords <= 240 &&
             fields.indices.allSatisfy { isString($0) || isList($0) || isBool($0) || spelling($0) == "Int" }
     }
@@ -710,6 +717,9 @@ struct WordRecord: Codable, Equatable, Sendable {
         var table: [UInt32]?
         var required: Bool?
         var floatingLanes: [Int]?
+        // Required children historically began with a nonoptional String.
+        // A different spare reference needs its actual byte offset.
+        var spareOffset: Int?
         var direct: Bool { shape == 0 && table == nil }
         var inputWords: Int { lanes + (required == true ? 0 : 1) }
         var needsStoredInitialization: Bool {
@@ -792,8 +802,18 @@ struct WordRecord: Codable, Equatable, Sendable {
 
     func embedding(at index: Int, required: Bool = false) -> Embedded? {
         if usesTable || required {
-            guard hasCoders || (required && parentName != nil), managed != nil, indirect, isString(0), !isNullableString(0),
-                  internalWords <= 240, size <= 2048 else { return nil }
+            guard managed != nil, indirect, internalWords <= 240, size <= 2048 else { return nil }
+            let spare: Int
+            if required, !hasCoders, parentName == nil, equatable,
+               fields.indices.allSatisfy({ isString($0) || isList($0) }),
+               let first = fields.indices.first(where: {
+                   (isString($0) && !isNullableString($0)) || (isList($0) && !isOptionalList($0))
+               }) {
+                spare = offset(first) + (isList(first) ? 0 : 8)
+            } else {
+                guard hasCoders || (required && parentName != nil), isString(0), !isNullableString(0) else { return nil }
+                spare = 8
+            }
             var floats: [Int] = []
             var cursor = required ? 0 : 1
             for i in fields.indices {
@@ -808,7 +828,8 @@ struct WordRecord: Codable, Equatable, Sendable {
                 }
             }
             return Embedded(index: index, type: name, shape: 0, size: size, lanes: internalWords,
-                            table: tableWords, required: required ? true : nil, floatingLanes: floats)
+                            table: tableWords, required: required ? true : nil, floatingLanes: floats,
+                            spareOffset: spare == 8 ? nil : spare)
         }
         if managed == nil, optional == 0, (1...3).contains(fields.count), hasCoders {
             return Embedded(index: index, type: name, shape: 0, size: 8 * fields.count + 1, lanes: fields.count)
@@ -1226,6 +1247,7 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         let simpleMembers = members?.allSatisfy { member in
             if member.readsRecord || member.returnsRecord || member.typeMember { return true }
+            if member.form == .optionalText && embedded != nil && usesTable { return true }
             if case .lookupWrapped = member.form { return true }
             guard hasRequiredNested else { return false }
             switch member.form {
@@ -1257,7 +1279,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             let localChild = child.type.hasPrefix(name + ".") &&
                 isIdentifier(String(child.type.dropFirst(name.count + 1)))
             guard fields.indices.contains(i), child.type != name, isIdentifier(child.type) || localChild,
-                  hasCoders || localChild || child.required != true || (storedDefaults ?? 0) & (1 << i) != 0,
+                  hasCoders || localChild || child.required != true || (storedDefaults ?? 0) & (1 << i) != 0 ||
+                    (equatable && child.table != nil && parameters.contains(i)),
                   !isString(i), !isList(i), !isBool(i), tagField(i) == nil, !isOptional(i), !isDouble(i),
                   (realMask == nil && optionalRealMask == nil) || children.allSatisfy({ !parameters.contains($0.index) || ($0.required == true && optionalRealMask == nil && children.count == 1 && ($0.floatingLanes?.count ?? 0) + (realMask ?? 0).nonzeroBitCount <= 8) }),
                   simpleMembers || optional == 0,
@@ -1338,7 +1361,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             case .stored:
                 guard let i = fields.firstIndex(of: "id"), isString(i), !isNullableString(i) else { return false }
             case .computed:
-                guard embedded == nil, nested == nil || indirect, !fields.contains("id") else { return false }
+                guard embedded == nil || (usesTable && indirect && internalWords <= 248),
+                      nested == nil || indirect, !fields.contains("id") else { return false }
             }
         }
         if let additionalLists {

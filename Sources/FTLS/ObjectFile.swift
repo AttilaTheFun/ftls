@@ -130,7 +130,7 @@ struct ObjectFile {
                 return index.values?.records[record.name]?.0.file.name == source
             }
             var initializers: [String: (Int, Signature)] = [:]
-            var identityGetters: [String: Int] = [:], descriptionGetters: [String: Int] = [:]
+            var identityGetters: [String: ELFMetadata.IdentityGetter] = [:], descriptionGetters: [String: Int] = [:]
             if records.contains(where: { $0.needsWrapper }) {
                 for slot in definitions {
                     let fn = index.declarations[slot].function
@@ -141,7 +141,8 @@ struct ObjectFile {
                         descriptionGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
                     }
                     if fn.kind == .getter, fn.name == "id" {
-                        identityGetters[fn.owner] = table.entries[slot - definitions.lowerBound].offset
+                        let local = slot - definitions.lowerBound
+                        identityGetters[fn.owner] = (table.entries[local].offset, local, index.declarations[slot].signature)
                     }
                 }
             }
