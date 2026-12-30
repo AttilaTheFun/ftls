@@ -1345,6 +1345,12 @@ private func verifyBorrowedGetter(_ temp: URL, _ driver: String) throws {
             public var isAvailable: Bool { a + b + c + d == 16 }
             public var inverted: Bool { !isAvailable }
         }
+        public struct Aligned: Availability {
+            let lanes: SIMD2<Int>
+            public init(_ flag: Bool) { lanes = SIMD2(0, flag ? 17 : 23) }
+            public var isAvailable: Bool { lanes[0] == 0 && lanes[1] == 17 }
+            public var inverted: Bool { !isAvailable }
+        }
         public final class Reference: Availability {
             public var isAvailable: Bool
             public var inverted: Bool { !isAvailable }
@@ -1362,9 +1368,22 @@ private func verifyBorrowedGetter(_ temp: URL, _ driver: String) throws {
         }
         precondition(MemoryLayout<Inline>.size == 3 * MemoryLayout<Int>.size)
         precondition(MemoryLayout<Box>.size == 4 * MemoryLayout<Int>.size)
+        precondition(MemoryLayout<Aligned>.size == 2 * MemoryLayout<Int>.size)
+        precondition(MemoryLayout<Aligned>.alignment == 16)
+        // Passing the existential directly to withUnsafeBytes opens it.
+        // Wrap it to inspect the container instead of the concrete value.
+        struct Storage { let value: any Availability }
         for flag in [true, false] {
             verify(Inline(flag), flag)
             verify(Box(flag), flag)
+            let aligned = Storage(value: Aligned(flag))
+            // The concrete first word is zero. A nonzero first word in
+            // this opaque existential is the reference to its box.
+            withUnsafeBytes(of: aligned) { bytes in
+                precondition(bytes.count == 5 * MemoryLayout<Int>.size)
+                precondition(bytes.load(as: UInt.self) != 0)
+            }
+            verify(aligned.value, flag)
             weak var weakRef: Reference?
             do {
                 let object = Reference(flag)
