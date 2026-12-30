@@ -73,6 +73,11 @@ across all expanded buttons, with at most 32 active methods.
 There are no extra exports or host callbacks. Passing arguments,
 returning early and calling an action while rendering are unsupported.
 
+A trap or fuel exhaustion in a called method rejects the entire action.
+Discard its private copy. In 3.0–3.2 an earlier assignment can already
+have reached a candidate cell. From 3.3 even the candidates remain
+unchanged on a trap. The installed state stays intact in every version.
+
 A screen allows 32 active helper expansions and 1024 calls in total,
 including methods that return dimensions. Expanded views also count
 toward the ordinary builder depth, operation and output limits.
