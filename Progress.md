@@ -5271,6 +5271,35 @@ Both Bazel test targets passed. The Bazel driver passed the same
 ARM64 and Wasm correctness checks, and the toolchain test passed
 again using the persistent FTLS worker.
 
+### ContainerAgentProgram in the protocol module
+
+On Linux ARM64, FTLS emitted 131 of 135 original VisorProtocol
+files together at Visor `a382febf`. A stock Swift client used
+the original module and four stock primary objects for
+`ContainerStatus`, `ServerControls` and their JSON extensions.
+The same client also linked against the FTLS declarations and
+object with no stock VisorProtocol code. These are separate
+module checks. The application count requires a Bazel link.
+
+For each of 384 inputs the client checked the computed String
+identity, optional version, JSON field values and round trip,
+legacy agent names, rejection of malformed entries, nil versus
+empty arrays and mutation of a copy. Output matched the all-stock
+build in both configurations at `-Onone` and `-O`. An independent
+record and payload enum matched on 709 outputs per configuration.
+
+The required child now identifies its first required reference
+even after an optional String. The parent uses that byte offset
+for nested optionals. Interface versions 103 and 104 cover
+required managed children and computed getters on these records.
+Version 105 adds public static methods with one labeled borrowed
+payload enum argument returning an optional array of the owner.
+The method leaves the argument with its caller.
+
+SwiftPM passed 264 tests and the ARM64 and Wasm correctness
+checks passed. The ten inventory and 54 differential tests
+passed with parser agreement on all 135 original sources.
+
 ### AgentProgramChoice in VisorHeadless
 
 At Visor `a382febf` on Linux ARM64 with Swift 6.4.2, the Bazel
