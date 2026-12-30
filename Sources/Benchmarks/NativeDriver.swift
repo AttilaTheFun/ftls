@@ -1611,6 +1611,39 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         try FileManager.default.createDirectory(atPath: path(sub), withIntermediateDirectories: true)
     }
     let source = #"""
+        public struct Revision: Codable, Equatable, Sendable {
+            public var first: String?
+            public var second: String?
+            public var fixed: Bool
+            public init(first: String? = nil, second: String? = nil, fixed: Bool = false) {
+                self.first = first
+                self.second = second
+                self.fixed = fixed
+            }
+        }
+
+        public struct Comment: Codable, Hashable {
+            public var number: Int
+            public var title: String?
+            public var body: String?
+            public init(number: Int, title: String? = nil, body: String? = nil) {
+                self.number = number
+                self.title = title
+                self.body = body
+            }
+        }
+
+        public struct RequiredBody: Codable, Equatable {
+            public var title: String?
+            public var body: String
+            public var fixed: Bool
+            public init(title: String?, body: String, fixed: Bool) {
+                self.title = title
+                self.body = body
+                self.fixed = fixed
+            }
+        }
+
         public struct Options: Equatable, Sendable {
             public var x: Bool
             public var y: Bool
@@ -1703,6 +1736,7 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
     let client = #"""
         import Model
 
+        import Foundation
         import Glibc
 
         // Resolve the addressor separately. Redeclaring it under its Swift
@@ -1816,6 +1850,70 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(!Endpoint.matches(copied + "x", label: label))
             let result = delayedPath(label)
             precondition(result.utf8.elementsEqual((String(repeating: "λ", count: 20) + label).utf8))
+        }
+        @inline(never) func nested<T: Equatable>(_ value: T) {
+            var items: [T???] = [nil, .some(nil), .some(.some(nil)), .some(.some(.some(value)))]
+            for i in items.indices {
+                for j in items.indices { precondition((items[i] == items[j]) == (i == j)) }
+            }
+            let saved = items
+            items[0] = items[3]
+            items[3] = nil
+            precondition(items[0] == saved[3] && items[3] == saved[0])
+            let boxed: Any = value
+            precondition((boxed as! T) == value)
+        }
+        precondition(MemoryLayout<Revision>.size == 33 && MemoryLayout<Revision>.stride == 40)
+        precondition(MemoryLayout<Revision???>.size == 33 && MemoryLayout<Comment???>.size == 40)
+        precondition(MemoryLayout<Revision>.offset(of: \.fixed) == 32)
+        precondition(MemoryLayout<Comment>.offset(of: \.title) == 8)
+        // Reading and writing through the same witnesses could mask a
+        // misplaced tag. Check the object word selected by Swift directly.
+        @inline(never) func nilWord<T>(_ type: T.Type, at offset: Int) -> UInt {
+            withUnsafeBytes(of: Optional<T>.none) {
+                $0.loadUnaligned(fromByteOffset: offset, as: UInt.self)
+            }
+        }
+        precondition(nilWord(Revision.self, at: 8) == 1)
+        precondition(nilWord(Revision?.self, at: 8) == 2)
+        precondition(nilWord(Revision??.self, at: 8) == 3)
+        precondition(nilWord(Comment.self, at: 16) == 1)
+        precondition(nilWord(Comment?.self, at: 16) == 2)
+        // A required String has one more spare value, even when
+        // an optional String appears first in declaration order.
+        precondition(nilWord(RequiredBody?.self, at: 24) == 1)
+        nested(RequiredBody(title: nil, body: "a heap-backed required body", fixed: true))
+        let writer = JSONEncoder()
+        writer.outputFormatting = [.sortedKeys]
+        let reader = JSONDecoder()
+        let empty = try reader.decode(Revision.self, from: Data("{\"fixed\":false,\"first\":null}".utf8))
+        precondition(empty == Revision())
+        let encoded = try writer.encode(empty)
+        precondition(String(decoding: encoded, as: UTF8.self) == "{\"fixed\":false}")
+        for json in ["{}", "{\"fixed\":null}", "{\"fixed\":1}", "{\"first\":true,\"fixed\":true}",
+                     "{\"first\":\"a long heap-backed string\",\"second\":2,\"fixed\":false}"] {
+            precondition((try? reader.decode(Revision.self, from: Data(json.utf8))) == nil)
+        }
+        let names: [String?] = [nil, "", "é", String(repeating: "🍎", count: 100)]
+        for a in names {
+            for b in names {
+                for flag in [false, true] {
+                    let original = Revision(first: a, second: b, fixed: flag)
+                    precondition(original.first == a && original.second == b && original.fixed == flag)
+                    nested(original)
+                    let data = try writer.encode(original)
+                    let roundTrip = try reader.decode(Revision.self, from: data)
+                    precondition(original == roundTrip)
+                    var changed = original
+                    changed.first = "another heap-backed string"
+                    changed.second = nil
+                    precondition(changed != original && original.first == a && original.second == b)
+                    let comment = Comment(number: flag ? 1 : 0, title: a, body: b)
+                    nested(comment)
+                    let copy = try reader.decode(Comment.self, from: writer.encode(comment))
+                    precondition(Set([copy, comment]).count == 1)
+                }
+            }
         }
         print("packed Bool pairs")
         """#

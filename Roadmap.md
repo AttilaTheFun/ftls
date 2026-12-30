@@ -64,12 +64,15 @@ while these features are missing.
    plus four descriptor-only files out of 348.
    [ContainerBox](Progress.md#containerbox-in-visorheadless) brings
    VisorProtocol to 126 of 135 and the app to 145 implementations.
+   [AgentProgramChoice](Progress.md#agentprogramchoice-in-visorheadless)
+   brings VisorProtocol to 127 of 135 and the app to 146 implementations.
    Compare test names, skips and reasons alongside the failure count.
-   Prioritize the nine remaining VisorProtocol files. Check nested
-   optionals in AgentProgramChoice and the missing `Envelope.json`
-   getter separately before the larger nested records and their JSON
-   extensions. Verify all original source
-   paths and the absence of stock VisorProtocol objects in the final link.
+   Check the missing `Envelope.json` getter separately. The eight
+   remaining VisorProtocol files are `ContainerDisk+JSON`,
+   `ContainerAgentProgram`, and the three pairs of records and JSON
+   extensions for `ContainerBoxes`, `ContainerStatus` and `ServerControls`.
+   Verify all original source paths and
+   the absence of stock VisorProtocol objects in the final link.
    Reassess VisorServices after that.
 
    Defer async witness forwarding until classes can use it. The Visor

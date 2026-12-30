@@ -1082,6 +1082,27 @@ func applicationSources() throws {
         """)], configuration: .init(typeChecking: .fast))
 }
 
+@Test func nullableStringRecord() throws {
+    let source = """
+        public struct Revision: Codable, Equatable, Sendable {
+            public var first: String?
+            public var second: String?
+            public var fixed: Bool
+            public init(first: String? = nil, second: String? = nil, fixed: Bool = false) {
+                self.first = first
+                self.second = second
+                self.fixed = fixed
+            }
+        }
+        """
+    let module = NativeModule("Model", runtime: true)
+    let native = Compiler(parser: NativeParser(), module: module)
+    let reference = Compiler(parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(source, to: .arm64(.linux))
+    let right = try reference.compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
 @Test func scalarViews() throws {
     let source = SourceFile(name: "Views.swift", source: #"""
         func marks(_ text: String) -> String {

@@ -5157,3 +5157,91 @@ protocol calls.
 One internal entry point is still missing. FTLS reports that a
 stock caller cannot link to `Envelope.json` for this record layout.
 The current headless link succeeds without that call.
+
+### Optional String witnesses on Linux ARM64
+
+In a standalone check on Linux ARM64 with Swift 6.4, the original
+`AgentProgramChoice.swift` from Visor `a382febf` produced identical
+output in six configurations. A stock Swift caller used stock
+declarations and code, stock declarations with FTLS code, and
+the FTLS interface with FTLS code. Each pair ran at `-Onone` and
+`-O`. The 177 lines cover six layout and tag observations, 162
+combinations of two optional Strings and a Bool, and nine decoding
+cases. The caller also checks equality, independent copies, key path
+mutation, generic array updates, type erasure and nested optionals.
+
+The record uses 33 bytes with a stride of 40 and alignment of eight.
+Its two Strings start at offsets 0 and 16, and the Bool is at 32.
+The object word at byte 8 holds 1, 2 and 3 for the first three
+levels of optional absence. The value witness table reports 4,095
+spare values before wrapping and 4,092 after three levels.
+
+A separate conversion check used an enum and two records differing
+in whether the second String is required. Stock Swift distinguished
+failure from a present record in both layouts. FTLS matched the
+required-String case and diagnosed the unsupported public failable
+initializer in the all-optional String case. A session test checked
+that the internal Swift entry point and the diagnostic change together
+when the field type changes and when the edit is undone.
+
+SwiftPM ran 251 tests, the inventory suite ran ten and the differential
+suite ran 49. All passed with no skips. The native and SwiftSyntax
+parsers agreed on the original source. The SwiftPM driver and library
+checks also passed, including Node execution of generated Wasm.
+Both Bazel test targets passed. The same correctness harness passed
+with the Bazel driver, and the toolchain test passed again with
+`FTLSCompile` using the persistent worker.
+
+#### VisorServer settings client
+
+At the same Visor pin, `ContainerSettings.swift` stores a dictionary
+of `AgentProgramChoice` values. A separate Linux ARM64 link used the
+same stock Swift objects for eight unchanged VisorServer source files
+and the original `ContainerSettingsTests.swift` suite. One executable
+linked all 135 VisorProtocol files from stock Swift. The other used
+127 from FTLS and eight stock primary objects. Both used the stock
+module declaration. The FTLS object defined all five symbols that
+the server object references for the choice type, including its
+Equatable, Encodable and Decodable conformances.
+
+Both executables ran eight tests, skipped zero and failed zero.
+The suite covers general settings. A separate caller exercised the
+program dictionary through `ServerSettings`. At both `-Onone` and
+`-O` it compared 98 combinations of current and previous versions
+and the keep flag, eight empty or malformed dictionary inputs and
+two settings formats. All 108 encoded outputs matched byte for byte.
+The caller also checked that changing the admin container preserved
+the default container's choices. This exercises the settings subset
+in isolation. It adds no files to the VisorHeadless coverage count.
+
+### AgentProgramChoice in VisorHeadless
+
+At Visor `a382febf` on Linux ARM64 with Swift 6.4.2, the Bazel
+comparison used the same 1,428 Swift inputs as the ContainerBox run.
+Only `AgentProgramChoice.swift` changed compilers. FTLS supplied
+127 of 135 VisorProtocol files and **146 implementations plus four
+descriptor-only files out of 348** across the app. The stock primary
+object left the link, reducing the direct application object count
+from 204 to 203. Stock Swift still emitted all nine Visor modules.
+The five mixed modules used Swift 5 language mode throughout.
+
+The FTLS VisorProtocol object and both headless executables defined
+all seven checked symbols. No other direct application object had an
+undefined reference to the type. That leaves calls within the same
+object and indirect calls unmeasured. The independent Bazel client
+called the initializer and equality function directly in both builds
+and matched the standalone client's 177 outputs. Four other clients
+matched on 152 general outputs, 76 status JSON cases, 43 box and
+session cases and four protocol calls.
+
+Both builds ran **83** tests, skipped **12** and failed **0**.
+The 42 feature map, 30 chat, six message cache and five client
+protocol passes matched by name. The 34 argument rows and the
+[12 skipped checks and reasons](#containerbox-in-visorheadless)
+also matched. All 18 first screen reads, 13 static screens and
+ten named phases agreed. Separate launches for Inspector, model
+refusal and sign-in reached the expected states on their first
+reads in both builds.
+
+The headless link still does not require the internal `Envelope.json`
+entry point. FTLS continues to diagnose that missing getter.

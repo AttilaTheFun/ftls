@@ -2179,15 +2179,18 @@ extension ELFMetadata {
             recordShape(record, register: 2, text: &text)
             tailCall("ftls1_record_takeAssign", text: &text, strings: &strings)
         }
-        // Linux ARM64 reserves 4096 low object addresses. In a direct
-        // pair the optional already uses zero, leaving tags 1...4095.
+        // Linux ARM64 reserves 4096 low object addresses. An optional
+        // reference already uses zero, leaving tags 1...4095.
         // A group contributes its first String object word. Swift breaks
         // ties between equally spare fields in declaration order.
-        let reduced = record.directPair || record.hasPayload
-        let spare = record.directPair ? 2 : record.hasPayload ? 1 : record.fields.indices.first(where: {
+        let nullable = record.nullableSpareField
+        let reduced = record.directPair || record.hasPayload || nullable != nil
+        let required = record.fields.indices.first(where: {
             record.group($0) != nil || record.embeddedField($0)?.required == true || (record.isList($0) && !record.isOptionalList($0)) ||
                 (record.isString($0) && !record.isNullableString($0))
-        }).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
+        })
+        let spare = record.directPair ? 2 : record.hasPayload ? 1 :
+            (required ?? nullable).map { record.offset($0) / 8 + (record.isList($0) ? 0 : 1) }
         let get = text.count
         text.words(0x10000043)
         textRelocations.quads(text.count, (getTag << 32) | 282, 0)

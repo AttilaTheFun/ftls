@@ -914,6 +914,23 @@ struct WordRecord: Codable, Equatable, Sendable {
     var strings: UInt128 { managed?.strings ?? 0 }
     var booleans: UInt128 { boolPair == nil ? scalarFlags?.booleans ?? managed?.booleans ?? 0 : 3 }
     var nullableStrings: UInt128 { managed?.nullableStrings ?? 0 }
+    // A nil String? already occupies object word zero. An indirect
+    // record without a required reference can still use 1...4095 in
+    // its first optional String for the record's own extra inhabitants.
+    // This does not make zero available for a failable projection.
+    var nullableSpareField: Int? {
+        guard strings != 0, strings == nullableStrings, (1...127).contains(fields.count),
+              strings >> fields.count == 0,
+              parentName == nil, hasCoders, equatable, optional == 0, optionalBooleans == nil,
+              list == nil, embedded == nil, wrapper == nil, stringFields == nil, nested == nil,
+              additionalLists == nil, additionalEmbedded == nil, additionalTags == nil,
+              numeric == nil, dateMask == nil, realMask == nil, optionalRealMask == nil,
+              optionalInt64Mask == nil, unsigned64Mask == nil,
+              parameters == Array(fields.indices), storedDefaults == nil, indirect
+        else { return nil }
+        return strings.trailingZeroBitCount
+    }
+
     var hasProjectionSpare: Bool {
         strings & ~nullableStrings != 0 || embeddedField(0)?.required == true ||
             lists.contains { $0.nullable != true }
@@ -1250,7 +1267,8 @@ struct WordRecord: Codable, Equatable, Sendable {
         } else if extended && !directPair && !directTagList {
             // A nonoptional String or an Array supplies 4096 spare values.
             guard indirect, strings != 0,
-                  lists.contains(where: { $0.nullable != true }) || strings & ~nullableStrings != 0 || (hasPayload && isNullableString(0)),
+                  lists.contains(where: { $0.nullable != true }) || strings & ~nullableStrings != 0 ||
+                    (hasPayload && isNullableString(0)) || nullableSpareField != nil,
                   nullableStrings & ~strings == 0,
                   fields.indices.allSatisfy({ i in
                       parameters.contains(i) || (isMutable(i) && (isOptional(i) || isNullableString(i) ||
@@ -1382,6 +1400,11 @@ struct WordRecord: Codable, Equatable, Sendable {
             else { return false }
         }
         if let projections {
+            // The failable initializer wrapper writes zero on failure.
+            // Here that bit pattern is a successful record with nil fields.
+            if nullableSpareField != nil && projections.contains(where: { $0.initializer && $0.infallible != true }) {
+                return false
+            }
             guard indirect || directTagList, managed != nil, !projections.isEmpty,
                   projections.allSatisfy({ isIdentifier($0.name) && isIdentifier($0.type) &&
                                           $0.name != "_" && $0.type != "_" }) else { return false }

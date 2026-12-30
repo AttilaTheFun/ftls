@@ -200,6 +200,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?) -> Int {
+        if records?.contains(where: { $0.nullableSpareField != nil }) == true { return 93 }
         if records?.contains(where: { record in
             record.members?.contains { member in
                 if case .stringFunction = member.form { return true }
@@ -990,6 +991,9 @@ extension Index {
                             throw tree.file.error(fn.offset, "unsupported enum projection symbol")
                         }
                         if fn.isPublic {
+                            if entry.initializer && entry.infallible != true && record.nullableSpareField != nil {
+                                throw tree.file.error(fn.offset, "failable initializer needs a required reference to represent failure")
+                            }
                             projections[fn.owner, default: []].append(entry)
                         } else {
                             // Stock primaries need a Swift entry point, but the

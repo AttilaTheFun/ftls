@@ -231,6 +231,26 @@ The predicate sees one Unicode scalar at a time in source order.
 An empty input returns true. The first false result exits the loop
 without evaluating the predicate for any subsequent scalar.
 
+### Optional String fields on Linux ARM64
+
+Interface 93 covers indirect, top-level Codable and Equatable records
+whose reference fields are all optional Strings. The other stored
+fields can be Bool or Int. The initializer takes the fields in order.
+
+An optional String uses zero in its second word to encode nil. A
+record with all its Strings nil is still a valid value. To distinguish
+that value from an absent record, the value witnesses use the spare
+values 1 through 4095 in the first optional String's object word.
+For a pair of optional Strings followed by a Bool, that word is at
+byte 8. A leading Int moves it to byte 16. If the record also has a
+required String, its object word has one more spare value and takes
+priority regardless of declaration order.
+
+The Swift wrapper for a failable conversion from a payload enum
+writes zero on failure. FTLS therefore rejects that public initializer
+for this layout. An internal conversion remains callable within FTLS.
+The driver reports the missing entry point for stock Swift callers.
+
 ### Bounded arrays in standalone functions
 
 Standalone ARM64 and Wasm code accepts `[Int]`, arrays of plain
