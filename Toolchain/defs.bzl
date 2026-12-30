@@ -166,12 +166,13 @@ def _native_library(
         tags = internal_tags,
     )
 
-def ftls_native_library(name, srcs, module_name, visibility = None, tags = [], runtime = False, type_checking = "compatible"):
+def ftls_native_library(name, srcs, module_name, visibility = None, tags = [], runtime = False, type_checking = "compatible", swift_version = "6"):
     """Compile the entire module with FTLS. No alternate implementation target."""
     _native_library(
         name, srcs, module_name, [], [], visibility, tags, False,
         runtime = runtime,
         type_checking = type_checking,
+        swift_version = swift_version,
     )
     native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
 

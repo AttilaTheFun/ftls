@@ -5459,3 +5459,51 @@ accept word index 4,095 and reject 4,096 and larger indices.
 SwiftPM passed 253 tests. The ten inventory and 49 differential
 tests passed, as did both Bazel test targets, the persistent worker
 check and ARM64 and Wasm correctness checks with both drivers.
+
+### Whole VisorProtocol in VisorHeadless at a382febf
+
+The [135-file overlay](Documentation/Applications.md#compiling-all-of-visorprotocol)
+linked all 135 original VisorProtocol files through FTLS. Compared
+with AgentProgramChoice, eight paths changed compiler. They were
+`ContainerAgentProgram`, `ContainerDisk+JSON`, and both the record
+and JSON files for `ContainerBoxes`, `ContainerStatus` and
+`ServerControls`. VisorHeadless went from 146 to **154 linked
+implementations plus four descriptor-only files out of 348**.
+All 1,428 checked Swift inputs retained their original hashes.
+
+The executable link had 195 direct application objects, down from
+203. Its only VisorProtocol input was the FTLS object. The audit
+matched every source to a compiler action and every direct object
+to both a linker argument and a link input. The worker manifest
+matched the original source order. Swift compiled the FTLS textual
+interface into a binary module for import. Both MessageCache Swift
+actions consumed that module. No stock Swift action compiled
+VisorProtocol source. Stock Swift still produced the four mixed
+modules from source and compiled the four remaining application
+modules. The FTLS runtime, SDK and dependency graph still require
+stock Swift. All five affected libraries and the generated
+interfaces matched the Linux stock language mode, Swift 5.
+
+The Sessions Linux ARM64 container used Bazel 9.3.1 and the
+rules_swift Swift 6.4.2 toolchain. Stock and mixed each ran and
+passed 83 tests, skipped 12 and failed zero. The names, 34 argument
+rows and [skip reasons](#containerbox-in-visorheadless) matched.
+All 18 first reads, 13 static screens and ten named phases matched.
+Neither executable had a writable and executable load segment.
+
+### Remaining VisorServices files at a382febf
+
+Adding each remaining source separately to the 12 accepted files
+gave these first diagnostics. Later requirements are from reading
+the sources. These probes add no linked coverage.
+
+| File | First refusal | Also needed |
+| --- | --- | --- |
+| VisorSocketService | Protocol extension property | Forward an overload to a witness |
+| VisorSettingsService | Protocol default with parameters | String witnesses and ordered reads and writes |
+| VisorLaunchSettings | Static initialization in an enum | Filter a dictionary by known keys |
+| VisorNotificationID | Optional labeled tuple result | Foundation and Swift string splitting |
+| VisorSSHService | Enum inheritance | Error conformance and existential result |
+| VisorHTTPService | Async default method | Throwing witness calls, closures and slices |
+| VisorNotificationHandler | Main-actor class | ARC, observers and stored closures |
+| VisorHost | Stored static property | Optional existentials and replacement of shared services |

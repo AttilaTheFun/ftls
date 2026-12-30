@@ -268,6 +268,40 @@ swiftmodule parsing and transitive re-exports remain unsupported.
 
 ## Compiling all of VisorProtocol
 
+For the 135-file module use a disposable checkout at
+`a382febf8c9dd18020d855c6acbb7d0dacce948a`. The source tree is
+`b55c769ada6abea39acf24945fc0b3e8cd45224c`. Capture the stock
+build and test results before applying the overlay. On Linux ARM64
+use these targets for each run, omitting the overlay command for
+stock. Run the overlay command from the FTLS root.
+
+```sh
+swift run --package-path Reference ApplicationOverlay visor --whole-protocol \
+  --mixed-services --mixed-client --mixed-cache --mixed-ui \
+  --checkout "$VISOR" --ftls "$PWD" --apply
+cd "$VISOR"
+git diff --exit-code -- '*.swift'
+bazel --batch test --config=headless --jobs=4 --local_resources=memory=12000 \
+  --lockfile_mode=off --symlink_prefix=/ --strategy=FTLSCompile=worker \
+  --nobuild_tests_only --nocache_test_results --test_output=errors \
+  //applications/visor_headless //tests/visor_client_proto_tests \
+  //tests/message_cache_tests //tests/feature_map_tests \
+  //tests/feature_map_tests:feature_map_chat_tests
+```
+
+On this pin the overlay requests Swift 5 mode for VisorProtocol,
+matching the Linux stock action. The four mixed libraries also use
+Swift 5 mode. VisorClient includes `SessionStarting.swift` among
+its six FTLS sources. The overlay changes only the root module
+configuration and the five library BUILD files. For the audit, include
+`CppLink`, `SwiftCompile.*`, `SwiftMixed.*` and `FTLSCompile` in
+the action query. Trace the object to the executable and the interface
+to both MessageCache Swift actions. Check for any other protocol
+implementation and account separately for Swift's import of the
+generated interface.
+
+### Earlier 123-file overlay
+
 Use a clean, disposable
 checkout of Visor at `e9b66cf2ae4278640605328dca39d8d7459c1d3e`.
 The tree at `libraries/visor_protocol/Sources` is

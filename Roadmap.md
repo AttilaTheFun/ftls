@@ -77,10 +77,14 @@ while these features are missing.
    the linked application count. The [ContainerAgentProgram check](Progress.md#containeragentprogram-in-the-protocol-module)
    brings that standalone module to 131 of 135. The [ContainerStatus check](Progress.md#containerstatus-in-the-protocol-module)
    reaches 133 of 135. [ServerControls and its JSON extension](Progress.md#all-135-visorprotocol-files-in-a-standalone-object)
-   complete the standalone object. Verify all 135 original paths
-   under Bazel and the absence of stock VisorProtocol objects in
-   the application link. Audit stock module emission separately.
-   Reassess VisorServices after that.
+   complete the standalone object. The [Bazel link](Progress.md#whole-visorprotocol-in-visorheadless-at-a382febf)
+   includes all 135 original protocol files in one FTLS object
+   and reaches 154 implementations plus four descriptor-only files.
+   Stock Swift still imports the FTLS interface as a binary module.
+   Next, use the [eight VisorServices probes](Progress.md#remaining-visorservices-files-at-a382febf)
+   to prioritize protocol extension getters, overload forwarding
+   and parameterized defaults. Recheck the live application link
+   and affected stock conformers as each file moves.
 
    Defer async witness forwarding until classes can use it. The Visor
    census found that 11 of 14 first async refusals depend on stock class
