@@ -6166,3 +6166,28 @@ error accessors in VisorHTTPService. Its async default still keeps
 the source on stock Swift at this step. The linked count remains
 159 implementations (one synthesized) plus four descriptor-only
 files of 348.
+
+### SwiftUI snapshots from resolved Wasm packages
+
+A `.snapshotView` product accepts an `@main` App and one root View.
+The App can precede or follow the View or occupy its own file. A read-only
+root uses zero state slots. A trailing `#Preview` must construct the same
+scene. The compiler checks this syntax without loading a macro plugin.
+
+A button can call a public unary function from a directly imported Swift
+library. The compiler links all selected functions into one Wasm module
+in memory. The host sees the existing snapshot exports. A helper edit can
+reuse the screen. Inserting an earlier function moves downstream call
+indices, so the tests compare the resulting guest with a fresh build.
+Hidden functions also count toward the 256-function limit and share
+the action's fuel budget.
+
+On Linux ARM64, SwiftPM passed 303 compiler, ten inventory and 68
+differential tests. Both parsers matched all 163 selected originals.
+Both Bazel test targets, the compiler worker and the SwiftPM and Bazel
+correctness drivers passed. The scalar package matched stock
+Swift. Independent Wasm execution checked the snapshot through two taps,
+a library edit, a rejected edit and a fuel trap. The host carried the
+state to the replacement guest. These checks use resolved
+source targets. General package manifests, SwiftUI macro expansion and
+arbitrary view composition remain open.

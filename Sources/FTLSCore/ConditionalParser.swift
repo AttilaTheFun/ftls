@@ -17,13 +17,17 @@ public struct ConditionalParser: SourceParser {
     }
 
     public func parse(_ file: SourceFile) throws -> FileTree {
-        guard file.source.utf8.contains(35) else { return try parser.parse(file) }
+        try parser.parse(activeSource(file))
+    }
+
+    func activeSource(_ file: SourceFile) throws -> SourceFile {
+        guard file.source.utf8.contains(35) else { return file }
         var text = file.source
         let active = try text.withUTF8 { bytes in
             var scanner = Conditions(config: self, lexer: Lexer(file: file, bytes: bytes))
             return try scanner.mask()
         }
-        return try parser.parse(SourceFile(name: file.name, source: active))
+        return SourceFile(name: file.name, source: active)
     }
 }
 

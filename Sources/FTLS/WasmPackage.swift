@@ -1,20 +1,23 @@
-import FTLSCore
+@_spi(PackageViews) import FTLSCore
 
 /// Compile one product of an already resolved Swift package. The host supplies
 /// target membership and file contents. No manifest or filesystem is accessed.
 /// Each target has a separate compiler session and imports only direct dependencies.
 public struct WasmPackageSession: ~Copyable {
-    /// A selected single-target library product. The package identity, product
+    /// A selected single-target product. The package identity, product
     /// name and resolved Swift module name need not match.
     public struct Product: Equatable, Sendable {
+        public enum Kind: Sendable { case library, snapshotView }
         public let package: String
         public let name: String
         public let target: String
+        public let kind: Kind
 
-        public init(package: String, name: String, target: String) {
+        public init(package: String, name: String, target: String, kind: Kind = .library) {
             self.package = package
             self.name = name
             self.target = target
+            self.kind = kind
         }
     }
 
@@ -59,9 +62,16 @@ public struct WasmPackageSession: ~Copyable {
               !configuration.wasmFuelPerCall || configuration.wasmFuel != nil else {
             throw Self.error("Wasm packages require a fuel budget for per-call metering and do not support batch adapters")
         }
+        var configuration = configuration
+        // Snapshot actions initialize the fuel global on every host entry.
+        // Compile all linked helpers against the same budget.
+        if product.kind == .snapshotView && configuration.wasmFuel == nil { configuration.wasmFuel = 1_000_000 }
         var states: [String: State] = [:], owners: [String: String] = [:]
         for target in targets {
             let name = target.name
+            if product.kind == .snapshotView, ["SwiftUI", "Isomer", "Observation"].contains(name) {
+                throw Self.error("conflicting snapshot SDK module '\(name)'")
+            }
             guard isIdentifier(name), !["_", "Swift", "Foundation", "Builtin"].contains(name),
                   states[name] == nil else {
                 throw Self.error("invalid or duplicate Swift target '\(name)'")
@@ -138,6 +148,7 @@ public struct WasmPackageSession: ~Copyable {
         state.filenames.removeValue(forKey: path.split(separator: "/").last!)
         state.session.remove(path)
         state.object = nil
+        state.screen = nil
     }
 
     /// A failed edit may leave useful parsed files in individual sessions.
@@ -150,9 +161,21 @@ public struct WasmPackageSession: ~Copyable {
             let target = targets[name]!
             var imports = WasmImports()
             for child in target.dependencies { imports[child] = targets[child]!.object!.exports }
-            let input = WasmEnvironment(module: name, first: definitions.count, imports: imports)
-            let (object, metrics) = try target.compile(input)
+            let input = WasmEnvironment(module: name, first: definitions.count, imports: imports,
+                                        snapshot: product.kind == .snapshotView)
             let root = name == product.target
+            if root && product.kind == .snapshotView {
+                let (values, metrics) = try target.snapshot(input, configuration)
+                guard let plan = values.snapshot else { throw Self.error("missing snapshot plan") }
+                let bytes = try WebAssembly.snapshot(plan, values: values, configuration: configuration,
+                                                     definitions: definitions, chunks: chunks)
+                let exports = ["memory", "ftls_plan3"] + plan.actions.indices.map { "ftls_action3_\($0)" }
+                modules.append(Module(name: name, exports: exports, metrics: metrics))
+                let result = Build(product: product, modules: modules, bytes: bytes)
+                lastSuccessfulBuild = result
+                return result
+            }
+            let (object, metrics) = try target.compile(input)
             if root && object.exports.isEmpty {
                 throw Self.error("root target '\(name)' requires a public scalar function")
             }
@@ -177,6 +200,7 @@ public struct WasmPackageSession: ~Copyable {
         var environment: WasmEnvironment?
         var object: WasmObject?
         var filenames = [Substring: String]()
+        var screen: ValueIndex?
 
         init(_ target: Target, _ configuration: Configuration) throws {
             dependencies = target.dependencies
@@ -196,6 +220,26 @@ public struct WasmPackageSession: ~Copyable {
             filenames[name] = source.name
             session.update(source)
             object = nil
+            screen = nil
+        }
+
+        func snapshot(_ input: WasmEnvironment, _ configuration: Configuration) throws -> (ValueIndex, Metrics) {
+            var metrics = Metrics()
+            if input == environment, let screen {
+                metrics.functions = screen.functions.count
+                metrics.declarationsReused = metrics.functions
+                return (screen, metrics)
+            }
+            let files = session.packageSources
+            let modules = input.imports.mapValues { Set($0.map(\.name)) }
+            let tree = try LiveViewParser.packageSnapshot(files, modules: modules)
+            let values = try ValueIndex([tree], target: .wasm, module: nil, checking: configuration.typeChecking,
+                                        wasmImports: input.imports)
+            metrics.filesParsed = files.count
+            metrics.functions = values.functions.count
+            screen = values
+            environment = input
+            return (values, metrics)
         }
 
         func compile(_ input: WasmEnvironment) throws -> (WasmObject, Metrics) {
@@ -236,6 +280,7 @@ struct WasmEnvironment: Equatable {
     let module: String
     let first: Int
     let imports: WasmImports
+    let snapshot: Bool
 
     func resolve(_ trees: [FileTree], _ index: Index) throws -> ([WasmExport], [Int]) {
         guard let source = trees.first?.file else {
@@ -253,8 +298,18 @@ struct WasmEnvironment: Equatable {
         }
         var exports: [WasmExport] = []
         let values = index.values!
-        for (slot, decl) in index.declarations.enumerated() where decl.function.isPublic {
+        for (slot, decl) in index.declarations.enumerated() {
             let fn = decl.function, info = values.functions[slot]
+            // FTV3 accepts only its two existing i32 function shapes,
+            // even for internal functions that a host cannot call.
+            let signature = decl.signature
+            if snapshot {
+                guard signature.parameters.count <= 1, signature.parameters.allSatisfy({ $0.wasm == 0x7f }),
+                      signature.resultCount == 1, signature.result.wasm == 0x7f else {
+                    throw info.tree.file.error(fn.offset, "snapshot helpers must lower to () -> i32 or (i32) -> i32")
+                }
+            }
+            guard fn.isPublic else { continue }
             // Require exact Swift spellings. A record lowered to one lane is
             // not interchangeable with a public parameter of that scalar type.
             guard fn.kind == .free, !fn.isThrowing, fn.name == decl.symbol,

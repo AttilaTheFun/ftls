@@ -21,15 +21,60 @@ public struct LiveViewParser: SourceParser {
             return parser.tree
         }
     }
+
+    /// Parse the @main entry and screen together or in separate files.
+    /// Only imports written in the screen make functions visible to its actions.
+    @_spi(PackageViews)
+    public static func packageSnapshot(_ files: [SourceFile], modules: [String: Set<String>]) throws -> FileTree {
+        var entry: (file: SourceFile, app: LiveApp)?
+        var screen: SourceFile?
+        let conditions = ConditionalParser(os: "WASI", architecture: "wasm32",
+                                           modules: Set(modules.keys).union(["SwiftUI"]), defines: ["SWIFT_PACKAGE"])
+        for input in files {
+            let file = try conditions.activeSource(input)
+            var source = file.source
+            guard source.utf8.count < UInt32.max else { throw file.error(0, "source exceeds 32-bit offset limit") }
+            if files.count == 1 {
+                screen = file
+                break
+            }
+            try source.withUTF8 { bytes in
+                var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
+                _ = try parser.liveImports(modules)
+                if let app = try parser.liveApp(snapshot: true) {
+                    guard entry == nil else { throw file.error(app.name.offset, "duplicate @main App") }
+                    try parser.matchingPreview(of: app)
+                    guard parser.token.kind == .end else { throw parser.error("expected a separate App entry file") }
+                    entry = (file, app)
+                } else {
+                    guard screen == nil else { throw parser.error("expected one snapshot screen") }
+                    screen = file
+                }
+            }
+        }
+        guard let screen else {
+            throw (files.first ?? SourceFile(name: "<package>", source: "")).error(0, "expected an @main App and a screen")
+        }
+        var source = screen.source
+        return try source.withUTF8 { bytes in
+            var parser = Parser(lexer: Lexer(file: screen, bytes: bytes), tree: FileTree(file: screen))
+            parser.builderClosures = true
+            parser.tree.needsValues = true
+            try parser.liveScreen(shared: true, snapshot: true, entry: entry, modules: modules, requiresEntry: true)
+            parser.tree.directives = parser.lexer.directives
+            return parser.tree
+        }
+    }
 }
+
+private typealias LiveApp = (name: Token, root: Token, navigation: Bool, colorScheme: String?)
 
 extension Parser {
     private mutating func expect(_ tokens: String...) throws {
         for text in tokens { try require(text) }
     }
 
-    private mutating func liveApp(snapshot: Bool) throws
-        -> (name: Token, root: Token, navigation: Bool, colorScheme: String?)? {
+    fileprivate mutating func liveApp(snapshot: Bool) throws -> LiveApp? {
         guard try take("@") else { return nil }
         try expect("main", "struct")
         let app = try name()
@@ -52,19 +97,52 @@ extension Parser {
         return (app, root, navigation, colorScheme)
     }
 
-    mutating func liveScreen(shared: Bool, snapshot: Bool) throws {
+    // A package snapshot already presents this exact scene. Support a
+    // SwiftUI preview of that same root, with no other expressions to run.
+    // Other macros and custom preview bodies need separate resolution.
+    fileprivate mutating func matchingPreview(of app: LiveApp) throws {
+        guard try take("#") else { return }
+        guard token.text == "Preview", !token.leadingSpace, !token.newline else {
+            throw error("expected #Preview of the app's root view")
+        }
+        try advance()
+        try require("{")
+        let navigation = try take("NavigationStack")
+        guard navigation == app.navigation, app.colorScheme == nil else {
+            throw error("expected the same scene as the app's WindowGroup")
+        }
+        if navigation { try require("{") }
+        guard token.text == app.root.text else { throw error("expected the app's root view in #Preview") }
+        try expect(app.root.text, "(", ")")
+        if navigation { try require("}") }
+        try require("}")
+        try separator(atTopLevel: true)
+    }
+
+    fileprivate mutating func liveImports(_ modules: [String: Set<String>]) throws -> Set<String> {
         try advance()
         var swiftUI = false
+        var calls = Set<String>()
         while try take("import") {
             switch token.text {
             case "SwiftUI": swiftUI = true
             case "Isomer", "Observation": break
-            default: throw error("unsupported live view import")
+            default:
+                guard let exports = modules[token.text] else { throw error("unsupported live view import '\(token.text)'") }
+                let node = tree.append(.reference, at: token.offset, text: token.text)
+                tree.moduleImports.append(node)
+                calls.formUnion(exports)
             }
             try advance()
             try separator(atTopLevel: true)
         }
         guard swiftUI else { throw error("expected import SwiftUI") }
+        return calls
+    }
+
+    fileprivate mutating func liveScreen(shared: Bool, snapshot: Bool, entry: (file: SourceFile, app: LiveApp)? = nil,
+                                         modules: [String: Set<String>] = [:], requiresEntry: Bool = false) throws {
+        var calls = try liveImports(modules)
         var modifiers: [String: (method: FileTree.LiveView.Modifier, option: Int)] = [:]
         if snapshot { try viewExtensions(&modifiers) }
         var app = try liveApp(snapshot: snapshot)
@@ -87,6 +165,9 @@ extension Parser {
         try expect("View", "{")
         var properties: [FileTree.LiveView.Slot] = []
         repeat {
+            // An executable package can present a read-only root. Keep the
+            // standalone parser's guarantee that it has a first state slot.
+            if requiresEntry && token.text != "@" { break }
             try expect("@", "State", "private", "var")
             let property = try name()
             guard property.text != "body", !properties.contains(where: { $0.name == property.text }) else {
@@ -207,16 +288,23 @@ extension Parser {
             try viewExtensions(&modifiers)
         }
         if app == nil { app = try liveApp(snapshot: snapshot) }
+        if let entry {
+            if let app { throw tree.file.error(app.name.offset, "duplicate @main App") }
+            app = entry.app
+        }
+        if requiresEntry && app == nil { throw error("expected an @main App in the executable target") }
+        if requiresEntry, entry == nil, let app { try matchingPreview(of: app) }
         if token.text == "@" { throw error("expected only one @main App") }
         guard token.kind == .end else { throw error("expected one live screen") }
         if let app {
+            let file = entry?.file ?? tree.file
             guard app.root.text == view.text else {
-                throw tree.file.error(app.root.offset, "expected the root View declared by the app")
+                throw file.error(app.root.offset, "expected the root View declared by the app")
             }
             let name = app.name.text
             guard name != view.text, name != tags?.name, name != record?.name, helpers[name] == nil,
                   !colors.contains(where: { $0.name == name }), !dimensions.contains(where: { $0.name == name }) else {
-                throw tree.file.error(app.name.offset, "conflicting App name")
+                throw file.error(app.name.offset, "conflicting App name")
             }
         }
         if shared {
@@ -233,6 +321,11 @@ extension Parser {
                                      modifiers: modifiers, colors: colors, slots: properties)
         live.helpers = helpers
         live.dimensions = dimensions
+        // The mutation is checked as a free function, outside the View's
+        // scope. Keep an imported function from bypassing a shadowing member.
+        calls.subtract(reserved)
+        calls.subtract(helpers.keys)
+        if let app { calls.remove(app.name.text) }
         var actionCalls = 0
         var stack = [body]
         while let node = stack.popLast() {
@@ -249,7 +342,8 @@ extension Parser {
                     throw tree.file.error(Int(tree[closure].offset), "unsupported number of state updates")
                 }
                 for mutation in mutations {
-                    let target = try liveAction(mutation, properties: properties, slot: live.targets.count, shared: shared)
+                    let target = try liveAction(mutation, properties: properties, slot: live.targets.count,
+                                                shared: shared, calls: calls)
                     if live.targets[start...].contains(target) {
                         switch properties[target].kind {
                         case .int, .bool, .records: break
@@ -535,7 +629,7 @@ extension Parser {
     /// Synthesize (T) -> T around a mutation. The ordinary checker
     /// handles typing and checked arithmetic, including overflow traps.
     private mutating func liveAction(_ mutation: NodeID, properties: [FileTree.LiveView.Slot],
-                                     slot: Int, shared: Bool) throws -> Int {
+                                     slot: Int, shared: Bool, calls: Set<String>) throws -> Int {
         let offset = Int(tree[mutation].offset)
         if tree[mutation].kind == .invoke, tree.children(mutation).count == 2,
            let method = tree.children(mutation).first, tree[method].kind == .member, tree.text(method) == "append",
@@ -596,6 +690,8 @@ extension Parser {
             case .reference where tree.text(id) == state, .integer, .binary, .prefix: break
             case .boolean where shared: break
             case .assign where id == mutation: break
+            case .call where calls.contains(tree.text(id)) && !tree.text(id).hasPrefix("ftls_") &&
+                    tree.children(id).count == 1: break
             default: throw tree.file.error(Int(tree[id].offset), "expected a scalar expression using '\(state)'")
             }
             pending.append(contentsOf: tree.children(id))

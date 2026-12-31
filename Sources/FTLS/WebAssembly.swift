@@ -1,4 +1,4 @@
-private extension Scalar {
+extension Scalar {
     var wasm: UInt8 {
         switch self {
         case .f32: 0x7d

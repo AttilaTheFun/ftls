@@ -1,16 +1,22 @@
 // Encode the bounded plan directly. The guest never calls a host function.
 // Helper functions use the normal Swift expression checker and scalar ABI.
 extension WebAssembly {
-    static func snapshot(_ plan: SnapshotPlan, values: ValueIndex, configuration: Configuration) throws -> [UInt8] {
+    static func snapshot(_ plan: SnapshotPlan, values: ValueIndex, configuration: Configuration,
+                         definitions: [Declaration] = [], chunks: [[UInt8]] = []) throws -> [UInt8] {
         let mutations = plan.targets.count - plan.replacements.count - plan.writes.count - plan.rowEdits.count
-        guard values.imports.isEmpty, values.functions.count == mutations + 1,
+        guard values.imports.count == values.wasmImportSlots.count,
+              zip(values.imports, values.wasmImportSlots).allSatisfy({ item, slot in
+                  definitions.indices.contains(slot) && definitions[slot].signature == item.signature
+              }), values.functions.count == mutations + 1,
               configuration.wasmFloatBatch == nil else {
             throw plan.file.error(0, "expected a standalone snapshot")
         }
         let fuel = configuration.wasmFuel ?? 1_000_000
-        let exportsAndMutations = values.functions.count + plan.actions.count
+        let first = definitions.count
+        let exportsAndMutations = first + values.functions.count + plan.actions.count
         let validator = plan.minor >= 3 ? exportsAndMutations : nil
         let count = exportsAndMutations + (validator == nil ? 0 : 1)
+        guard count <= 256 else { throw plan.file.error(0, "snapshot exceeds 256 functions") }
         var module = WasmBuffer()
         module.bytes = [0,97,115,109,1,0,0,0]
         var types = WasmBuffer(), functions = WasmBuffer(), exports = WasmBuffer()
@@ -23,6 +29,9 @@ extension WebAssembly {
         }
         module.section(1, types)
         functions.unsigned(count)
+        for definition in definitions {
+            functions.unsigned(definition.signature.parameters.count)
+        }
         functions.byte(0)
         functions.bytes += Array(repeating: 1, count: mutations)
         functions.bytes += Array(repeating: 0, count: plan.actions.count)
@@ -35,22 +44,25 @@ extension WebAssembly {
         module.section(6, globals)
         exports.unsigned(plan.actions.count + 2)
         exports.snapshotExport("memory", 2, 0)
-        exports.snapshotExport("ftls_plan3", 0, 0)
+        exports.snapshotExport("ftls_plan3", 0, first)
         for index in plan.actions.indices {
-            exports.snapshotExport("ftls_action3_\(index)", 0, values.functions.count + index)
+            exports.snapshotExport("ftls_action3_\(index)", 0, first + values.functions.count + index)
         }
         module.section(7, exports)
 
         var code = WasmBuffer(), render = WasmBuffer()
         code.unsigned(count)
+        for chunk in chunks { code.bytes += chunk }
         render.render(plan, fuel: fuel, validator: validator)
         code.chunk(render)
+        let calls = Array(first..<(first + values.functions.count)) + values.wasmImportSlots
         for slot in values.functions.indices.dropFirst() {
             try Task.checkCancellation()
             let body = try ValueChecker(values, slot, configuration).check()
-            code.chunk(function(body, parameters: 1, metered: true, definitionCount: count, importCount: 0))
+            code.chunk(function(body, parameters: 1, metered: true, definitionCount: count, importCount: 0,
+                                callSlots: calls))
         }
-        var scalarFunction = 1
+        var scalarFunction = first + 1
         for range in plan.updates {
             var action = WasmBuffer()
             let replacement = range.last { plan.replacements[$0] != nil }
