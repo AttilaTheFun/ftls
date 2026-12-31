@@ -33,9 +33,17 @@ export class FTLSCompiler {
     }
 
     compile(source, {entry, fuel, fuelPerCall, liveView, sharedView, floatBatch, modifiers} = {}) {
+        return this.#request({source, entry, fuel, fuelPerCall, liveView, sharedView, floatBatch, modifiers});
+    }
+
+    compilePackage(project, options = {}) {
+        return this.#request({project, packageOptions:options});
+    }
+
+    #request(payload) {
         return new Promise((resolve, reject) => {
             if (!this.#worker) throw Error("Compiler closed");
-            const request = structuredClone({id: ++this.#next, source, entry, fuel, fuelPerCall, liveView, sharedView, floatBatch, modifiers});
+            const request = structuredClone({id: ++this.#next, ...payload});
             const pending = {request, resolve, reject};
             this.#waiting.set(request.id, pending);
             if (this.#ready) this.#post(pending);

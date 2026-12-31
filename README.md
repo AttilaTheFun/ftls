@@ -202,7 +202,8 @@ read-only screen needs no state. An optional trailing `#Preview`
 must present the same root as the window.
 The screen can import a direct library dependency and use a public unary
 function in a scalar button action. Only memory, the plan and the actions
-are visible to the host.
+are visible to the host. The [browser Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages)
+accepts the same resolved targets through `compilePackage`.
 
 Run `swift run Benchmarks --wasm-package-only` to compare the
 [two-target package](Tests/WasmPackage) with stock Swift in Node.

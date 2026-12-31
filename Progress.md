@@ -6191,3 +6191,22 @@ a library edit, a rejected edit and a fuel trap. The host carried the
 state to the replacement guest. These checks use resolved
 source targets. General package manifests, SwiftUI macro expansion and
 arbitrary view composition remain open.
+
+### A SwiftUI package in a browser Worker
+
+An FTLS compiler running in Wasm now accepts a resolved SwiftUI executable
+and links its libraries directly in memory. The Worker retains one package
+session. A library edit updates its source. A changed path, checker
+or fuel limit creates a new session. The
+host retains the running screen when a source edit fails.
+
+The optimized Worker passed its Chromium suite, including independent
+guest execution, a graph of 32 targets, diagnostics, a zero-fuel trap,
+and a Fast inference example rejected again in Explicit. A separate
+native and Chromium comparison produced identical guest bytes for a
+read-only App and a two-target counter. Both guests had no imports.
+The host rendered the first, then tapped the second through 0, 1 and 2.
+Changing the library increment to 3 preserved 2. A tap produced 5, an
+invalid edit kept the old button active through 8, and restoring the
+original rule produced 9. This checks resolved source graphs. The
+Worker still needs a host to select a product from Package.swift.

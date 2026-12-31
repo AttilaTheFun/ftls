@@ -7,7 +7,7 @@ public func allocate(_ count: Int32) -> UnsafeMutablePointer<UInt8> {
     .allocate(capacity: Int(count))
 }
 
-@_cdecl("ftls_compile")
+@MainActor @_cdecl("ftls_compile")
 public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
                     _ contractSize: Int32, _ fuel: UInt32) -> Int32 {
     defer { source.deallocate() }
@@ -44,6 +44,11 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
             let entry = WasmEntryPoint(String(fields[0]), parameters: try fields.dropFirst(2).map(type), result: result)
             if batch { configuration.wasmFloatBatch = entry }
             else { plugins.append(entry) }
+        }
+        if contractSize == -4 {
+            let wasm = try compilePackage(bytes, fuel)
+            wasm.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
+            return 0
         }
         let compiler: Compiler
         switch contractSize {
@@ -100,6 +105,85 @@ private func modifiers(_ fields: ArraySlice<Substring>) throws -> WasmModifierIn
 }
 
 private enum ContractError: Error { case invalid }
+
+// One last graph per compiler Worker. Resolve target IDs in the host. The
+// wire form carries Swift module names, project-relative paths and source
+// contents. Only text changes in an otherwise identical graph reuse sessions.
+private final class PackageCache {
+    let shape: [[UInt8]]
+    var files: [String: String]
+    var session: WasmPackageSession
+
+    init(shape: [[UInt8]], files: [String: String], product: WasmPackageSession.Product,
+         targets: [WasmPackageSession.Target], checking: Configuration.TypeChecking, fuel: UInt32) throws {
+        self.shape = shape
+        self.files = files
+        session = try WasmPackageSession(product: product, targets: targets,
+                                         configuration: .init(typeChecking: checking, wasmFuel: fuel))
+    }
+}
+
+@MainActor private var packageCache: PackageCache?
+
+@MainActor
+private func compilePackage(_ bytes: UnsafeBufferPointer<UInt8>, _ fuel: UInt32) throws -> [UInt8] {
+    guard bytes.count <= 262144, let input = String(validating: bytes, as: UTF8.self) else {
+        throw ContractError.invalid
+    }
+    var fields = input.split(separator: "\0", maxSplits: 1024, omittingEmptySubsequences: false)[...]
+    var shape = [Array(String(fuel).utf8)]
+    func next() throws -> String {
+        guard let field = fields.popFirst(), !field.isEmpty else { throw ContractError.invalid }
+        shape.append(Array(field.utf8))
+        return String(field)
+    }
+    func count(_ allowed: ClosedRange<Int>) throws -> Int {
+        guard let n = Int(try next()), allowed.contains(n) else { throw ContractError.invalid }
+        return n
+    }
+    var files = [String: String]()
+    func readFiles() throws -> [SourceFile] {
+        var sources = [SourceFile]()
+        for _ in 0..<(try count(1...128)) {
+            let path = try next()
+            guard files.count < 128, files[path] == nil,
+                  let source = fields.popFirst(), !source.contains("\0") else { throw ContractError.invalid }
+            let text = String(source)
+            files[path] = text
+            sources.append(SourceFile(name: path, source: text))
+        }
+        return sources
+    }
+    guard try next() == "1", let checking = Configuration.TypeChecking(rawValue: try next()),
+          checking == .explicit || checking == .fast else { throw ContractError.invalid }
+    let product = try WasmPackageSession.Product(package: next(), name: next(), target: next(), kind: .snapshotView)
+    var targets = [WasmPackageSession.Target]()
+    for _ in 0..<(try count(1...32)) {
+        let module = try next()
+        var dependencies = [String]()
+        for _ in 0..<(try count(0...31)) { dependencies.append(try next()) }
+        targets.append(try .init(module, dependencies: dependencies, sources: readFiles()))
+    }
+    guard fields.isEmpty else { throw ContractError.invalid }
+    let current: PackageCache
+    if let cache = packageCache, cache.shape == shape {
+        current = cache
+        for target in targets {
+            for source in target.sources {
+                if cache.files[source.name]?.utf8.elementsEqual(source.source.utf8) != true {
+                    try cache.session.update(source, in: target.name)
+                    cache.files[source.name] = source.source
+                }
+            }
+        }
+    } else {
+        current = try PackageCache(shape: shape, files: files, product: product, targets: targets,
+                                   checking: checking, fuel: fuel)
+    }
+    let result = try current.session.compile()
+    packageCache = current
+    return result.bytes
+}
 
 @_extern(wasm, module: "ftls", name: "output")
 private func send(_ bytes: UnsafePointer<UInt8>, _ count: Int32)

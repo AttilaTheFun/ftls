@@ -17,8 +17,8 @@ features visible in diagnostics and retain the working guest on a failed edit.
    Track per-target edits and link scalar library calls in a single Wasm
    image. Compare incremental results byte for byte with clean builds.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
-   Exercise the same resolved graph in the browser Worker, including
-   dependency edits, a failed rebuild and recovery with retained state.
+   [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
+   Keep native and Wasm-hosted guest bytes in sync as package support grows.
 3. Read static Package.swift declarations and list products before compiling.
    Let the host supply pinned dependencies and grant workspace directories.
    Check package identities, imports and cycles. Keep manifest execution

@@ -498,6 +498,133 @@ async function check() {
                 return next.states;
             } finally { compiler.close(); }
         });
+        const project = {
+            version: 1, identity: "rules-demo", package: "Scoreboard", product: "Points", entry: "ScoreApp",
+            modules: [
+                {id:"logic", moduleName:"Rules", kind:"library", dependencies:[], sources:[
+                    {path:"Sources/Rules/Score.swift",source:"public func score(_ x: Int) -> Int { x + 1 }"},
+                ]},
+                {id:"application", moduleName:"ScoreApp", kind:"executable", dependencies:["logic"], sources:[
+                    {path:"Sources/ScoreApp/Entry.swift", source:`import SwiftUI
+@main struct Entry: App { var body: some Scene { WindowGroup { Scoreboard() } } }`},
+                    {path:"Sources/ScoreApp/Scoreboard.swift",source:String.raw`import SwiftUI
+import Rules
+struct Scoreboard: View {
+    @State private var points = 0
+    var body: some View {
+        VStack {
+            Text("Points \(points)")
+            Button("Score") { points = score(points) }
+        }
+    }
+}`},
+                ]},
+            ],
+        };
+        await page.evaluate(async graph => {
+            const {FTLSCompiler} = await import("/compiler.js");
+            const compiler = new FTLSCompiler();
+            function check(ok) { if (!ok) throw Error("invalid package result"); }
+            async function guest() {
+                const {wasm, diagnostic} = await compiler.compilePackage(graph);
+                if (diagnostic) throw Error(diagnostic);
+                const mod = await WebAssembly.compile(wasm);
+                check(!WebAssembly.Module.imports(mod).length);
+                const g = new WebAssembly.Instance(mod).exports;
+                const data = new DataView(g.memory.buffer);
+                function read() { return data.getBigInt64(8192, true); }
+                function show(n) {
+                    data.setBigInt64(8192, BigInt(n), true);
+                    check(g.ftls_plan3() > 16 && read() === BigInt(n));
+                }
+                function tap(n) {
+                    check(g.ftls_action3_0() === 1 && data.getBigInt64(8448,true) === BigInt(n));
+                    show(n);
+                }
+                return {show, tap, read};
+            }
+            try {
+                const original = await guest();
+                original.show(0); original.tap(1); original.tap(2);
+                const rule = graph.modules[0].sources[0];
+                const source = rule.source;
+                rule.source = source.replace("+ 1", "+ 3");
+                const changed = await guest();
+                changed.show(original.read()); changed.tap(5);
+                rule.source += " }";
+                const failed = await compiler.compilePackage(graph);
+                check(!failed.wasm && failed.diagnostic.includes(rule.path));
+                changed.tap(8);
+                rule.source = source.replace("+ 1", "+ 3");
+                const fresh = await guest();
+                fresh.show(0); fresh.tap(3);
+                const inferred = structuredClone(graph);
+                const file = inferred.modules[0].sources[0];
+                file.source = "public func score(_ x: Int) -> Int { let step = 3; return x + step }";
+                const strict = await compiler.compilePackage(inferred);
+                check(!strict.wasm && strict.diagnostic.includes(file.path));
+                const fast = await compiler.compilePackage(inferred, {typeChecking:"fast",fuel:2048});
+                if (fast.diagnostic) throw Error(fast.diagnostic);
+                const gFast = (await WebAssembly.instantiate(fast.wasm)).instance.exports;
+                check(gFast.ftls_action3_0() === 1 && new DataView(gFast.memory.buffer).getBigInt64(8448,true) === 3n);
+                const again = await compiler.compilePackage(inferred, {typeChecking:"explicit",fuel:2048});
+                check(!again.wasm && again.diagnostic.includes(file.path));
+                for (const options of [{fuel:-1},{fuel:null},{typeChecking:"unknown"},{defines:["FLAG"]},null])
+                    check((await compiler.compilePackage(graph,options)).diagnostic);
+                const empty = await compiler.compilePackage(graph, {fuel:0});
+                const dry = (await WebAssembly.instantiate(empty.wasm)).instance.exports;
+                let trapped = false;
+                try { dry.ftls_action3_0(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }
+                check(trapped);
+                for (const edit of [
+                    g => g.version++,
+                    g => g.identity = "..",
+                    g => g.modules[0].sources.push({...g.modules[0].sources[0],
+                        path:"nested/" + g.modules[0].sources[0].path}),
+                    g => g.modules[1].resources = ["board.png"],
+                    g => g.modules[1].dependencies = ["missing"],
+                    g => g.modules[1].sources[0].path = "../Entry.swift",
+                    g => g.modules[1].moduleName = g.modules[0].moduleName,
+                    g => g.modules[0].sources[0].source += "\0",
+                    g => g.modules[0].sources[0].source = " ".repeat(262144),
+                ]) {
+                    const bad = structuredClone(graph);
+                    edit(bad);
+                    check((await compiler.compilePackage(bad)).diagnostic);
+                }
+                const recovered = await guest();
+                recovered.show(changed.read()); recovered.tap(11);
+                const wide = structuredClone(graph);
+                for (let i = 0; i < 30; ++i) {
+                    const name = "Aux" + i;
+                    wide.modules.at(-1).dependencies.push(name);
+                    wide.modules.splice(-1, 0, {id:name, moduleName:name, kind:"library", dependencies:[],
+                        sources:[{path:"Sources/" + name + "/Value.swift",
+                                  source:"public func value" + i + "(_ n: Int) -> Int { n }"}]});
+                }
+                const expanded = await compiler.compilePackage(wide);
+                check(expanded.wasm && WebAssembly.validate(expanded.wasm));
+                wide.modules.push(wide.modules[0]);
+                check((await compiler.compilePackage(wide)).diagnostic);
+                const single = structuredClone(graph);
+                const target = single.modules[1];
+                target.dependencies = [];
+                target.sources = [{path:"Sources/ScoreApp/Main.swift", source:
+                    'import SwiftUI\n@main struct Book: App { var body: some Scene { WindowGroup { Page() } } }\n' +
+                    'struct Page: View { var body: some View { Text("Read me").padding() } }\n#Preview { Page() }'}];
+                single.modules = [target];
+                const readOnly = await compiler.compilePackage(single);
+                if (readOnly.diagnostic) throw Error(readOnly.diagnostic);
+                const g = new WebAssembly.Instance(await WebAssembly.compile(readOnly.wasm)).exports;
+                check(Object.keys(g).length === 2 && g.ftls_plan3() > 16);
+                check(new Uint8Array(g.memory.buffer)[8] === 0);
+                target.sources[0].source += "\n#Preview { Page() }";
+                check((await compiler.compilePackage(single)).diagnostic);
+                const back = await guest();
+                back.show(11); back.tap(14);
+            } finally { compiler.close(); }
+        }, project);
+        console.log("Resolved Swift package, linked snapshot, rule edits and recovery passed.");
         assert.deepEqual(shared, [{name:"ready", type:2, value:0}, {name:"score", type:1, value:9}]);
         console.log("Shared view, typed slots, checked migration and failed edits passed.");
         await page.evaluate(async () => {
