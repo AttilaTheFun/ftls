@@ -1,0 +1,229 @@
+import FTLS
+import Testing
+
+private let app = """
+    import SwiftUI
+    @main struct TapApp: App {
+        var body: some Scene { WindowGroup { Taps() } }
+    }
+    """
+private let screen = #"""
+    import SwiftUI
+    import Rules
+    struct Taps: View {
+        @State private var count = 0
+        var body: some View {
+            VStack {
+                Text("Taps \(count)")
+                Button("Next") { count = increment(count) }
+            }
+        }
+    }
+    """#
+private let increment = "public func increment(_ n: Int) -> Int { n + 1 }"
+private let stepPath = "Sources/Rules/Step.swift"
+private let appPath = "Sources/Counter/App.swift"
+private let viewPath = "Sources/Counter/Screen.swift"
+
+private func viewPackage(_ source: String = increment, entry: String = app,
+                         view: String = screen, reverse: Bool = false) throws -> WasmPackageSession {
+    let product = WasmPackageSession.Product(package: "demo", name: "TapKit", target: "Counter", kind: .snapshotView)
+    let files = [SourceFile(name: appPath, source: entry), SourceFile(name: viewPath, source: view)]
+    return try WasmPackageSession(product: product, targets: [
+        .init("Rules", sources: [.init(name: stepPath, source: source)]),
+        .init("Counter", dependencies: ["Rules"], sources: reverse ? Array(files.reversed()) : files),
+    ])
+}
+
+@Test func wasmPackageSnapshotLibraryEdits() throws {
+    var workspace = try viewPackage()
+    let original = try workspace.compile()
+    #expect(original.modules.map(\.name) == ["Rules", "Counter"])
+    #expect(original.modules.map(\.metrics.filesParsed) == [1, 2])
+    #expect(original.modules.last?.exports == ["memory", "ftls_plan3", "ftls_action3_0"])
+    let plusThree = increment.replacing("+ 1", with: "+ 3")
+    try workspace.update(.init(name: stepPath, source: plusThree), in: "Rules")
+    let changed = try workspace.compile()
+    #expect(changed.bytes != original.bytes)
+    #expect(changed.modules.map(\.metrics.filesParsed) == [1, 0])
+    var fresh = try viewPackage(plusThree, reverse: true)
+    #expect(try fresh.compile().bytes == changed.bytes)
+    for (source, expectedFile) in [
+        (increment.replacing("+ 1", with: "+ missing"), stepPath),
+        (increment.replacing("Int", with: "Int32"), viewPath),
+        (increment.replacing("public ", with: ""), viewPath),
+        (increment.replacing("increment", with: "other"), viewPath),
+    ] {
+        try workspace.update(.init(name: stepPath, source: source), in: "Rules")
+        do {
+            _ = try workspace.compile()
+            Issue.record("accepted an invalid library edit")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.file == expectedFile)
+        }
+        #expect(workspace.lastSuccessfulBuild?.bytes == changed.bytes)
+    }
+    try workspace.update(.init(name: stepPath, source: increment), in: "Rules")
+    #expect(try workspace.compile().bytes == original.bytes)
+}
+
+@Test func wasmPackageSnapshotScopeAndDiagnostics() throws {
+    let shadow = screen.replacing("var body:", with: "@State private var increment = 0\n    var body:")
+    for (entry, view, path) in [
+        (app, shadow, viewPath),
+        (app.replacing("Taps()", with: "Absent()"), screen, appPath),
+        (app + "\nfunc unused() {}", screen, appPath),
+        (app, screen.replacing("import Rules", with: "import Missing"), viewPath),
+        ("import Rules\n" + app, screen.replacing("import Rules", with: ""), viewPath),
+        (app, screen.replacing("increment(count)", with: "ftls_action2_0(count)"), viewPath),
+        (app, screen.replacing("increment(count)", with: "increment(true)"), viewPath),
+    ] {
+        var workspace = try viewPackage(entry: entry, view: view)
+        do {
+            _ = try workspace.compile()
+            Issue.record("accepted an invalid snapshot target")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.file == path)
+        }
+        #expect(workspace.lastSuccessfulBuild == nil)
+    }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler.snapshotView().compile(screen) }
+}
+
+@Test func wasmPackageSnapshotVisibilityAndRelocation() throws {
+    let product = WasmPackageSession.Product(package: "demo", name: "TapKit", target: "Counter", kind: .snapshotView)
+    let path = "Sources/Base/Delta.swift"
+    let base = "public func delta(_ n: Int) -> Int { n + 1 }"
+    let facade = "import Base\npublic func increment(_ n: Int) -> Int { delta(n) }"
+    func make(_ source: String) throws -> WasmPackageSession {
+        try WasmPackageSession(product: product, targets: [
+            .init("Counter", dependencies: ["Rules"], sources: [
+                .init(name: appPath, source: app), .init(name: viewPath, source: screen),
+            ]),
+            .init("Rules", dependencies: ["Base"], sources: [.init(name: stepPath, source: facade)]),
+            .init("Base", sources: [.init(name: path, source: source)]),
+        ])
+    }
+    var project = try make(base)
+    let original = try project.compile()
+    let moved = "func unused(_ n: Int) -> Int { n - 1 }\n" + base
+    try project.update(.init(name: path, source: moved), in: "Base")
+    let edited = try project.compile()
+    var fresh = try make(moved)
+    #expect(edited.bytes != original.bytes)
+    #expect(try fresh.compile().bytes == edited.bytes)
+    #expect(edited.modules.last?.metrics.filesParsed == 2)
+    for view in [screen.replacing("increment", with: "delta"), "import Base\n" + screen] {
+        try project.update(.init(name: viewPath, source: view), in: "Counter")
+        #expect(throws: CompilerDiagnostic.self) { try project.compile() }
+        #expect(project.lastSuccessfulBuild?.bytes == edited.bytes)
+    }
+    try project.update(.init(name: viewPath, source: screen), in: "Counter")
+    try project.remove(path)
+    #expect(throws: CompilerDiagnostic.self) { try project.compile() }
+    try project.update(.init(name: path, source: base), in: "Base")
+    #expect(try project.compile().bytes == original.bytes)
+}
+
+@Test func wasmPackageSnapshotConditionsAndSignatures() throws {
+    let conditional = """
+        #if SWIFT_PACKAGE && canImport(SwiftUI) && canImport(Rules) && !canImport(Unavailable)
+        \(screen)
+        #else
+        import Unavailable
+        #endif
+        """
+    var project = try viewPackage(view: conditional)
+    let bytes = try project.compile().bytes
+    var direct = try viewPackage()
+    #expect(try direct.compile().bytes == bytes)
+    for extra in [
+        "func unsupported(_ value: Float) -> Float { value }",
+        "func unsupported(_ value: Int, _ by: Int) -> Int { value + by }",
+        "func unsupported() {}",
+    ] {
+        try project.update(.init(name: stepPath, source: increment + "\n" + extra), in: "Rules")
+        do {
+            _ = try project.compile()
+            Issue.record("accepted a function outside the snapshot ABI")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.file == stepPath)
+            #expect(issue.line == 2)
+        }
+        #expect(project.lastSuccessfulBuild?.bytes == bytes)
+    }
+}
+
+@Test func wasmPackageSnapshotSingleSourceEntryOrder() throws {
+    var project = try viewPackage()
+    let expected = try project.compile()
+    try project.remove(appPath)
+    let entry = app.replacing("import SwiftUI\n", with: "")
+    let first = screen.replacing("struct Taps:", with: entry + "\nstruct Taps:")
+    for text in [first, screen + "\n" + entry] {
+        try project.update(.init(name: viewPath, source: text), in: "Counter")
+        let current = try project.compile()
+        #expect(current.bytes == expected.bytes)
+        #expect(current.modules.last?.metrics.filesParsed == 1)
+    }
+    for text in [screen, first + "\n" + entry, first.replacing("Taps()", with: "Unknown()")] {
+        try project.update(.init(name: viewPath, source: text), in: "Counter")
+        #expect(throws: CompilerDiagnostic.self) { try project.compile() }
+        #expect(project.lastSuccessfulBuild?.bytes == expected.bytes)
+    }
+}
+
+@Test func wasmPackageValidatesThePreviewRoot() throws {
+    for navigation in [false, true] {
+        let root = navigation ? "NavigationStack { Taps() }" : "Taps()"
+        let entry = app.replacing("Taps()", with: root)
+        var project = try viewPackage(entry: entry)
+        let expected = try project.compile().bytes
+        let preview = "\n#Preview { \(root) }"
+        try project.update(.init(name: appPath, source: entry + preview), in: "Counter")
+        #expect(try project.compile().bytes == expected)
+        for invalid in [
+            "#Preview { Other() }",
+            navigation ? "#Preview { Taps() }" : "#Preview { NavigationStack { Taps() } }",
+            "#Preview { \(root); sideEffect() }", "#Preview { \(root) }\(preview)",
+            "#Editor { \(root) }", "# Preview { \(root) }",
+        ] {
+            try project.update(.init(name: appPath, source: entry + "\n" + invalid), in: "Counter")
+            do {
+                _ = try project.compile()
+                Issue.record("accepted \(invalid)")
+            } catch let issue as CompilerDiagnostic {
+                #expect(issue.file == appPath)
+            }
+            #expect(project.lastSuccessfulBuild?.bytes == expected)
+        }
+        try project.remove(appPath)
+        let combined = screen + "\n" + entry.replacing("import SwiftUI\n", with: "") + preview
+        try project.update(.init(name: viewPath, source: combined), in: "Counter")
+        #expect(try project.compile().bytes == expected)
+    }
+}
+
+@Test func wasmPackageReadOnlyScreen() throws {
+    let product = WasmPackageSession.Product(package: "demo", name: "ReadOnly", target: "Screen", kind: .snapshotView)
+    let source = """
+        import SwiftUI
+        @main struct Pages: App {
+            var body: some Scene { WindowGroup { Page() } }
+        }
+        struct Page: View {
+            var body: some View { Text("Welcome").padding() }
+        }
+        #Preview { Page() }
+        """
+    let path = "Sources/Screen/Main.swift"
+    var package = try WasmPackageSession(product: product, targets: [
+        .init("Screen", sources: [.init(name: path, source: source)])
+    ])
+    let build = try package.compile()
+    #expect(build.modules.last?.exports == ["memory", "ftls_plan3"])
+    let bad = source.replacing("Text(\"Welcome\").padding()", with: "Button(\"Tap\") { missing += 1 }")
+    try package.update(.init(name: path, source: bad), in: "Screen")
+    #expect(throws: CompilerDiagnostic.self) { try package.compile() }
+    #expect(package.lastSuccessfulBuild?.bytes == build.bytes)
+}

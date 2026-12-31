@@ -16,8 +16,9 @@ features visible in diagnostics and retain the working guest on a failed edit.
 1. Start from a [resolved product](Progress.md#resolved-swift-package-targets-in-one-wasm-image).
    Track per-target edits and link scalar library calls in a single Wasm
    image. Compare incremental results byte for byte with clean builds.
-2. Link view actions to library targets. Verify dependency edits and state
-   recovery with the same project in the native and browser players.
+2. [Link view actions to library targets](Documentation/SharedViews.md).
+   Exercise the same resolved graph in the browser Worker, including
+   dependency edits, a failed rebuild and recovery with retained state.
 3. Read static Package.swift declarations and list products before compiling.
    Let the host supply pinned dependencies and grant workspace directories.
    Check package identities, imports and cycles. Keep manifest execution

@@ -25,6 +25,24 @@ them at the end of the file. Its WindowGroup must construct the root
 View without arguments. Moving the App between these positions keeps
 the same Wasm bytes and requires no change to the host.
 
+For a resolved package, create a `WasmPackageSession` with a
+`.snapshotView` product. The root target must contain an `@main` App.
+It may precede or follow the screen or live in a separate file.
+A package screen may have no state. Its schema then has zero slots.
+The App file can end in a single `#Preview` that constructs the same
+root with the same optional `NavigationStack` as the window. In this
+form the application and preview share a render plan. Preview arguments,
+additional expressions, a preferred color scheme on the window with a
+preview, and other macros are unsupported.
+
+The screen can import a direct library dependency and call a public
+unary helper in a scalar button action,
+such as `count = nextCount(count)`. An import in the App file has no
+effect on the screen. Each library has its own type checker. All
+linked helpers must fit `() -> i32` or `(i32) -> i32` after lowering.
+They share the action's fuel counter. The linked guest still has no
+imports and at most 256 functions.
+
 Use `Compiler.snapshotView(configuration: .init(wasmFuel: 512))` in
 Swift. The compiler checks a single screen with 1...32 state properties
 (Int, Bool, Bool?, a named optional enum, CGSize, one Set<Int> or one

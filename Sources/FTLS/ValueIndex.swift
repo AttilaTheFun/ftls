@@ -710,7 +710,9 @@ struct ValueIndex: Sendable {
             }
         }
         if let tree = trees.first, let live = tree.liveView, live.shared {
-            guard imports.isEmpty else { throw tree.file.error(0, "shared views cannot import functions") }
+            guard imports.isEmpty || (live.snapshot && imports.count == wasmImportSlots.count) else {
+                throw tree.file.error(0, "shared views cannot import functions")
+            }
             var view = ViewBody(tree: tree, index: self)
             _ = try view.lower(live.body)
             sharedPlan = view.plan?.bytes

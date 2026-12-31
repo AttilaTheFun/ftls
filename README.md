@@ -158,7 +158,7 @@ updated, removed or discarded.
 
 ## Link a Swift package in memory
 
-Use `WasmPackageSession` for a resolved, single-target library product.
+Use `WasmPackageSession` for a resolved, single-target product.
 The host supplies the package identity, product name, root module, direct
 target dependencies and project-relative Swift sources. FTLS does not read
 the filesystem, run a manifest or fetch remote dependencies.
@@ -194,6 +194,15 @@ public types, Foundation imports and batch adapters are unsupported.
 Body edits can reuse callers. Changed labels, signatures and function
 positions invalidate cached calls. After a diagnostic, `lastSuccessfulBuild`
 still holds the previous image. Start a new session for a changed graph.
+
+For a [shared screen](Documentation/SharedViews.md), pass
+`product: .init(package: "demo", name: "Counter", target: "TapApp", kind: .snapshotView)`.
+The App and screen may share a file or occupy separate files. A
+read-only screen needs no state. An optional trailing `#Preview`
+must present the same root as the window.
+The screen can import a direct library dependency and use a public unary
+function in a scalar button action. Only memory, the plan and the actions
+are visible to the host.
 
 Run `swift run Benchmarks --wasm-package-only` to compare the
 [two-target package](Tests/WasmPackage) with stock Swift in Node.

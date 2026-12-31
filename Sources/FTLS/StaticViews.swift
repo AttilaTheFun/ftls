@@ -476,6 +476,7 @@ struct ViewBody {
             case .binary where ["+", "-", "*", "/"].contains(name): break
             case .call where ["min", "max", "abs", "CGFloat"].contains(name):
                 guard inputs[name] == nil, screen?.helpers[name] == nil, name != geometry,
+                      !index.imports.contains(where: { $0.name == name && $0.visible(in: tree) }),
                       storedColors[name] == nil, storedDimensions[name] == nil,
                       screen?.slots.contains(where: { $0.name == name }) != true,
                       parts.count == (name == "min" || name == "max" ? 2 : 1) else {

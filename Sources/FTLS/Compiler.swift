@@ -262,6 +262,7 @@ public struct CompilationSession: ~Copyable {
         self.reusable = reusable
     }
     fileprivate func contains(_ name: String) -> Bool { sources[name] != nil }
+    var packageSources: [SourceFile] { names.compactMap { sources[$0] } }
 
     public mutating func update(_ source: SourceFile) {
         if let old = sources[source.name] {
