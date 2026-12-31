@@ -491,6 +491,74 @@ the last validated frame, even if some records have already been written.
 Keep using `sharedView:true` for FTV2. The two guest formats have
 different exports.
 
+## Resolved SwiftUI packages
+
+Send the complete graph for one selected executable. Include exact source
+text and project-relative paths. This example uses a Swift library for
+the action and an App in the entry module.
+
+```js
+import {FTLSCompiler} from "./compiler.js";
+
+const project = {
+    version: 1, identity: "points", product: "Scoreboard", entry: "ScoreApp",
+    modules: [
+        {id: "library", moduleName: "Rules", kind: "library", dependencies: [],
+         sources: [{path: "Sources/Rules/Score.swift",
+                    source: "public func score(_ n: Int) -> Int { n + 1 }"}]},
+        {id: "screen", moduleName: "ScoreApp", kind: "executable", dependencies: ["library"],
+         sources: [
+            {path: "Sources/ScoreApp/Entry.swift", source: `import SwiftUI
+@main struct Entry: App {
+    var body: some Scene { WindowGroup { Scoreboard() } }
+}`},
+            {path: "Sources/ScoreApp/Scoreboard.swift", source: `import SwiftUI
+import Rules
+struct Scoreboard: View {
+    @State private var points = 0
+    var body: some View {
+        VStack {
+            Text("Points")
+            Button("Score") { points = score(points) }
+        }
+    }
+}`},
+         ]},
+    ],
+};
+const compiler = new FTLSCompiler();
+try {
+    const result = await compiler.compilePackage(project, {typeChecking: "fast", fuel: 2048});
+    if (result.diagnostic) throw Error(result.diagnostic);
+    const guest = await WebAssembly.compile(result.wasm);
+    console.log(WebAssembly.Module.exports(guest));
+} finally {
+    compiler.close();
+}
+```
+
+`entry` names the Swift module. Each dependency names a module's `id`.
+The host resolves the graph. The Worker never evaluates a manifest, reads
+a source path or fetches a dependency. Optional `package` and file
+`revision` fields are host metadata. Changes are determined from the
+actual paths and UTF-8 contents. The Worker accepts up to 32 modules,
+128 source files and 256 KiB for the encoded request. It rejects unknown
+options, unsupported fields and malformed graphs.
+
+Use `typeChecking: "explicit"` (default) or `"fast"`. Fuel defaults to
+1,000,000 units per guest call. It bounds execution of generated code.
+To cancel compilation, close the Worker and discard pending results.
+One Worker keeps the last package session for edits. A checker, fuel,
+module, dependency or path change creates a fresh session. A failed
+compile returns a diagnostic. The host can continue using a previously
+validated guest and its state.
+
+The output uses the [snapshot protocol](../../Documentation/SharedViews.md).
+An action can call an imported scalar function. An ordinary read-only root
+can have zero state slots. Both cases emit a self-contained Wasm module.
+Unsupported macros, resources, target settings and arbitrary SwiftUI
+code still require a different build path.
+
 ## Verification scope
 
 The check runs the four-input `Radius.swift` function on 513 samples

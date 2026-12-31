@@ -61,9 +61,94 @@ async function boot() {
     self.postMessage({ready:true});
 }
 
+// Version 1 is a complete resolved project. No paths are opened, no
+// manifest code is evaluated, and no module is fetched by this Worker.
+function encodePackage(project, checking) {
+    function require(value) {
+        if (!value) throw Error("Invalid resolved Swift package");
+    }
+    function text(value, empty = false) {
+        require(typeof value === "string" && (empty || value) &&
+                !value.includes("\0") && value.isWellFormed());
+        return value;
+    }
+    function shape(value, allowed) {
+        require(value && Object.keys(value).every(key => allowed.includes(key)));
+    }
+    function encode(fields) {
+        // Bound the joined text before allocating its encoded copy.
+        if (fields.reduce((n, field) => n + String(field).length + 1, -1) > 262144)
+            throw Error("Swift package exceeds 256 KiB");
+        const bytes = new TextEncoder().encode(fields.join("\0"));
+        if (bytes.length > 262144) throw Error("Swift package exceeds 256 KiB");
+        return bytes;
+    }
+    function addFile(fields, file) {
+        shape(file, ["path", "source", "revision"]);
+        const path = text(file.path);
+        require(!controls.test(path) && !/(?:^|\/)package(?:\.swift$|@swift-)/i.test(path));
+        fields.push(text(file.path), text(file.source, true));
+    }
+    const identity = text(project?.identity);
+    const controls = /[\u0000-\u001f\u007f-\u009f]/;
+    require(identity !== "." && identity !== ".." && !identity.includes("/") &&
+            !identity.includes("\\") && !controls.test(identity));
+    if (project.package !== undefined) require(!controls.test(text(project.package)));
+    shape(project, ["version", "identity", "package", "product", "entry", "modules"]);
+    require(project.version === 1 && Array.isArray(project.modules) &&
+            project.modules.length >= 1 && project.modules.length <= 32);
+    const modules = new Map(), names = new Set();
+    for (const target of project.modules) {
+        shape(target, ["id", "moduleName", "kind", "dependencies", "sources"]);
+        require(!modules.has(text(target.id)) && !names.has(text(target.moduleName)));
+        modules.set(target.id, target.moduleName);
+        names.add(target.moduleName);
+        require(target.kind === (target.moduleName === project.entry ? "executable" : "library"));
+    }
+    require(names.has(project.entry));
+    const fields = ["1", checking, identity, text(project.product), text(project.entry), modules.size];
+    let files = 0;
+    for (const target of project.modules) {
+        const {dependencies, sources} = target;
+        require(Array.isArray(dependencies) && dependencies.length < modules.size &&
+                Array.isArray(sources) && sources.length);
+        files += sources.length;
+        require(files <= 128);
+        fields.push(target.moduleName, dependencies.length);
+        for (const id of dependencies) {
+            require(modules.has(id));
+            fields.push(modules.get(id));
+        }
+        fields.push(sources.length);
+        for (const file of sources) addFile(fields, file);
+    }
+    return encode(fields);
+}
+
 self.onmessage = ({data}) => {
-    const {id, source, entry, modifiers, floatBatch = false, fuelPerCall = false, liveView = false, sharedView = false, fuel = 1000000} = typeof data === "string" ? {source: data} : data;
-    if (typeof source !== "string" || !Number.isInteger(fuel) || fuel < 0 || fuel > 0xffffffff) {
+    const {id, source, project, packageOptions, entry, modifiers, floatBatch = false, fuelPerCall = false,
+           liveView = false, sharedView = false, fuel: sourceFuel} = typeof data === "string" ? {source: data} : data;
+    let fuel = sourceFuel === undefined ? 1000000 : sourceFuel;
+    let packet;
+    if (project !== undefined || packageOptions !== undefined) {
+        try {
+            if (source !== undefined || sharedView || liveView || floatBatch || fuelPerCall ||
+                entry != null || modifiers != null || sourceFuel !== undefined)
+                throw Error("Expected a standalone package");
+            if (!packageOptions || Object.getPrototypeOf(packageOptions) !== Object.prototype ||
+                Object.keys(packageOptions).some(k => k !== "fuel" && k !== "typeChecking"))
+                throw Error("Unknown package compilation option");
+            const {typeChecking = "explicit"} = packageOptions;
+            if (typeChecking !== "explicit" && typeChecking !== "fast")
+                throw Error("Expected explicit or fast type checking");
+            if (packageOptions.fuel !== undefined) fuel = packageOptions.fuel;
+            packet = encodePackage(project, typeChecking);
+        } catch (error) {
+            self.postMessage({id, diagnostic: error.message});
+            return;
+        }
+    }
+    if ((!packet && typeof source !== "string") || !Number.isInteger(fuel) || fuel < 0 || fuel > 0xffffffff) {
         self.postMessage({id, diagnostic: "Expected Swift source text and a UInt32 fuel limit"});
         return;
     }
@@ -101,7 +186,7 @@ self.onmessage = ({data}) => {
     if (fuelPerCall) contract = "\0\0\0" + contract;
     try {
         const encoder = new TextEncoder();
-        const input = encoder.encode(source);
+        const input = packet ?? encoder.encode(source);
         const signature = encoder.encode(contract);
         const length = input.length + signature.length;
         if (length > 0x7fffffff) throw Error("compiler input too large");
@@ -109,7 +194,7 @@ self.onmessage = ({data}) => {
         bytes(ptr, length).set(input);
         bytes(ptr, length).set(signature, input.length);
         output = undefined;
-        const status = runtime.ftls_compile(ptr, input.length, sharedView === 3 ? -3 : sharedView ? -2 : liveView ? -1 : signature.length, fuel);
+        const status = runtime.ftls_compile(ptr, input.length, packet ? -4 : sharedView === 3 ? -3 : sharedView ? -2 : liveView ? -1 : signature.length, fuel);
         if (!output) throw Error("compiler returned no result");
         if (status) self.postMessage({id, diagnostic:new TextDecoder().decode(output)});
         else self.postMessage({id, wasm:output}, [output.buffer]);
