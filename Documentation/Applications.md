@@ -383,7 +383,7 @@ do
         */NotificationTarget.swift|*/VisorDictationDownload.swift|*/VisorDictationReadiness.swift|\
         */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorDictationService.swift|\
         */VisorHTTPService.swift|*/VisorLaunchSettings.swift|*/VisorMicrophone.swift|*/VisorNetworkService.swift|\
-        */VisorNotificationID.swift|*/VisorNotificationService.swift|\
+        */VisorNotificationHandler.swift|*/VisorNotificationID.swift|*/VisorNotificationService.swift|\
         */VisorSSHHop.swift|*/VisorSSHService.swift|*/VisorSettingsService.swift|*/VisorSocketService.swift|*/VisorTextCleanup.swift|*/VisorWidgetService.swift)
             set -- "$@" "$path" ;;
         *) set -- "$@" --stock-primary "$path" ;;
@@ -400,7 +400,8 @@ stock actions and the FTLS textual interface. Check all three action
 arguments against the original `SwiftCompile` action. The FTLS driver
 accepts either mode for the supported native subset. A standalone
 invocation without `-swift-version` continues to emit a Swift 6 header.
-FTLS emits one object for eight value files and ten protocol files.
+FTLS emits one object for eight value files, ten protocol files and
+one final class.
 For `VisorLaunchSettings`, compare the key list and prefix with a stock
 build. Check that `values(in:prefix:)` filters unknown keys, skips empty
 values and accepts the unprefixed names when the caller passes `""`.
@@ -437,9 +438,12 @@ stock OfflineHTTPService relocations to all four methods and the
 async function descriptor. Check both the entry point and its
 descriptor in the linked binary. Exercise suspension and cancellation
 with a separate witness that can hold and resume the request.
-The registered Swift frontend sees
-all 20 files. Its code generation action selects the remaining two with
-`-primary-file`. A separate action writes
+For `VisorNotificationHandler`, trace the stock VisorStore references
+to the shared instance and the onOpen setter. Compare the non-private
+definitions with the stock object and check that the private pending
+storage is hidden. Run the observer fixture in both optimization modes.
+The registered Swift frontend sees all 20 files. Its code generation
+action selects only VisorHost with `-primary-file`. A separate action writes
 the complete binary Swift module, which rules_swift exposes via
 `swift_import`. All types keep their VisorServices module name. A client
 cannot import the partial interface in place of the full module.

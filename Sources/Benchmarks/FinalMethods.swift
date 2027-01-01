@@ -751,6 +751,128 @@ func verifyClassDestinations(_ root: URL, _ temp: URL, _ driver: String) throws 
     print("ClassDestinations checks passed")
 }
 
+func verifyClassObservers(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("ClassObservers")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func write(_ name: String, _ source: String) throws {
+        try source.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", #"""
+        public struct Place: Sendable, Equatable {
+            public let region: String
+            public let room: String
+            public init(region: String, room: String) { self.region = region; self.room = room }
+        }
+        @MainActor
+        public final class Viewer {
+            public static let shared = Viewer()
+            public var active: Place?
+            public func permits(_ data: [String: String]) -> Bool {
+                guard let active else { return true }
+                return !(data["region"] == active.region && data["room"] == active.room)
+            }
+            public func select(_ data: [String: String]) {
+                guard let region = data["region"], let room = data["room"] else { return }
+                let next = Place(region: region, room: room)
+                active = next
+            }
+
+            public var onSelect: ((Place) -> Void)? {
+                didSet {
+                    if let pending, let onSelect { self.pending = nil; onSelect(pending) }
+                }
+            }
+            private var pending: Place?
+            public init() {}
+            public func publish() {
+                guard let active else { return }
+                if let onSelect { onSelect(active) } else { pending = active }
+            }
+        }
+        """#)
+    try write("Access.swift", #"""
+        import Cells
+        @MainActor
+        public final class Accessor {
+            public var count = 0
+            public init() {}
+            public func test(_ data: [String: String]) -> Bool { Viewer.shared.permits(data) }
+            public func apply(_ data: [String: String]) { Viewer.shared.select(data) }
+        }
+        """#)
+    try write("main.swift", #"""
+        import Cells
+        import Access
+        final class Marker {}
+        enum Mistake: Error { case interrupted }
+        @inline(never) func assign(_ slot: inout ((Place) -> Void)?, _ replacement: ((Place) -> Void)?, _ fail: Bool) throws {
+            slot = replacement
+            if fail { throw Mistake.interrupted }
+        }
+        @MainActor @inline(never)
+        func run() {
+            var reached = [0,0,0,0]
+            for i in 0..<4096 {
+                let item = Viewer.shared
+                let helper = Accessor()
+                let value = Place(region: String(repeating: "🔥ê", count: i % 32), room: "Room " + String(i))
+                item.publish()
+                let data = ["room": value.room, "region": value.region]
+                precondition(helper.test(data))
+                helper.apply(data)
+                precondition(!helper.test(data) && helper.test(["room": value.room]))
+                item.publish()
+                item.active = nil
+                item.onSelect = nil
+                weak var lifetime: Marker?
+                var calls = 0
+                do {
+                    let token = Marker()
+                    lifetime = token
+                    let send: (Place) -> Void = { [weak item] target in
+                        precondition(target == value && calls == 0)
+                        calls += 1
+                        item!.onSelect = nil
+                        item!.onSelect = { _ in fatalError("stale delivery") }
+                        item!.onSelect = nil
+                        precondition(lifetime === token)
+                    }
+                    switch i % 4 {
+                    case 0: item.onSelect = send
+                    case 1: try! assign(&item.onSelect, send, false)
+                    case 2: try? assign(&item.onSelect, send, true)
+                    default:
+                        var temporary: ((Place) -> Void)? = send
+                        swap(&item.onSelect, &temporary)
+                    }
+                    reached[i % 4] += calls
+                    if calls == 0 { item.onSelect = send }
+                }
+                precondition(lifetime == nil && calls == 1)
+                item.onSelect = { [weak item] target in
+                    item!.active = nil
+                    item!.onSelect = nil
+                    precondition(target == value)
+                    calls += 1
+                }
+                item.active = value
+                item.publish()
+                item.publish()
+                precondition(calls == 2 && item.onSelect == nil)
+            }
+            precondition(reached == [1024, 1024, 1024, 1024])
+            print("4096 observer passes")
+        }
+        run()
+        """#)
+    let runtime = dir.appendingPathComponent("Runtime.o").path
+    let sources = ["Strings", "Records", "EnumPayloads", "EnumCollections", "Arrays", "IntegerValues",
+                   "FoundationStrings"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+    try run(["swiftc", "-parse-as-library", "-whole-module-optimization", "-c"] + sources + ["-o", runtime])
+    try checkClassModules(dir, driver, sources: ["Cells.swift"], expected: "4096 observer passes", runtime: [runtime])
+    print("ClassObservers checks passed")
+}
+
 private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String,
                                runtime: [String] = []) throws {
     func path(_ file: String) -> String { dir.appendingPathComponent(file).path }

@@ -258,6 +258,11 @@ public struct RootClass: Codable, Equatable, Sendable {
     public let staticInstances: [String]?
     /// Mutable fields whose setter is accessible only in this class.
     public let privateSetters: [String]?
+    /// These stored fields occupy real slots but are only visible inside the class.
+    public let privateFields: [String]?
+    /// Observed storage still occupies its declared slot. A client must
+    /// write through the accessors even in a whole-module build.
+    public let observedField: String?
     /// Absent for immutable storage in existing module interfaces.
     public let mutable: Bool?
     public enum Initial: Codable, Equatable, Sendable {
@@ -265,6 +270,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         case emptyText
         case absentText
         case absentCallback
+        case absentRecordCallback(String)
         case absentRecord(String)
 
         public var type: String {
@@ -273,6 +279,7 @@ public struct RootClass: Codable, Equatable, Sendable {
             case .emptyText: "String"
             case .absentText: "String?"
             case .absentCallback: "(() -> Void)?"
+            case .absentRecordCallback(let name): "((\(name)) -> Void)?"
             case .absentRecord(let name): name + "?"
             }
         }
@@ -291,7 +298,11 @@ public struct RootClass: Codable, Equatable, Sendable {
             if case .absentRecord(let name) = initial { return name }
             return nil
         }
-        public var isCallback: Bool { type == "(() -> Void)?" }
+        public var callbackInput: String? {
+            if case .absentRecordCallback(let name) = initial { return name }
+            return nil
+        }
+        public var isCallback: Bool { type == "(() -> Void)?" || callbackInput != nil }
         public var isPair: Bool { isText || isCallback }
         public var isText: Bool { type == "String" || type == "String?" }
         public init(_ name: String, _ type: String, mutable: Bool, initial: Initial? = nil) {
@@ -322,6 +333,15 @@ public struct RootClass: Codable, Equatable, Sendable {
                   Set(names).count == names.count, names.allSatisfy(Self.accepts),
                   Set(names).isDisjoint(with: storage.map(\.name)) else { return false }
         }
+        if let observedField {
+            guard storage.contains(where: { $0.name == observedField && $0.mutable && $0.callbackInput != nil }),
+                  privateSetters?.contains(observedField) != true else { return false }
+        }
+        if let names = privateFields {
+            guard !names.isEmpty, Set(names).count == names.count, Set(names).isDisjoint(with: privateSetters ?? []),
+                  names == storage.filter({ $0.mutable && $0.optionalRecord != nil && names.contains($0.name) }).map(\.name)
+            else { return false }
+        }
         if let names = privateSetters {
             guard !names.isEmpty, Set(names).count == names.count,
                   names == storage.filter({ $0.mutable && names.contains($0.name) }).map(\.name) else { return false }
@@ -339,7 +359,8 @@ public struct RootClass: Codable, Equatable, Sendable {
     /// Shared check for the direct assignments recognized by both parsers.
     public init?(name: String, fields: [Field], arguments: [(label: String, name: String, type: String)],
                  assignments: [(field: String, argument: String)], mainActor: Bool = false,
-                 staticInstances: [String] = [], privateSetters: [String] = []) {
+                 staticInstances: [String] = [], privateSetters: [String] = [], privateFields: [String] = [],
+                 observedField: String? = nil) {
         guard let first = fields.first, fields.count <= 8, arguments.count <= fields.count,
               arguments.count == assignments.count, Set(arguments.map(\.name)).count == arguments.count else { return nil }
         var order: [Parameter] = []
@@ -353,6 +374,8 @@ public struct RootClass: Codable, Equatable, Sendable {
         self.mainActor = mainActor ? true : nil
         self.staticInstances = staticInstances.isEmpty ? nil : staticInstances
         self.privateSetters = privateSetters.isEmpty ? nil : privateSetters
+        self.privateFields = privateFields.isEmpty ? nil : privateFields
+        self.observedField = observedField
         field = first.name
         type = first.type
         mutable = first.mutable ? true : nil
@@ -370,6 +393,8 @@ public struct RootClass: Codable, Equatable, Sendable {
         mainActor = nil
         staticInstances = nil
         privateSetters = nil
+        privateFields = nil
+        observedField = nil
         initial = nil
         additional = nil
         initializer = nil

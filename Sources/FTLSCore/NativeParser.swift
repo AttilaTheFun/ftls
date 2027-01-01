@@ -397,6 +397,45 @@ struct Parser: ~Copyable {
         return try name()
     }
 
+    private struct ClassInitializer {
+        var start: Int
+        var args: [(label: String, name: String, type: String)]
+        var assignments: [(field: String, argument: String)]
+    }
+
+    private mutating func classInitializer() throws -> ClassInitializer {
+        let start = token.offset
+        try require("init")
+        try require("(")
+        var args: [(label: String, name: String, type: String)] = []
+        if token.text != ")" {
+            repeat {
+                let label = token.text
+                if try !take("_") { _ = try className() }
+                let local = token.text == ":" && label != "_" ? label : try className().text
+                try require(":")
+                args.append((label, local, try className().text))
+            } while try take(",")
+        }
+        try require(")")
+        guard try take("{") else { throw error("unsupported class initializer effect '\(token.text)'") }
+        var assignments: [(field: String, argument: String)] = []
+        while token.text != "}" {
+            guard token.text == "self" else { throw error("unsupported initializer statement '\(token.text)'") }
+            try require("self")
+            try require(".")
+            let field = try className()
+            try require("=")
+            guard args.contains(where: { $0.name == token.text }) else {
+                throw error("expected initializer parameter for '\(field.text)'")
+            }
+            assignments.append((field.text, try className().text))
+            try separator()
+        }
+        try require("}")
+        return ClassInitializer(start: start, args: args, assignments: assignments)
+    }
+
     private mutating func rootClass(mainActor: Bool) throws {
         try require("final")
         try require("class")
@@ -404,10 +443,44 @@ struct Parser: ~Copyable {
         guard token.text == "{" else { throw error("unsupported class header at '\(token.text)'") }
         try require("{")
         var fields: [RootClass.Field] = [], fieldTypes: [Int] = [], instances: [String] = []
-        var restricted: [String] = []
-        while true {
-            guard try take("public") else { throw error("expected public class member, found '\(token.text)'") }
-            if token.text == "init" { break }
+        var restricted: [String] = [], hidden: [String] = []
+        var observed: String?
+        var initializer: ClassInitializer?
+        var destroyed = false
+        while token.text != "}" {
+            if token.text == "deinit" {
+                guard !destroyed else {
+                    throw error("unsupported additional class member '\(token.text)'")
+                }
+                guard !mainActor else { throw error("user deinit on a @MainActor class is unsupported") }
+                destroyed = true
+                let start = token.offset
+                try advance()
+                guard token.text == "{" else { throw error("expected a synchronous deinit body") }
+                let body = try block()
+                tree.functions.append(Function(name: "deinit.body", offset: start, parameters: [], result: "Void",
+                                               body: body, owner: owner.text, kind: .deinitializer, endOffset: blockEnd))
+                try separator()
+                continue
+            }
+            let isPrivate = try take("private")
+            if isPrivate, token.text != "var" { throw error("expected a private stored var") }
+            if !isPrivate, try !take("public") {
+                throw error("expected public class member, found '\(token.text)'")
+            }
+            if token.text == "init" {
+                guard initializer == nil else { throw error("only one initializer is supported") }
+                initializer = try classInitializer()
+                try separator()
+                continue
+            }
+            if token.text == "func" || token.text == "final" {
+                _ = try take("final")
+                guard token.text == "func" else { throw error("expected a public instance method") }
+                try function(owner: owner.text, kind: .finalMethod, isPublic: true)
+                try separator()
+                continue
+            }
             if token.text == "static" {
                 guard mainActor, instances.count < 8 else { throw error("expected a static let on a @MainActor class") }
                 try advance()
@@ -434,15 +507,33 @@ struct Parser: ~Copyable {
             if !mutable { try require("let") }
             let name = try className()
             if privateSetter { restricted.append(name.text) }
+            if isPrivate { hidden.append(name.text) }
             guard !fields.contains(where: { $0.name == name.text }) else {
                 throw tree.file.error(name.offset, "duplicate class field '\(name.text)'")
             }
             let typed = try take(":")
             if typed, token.text == "(" {
                 let offset = token.offset
-                for part in ["(", "(", ")", "->", "Void", ")", "?"] { try require(part) }
-                fields.append(.init(name.text, "(() -> Void)?", mutable: mutable, initial: .absentCallback))
+                try require("(")
+                try require("(")
+                let initial: RootClass.Initial = token.text == ")" ? .absentCallback :
+                    .absentRecordCallback(try className().text)
+                for part in [")", "->", "Void", ")", "?"] { try require(part) }
+                fields.append(.init(name.text, initial.type, mutable: mutable, initial: initial))
                 fieldTypes.append(offset)
+                if try take("{") {
+                    let start = token.offset
+                    guard observed == nil, case .absentRecordCallback = initial, try take("didSet"),
+                          token.text == "{" else {
+                        throw error("expected a single didSet without parameters on a record callback")
+                    }
+                    observed = name.text
+                    let body = try block()
+                    tree.functions.append(Function(name: "didSet.body", offset: start, parameters: [],
+                                                   result: "Void", body: body, owner: owner.text, kind: .finalMethod,
+                                                   endOffset: blockEnd))
+                    try require("}")
+                }
                 try separator()
                 continue
             }
@@ -479,62 +570,12 @@ struct Parser: ~Copyable {
             fieldTypes.append(annotation?.offset ?? name.offset)
             try separator()
         }
-        let start = token.offset
-        try require("init")
-        try require("(")
-        var args: [(label: String, name: String, type: String)] = []
-        if token.text != ")" {
-            repeat {
-                let label = token.text
-                if try !take("_") { _ = try className() }
-                let local = token.text == ":" && label != "_" ? label : try className().text
-                try require(":")
-                args.append((label, local, try className().text))
-            } while try take(",")
-        }
-        try require(")")
-        guard try take("{") else { throw error("unsupported class initializer effect '\(token.text)'") }
-        var assignments: [(field: String, argument: String)] = []
-        while token.text != "}" {
-            guard token.text == "self" else { throw error("unsupported initializer statement '\(token.text)'") }
-            try require("self")
-            try require(".")
-            let field = try className()
-            try require("=")
-            guard args.contains(where: { $0.name == token.text }) else {
-                throw error("expected initializer parameter for '\(field.text)'")
-            }
-            assignments.append((field.text, try className().text))
-            try separator()
-        }
-        try require("}")
-        guard let item = RootClass(name: owner.text, fields: fields, arguments: args,
-                                   assignments: assignments, mainActor: mainActor,
-                                   staticInstances: instances, privateSetters: restricted) else {
-            throw tree.file.error(start, "initializer must assign one matching parameter per stored field")
-        }
-        try separator()
-        var destroyed = false
-        while token.text != "}" {
-            if try take("public") {
-                _ = try take("final")
-                guard token.text == "func" else { throw error("expected a public instance method") }
-                try function(owner: owner.text, kind: .finalMethod, isPublic: true)
-                try separator()
-                continue
-            }
-            guard !destroyed, token.text == "deinit" else {
-                throw error("unsupported additional class member '\(token.text)'")
-            }
-            guard !mainActor else { throw error("user deinit on a @MainActor class is unsupported") }
-            destroyed = true
-            let start = token.offset
-            try advance()
-            guard token.text == "{" else { throw error("expected a synchronous deinit body") }
-            let body = try block()
-            tree.functions.append(Function(name: "deinit.body", offset: start, parameters: [], result: "Void",
-                                           body: body, owner: owner.text, kind: .deinitializer, endOffset: blockEnd))
-            try separator()
+        guard let initializer else { throw error("expected a public class initializer") }
+        guard let item = RootClass(name: owner.text, fields: fields, arguments: initializer.args,
+                                   assignments: initializer.assignments, mainActor: mainActor,
+                                   staticInstances: instances, privateSetters: restricted, privateFields: hidden,
+                                   observedField: observed) else {
+            throw tree.file.error(initializer.start, "initializer must assign one matching parameter per stored field")
         }
         try require("}")
         tree.recordClass(item, at: owner.offset, fieldTypes: fieldTypes)

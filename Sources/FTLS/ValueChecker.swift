@@ -934,7 +934,8 @@ final class ValueChecker {
                   let type = resolve(field.type), let setter = field.setter else {
                 throw error(lhs, "expected a mutable stored class property")
             }
-            if entry.item.privateSetters?.contains(tree.text(lhs)) == true {
+            if entry.item.privateSetters?.contains(tree.text(lhs)) == true ||
+                entry.item.privateFields?.contains(tree.text(lhs)) == true {
                 guard entry.local, info.function.kind == .finalMethod, info.function.owner == owner else {
                     throw error(lhs, "setter for '\(tree.text(lhs))' is private to '\(owner)'")
                 }

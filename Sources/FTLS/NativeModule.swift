@@ -64,7 +64,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                 }
                 var inputs: [Scalar] = []
                 for parameter in parameters {
-                    if parameter == "String", classOwner != nil {
+                    if parameter == "[String:String]", classOwner != nil, parameters.count == 1 {
+                        inputs.append(.nativeUInt)
+                    } else if parameter == "String", classOwner != nil {
                         inputs += [.u64, .u64]
                     } else if let value = lane(parameter) {
                         inputs.append(value)
@@ -250,6 +252,10 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if classes?.contains(where: { $0.observedField != nil }) == true { return 135 }
+        if classes?.contains(where: { $0.privateFields != nil }) == true { return 134 }
+        if classes?.contains(where: { $0.fields.contains { $0.callbackInput != nil } }) == true { return 132 }
+        if exports.contains(where: { $0.classOwner != nil && $0.usesStringDictionary }) { return 131 }
         if protocols?.contains(where: { $0.asyncMethods != nil }) == true { return 130 }
         if classes?.contains(where: { $0.fields.contains { $0.optionalRecord != nil } }) == true { return 129 }
         if protocols?.contains(where: { $0.errorMethods != nil }) == true { return 128 }
@@ -511,7 +517,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             for item in rootClasses {
                 guard owners.insert(item.name).inserted,
                       item.fields.allSatisfy({ field in
-                          if let type = field.optionalRecord {
+                          if let type = field.optionalRecord ?? field.callbackInput {
                               return wordRecords?.contains { $0.name == type && $0.stringPair } == true
                           }
                           return field.isPair || field.type == "Int" || classes.contains(field.type)
@@ -849,6 +855,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             if item.mainActor == true { text += "@_Concurrency.MainActor " }
             let storage = item.fields
             let types = storage.map {
+                if let type = $0.callbackInput { return "((`\(type)`) -> Swift.Void)?" }
                 if $0.isCallback { return "(() -> Swift.Void)?" }
                 if let type = $0.optionalRecord { return "`\(type)`?" }
                 return $0.type == "Int" || $0.isText ? "Swift.\($0.type)" : "`\($0.type)`" }
@@ -858,12 +865,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
             for (i, field) in storage.enumerated() {
                 let binding = field.mutable ? "var" : "let"
+                let accessLevel = item.privateFields?.contains(field.name) == true ? "private" : "public"
                 // A get-only declaration alone describes a computed property.
                 // Stock clients need the slot when addressing later fields.
                 let restricted = item.privateSetters?.contains(field.name) == true
-                let storage = restricted ? "@_hasStorage " : ""
-                let access = restricted ? " { get }" : ""
-                text += "  \(storage)final public \(binding) `\(field.name)`: \(types[i])\(access)\n"
+                let observed = item.observedField == field.name
+                let storage = restricted || observed ? "@_hasStorage " : ""
+                let access = restricted ? " { get }" : observed ? " { get set }" : ""
+                text += "  \(storage)final \(accessLevel) \(binding) `\(field.name)`: \(types[i])\(access)\n"
             }
             let params = item.parameters.enumerated().map { i, param in
                 let label = param.label == "_" ? "_" : "`\(param.label)`"
@@ -1249,6 +1258,11 @@ extension Index {
             }
             for fn in tree.functions {
                 defer { slot += 1 }
+                if fn.kind == .finalMethod, fn.name == "didSet.body" {
+                    declarations[slot].linkName = prefix + "observer_\(fn.owner)"
+                    declarations[slot].hidden = true
+                    continue
+                }
                 if fn.kind == .deinitializer {
                     declarations[slot].linkName = prefix + "deinit_\(fn.owner)"
                     declarations[slot].hidden = true

@@ -114,8 +114,9 @@ in the front end against the original source files.
    led to [default getters and forwarding](Progress.md#socket-protocol-defaults).
    [Settings methods](Progress.md#linked-visorsettingsservice),
    [SSH error equality](Progress.md#visorsshservice-and-synthesized-error-equality)
-   and [HTTP defaults](Progress.md#visorhttpservice-defaults)
-   bring the application to 160 implementations (one synthesized)
+   [HTTP defaults](Progress.md#visorhttpservice-defaults) and
+   [VisorNotificationHandler](Progress.md#linked-visornotificationhandler)
+   bring the application to 161 implementations (one synthesized)
    plus four descriptor-only files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
    exercise one-word storage, strong fields and destruction in a
    stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)
@@ -133,8 +134,9 @@ in the front end against the original source files.
    cover the text fields of VisorNotificationHandler. [Stored class
    callbacks](Progress.md#stored-class-callbacks) now cover invoking
    a nullary closure. [Optional record storage](Progress.md#optional-record-class-storage)
-   covers its notification destination. Next check observed writes and
-   callback arguments. All 28 classes in the
+   covers its notification destination. [Observed callbacks](Progress.md#linked-visornotificationhandler)
+   deliver pending records in the handler. Next cover the service
+   installation function and all of VisorHost. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add
    suspended calls in VisorAgentServer

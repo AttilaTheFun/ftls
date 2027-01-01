@@ -17,6 +17,7 @@ enum ValueType: Hashable, Sendable {
     case tuple([TupleElement])
     case record(String)
     case object(String)
+    case recordCallback(String)
     indirect case optional(ValueType)
 
     static let void = Self.scalar(.void)
@@ -51,6 +52,7 @@ enum ValueType: Hashable, Sendable {
         case .scalar(let type): type.spelling
         case .tuple(let parts): "(" + parts.map { ($0.label.map { $0 + ":" } ?? "") + $0.type.name }.joined(separator: ",") + ")"
         case .record(let name), .object(let name): name
+        case .recordCallback(let name): "((\(name)) -> Void)"
         case .vector(let count, let type): "SIMD\(count)<\(type.spelling)>"
         case .optional(let value): value.name + "?"
         }
@@ -789,7 +791,7 @@ struct ValueIndex: Sendable {
                     let lane: Scalar = field.type == "Int" ? .nativeInt : word
                     var read = Signature(parameters: [word], result: lane, context: .instance)
                     var write = Signature(parameters: [lane, word], result: .void, context: .instance)
-                    if let type = field.optionalRecord {
+                    if let type = field.optionalRecord ?? field.callbackInput {
                         if owner == module.name, wordRecords[type]?.stringPair != true {
                             let file = trees.first { $0.rootClasses.contains(item) } ?? trees[0]
                             let i = file.rootClasses.firstIndex(of: item) ?? 0
@@ -798,6 +800,8 @@ struct ValueIndex: Sendable {
                             throw file.file.error(offsets.indices.contains(j) ? offsets[j] : 0,
                                                   "expected a local public record containing two Strings")
                         }
+                    }
+                    if field.optionalRecord != nil {
                         read = Signature(parameters: [word], result: .bool, moreResults: [.u64, .u64, .u64, .u64],
                                          context: .instance, nullableResult: true)
                         write = Signature(parameters: [word, .bool, .u64, .u64, .u64, .u64],
@@ -952,7 +956,7 @@ struct ValueIndex: Sendable {
     func managed(_ type: ValueType) -> Bool {
         guard runtime else { return false }
         switch type.payload {
-        case .string, .array, .collection, .object: return true
+        case .string, .array, .collection, .object, .recordCallback: return true
         case .tuple(let elements): return elements.contains { managed($0.type) }
         case .record: return layouts[type.payload]?.managed == true
         default: return false
@@ -963,6 +967,7 @@ struct ValueIndex: Sendable {
         switch type {
         case .string: [.u64, .u64]
         case .array, .collection, .object: [.nativeUInt]
+        case .recordCallback: [.nativeUInt, .nativeUInt]
         case .inlineArray(let element):
             [integer] + Array(repeating: lanes(element), count: Self.arrayCapacity).flatMap { $0 }
         case .scalar(let s): s == .void ? [] : [s]

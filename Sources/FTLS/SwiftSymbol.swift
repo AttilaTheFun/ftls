@@ -27,17 +27,23 @@ public enum SwiftSymbol {
                   RootClass.accepts(field.name), RootClass.accepts(field.type),
                   let property = getter.encode(field.name) else { return nil }
             if field.type == "Int" { properties.append((prefix + property + "Siv", "Si")) }
-            else if field.isCallback { properties.append((prefix + property + "yycSgv", "yycSg")) }
+            else if field.isCallback && field.callbackInput == nil { properties.append((prefix + property + "yycSgv", "yycSg")) }
             else if field.isText {
                 let type = field.type == "String" ? "SS" : "SSSg"
                 properties.append((prefix + property + type + "v", type))
-            } else if let record = field.optionalRecord {
+            } else if let record = field.optionalRecord ?? field.callbackInput {
                 var typeWords = Words()
                 guard isIdentifier(record), RootClass.accepts(record), record != name,
                       record != "String", Scalar.resolve(record, .arm64(.linux)) == nil,
                       let ref = getter.encode(record), let mod = typeWords.encode(module),
                       let child = typeWords.encode(record) else { return nil }
-                properties.append((prefix + property + "AA" + ref + "VSgv", "$s" + mod + child + "VSg"))
+                if field.callbackInput != nil {
+                    properties.append((prefix + property + "yAA" + ref + "VcSgv", "$sy" + mod + child + "VcSg"))
+                } else {
+                    let local = item.privateFields?.contains(field.name) == true
+                    let symbol = local ? "_ftls_private_" + prefix + property : prefix + property
+                    properties.append((symbol + "AA" + ref + "VSgv", "$s" + mod + child + "VSg"))
+                }
             } else {
                 var typeWords = Words()
                 guard let ref = getter.encode(field.type), let mod = typeWords.encode(module),
