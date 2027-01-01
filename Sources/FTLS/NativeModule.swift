@@ -1094,7 +1094,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     }
 }
 
-private func isNameByte(_ b: UInt8) -> Bool {
+func isNameByte(_ b: UInt8) -> Bool {
     b == 95 || (65...90).contains(b) || (97...122).contains(b) || (48...57).contains(b)
 }
 
