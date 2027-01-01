@@ -372,6 +372,8 @@ argument of `compileProduct`. On success `result.resources` lists
 Publish these files and the image together after checking the revision.
 A failed or stale edit must leave both parts of the old build active.
 
+The [Swatches package](Tools/BrowserWorker/Swatches/Package.swift)
+uses the same manifest and resource files in native and browser checks.
 The limit is 2 MiB of decoded bytes in total. The files stay with the
 host. Packaging does not yet allow Swift code to use `Bundle.module`.
 

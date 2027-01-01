@@ -1033,6 +1033,7 @@ struct Scoreboard: View {
             } finally { compiler.close(); }
         }, project);
         console.log("Product descriptions, direct edges, linked library, snapshot edits and recovery passed.");
+        await require("./swatches.cjs")(page);
         assert.deepEqual(shared, [{name:"ready", type:2, value:0}, {name:"score", type:1, value:9}]);
         console.log("Shared view, typed slots, checked migration and failed edits passed.");
         await page.evaluate(async () => {

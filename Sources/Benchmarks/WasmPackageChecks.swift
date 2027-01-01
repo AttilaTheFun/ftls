@@ -83,6 +83,7 @@ func verifyWasmPackage(_ root: URL, _ temp: URL) throws {
     try verifyPackageView(dir)
     try verifyCommandOutput(dir)
     try verifyCommandInput(dir)
+    try verifyCopiedProducts(root, dir)
 }
 
 /// Exercise the guest as an FTV3 host. State crosses a successful rebuild

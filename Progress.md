@@ -7276,3 +7276,17 @@ The two changes passed 382 compiler, eleven inventory and 89
 differential tests, Bazel tests, the persistent worker, both correctness
 drivers and both package checks. Chromium checked edited resources,
 rejected mismatches and recovery. WasmKit checked both screen revisions.
+
+### Check copied files across hosts
+
+The Swatches fixture builds a library and a command from one manifest.
+The Worker and native checks load only selected files. Editing a command
+caption reuses the library. Editing the library's own copy invalidates it.
+The scalar program does not read the copies, so its code stays identical.
+
+SwiftPM preserved both Ink.txt files under their different subfolders
+and placed Caption.txt in the command bundle. Report printed Swatches,
+29 and 1. Node and WasmKit agreed with the stock output.
+
+The browser check edits and restores the copies while inspecting each
+returned resource alongside its corresponding Wasm image.

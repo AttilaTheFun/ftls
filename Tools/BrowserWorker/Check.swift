@@ -37,8 +37,18 @@ func checkWorker() throws {
     let work = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try files.createDirectory(at: work, withIntermediateDirectories: false)
     defer { try? files.removeItem(at: work) }
-    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "Finish.swift", "FinishInputs.swift", "FinishChoice.swift", "verify-radius.cjs"] {
+    for file in ["compiler.js", "worker.js", "live-view.js", "test.cjs", "Radius.swift", "Finish.swift", "FinishInputs.swift", "FinishChoice.swift", "verify-radius.cjs", "swatches.cjs"] {
         try files.copyItem(at: test.appendingPathComponent(file), to: work.appendingPathComponent(file))
+    }
+    // The example can also be built by SwiftPM. Leave its native build
+    // products and any other local files out of the browser test.
+    for path in ["Package.swift", "Sources/Paint/Count.swift", "Sources/PrintCount/main.swift",
+                 "Sources/Paint/Resources/Palette/Dark/Ink.txt", "Sources/Paint/Resources/Palette/Light/Ink.txt",
+                 "Sources/PrintCount/Resources/Caption.txt"] {
+        let from = test.appendingPathComponent("Swatches/" + path)
+        let to = work.appendingPathComponent("Swatches/" + path)
+        try files.createDirectory(at: to.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try files.copyItem(at: from, to: to)
     }
 
     let swift = ["swiftc", "-j", "1", "-target", "wasm32-unknown-wasip1",
