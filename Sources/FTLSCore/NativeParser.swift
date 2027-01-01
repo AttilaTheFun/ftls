@@ -68,9 +68,9 @@ struct Parser: ~Copyable {
         try advance()
         while token.kind != .end {
             if command {
-                if token.text == "print" { return try parseCommandOutput() }
+                if token.text == "print" || token.text == "if" { return try parseCommandOutput() }
                 guard ["func", "public", "import"].contains(token.text) else {
-                    throw error("expected imports, scalar functions or top-level print calls in this command")
+                    throw error("expected imports, scalar functions or command statements")
                 }
             }
             var mainActor: Int?, entry: Int?

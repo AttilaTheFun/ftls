@@ -781,11 +781,59 @@ struct Scoreboard: View {
                 report[0].source = "import Rules\n";
                 const silent = await compiler.compileProduct(tool, command, report);
                 check(silent.wasm, silent.diagnostic);
+                check(!("commandStatusOffset" in silent) && !("commandStatusOffset" in product));
                 const quietModule = await WebAssembly.compile(silent.wasm);
                 check(WebAssembly.Module.imports(quietModule).length === 0);
                 new WebAssembly.Instance(quietModule).exports._start();
                 report[0].source += "\nprint(CommandLine.arguments.count)";
                 check((await refuse(compiler.compileProduct(tool, command, report))).includes("main.swift"));
+
+                const text = 'print("Name?")\nif let name = readLine() {\n' +
+                    '    print("Hello" + ", " + name + "!")\n} else { print("No name") }';
+                report[0].source = text;
+                const answer = await compiler.compileProduct(tool, command, report);
+                check(answer.wasm, answer.diagnostic);
+                const greet = await WebAssembly.compile(answer.wasm);
+                const status = answer.commandStatusOffset;
+                check(Number.isInteger(status) && status >= 0);
+                check(WebAssembly.Module.imports(greet).map(i => i.name).join() === "fd_write,fd_read");
+                for (const [input,expected,limit] of [
+                    ["","No name"], ["\n","Hello, !"], ["李🌲\r\n","Hello, 李🌲!"], ["Ada","Hello, Ada!"],
+                    ["x".repeat(196609), "", 1], ["x".repeat(65503), "", 2],
+                ]) {
+                    const bytes = new TextEncoder().encode(input);
+                    const result = [];
+                    let cursor = 0;
+                    function io(fd,ptr,n,out) {
+                        const d = new DataView(instance.memory.buffer);
+                        check(n === 1 && d.byteLength === 14*65536);
+                        const pos = d.getUint32(ptr,true), len = d.getUint32(ptr+4,true);
+                        check(len > 0);
+                        let count = 1;
+                        if (fd === 0) {
+                            if (!cursor) check(new TextDecoder().decode(Uint8Array.from(result)) === "Name?\n");
+                            if (cursor === bytes.length) count = 0;
+                            else d.setUint8(pos,bytes[cursor++]);
+                        } else {
+                            check(fd === 1 && result.length < 65504);
+                            result.push(d.getUint8(pos));
+                        }
+                        d.setUint32(out,count,true);
+                        return 0;
+                    }
+                    const instance = new WebAssembly.Instance(greet,{wasi_snapshot_preview1:{fd_write:io,fd_read:io}}).exports;
+                    const memory = new Uint8Array(instance.memory.buffer);
+                    check(memory[status] === 0);
+                    if (limit) {
+                        let failure;
+                        try { instance._start(); } catch (error) { failure = error; }
+                        check(failure instanceof WebAssembly.RuntimeError && memory[status] === limit);
+                        check(new TextDecoder().decode(Uint8Array.from(result)) === "Name?\n");
+                        continue;
+                    }
+                    instance._start();
+                    check(new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(result)) === "Name?\n"+expected+"\n");
+                }
             } finally { compiler.close(); }
         }, project);
         console.log("Product descriptions, direct edges, linked library, snapshot edits and recovery passed.");

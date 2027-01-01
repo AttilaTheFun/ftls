@@ -1,19 +1,38 @@
 @_spi(PackageCommands) import FTLSCore
 
-/// A WASI Preview 1 command. Only commands with print import fd_write.
+/// A WASI Preview 1 command. Only include the streams used in main.swift.
+/// When both are needed fd_write precedes fd_read.
 struct WasmCommand {
     private enum Output {
-        case literal(Range<Int>)
+        // A nil span is the line just read by readLine().
+        case line([Range<Int>?], fixed: Int, copies: Int)
         case integer(Int)
+        case read, otherwise, endRead
     }
     private var outputs = [Output]()
     private var text = [UInt8]()
     private var hasIntegers = false
-    var importCount: Int { writesOutput ? 1 : 0 }
-    private var writesOutput: Bool { !outputs.isEmpty }
+    private let readsInput, writesOutput: Bool
+    var statusOffset: Int? { readsInput ? Int(CommandInput.status) : nil }
+    var importCount: Int { (readsInput ? 1 : 0) + (writesOutput ? 1 : 0) }
+
+    private static func streams(_ trees: [FileTree]) -> (read: Bool, write: Bool) {
+        var read = false, write = false
+        for tree in trees {
+            for piece in tree.commandOutput {
+                switch piece {
+                case .readLine: read = true
+                case .integer, .lineBreak: write = true
+                case .otherwise, .endRead, .literal, .input: break
+                }
+            }
+        }
+        return (read, write)
+    }
 
     static func importCount(_ trees: [FileTree]) -> Int {
-        trees.contains { !$0.commandOutput.isEmpty } ? 1 : 0
+        let use = streams(trees)
+        return (use.read ? 1 : 0) + (use.write ? 1 : 0)
     }
 
     init(_ trees: [FileTree], _ index: Index, _ environment: WasmEnvironment) throws {
@@ -23,26 +42,53 @@ struct WasmCommand {
             throw file.error(0, "command requires main.swift")
         }
         guard entries.count == 1 else { throw entries[1].file.error(0, "multiple command entries") }
-        if entry.commandOutput.isEmpty { return }
-        let shadows = entry.moduleImports.contains { id in
-            environment.imports[entry.text(id)]?.contains { $0.name == "print" } == true
-        }
-        guard !shadows, environment.imports["print"] == nil, index.values?.overloads["print"] == nil else {
-            throw entry.file.error(0, "cannot use a shadowed print in a command")
+        (readsInput, writesOutput) = Self.streams(trees)
+        let names = (writesOutput ? ["print"] : []) + (readsInput ? ["readLine"] : [])
+        for name in names {
+            let shadows = entry.moduleImports.contains { id in
+                environment.imports[entry.text(id)]?.contains { $0.name == name } == true
+            }
+            guard !shadows, environment.imports[name] == nil, index.values?.overloads[name] == nil else {
+                throw entry.file.error(0, "cannot use a shadowed \(name) in a command")
+            }
         }
 
         var remaining = 65_536 - 32
         let prefix = trees.prefix { $0.file.name != entry.file.name }.reduce(0) { $0 + $1.functions.count }
+        var pending = 32, first = 32, copies = 0
+        var pieces = [Range<Int>?]()
         for output in entry.commandOutput {
-            switch output {
-            case .literal(let id):
+            // Keep neighboring literals together, including the newline.
+            if case .literal(let id) = output {
                 let bytes = try entry.stringLiteralValue(id).utf8
                 guard bytes.count < remaining else { throw Self.limit(entry, Int(entry[id].offset)) }
-                remaining -= bytes.count + 1
-                let start = text.count + 32
+                remaining -= bytes.count
                 text += bytes
+                continue
+            }
+            if case .lineBreak = output {
+                guard remaining > 0 else { throw Self.limit(entry, 0) }
+                remaining -= 1
                 text.append(10)
-                outputs.append(.literal(start..<(text.count + 32)))
+            }
+            let end = 32 + text.count
+            if pending < end {
+                pieces.append(pending..<end)
+                pending = end
+            }
+            switch output {
+            case .literal: break
+            case .lineBreak:
+                outputs.append(.line(pieces, fixed: end - first, copies: copies))
+                pieces = []
+                first = end
+                copies = 0
+            case .readLine: outputs.append(.read)
+            case .input:
+                pieces.append(nil)
+                copies += 1
+            case .otherwise: outputs.append(.otherwise)
+            case .endRead: outputs.append(.endRead)
             case .integer(let slot):
                 let function = entry.functions[slot]
                 let local = prefix + slot
@@ -66,16 +112,18 @@ struct WasmCommand {
     func image(_ declarations: [Declaration], _ chunks: [[UInt8]], _ configuration: Configuration) -> [UInt8] {
         let writer = declarations.count + importCount
         let formatter = writer + (writesOutput ? 1 : 0)
-        let start = formatter + (hasIntegers ? 1 : 0)
+        let reader = formatter + (hasIntegers ? 1 : 0)
+        let start = reader + (readsInput ? 2 : 0)
         var module = WasmBuffer()
         module.bytes = [0,97,115,109,1,0,0,0]
         var types = WasmBuffer(), imports = WasmBuffer(), functions = WasmBuffer()
         var signatures: [Signature: Int] = [:]
         let write = Signature(parameters: [.i32, .i32, .i32, .i32], result: .i32)
         imports.unsigned(importCount)
-        if writesOutput {
+        let streams = (writesOutput ? ["fd_write"] : []) + (readsInput ? ["fd_read"] : [])
+        for name in streams {
             imports.name("wasi_snapshot_preview1")
-            imports.name("fd_write")
+            imports.name(name)
             imports.byte(0)
             imports.unsigned(types.register(write, in: &signatures))
         }
@@ -90,6 +138,10 @@ struct WasmCommand {
         if hasIntegers {
             functions.unsigned(types.register(Signature(parameters: [.i32], result: .void), in: &signatures))
         }
+        if readsInput {
+            functions.unsigned(types.register(Signature(parameters: [], result: .i32), in: &signatures))
+            functions.unsigned(types.register(Signature(parameters: [.i32], result: .i32), in: &signatures))
+        }
         functions.unsigned(types.register(Signature(parameters: [], result: .void), in: &signatures))
         var table = WasmBuffer()
         table.unsigned(signatures.count)
@@ -98,13 +150,21 @@ struct WasmCommand {
         if importCount > 0 { module.section(2, imports) }
         module.section(3, functions)
         var memory = WasmBuffer()
-        memory.bytes = [1,1,1,1]
+        let pages = readsInput ? CommandInput.pages : 1
+        memory.bytes = [1,1,pages,pages]
         module.section(5, memory)
         var globals = WasmBuffer()
-        globals.bytes = [2,0x7f,1]
+        globals.bytes = [readsInput ? 4 : 2,0x7f,1]
         globals.literal(.i32, UInt64(configuration.wasmFuel ?? 0))
         // A command can run only once, including during a host write.
         globals.bytes += [0x0b,0x7f,1,0x41,0,0x0b]
+        if readsInput {
+            for bound in [65_504, CommandInput.inputLimit] {
+                globals.bytes += [0x7f,1]
+                globals.literal(.i32, bound)
+                globals.byte(0x0b)
+            }
+        }
         module.section(6, globals)
         var exports = WasmBuffer()
         exports.byte(2)
@@ -118,22 +178,51 @@ struct WasmCommand {
         var code = WasmBuffer()
         code.unsigned(defined)
         for chunk in chunks { code.bytes += chunk }
-        if writesOutput { code.chunk(Self.writer()) }
+        if writesOutput { code.chunk(Self.writer(meterOutput: readsInput)) }
         if hasIntegers { code.chunk(Self.formatter(writer: writer)) }
+        if readsInput {
+            code.chunk(CommandInput.read(decode: reader + 1, importIndex: writesOutput ? 1 : 0))
+            code.chunk(CommandInput.decode())
+        }
         var body = WasmBuffer()
-        body.bytes = [0,0x23,1]
+        body.bytes = readsInput ? [1,1,0x7f] : [0]
+        if readsInput {
+            body.literal(.i32, CommandInput.status)
+            body.bytes += [0x41,0, 0x3a,0,0] // clear even before refusing a second start
+        }
+        body.bytes += [0x23,1]
         body.trapIf()
         body.bytes += [0x41,1,0x24,1]
         for output in outputs {
-            body.consumeFuel()
             switch output {
+            case .otherwise: body.byte(0x05)
+            case .endRead: body.byte(0x0b)
+            case .read:
+                body.consumeFuel()
+                body.local(0x10, reader)
+                body.bytes += [0x22,0, 0x04,0x40] // end pointer is zero only for EOF
+            case .line(let pieces, let fixed, let copies):
+                body.consumeFuel()
+                if copies != 0 { body.checkLine(fixed: fixed, copies: copies) }
+                for piece in pieces {
+                    if let span = piece {
+                        body.literal(.i32, UInt64(span.lowerBound))
+                        body.literal(.i32, UInt64(span.upperBound))
+                        body.local(0x10, writer)
+                    } else {
+                        body.bytes += [0x20,0]
+                        body.literal(.i32, CommandInput.text)
+                        body.bytes += [0x4b, 0x04,0x40] // nonempty line
+                        body.literal(.i32, CommandInput.text)
+                        body.bytes += [0x20,0]
+                        body.local(0x10, writer)
+                        body.byte(0x0b)
+                    }
+                }
             case .integer(let slot):
+                body.consumeFuel()
                 body.local(0x10, slot)
                 body.local(0x10, formatter)
-            case .literal(let span):
-                body.literal(.i32, UInt64(span.lowerBound))
-                body.literal(.i32, UInt64(span.upperBound))
-                body.local(0x10, writer)
             }
         }
         body.byte(0x0b)
@@ -177,9 +266,15 @@ struct WasmCommand {
     /// Write exactly [cursor, end) using a single ciovec. Keep both bounds
     /// in locals across the host call. A short write can split a UTF-8
     /// scalar, but cannot expose a byte from the next literal.
-    private static func writer() -> WasmBuffer {
+    private static func writer(meterOutput: Bool) -> WasmBuffer {
         var b = WasmBuffer()
         b.bytes = [1,1,0x7f] // parameters cursor, end and local 2 = written
+        if meterOutput {
+            // Each occurrence of the line counts, even when printed twice.
+            b.bytes += [0x20,1, 0x20,0, 0x6b, 0x23,2, 0x4b]
+            b.commandLimit(2)
+            b.bytes += [0x23,2, 0x20,1, 0x20,0, 0x6b, 0x6b, 0x24,2]
+        }
         b.bytes += [0x03,0x40]
         b.bytes += [0x41,0, 0x20,0, 0x36,2,0] // iov.buf = cursor
         b.bytes += [0x41,4, 0x20,1, 0x20,0, 0x6b, 0x36,2,0] // iov.len = end - cursor

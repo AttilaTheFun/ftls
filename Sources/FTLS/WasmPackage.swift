@@ -45,6 +45,8 @@ public struct WasmPackageSession: ~Copyable {
         /// only root functions. A command exposes memory and _start.
         public let modules: [Module]
         public let bytes: [UInt8]
+        /// Input commands only. After a trap, read one byte from this address.
+        public internal(set) var commandStatusOffset: Int?
     }
 
     public private(set) var lastSuccessfulBuild: Build?
@@ -216,7 +218,8 @@ public struct WasmPackageSession: ~Copyable {
             if let command = object.command {
                 let bytes = command.image(definitions, chunks, configuration)
                 modules.append(Module(name: name, exports: ["memory", "_start"], metrics: metrics))
-                let result = Build(product: product, modules: modules, bytes: bytes)
+                let result = Build(product: product, modules: modules, bytes: bytes,
+                                   commandStatusOffset: command.statusOffset)
                 lastSuccessfulBuild = result
                 return result
             }

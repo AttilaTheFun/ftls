@@ -394,24 +394,54 @@ print("Points")
 print(score(-5))
 ```
 
-Put any imports and scalar functions before the top-level statements.
-Only main.swift can have statements. Use at most 128 calls to `print`,
-each with one ordinary string literal or a supported Int expression.
-Int is signed 32-bit on wasm32. Each call appends LF. FTLS reserves
-the exact UTF-8 length plus LF for a literal and twelve bytes per Int.
-A reservation above 65,504 bytes fails compilation without truncation.
-A failed edit leaves the previous successful build available.
+Only main.swift can contain statements. Put imports and scalar
+functions first. Use up to 128 statements, counting each print
+and each input statement in both branches. An input statement
+can have an optional else. Its arms contain only print calls.
 
-Instantiate a fresh guest per run. The only exports are `memory`
-(one fixed 64 KiB page) and `_start` (no parameters or result).
-A printing command imports only `wasi_snapshot_preview1.fd_write`.
-A silent main.swift needs no imports. The guest writes one iovec
-at a time to descriptor 1. A host can accept part of it, even
-one byte. Collect bytes before decoding them as UTF-8. A nonzero
-errno, zero progress, an excessive byte count or a repeat call to
-`_start` traps. Stage output until a successful return if it must
-be shown atomically. The guest has no access to stdin, files,
-arguments, environment variables or clocks.
+```swift
+print("Enter your name")
+if let name = readLine() {
+    print("Hello, " + name + "!")
+}
+```
+
+Each print takes one signed wasm32 Int expression or a string
+and appends LF. Join string literals and the current line with
+`+`. Ordinary, raw and multiline literals are decoded before
+counting their bytes. Interpolation is unsupported. Reserve the
+normalized UTF-8 length plus LF for static strings and twelve
+bytes for each Int. A static reservation above 65,504 bytes fails
+compilation. A failed edit leaves the last good build available.
+
+Instantiate a fresh guest for each run. It exports `memory` and
+`_start` with no parameters or result. Commands with input use
+14 fixed 64 KiB pages. All others use one. The only imports are
+WASI Preview 1 `fd_write` for print and `fd_read` for input, each
+only when used. No files, arguments, environment or clock.
+
+* Read at most 196,608 bytes total from descriptor 0. Count raw
+  bytes including CR and LF. A short read continues. Zero means
+  EOF. Only a read that needs more data at the limit requests a
+  one-byte probe. Any byte there traps. An earlier completed line
+  can still succeed even if more data is waiting.
+* Strip LF and any immediately preceding CR. A blank line gives
+  an empty string. Deliver an unterminated last line once. After
+  EOF, readLine stays nil for this run. This differs from stock
+  Swift on an interactive terminal, which may read again.
+* Write at most 65,504 UTF-8 bytes including line endings to
+  descriptor 1. The guest checks the whole print before emitting
+  any of it. Earlier output reaches the host before a read. Short
+  writes may split UTF-8 scalars. Accumulate bytes before decoding.
+
+An errno, excess byte count, stalled write, exhausted fuel or
+repeated start traps. For input commands the Swift Build and
+Worker reply supply `commandStatusOffset`. Only after a trap,
+check this offset is present and in bounds and read **one byte**
+from that instance. Value 1 suggests too much input and 2 too
+much output. Anything else, including zero or an absent offset,
+means an ordinary trap. Treat the byte only as a diagnostic hint.
+It cannot authenticate a guest or override host cancellation.
 
 ## Check integer contracts
 

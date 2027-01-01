@@ -21,6 +21,9 @@ export class FTLSCompiler {
             if (!pending) return;
             this.#waiting.delete(data.id);
             if (data.selection) pending.resolve({selection: data.selection});
+            else if (data.commandStatusOffset !== undefined) {
+                pending.resolve({wasm: data.wasm, commandStatusOffset: data.commandStatusOffset});
+            }
             else pending.resolve(data.wasm ? {wasm: data.wasm} : {diagnostic: data.diagnostic});
         };
     }

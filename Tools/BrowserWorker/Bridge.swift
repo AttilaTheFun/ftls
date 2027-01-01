@@ -48,8 +48,9 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
         if contractSize == -5 || contractSize == -6 {
             var request = try ProductFields(bytes)
             let result = try request.read(describe: contractSize == -5, fuel: fuel)
-            result.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
-            return 0
+            result.bytes.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
+            // A negative status carries the bitwise complement of the offset.
+            return result.offset.map { ~Int32($0) } ?? 0
         }
         if contractSize == -4 {
             let wasm = try compilePackage(bytes, fuel)
@@ -245,7 +246,7 @@ private struct ProductFields {
                              targets: targets)
     }
 
-    mutating func read(describe: Bool, fuel: UInt32) throws -> [UInt8] {
+    mutating func read(describe: Bool, fuel: UInt32) throws -> (bytes: [UInt8], offset: Int?) {
         let (identity, name, kind) = try header()
         let file = try SourceFile(name: "Package.swift", source: next(empty: true))
         let description = try Session.Manifest(file, paths: list(1...64))
@@ -267,7 +268,7 @@ private struct ProductFields {
                 result.append(String(description.platforms.count))
                 for platform in description.platforms { result += [platform.name.rawValue, platform.version] }
             }
-            return Array(result.joined(separator: "\0").utf8)
+            return (Array(result.joined(separator: "\0").utf8), nil)
         }
         guard let mode = Configuration.TypeChecking(rawValue: try next()),
               mode == .explicit || mode == .fast else { throw ContractError.invalid }
@@ -288,7 +289,8 @@ private struct ProductFields {
         guard fields.isEmpty else { throw ContractError.invalid }
         let settings = Configuration(typeChecking: mode, wasmFuel: fuel, wasmFuelPerCall: kind == .library)
         var session = try selected.makeSession(sources: files, matching: prior, configuration: settings)
-        return try session.compile().bytes
+        let built = try session.compile()
+        return (built.bytes, built.commandStatusOffset)
     }
 }
 
