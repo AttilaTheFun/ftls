@@ -70,7 +70,14 @@ public struct ActionGraph: Decodable {
             guard !arguments.contains("-filelist"), !arguments.contains(where: { $0.hasPrefix("@") }) else {
                 throw Problem(description: "unexpanded Swift inputs for \(module). Include param files in aquery")
             }
-            let sources = arguments.filter { !$0.hasPrefix("-") && $0.hasSuffix(".swift") }
+            // A selected stock producer contributes declarations to the action.
+            // Its sources must never count as FTLS implementations.
+            let sources = arguments.indices.compactMap { index -> String? in
+                let value = arguments[index]
+                guard !value.hasPrefix("-"), value.hasSuffix(".swift") else { return nil }
+                if mnemonic == "FTLSCompile", index > 0, arguments[index - 1] == "--ftls-stock-input" { return nil }
+                return value
+            }
             guard !sources.isEmpty, sources.count == Set(sources).count else {
                 throw Problem(description: "expected distinct Swift inputs for \(module)")
             }

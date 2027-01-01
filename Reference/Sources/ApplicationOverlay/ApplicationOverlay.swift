@@ -698,6 +698,34 @@ private struct Overlay {
             """ + "\n\n" + original[native.lowerBound...]
     }
 
+    mutating func wholePasteboard() throws {
+        let path = "libraries/visor_pasteboard_isomer/BUILD.bazel"
+        let original = try read(path)
+        guard original.contains(#"name = "isomer_pasteboard""#),
+              original.contains(#"module_name = "VisorPasteboard""#),
+              original.contains(#"srcs = glob(["*.swift"])"#),
+              original.contains(#""@isomer//:isomer""#),
+              let seam = original.range(of: "# The seam's library:"),
+              original[seam.lowerBound...].contains(#""@platforms//os:linux": ":isomer_pasteboard""#) else {
+            throw ValidationError("unexpected VisorPasteboard build rule")
+        }
+        changes[path] = """
+            load("@ftls//Toolchain:defs.bzl", "ftls_native_library")
+
+            package(default_visibility = ["//visibility:public"])
+
+            ftls_native_library(
+                name = "isomer_pasteboard",
+                srcs = glob(["*.swift"]),
+                module_name = "VisorPasteboard",
+                swift_version = "5",
+                runtime = True,
+                source_deps = ["@isomer//:isomer"],
+                follow_reexport = True,
+            )
+            """ + "\n\n" + original[seam.lowerBound...]
+    }
+
     mutating func mixedServices() throws {
         let path = "libraries/visor_services/BUILD.bazel"
         let original = try read(path)
@@ -914,6 +942,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Flag(help: "Compile the pinned MessageCache subset alongside --mixed-client.") var mixedCache = false
     @Flag(help: "Compile the pinned VisorClient subset with FTLS alongside --whole-services or --mixed-services.") var mixedClient = false
     @Flag(help: "Compile the complete pinned Linux VisorServices target with FTLS.") var wholeServices = false
+    @Flag(help: "Build the Isomer pasteboard against its configured stock re-export.") var wholePasteboard = false
     @Flag(help: "Compile fifteen VisorServices implementations and four protocol-only files alongside --whole-protocol.") var mixedServices = false
     @Flag(help: "Replace the full VisorProtocol Bazel rule. No extractions or stock fallback.") var wholeProtocol = false
     @Flag(help: "Also compile Visor path, status and appearance enum members.") var paths = false
@@ -937,6 +966,9 @@ struct ApplicationOverlay: ParsableCommand {
         }
         guard !wholeProtocol || (application == .visor && !views && !paths && !controls) else {
             throw ValidationError("--whole-protocol requires visor without extraction options")
+        }
+        guard !wholePasteboard || wholeServices else {
+            throw ValidationError("--whole-pasteboard requires --whole-services")
         }
         guard !wholeServices || (wholeProtocol && !mixedServices) else {
             throw ValidationError("--whole-services requires --whole-protocol and excludes --mixed-services")
@@ -989,6 +1021,11 @@ struct ApplicationOverlay: ParsableCommand {
                 try verifyInputs("libraries/visor_services/Sources", count: 20)
                 try overlay.mixedServices()
                 print("VisorServices uses FTLS for fifteen implementations (including one synthesized) and four protocol-only files, with 1 stock primary file.")
+            }
+            if wholePasteboard {
+                try verifyInputs("libraries/visor_pasteboard_isomer", count: 1)
+                try overlay.wholePasteboard()
+                print("VisorPasteboard uses FTLS with the configured Isomer facade and its stock dependency.")
             }
             if mixedUI {
                 try verifyInputs("libraries/visor_ui/Sources", count: 103)

@@ -2,12 +2,69 @@ import ArgumentParser
 import Foundation
 @_spi(Driver) import FTLS
 
+// The build system supplies the selected actions. Paths in this document
+// never authorize a read. Read only explicit command-line inputs, comparing
+// all source bytes again on each request, even across worker sandboxes.
+private struct StockInput: Equatable {
+    struct Projection: Decodable, Equatable {
+        let consumer: StockModuleGraph.Action
+        let producers: [StockModuleGraph.Action]
+    }
+    let projection: Projection
+    let files: [SourceFile]
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.projection == b.projection && a.files.count == b.files.count &&
+            zip(a.files, b.files).allSatisfy {
+                $0.name.utf8.elementsEqual($1.name.utf8) && $0.source.utf8.elementsEqual($1.source.utf8)
+            }
+    }
+
+    var graph: StockModuleGraph {
+        StockModuleGraph(consumer: projection.consumer, producers: projection.producers, files: files)
+    }
+
+    init?(_ action: NativeAction, _ plan: OutputPlan, sources: [String], bytes: inout Int) throws {
+        guard let path = action.stockGraph else {
+            guard action.stockInputs.isEmpty else { throw ValidationError("stock inputs require a graph") }
+            return nil
+        }
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        bytes += data.count
+        let shape = try JSONDecoder().decode(Projection.self, from: data)
+        let required = shape.producers.flatMap { $0.inputs + [$0.artifact] }
+        guard action.runtime, !action.views, !action.enumBodies, action.mixedImports.isEmpty,
+              shape.consumer.artifact == plan.interface, shape.consumer.module == plan.module,
+              shape.consumer.inputs == sources, action.stockInputs.count == required.count,
+              Set(action.stockInputs) == Set(required),
+              Set((action.stockInputs + sources).map(canonical)).count == required.count + sources.count else {
+            throw ValidationError("stock graph must describe exactly the selected action and its explicit inputs")
+        }
+        projection = shape
+        var loaded = [SourceFile]()
+        for input in sources + action.stockInputs {
+            if input.hasSuffix(".swiftmodule") {
+                guard FileManager.default.isReadableFile(atPath: input) else {
+                    throw ValidationError("missing stock module output \(input)")
+                }
+                continue
+            }
+            guard input.hasSuffix(".swift") else { throw ValidationError("unexpected stock input \(input)") }
+            let source = try String(contentsOfFile: input, encoding: .utf8)
+            bytes += source.utf8.count
+            loaded.append(.init(name: input, source: source))
+        }
+        files = loaded
+    }
+}
+
 private struct ModuleKey: Equatable {
     let name: String
     let swiftVersion: String
     let platform: ARM64Platform
     let sources: [String]
     let imports: [ModuleInterface]
+    let stock: StockInput?
     let optimize: Bool
     let profile: FTLS.Configuration.TypeChecking
     let inferenceLimit: Int
@@ -26,10 +83,11 @@ private final class Build {
         let config = FTLS.Configuration(typeChecking: key.profile, optimize: key.optimize,
                                         inferenceLimit: key.inferenceLimit)
         let module = NativeModule(key.name, dependencies: key.imports, runtime: key.runtime, enumBodies: key.enumBodies,
-                                  swiftVersion: Int(key.swiftVersion) ?? 0)
+                                  swiftVersion: Int(key.swiftVersion) ?? 0, stockGraph: key.stock?.graph)
         let compiler = key.views ? Compiler.staticViews(module: key.name, platform: key.platform, configuration: config)
                                  : Compiler(configuration: config, module: module)
         var modules = Set(key.imports.map(\.name))
+        if let stock = key.stock { modules.formUnion(stock.projection.producers.map(\.module)) }
         modules.insert("Foundation")
         if key.platform == .linux { modules.insert("Synchronization") }
         if key.views { modules.insert("SwiftUI") }
@@ -110,8 +168,9 @@ final class NativeWorker {
         guard !action.views || (dependencies.isEmpty && !action.runtime && !action.enumBodies) else {
             throw ValidationError("view body builds accept only the built-in view runtime interface")
         }
+        let stock = try StockInput(action, plan, sources: paths, bytes: &inputBytes)
         let key = ModuleKey(name: plan.module, swiftVersion: action.swiftVersion ?? "6", platform: target, sources: paths,
-                            imports: dependencies, optimize: !action.unoptimized, profile: action.checking.profile,
+                            imports: dependencies, stock: stock, optimize: !action.unoptimized, profile: action.checking.profile,
                             inferenceLimit: action.checking.inferenceLimit ?? 256, views: action.views, runtime: action.runtime, enumBodies: action.enumBodies,
                             defines: Set(action.defines))
         let build: Build
@@ -123,9 +182,13 @@ final class NativeWorker {
             build = Build(key)
         }
         var counts: [Int] = []
-        for path in paths {
-            let source = try String(contentsOfFile: path, encoding: .utf8)
-            inputBytes += source.utf8.count
+        for (index, path) in paths.enumerated() {
+            let source: String
+            if let stock { source = stock.files[index].source }
+            else {
+                source = try String(contentsOfFile: path, encoding: .utf8)
+                inputBytes += source.utf8.count
+            }
             if action.manifest != nil {
                 let lf = source.utf8.count(where: { $0 == 10 })
                 counts.append(lf + (source.isEmpty || source.utf8.last == 10 ? 0 : 1))
@@ -182,7 +245,8 @@ final class NativeWorker {
             try write(encoder.encode(report), path)
         }
         if !plan.dependencies.isEmpty {
-            let inputs = try (paths + interfaces + action.fileLists).map(makePath).joined(separator: " ")
+            let stockInputs = action.stockInputs + [action.stockGraph].compactMap { $0 }
+            let inputs = try (paths + interfaces + action.fileLists + stockInputs).map(makePath).joined(separator: " ")
             for (primary, path) in plan.dependencies {
                 let outputs = primary.isEmpty ? [plan.object, plan.interface].compactMap { $0 } +
                     paths.compactMap { plan.objects[$0] } : [plan.objects[primary]!]

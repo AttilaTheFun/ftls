@@ -62,12 +62,29 @@ ftls_native_library(
     tags = ["manual"],
 )
 
+swift_library(
+    name = "MailboxBackend",
+    srcs = ["Mailbox.swift", "Storage.swift"],
+    features = ["swift.enable_v6"],
+    module_name = "MailboxBackend",
+    tags = ["manual"],
+)
+
+ftls_native_library(
+    name = "MailboxAPI",
+    srcs = ["Relay.swift"],
+    module_name = "MailboxAPI",
+    runtime = True,
+    source_deps = [":MailboxBackend"],
+    tags = ["manual"],
+)
+
 swift_test(
     name = "ToolchainTests",
-    srcs = ["MixedTests.swift", "Ownership.swift", "StandaloneTests.swift", "ToolchainTests.swift"],
+    srcs = ["MixedTests.swift", "Ownership.swift", "RelayTests.swift", "StandaloneTests.swift", "ToolchainTests.swift"],
     features = ["swift.enable_v6"],
     deps = [":Report", ":Measurements"] + select({
-        "@platforms//os:linux": [":Mixed", ":PreferencesAPI", ":WireValues"],
+        "@platforms//os:linux": [":MailboxAPI", ":Mixed", ":PreferencesAPI", ":WireValues"],
         "//conditions:default": [],
     }),
 )

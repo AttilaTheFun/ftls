@@ -7091,3 +7091,35 @@ SwiftPM passed 361 compiler, ten inventory and 88 differential
 tests. Both parsers agreed on 175 Visor sources. Both Bazel tests,
 the persistent worker, both correctness drivers, both Wasm package
 checks and the Chromium suite passed.
+
+### Linked VisorPasteboard
+
+A Bazel aspect reads the configured rules_swift compile actions for
+the imported module and its single re-exported dependency. It supplies
+the declared Swift sources, module outputs and a description of the
+edges, target, build configuration and Swift modes to the FTLS action.
+The worker checks those inputs. A test library forwards optional text
+through a separate facade and exercises normal and throwing inout writes.
+
+At Visor `a382febf`, unchanged VisorPasteboard joins VisorProtocol
+and VisorServices as a complete module of FTLS implementations. That
+makes 172 implementations (one synthesized) and four descriptor-only
+files out of 348. All seven pasteboard definitions reach the mixed
+executable. Nine stock Swift files make direct calls, two to the getter
+and seven to the setter. The FTLS object and both interface artifacts
+match the separate compatible-mode build byte for byte. Compared
+with the preceding 175-file build, 177 of 178 application objects
+are byte-identical. Only the pasteboard object changed.
+
+The link took six FTLS and 172 stock application objects. Stock Swift
+still built Isomer and IsomerPortable, emitted all nine Visor binary
+modules, three from FTLS interfaces, and performed the final link.
+The headless run checks the linked code and leaves the system clipboard
+untested. All 34 argument rows, 18 first reads, 18 settled screens and
+12 named phases agreed.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 361 compiler, eleven inventory and 88 differential tests.
+The parsers agreed on all 176 selected files. Both Bazel suites,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.
