@@ -157,9 +157,14 @@ function productPacket(request) {
     const {project, describe, selection, files, options} = request;
     check(typeof describe === "boolean");
     record(request, describe ? ["project","describe"] : ["project","describe","selection","files","options"]);
-    header(project, ["manifest","paths"]);
+    header(project, ["manifest","paths","withheldPaths","resourcePaths"]);
     add(project.manifest, true);
     list(project.paths, 1, 64);
+    if (Object.hasOwn(project, "withheldPaths") || Object.hasOwn(project, "resourcePaths")) {
+        add("inventory");
+        list(Object.hasOwn(project, "withheldPaths") ? project.withheldPaths : [], 0, 1);
+        list(Object.hasOwn(project, "resourcePaths") ? project.resourcePaths : [], 0, 128);
+    }
     let fuel = 1000000;
     if (!describe) {
         record(options, ["typeChecking","fuel"]);
@@ -220,13 +225,20 @@ function readSelection(bytes) {
         result.roots = list(8);
         if (result.roots.length < 2 || output !== "library") throw Error("Invalid product root list");
     }
-    if (i < fields.length && fields[i] !== "unassigned") {
+    if (i < fields.length && fields[i] !== "unassigned" && fields[i] !== "copies") {
         result.platforms = list(2, () => ({name:next(), version:next()}));
     }
     if (fields[i] === "unassigned") {
         i++;
         result.unassignedPaths = list(64);
         if (!result.unassignedPaths.length) throw Error("Empty unassigned path list");
+    }
+    if (fields[i] === "copies") {
+        i++;
+        result.resources = list(128, () => ({
+            target:next(), rule:"copy", root:next(), path:next(), destination:next()
+        }));
+        if (!result.resources.length) throw Error("Empty copied resource list");
     }
     if (version !== 1 || !targets.length || i !== fields.length) throw Error("Invalid product description");
     return result;

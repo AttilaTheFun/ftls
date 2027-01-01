@@ -7241,3 +7241,19 @@ inventory and 89 differential tests. Both Bazel suites, the persistent
 worker, both correctness drivers, both Wasm package checks and the
 Chromium suite passed. WasmKit checked both screen revisions in
 fresh and reused instances.
+
+### Select copied resource names
+
+Literal .copy rules select project files by target and destination.
+The host supplies an inventory of verified names, including excluded
+Editor.swift when present. Checking the inventory requires no resource
+contents. This first step refuses to compile a selection that needs
+bytes until the host can supply them.
+
+SwiftPM and FTLS agreed on ten bundle destinations in two accepted
+packages. FTLS refused eighteen other cases, including some SwiftPM
+accepts on Linux, such as names differing only in case. Both Notebook
+executables and the library select ProjectLibrary/Message.txt.
+
+The isolated package suite passed 48 tests. This step handles literal
+copies only. It does not process or localize resources.

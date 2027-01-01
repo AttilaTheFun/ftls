@@ -788,6 +788,44 @@ struct Scoreboard: View {
                     Worker.prototype.postMessage = post;
                 }
 
+                // Selection never grants the editor, a test fixture, or a
+                // copied resource as Swift. No loader runs on a stale grant.
+                {
+                    const root = "Resources/Rules", path = root + "/Message.txt";
+                    const copied = {...project, withheldPaths:["Editor.swift"], resourcePaths:[path],
+                        manifest:manifest.replace('.target(name: "Rules")',
+                            '.target(name: "Rules", path: ".", exclude: ["Editor.swift","Tests","Sources/ScoreApp"], '+
+                            'sources: ["Sources/Rules"], resources: [.copy("Resources/Rules")])')};
+                    const plan = await describe(copied);
+                    check(plan.unassignedPaths.join() === "Editor.swift");
+                    check(JSON.stringify(plan.targets) === JSON.stringify(selection.targets));
+                    check(JSON.stringify(plan.resources) === JSON.stringify([
+                        {target:"Rules",rule:"copy",root,path,destination:"Rules/Message.txt"}
+                    ]));
+                    let loaded = 0;
+                    const grant = () => { loaded++; return files; };
+                    const issue = await refuse(compiler.compileProduct(copied, plan, grant));
+                    check(issue.includes("Rules") && issue.includes(path));
+                    const stale = structuredClone(plan);
+                    stale.resources[0].destination = "Elsewhere";
+                    const changed = await refuse(compiler.compileProduct(copied, stale, grant));
+                    check(changed.includes("selections disagree"));
+                    await refuse(compiler.compileProduct({...copied,resourcePaths:[path,root + "/New"]}, plan, grant));
+                    for (const resourcePaths of [[],[path,path],[path,root + "/message.txt"],
+                            [path,root + "/A/../B"],[{path,data:"AA=="}]]) {
+                        await refuse(compiler.describeProduct({...copied,resourcePaths}));
+                    }
+                    const many = Array.from({length:129}, (_, i) => root + "/" + i);
+                    const limit = await refuse(compiler.describeProduct({...copied,resourcePaths:many}));
+                    check(limit.includes("128") && loaded === 0);
+                    const unselected = {...project,resourcePaths:["Tests/Specs/Data/Zero.bin"],
+                        manifest:manifest.replace('name: "Specs", dependencies: ["Rules"]',
+                            'name: "Specs", dependencies: ["Rules"], resources: [.copy("Data")]')};
+                    const unaffected = await describe(unselected);
+                    check(!("resources" in unaffected));
+                    tap(await module(unselected, unaffected, files), 1n, 2n);
+                }
+
                 // The root and two nested targets must own disjoint files.
                 for (const base of [project, app]) {
                     const inventory = [...paths, "Notes/Extra.swift", "Editor.swift"];

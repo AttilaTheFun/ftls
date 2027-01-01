@@ -48,6 +48,9 @@ export class FTLSCompiler {
         // Discovery sends only a manifest and an inventory. In particular
         // never forward embedded source records in an invalid request.
         project = structuredClone(project);
+        if (Array.isArray(project?.resourcePaths) && project.resourcePaths.length > 128) {
+            return Promise.resolve({diagnostic:"Package.swift:1:1: error: expected at most 128 resource files"});
+        }
         if (!productInventory(project)) {
             return Promise.resolve({diagnostic:"Invalid local Swift product request"});
         }
@@ -75,6 +78,11 @@ export class FTLSCompiler {
         }
         if (!sameProduct(grant, supplied)) {
             return {diagnostic:"Package.swift:1:1: error: package selections disagree"};
+        }
+        if (grant.resources) {
+            const first = grant.resources[0];
+            return {diagnostic:"Package.swift:1:1: error: target '" + first.target +
+                    "' needs copied resource bytes for '" + first.path + "'"};
         }
         if (this.closed) throw Error("Compiler closed");
         const paths = grant.targets.flatMap(target => target.paths);
@@ -115,10 +123,15 @@ function denseList(value, max) {
 }
 
 function productInventory(value) {
-    return value && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === 6 &&
+    const names = (list, max) => denseList(list, max) && list.every(name => typeof name === "string");
+    return value && Object.getPrototypeOf(value) === Object.prototype &&
+        Object.keys(value).length === 6 + Number(Object.hasOwn(value, "resourcePaths")) +
+                                          Number(Object.hasOwn(value, "withheldPaths")) &&
+        (!Object.hasOwn(value, "resourcePaths") || names(value.resourcePaths, 128)) &&
+        (!Object.hasOwn(value, "withheldPaths") || names(value.withheldPaths, 1)) &&
         value.version === 1 && typeof value.identity === "string" && typeof value.product === "string" &&
         typeof value.output === "string" && typeof value.manifest === "string" &&
-        denseList(value.paths, 64) && value.paths.every(name => typeof name === "string");
+        names(value.paths, 64);
 }
 
 // Walk the fixed-depth description returned by the compiler. Key order

@@ -203,7 +203,7 @@ private struct ProductFields {
         guard bytes.count <= 524_288, let input = String(validating: bytes, as: UTF8.self) else {
             throw ContractError.invalid
         }
-        fields = input.split(separator: "\0", maxSplits: 512, omittingEmptySubsequences: false)[...]
+        fields = input.split(separator: "\0", maxSplits: 768, omittingEmptySubsequences: false)[...]
     }
 
     private mutating func next(empty: Bool = false) throws -> String {
@@ -257,7 +257,15 @@ private struct ProductFields {
     mutating func read(describe: Bool, fuel: UInt32) throws -> (bytes: [UInt8], offset: Int?) {
         let (identity, name, kind) = try header()
         let file = try SourceFile(name: "Package.swift", source: next(empty: true))
-        let description = try Session.Manifest(file, paths: list(1...64))
+        let paths = try list(1...64)
+        let description: Session.Manifest
+        if fields.first == "inventory" {
+            fields.removeFirst()
+            description = try Session.Manifest(file, paths: paths, withheldPaths: list(0...1),
+                                               resourcePaths: list(0...128))
+        } else {
+            description = try Session.Manifest(file, paths: paths)
+        }
         let selected = try description.selection(package: identity, product: name, kind: kind)
         if describe {
             guard fields.isEmpty else { throw ContractError.invalid }
@@ -283,7 +291,16 @@ private struct ProductFields {
             if !description.unassignedPaths.isEmpty {
                 result += ["unassigned", String(description.unassignedPaths.count)] + description.unassignedPaths
             }
+            if !selected.resources.isEmpty {
+                result += ["copies", String(selected.resources.count)]
+                for item in selected.resources {
+                    result += [item.target, item.root, item.path, item.destination]
+                }
+            }
             return (Array(result.joined(separator: "\0").utf8), nil)
+        }
+        if let first = selected.resources.first {
+            throw file.error(0, "target '\(first.target)' needs copied resource bytes for '\(first.path)'")
         }
         guard let mode = Configuration.TypeChecking(rawValue: try next()),
               mode == .explicit || mode == .fast else { throw ContractError.invalid }
