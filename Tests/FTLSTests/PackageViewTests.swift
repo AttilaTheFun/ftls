@@ -35,6 +35,116 @@ private func viewPackage(_ source: String = increment, entry: String = app,
     ])
 }
 
+private let positioned = """
+    import SwiftUI
+    import Foundation
+    struct Taps: View {
+        @State private var drag: CoreGraphics.CGSize = .zero
+        private let inset: CoreGraphics.CGFloat = 6.125
+        var body: some View {
+            Text("Tile").offset(x: drag.width, y: inset)
+        }
+    }
+    """
+
+@Test func snapshotGeometryOwnership() throws {
+    var implicit = try viewPackage(view: positioned.replacing("import Foundation\n", with: "")
+        .replacing("CoreGraphics.", with: ""))
+    let expected = try implicit.compile().bytes
+    for owner in ["Foundation", "CoreGraphics"] {
+        let source = positioned.replacing("import Foundation", with: "import " + owner)
+        var project = try viewPackage(view: source, reverse: true)
+        #expect(try project.compile().bytes == expected)
+        let explicit = source.replacing(": CoreGraphics.CGSize = .zero", with: " = CoreGraphics.CGSize.zero")
+        try project.update(.init(name: viewPath, source: explicit), in: "Counter")
+        #expect(try project.compile().bytes == expected)
+    }
+}
+
+@Test func snapshotSDKAvailability() throws {
+    let manifest = """
+    // swift-tools-version: 6.2
+    import PackageDescription
+    let package = Package(name: "Local", products: [
+        .executable(name: "ReadFlag", targets: ["ReadFlag"])
+    ], targets: [
+        .target(name: "CoreGraphics"),
+        .executableTarget(name: "ReadFlag", dependencies: ["CoreGraphics"])
+    ])
+    """
+    do {
+        _ = try WasmPackageSession.Manifest(.init(name: "Package.swift", source: manifest),
+            paths: ["Sources/CoreGraphics/Flag.swift", "Sources/ReadFlag/main.swift"])
+        Issue.record("accepted a target shadowing an SDK module")
+    } catch let issue as CompilerDiagnostic {
+        #expect(issue.line == 6)
+        #expect(issue.message.hasPrefix("FTLS reserves 'CoreGraphics'"))
+    }
+    let provided = ["CoreGraphics", "Foundation", "FoundationEssentials", "FoundationNetworking",
+                    "FoundationInternationalization", "IsomerFoundationInternationalization",
+                    "WASILibc", "IsomerDispatchTime", "Observation"]
+    for name in provided {
+        let product = WasmPackageSession.Product(package: "probe", name: "Probe", target: name, kind: .snapshotView)
+        do {
+            _ = try WasmPackageSession.Selection(product: product, targets: [.init(name: name, paths: [appPath])])
+            Issue.record("selected reserved SDK name \(name)")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.message.contains("FTLS reserves '\(name)'"))
+        }
+        #expect(throws: CompilerDiagnostic.self) {
+            var project = try WasmPackageSession(product: product, targets: [
+                .init(name, sources: [.init(name: appPath, source: app + "\n" + screen)])])
+            _ = try project.compile()
+        }
+    }
+    let conditions = provided.map { "canImport(\($0))" } + ["!canImport(MapKit)", "!canImport(UIKit)"]
+    func wrapped(_ text: String) -> String {
+        "#if " + conditions.joined(separator: " && ") + "\n" + text + "\n#else\nimport WrongSDK\n#endif"
+    }
+    var viaSDK = try viewPackage(wrapped(increment), view: wrapped(screen))
+    var direct = try viewPackage()
+    #expect(try viaSDK.compile().bytes == direct.compile().bytes)
+}
+
+@Test func unsupportedSnapshotSDKUse() throws {
+    var project = try viewPackage(view: positioned)
+    let original = try project.compile().bytes
+    for (needle, replacement, name, line) in [
+        (": CoreGraphics.CGSize = .zero", " = Date()", "Date", 4),
+        (": CoreGraphics.CGSize = .zero", ": URL? = nil", "URL", 4),
+        ("CoreGraphics.CGSize", "CoreGraphics.CGPoint", "CGPoint", 4),
+        ("6.125", "URLSession.shared", "URLSession", 5),
+        ("6.125", "Foundation.URLSession.shared", "Foundation.URLSession", 5),
+        ("drag.width", "Calendar.current", "Calendar", 7),
+    ] {
+        let source = positioned.replacing(needle, with: replacement)
+        try project.update(.init(name: viewPath, source: source), in: "Counter")
+        do {
+            _ = try project.compile()
+            Issue.record("unexpected SDK use \(name)")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.file == viewPath)
+            #expect(issue.line == line)
+            #expect(issue.message.contains(name))
+        }
+    }
+    try project.update(.init(name: viewPath, source: positioned), in: "Counter")
+    #expect(try project.compile().bytes == original)
+}
+
+@Test func snapshotUnmodelledNumericConversions() throws {
+    for statement in [
+        "private let doubles: [Double] = [1.5]\n    private let sizes: [CGFloat] = doubles",
+        "private func mutate(_ size: inout CGFloat) {}",
+        "private func pick(_ x: CGFloat) -> Int { 1 }\n    private func pick(_ x: Double) -> Int { 2 }",
+        "private let amount: Double = 1.5\n    private let mixed: CGFloat = amount + inset",
+    ] {
+        let input = positioned.replacing("var body:", with: statement + "\n    var body:")
+        var project = try viewPackage(view: input)
+        #expect(throws: CompilerDiagnostic.self) { _ = try project.compile() }
+    }
+}
+
 @Test func wasmPackageSnapshotLibraryEdits() throws {
     var workspace = try viewPackage()
     let original = try workspace.compile()

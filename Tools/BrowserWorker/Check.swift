@@ -102,6 +102,12 @@ func checkWorker() throws {
     try files.copyItem(at: test.appendingPathComponent("notebook.cjs"), to: work.appendingPathComponent("notebook.cjs"))
     try run(["node", "test.cjs"], in: work)
     if let shaker = ProcessInfo.processInfo.environment["FTLS_SHAKER_ROOT"] {
+        let source = URL(fileURLWithPath: shaker, isDirectory: true)
+        let isomer = ProcessInfo.processInfo.environment["FTLS_ISOMER_ROOT"]
+            ?? source.deletingLastPathComponent().appendingPathComponent("isomer").path
+        try run(native + [test.appendingPathComponent("CheckSDK.swift").path,
+                          "FTLSCore.o", "FTLS.o", "-o", "check-sdk"] + hostLink, in: host)
+        try run(["host/check-sdk", source.path, URL(fileURLWithPath: isomer).path], in: work)
         // Optional oracle against the host's actual Swift modules. Nothing
         // from these modules is linked into the compiler or staged site.
         let sources = URL(fileURLWithPath: shaker, isDirectory: true).appendingPathComponent("Sources")

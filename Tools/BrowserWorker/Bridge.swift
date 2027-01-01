@@ -138,7 +138,7 @@ private func compilePackage(_ bytes: UnsafeBufferPointer<UInt8>, _ fuel: UInt32)
         throw ContractError.invalid
     }
     var fields = input.split(separator: "\0", maxSplits: 1024, omittingEmptySubsequences: false)[...]
-    var shape = [Array(String(fuel).utf8)]
+    var shape = [Array(WasmPackageSession.sdkIdentity.utf8), Array(String(fuel).utf8)]
     func next() throws -> String {
         guard let field = fields.popFirst(), !field.isEmpty else { throw ContractError.invalid }
         shape.append(Array(field.utf8))

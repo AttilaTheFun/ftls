@@ -4,6 +4,7 @@ extension WasmPackageSession {
     /// SHA-256 of the compiler build and of the runtime with its SDK.
     /// The host supplies both from trusted build inputs.
     public struct ToolchainDigests: Sendable, Equatable {
+        let sdk = WasmPackageSession.sdkIdentity
         let compiler: [UInt8]
         let runtime: [UInt8]
 

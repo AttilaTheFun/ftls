@@ -49,7 +49,7 @@ extension WasmPackageSession {
             }
             let checked = try Self.checkedTargets(targets, roots: product.roots)
             if product.kind == .snapshotView,
-               let conflict = checked.first(where: { ["SwiftUI", "Isomer", "Observation"].contains($0.name) }) {
+               let conflict = checked.first(where: { ["SwiftUI", "Isomer"].contains($0.name) }) {
                 throw Self.invalid("conflicting snapshot SDK module '\(conflict.name)'")
             }
             self.product = product
@@ -79,10 +79,11 @@ extension WasmPackageSession {
             var remaining = 64
             for target in targets {
                 let name = target.name
-                guard name.utf8.count <= 128, isIdentifier(name), !["_", "Swift", "Foundation", "Builtin"].contains(name),
+                guard name.utf8.count <= 128, isIdentifier(name), !["_", "Swift", "Builtin"].contains(name),
                       names.insert(name.lowercased()).inserted else {
                     throw invalid("invalid or duplicate selected module")
                 }
+                if let conflict = WasmPackageSession.sdkConflict(name) { throw invalid(conflict) }
                 var imports = Set<String>()
                 guard target.dependencies.count < targets.count,
                       target.dependencies.allSatisfy({

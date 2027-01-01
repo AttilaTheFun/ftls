@@ -429,6 +429,9 @@ private struct ManifestReader {
         }
         var claimed = [String: String]()
         for var module in modules {
+            if let conflict = WasmPackageSession.sdkConflict(module.name) {
+                throw file.error(module.offset, conflict)
+            }
             let root = module.path
             func failure(_ path: String, _ reason: String) -> CompilerDiagnostic {
                 file.error(module.offset, "target '\(module.name)' at '\(root)', '\(path)' \(reason)")

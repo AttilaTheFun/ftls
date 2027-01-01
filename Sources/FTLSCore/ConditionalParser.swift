@@ -1,3 +1,16 @@
+/// The WASI SDK used for package compilation. Presence is a conditional
+/// compilation fact, independent of which declarations FTLS implements.
+@_spi(PackageViews)
+public enum WasmSDK {
+    public static let tag = "isomer-6.4.2.12"
+    public static let sha256 = "889b89e160f46481feb08c51e62d373bd8610fded4ea6798c514edfb9f64cb3b"
+    public static let modules: Set<String> = [
+        "CoreGraphics", "Foundation", "FoundationEssentials", "FoundationNetworking",
+        "FoundationInternationalization", "IsomerFoundationInternationalization",
+        "WASILibc", "IsomerDispatchTime", "Observation",
+    ]
+}
+
 /// File-local Swift compilation conditions. An immutable configuration
 /// belongs to one parser and therefore to one incremental session.
 public struct ConditionalParser: SourceParser {

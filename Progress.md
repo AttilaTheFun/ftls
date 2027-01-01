@@ -7596,3 +7596,63 @@ worker, browser and WasmKit checks passed. The unchanged Shaker
 draft still runs four of twelve template products and none of
 eleven examples. The Examples manifest still requires package
 dependencies resolved by the host.
+
+### Check SDK geometry in package snapshots
+
+A package snapshot can import CoreGraphics or reach its CGFloat and
+CGSize through Foundation. The compiler computes supported geometry
+with built-in lowering. No SDK library is linked. The package condition
+parser checks module presence separately from API support. The reusable
+library key and Worker graph key include the tag and SHA-256 of the
+single-threaded WASI SDK from Isomer 0.87.1. The optional host test follows
+Shaker's Isomer pin and checks the release's SDK against the key.
+It accepted Isomer 0.87.1 with isomer-6.4.2.12
+and refused a 0.80.1 control with isomer-6.4.2.11. The pinned digest is
+`889b89e160f46481feb08c51e62d373bd8610fded4ea6798c514edfb9f64cb3b`.
+
+Stock Swift built the unchanged CoreGraphics CGFloat and Geometry
+sources from isomer-6.4.2.12 on Linux and wasm32. CGSize is 16 bytes,
+with two binary64 fields at offsets 0 and 8. A client against the pinned
+WASI SDK chose Double for a floating literal and for mixed arithmetic,
+and CGFloat for a CGFloat plus a floating literal. An integer literal
+was ambiguous between the two overloads. Swift accepted conversions
+of scalar values both ways and rejected arrays and inout arguments
+both ways. General overload resolution and implicit conversions remain
+outside the snapshot subset.
+
+The stock WASI SDK exposed Swift, CoreGraphics, Foundation,
+FoundationEssentials, FoundationInternationalization,
+IsomerFoundationInternationalization, Observation, FoundationNetworking,
+WASILibc and IsomerDispatchTime. It lacked MapKit, UIKit, Isomer,
+IsomerMapKit and PlatformServices. SwiftUI is absent from the bare
+SDK and supplied by the snapshot host. Native FTLS, Worker product
+selection and the coverage script's resolved graph agreed on all
+sixteen conditions in both directions, including SwiftUI in snapshots.
+
+Stock SwiftPM and a stock WASI client can use a local target called
+CoreGraphics. Both printed 17 in a separate shadowing test. FTLS
+keeps SDK identities unambiguous and names the reserved module when
+refusing this case before granting source access.
+
+At Shaker ddacb46d three examples moved past the Foundation import.
+FTLS still expects a SwiftUI import in DatePlanner's model file and
+refuses FoundationNetworking in HackerNews and MapKit in MapExplorer.
+All three remain refused. Four of twelve template products ran.
+None of the eleven examples ran. Execution is reported separately
+from support, which requires a complete match with stock. No
+application or default compiler changed.
+
+In the geometry control, a button reset a size stored in view state.
+Through CoreGraphics and Foundation, Chromium emitted the same
+1,235-byte Wasm as native FTLS. The README example produced identical bytes.
+Twelve draws and resets agreed.
+Fresh and reused WasmKit instances each matched six draws and six
+actions, including every return value and every byte of guest memory.
+Notebook retained its last screen through three invalid edits.
+
+SwiftPM passed 414 compiler tests, 11 inventory checks and 90
+differential tests. Both correctness drivers, Bazel test suites and
+Wasm package checks passed. Chromium ran the offline reopen and
+recovery checks. All eight example diagnostics from the selected
+graphs matched native FTLS. Rechecking the three sibling executables
+gave the same bytes as before and refused stale selections before reads.
