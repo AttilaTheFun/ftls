@@ -50,6 +50,37 @@ for file in compiler.js worker.js live-view.js ftls.wasm; do
 done
 ```
 
+## Embedding and cancellation
+
+Serve this dedicated Worker with a [Content Security Policy on the
+worker.js response](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy#csp_in_workers).
+Restrict connections to its own origin. This policy permits the local
+reactor fetch and [Wasm compilation](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src#unsafe_webassembly_execution).
+
+```http
+Content-Security-Policy: default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval'
+```
+
+The page should restrict `worker-src` to its own origin too. Keep
+worker.js and ftls.wasm on that origin. Review the JavaScript host
+and the endpoints there. Same-origin access includes those endpoints.
+
+Guest fuel limits execution of generated code. A compile can occupy
+the Worker until it finishes. To stop it, call `compiler.close()`
+from the host. That terminates the Worker and rejects every pending
+request. Keep the current guest and state outside the compiler.
+Advance the edit revision, create a new `FTLSCompiler` and submit
+only the latest authorized inputs. Measure both initialization and
+the first useful reply on the actual device when choosing a deadline.
+
+On the Swift 6.4.2 stage of `d73f0920` in Chromium 157, the first
+uncached local Worker was ready in 61.1 ms and drew Counter in
+123.5 ms. Across ten cached restarts, the median was 54.75 ms to
+ready and 105.9 ms to the first snapshot. The worst observations were
+62.2 ms and 116.7 ms respectively. This was a four-CPU browser run on
+a shared ARM64 Linux host serving gzip over localhost. See the
+[restart procedure](../../Progress.md#restarting-the-browser-compiler).
+
 ## Compile an edit
 
 ```js

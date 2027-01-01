@@ -5,6 +5,15 @@ extension WasmPackageSession {
     /// supplies the complete project inventory under Sources and Tests.
     /// No manifest execution, file access or package discovery.
     public struct Manifest: Sendable {
+        /// Deployment metadata for native builds. These do not affect
+        /// Wasm target selection, availability or code generation.
+        public struct Platform: Equatable, Sendable {
+            public enum Name: String, Sendable { case macOS = "macos", iOS = "ios" }
+            public let name: Name
+            public let major: Int
+            public var version: String { "\(major).0" }
+        }
+
         public struct Item: Sendable {
             public enum Kind: Sendable { case library, executable }
 
@@ -16,6 +25,7 @@ extension WasmPackageSession {
 
         public let name: String
         public let products: [Item]
+        public let platforms: [Platform]
 
         public init(_ source: SourceFile, paths: [String]) throws {
             guard source.source.utf8.count <= 65_536 else {
@@ -25,8 +35,9 @@ extension WasmPackageSession {
                 throw source.error(0, "expected 1 to 64 source paths")
             }
             var reader = ManifestReader(file: source, bytes: Array(source.source.utf8))
-            let (name, items) = try reader.read(paths: paths)
+            let (name, platforms, items) = try reader.read(paths: paths)
             self.name = name
+            self.platforms = platforms
             products = items
         }
 
@@ -50,6 +61,7 @@ extension WasmPackageSession {
 private struct ManifestReader {
     typealias Selection = WasmPackageSession.Selection
     typealias Item = WasmPackageSession.Manifest.Item
+    typealias Platform = WasmPackageSession.Manifest.Platform
     enum Role { case library, executable, test }
     struct Module {
         let offset: Int
@@ -69,7 +81,7 @@ private struct ManifestReader {
     let bytes: [UInt8]
     var cursor = 0
 
-    mutating func read(paths: [String]) throws -> (String, [Item]) {
+    mutating func read(paths: [String]) throws -> (String, [Platform], [Item]) {
         guard let lineEnd = bytes.firstIndex(of: 10),
               bytes[..<lineEnd].dropLast(lineEnd > 0 && bytes[lineEnd - 1] == 13 ? 1 : 0)
                 .elementsEqual("// swift-tools-version: 6.2".utf8) else {
@@ -103,6 +115,21 @@ private struct ManifestReader {
         try label("name")
         let package = try literal()
         try require(",")
+        var platforms = [Platform]()
+        if take("platforms") {
+            try require(":")
+            var seen = Set<Platform.Name>()
+            platforms = try list("platforms") { reader in
+                let start = reader.cursor
+                let value = try reader.platform()
+                guard seen.insert(value.name).inserted else {
+                    throw reader.file.error(start, "duplicate platform '\(value.name.rawValue)'")
+                }
+                return value
+            }
+            guard !platforms.isEmpty else { throw file.error(cursor - 1, "expected a nonempty platforms array") }
+            try require(",")
+        }
         try label("products")
         let exports = try list("products") { try $0.export() }
         try require(",")
@@ -111,7 +138,22 @@ private struct ManifestReader {
         try require(")")
         skip()
         guard cursor == bytes.count else { throw file.error(cursor, "unexpected text after Package declaration") }
-        return (package, try resolve(modules, exports, paths))
+        return (package, platforms, try resolve(modules, exports, paths))
+    }
+
+    mutating func platform() throws -> Platform {
+        let os: Platform.Name
+        if take(".macOS(") { os = .macOS }
+        else if take(".iOS(") { os = .iOS }
+        else { throw file.error(cursor, "expected a literal macOS or iOS minimum") }
+        // Integer version members available in PackageDescription 6.2.
+        // macOS v16 and iOS v19 are unavailable aliases for v26.
+        let versions = os == .macOS ? 11...15 : 8...18
+        guard let major = (Array(versions) + [26]).first(where: { take(".v\($0)") }) else {
+            throw file.error(cursor, "expected an integer platform version member supported by tools 6.2")
+        }
+        try require(")")
+        return Platform(name: os, major: major)
     }
 
     mutating func skip() {

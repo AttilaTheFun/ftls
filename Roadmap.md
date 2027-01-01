@@ -21,7 +21,8 @@ features visible in diagnostics and retain the working guest on a failed edit.
    The [literal reader](Progress.md#read-a-local-package-description-in-memory)
    handles local products. A [browser Worker](Progress.md#select-and-compile-a-local-package-in-a-worker)
    can check the description and compile the selected source files.
-   Accept supported minimum platform versions as metadata next.
+   [Native platform minimums](Progress.md#read-minimum-apple-platform-versions)
+   are metadata. Link a command entry with bounded stdout next.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.
