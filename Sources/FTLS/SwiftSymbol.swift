@@ -674,6 +674,16 @@ public enum SwiftSymbol {
         return context + property
     }
 
+    static func namespaceConstant(module: String, owner: String, property: String, type: String) -> String? {
+        var words = Words()
+        guard let context = enumContext(module: module, name: owner, words: &words),
+              let member = words.encode(property) else { return nil }
+        if type == "Double" { return context + member + "Sdv" }
+        guard type == "CGFloat", let foundation = words.encode("Foundation"),
+              let scalar = words.encode("CGFloat") else { return nil }
+        return context + member + foundation + scalar + "Vv"
+    }
+
     static func storedText(module: String, owner: String, property: String, result: String) -> String? {
         guard let stem = enumProperty(module: module, name: owner, property: property) else { return nil }
         switch result {

@@ -237,6 +237,58 @@ func rejectsInvalidExports(_ source: String) {
     }
 }
 
+@Test func internalNamespaceConstants() throws {
+    let compiler = Compiler(module: NativeModule("LayoutKit", runtime: true))
+    let source = """
+        import Foundation
+        enum Dimensions {
+            static let glyph: CGFloat = 16
+            static let gap: CGFloat = 8
+            static let inset: CGFloat = 12.375
+            static let wide: Double = 430.5
+        }
+        enum Spacing { static let value: Double = 17 }
+        """
+    var session = compiler.makeSession()
+    func file(_ text: String) -> SourceFile { SourceFile(name: "Dimensions.swift", source: text) }
+    session.update(file(source))
+    let original = try session.compile(to: .arm64(.linux)).bytes
+    let description = try session.moduleInterface?.swiftDeclarations()
+    #expect(description?.contains("Dimensions") == false)
+    let names = String(decoding: original, as: UTF8.self)
+    for suffix in ["au", "gZ", "pZ", "pZMV"] {
+        #expect(names.contains("$s9LayoutKit10DimensionsO5glyph10Foundation7CGFloatVv" + suffix))
+        #expect(names.contains("$s9LayoutKit7SpacingO5valueSdv" + suffix))
+    }
+    let changed = source.replacingOccurrences(of: "12.375", with: "10.625")
+    session.update(file(changed))
+    let replacement = try session.compile(to: .arm64(.linux)).bytes
+    #expect(original != replacement)
+    #expect(try compiler.compile(sources: [file(changed)], to: .arm64(.linux)).bytes == replacement)
+    session.update(file(source))
+    #expect(try session.compile(to: .arm64(.linux)).bytes == original)
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+}
+
+@Test func refusedNamespaceConstants() throws {
+    let compiler = Compiler(module: NativeModule("Controls", runtime: true))
+    for source in [
+        "enum A { static let n: CGFloat = 1 }",
+        "enum A { static let n: Double = 2; static let n: Double = 3 }",
+        "enum A { static let n: Double = 9007199254740992 }",
+        "enum A { static let n: Double = 2 + 1 }",
+        "enum A { static let n: Double = value() }\nfunc value() -> Double { 1 }",
+        "enum A { private static let n: Double = 2 }",
+        "enum A { static var n: Double { 2 } }",
+        "import Foundation\ntypealias CGFloat = Double\nenum A { static let n: CGFloat = 2 }",
+        "enum A { static let n: Double = 2 }\nextension A { static func m() -> Int { 1 } }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self, Comment(rawValue: source)) {
+            try compiler.compile(source, to: .arm64(.linux))
+        }
+    }
+}
+
 @Test func synthesizedInitializerRemainsInternal() throws {
     let compiler = Compiler(configuration: .init(typeChecking: .compatible),
                             module: NativeModule("Values", runtime: true))
