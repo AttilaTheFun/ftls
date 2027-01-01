@@ -347,11 +347,16 @@ Use `resources: [.copy("Assets/Icons")]` after the source arguments
 on a target. A rule names a file or a directory relative to that
 target. In this example a file at `Assets/Icons/Sun.png` has the
 bundle destination `Icons/Sun.png`. Provide the names of individual
-files, including nested files. The entire resource inventory may have
-up to 128 files. Hidden paths, Swift sources as resources, localized
-directories, missing copies, overlapping ownership and ambiguous
-destinations are refused. Names are checked for case and Unicode
-normalization conflicts even on a case-sensitive filesystem.
+files, including nested files. List up to 1,024 distinct, project-relative
+non-Swift paths. In Swift, read `manifest.unclaimedPaths`. The Worker
+includes `unclaimedPaths` when the list is nonempty.
+A README or a file with an unsupported name outside all copy rules
+requires no read permission. The host must include hidden children
+of copied folders or refuse the copy. FTLS rejects hidden files there
+by name. A package may claim at most 128 resource files. Swift sources
+as resources, localized directories, missing copies, overlapping
+ownership and ambiguous destinations are refused. Check for case and
+Unicode normalization conflicts among the copies in each bundle.
 
 Check `selection.resources` before granting access. Each entry has
 `target`, project-relative `root` and `path`, and bundle-relative

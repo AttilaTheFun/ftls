@@ -83,7 +83,23 @@ extension WasmPackageSession.Selection {
 struct CopyInventory {
     typealias Paths = WasmPackageSession.Selection.Paths
     let paths: [String]
-    var owners = [String: String]()
+    var owners = [[UInt8]: String]()
+
+    static func excess(_ paths: [String]) -> String {
+        var folders = [[UInt8]: Int]()
+        var largest = [UInt8](), high = 0
+        for path in paths {
+            let bytes = path.utf8.prefix(1024)
+            let key = bytes.contains(47) ? Array(bytes.prefix(while: { $0 != 47 })) : [46]
+            folders[key, default: 0] += 1
+            if let count = folders[key], count > high {
+                high = count
+                largest = key
+            }
+        }
+        let name = String(decoding: largest, as: UTF8.self)
+        return "received \(paths.count) non-Swift names, limit 1024. '\(name)' accounts for \(high)"
+    }
 
     mutating func assign(_ roots: [String], in directory: String, target: String, swift: [String],
                          failure: (String, String) -> CompilerDiagnostic) throws -> [WasmPackageSession.Copy] {
@@ -109,9 +125,10 @@ struct CopyInventory {
             catch { throw failure(root, "conflicts with bundle entry '\(name)'") }
             let prefix = root.utf8.count - name.utf8.count
             for path in files {
-                if let owner = owners.updateValue(target, forKey: path) {
+                if let owner = owners.updateValue(target, forKey: Array(path.utf8)) {
                     throw failure(path, "is already copied by '\(owner)'")
                 }
+                guard owners.count <= 128 else { throw failure(path, "exceeds 128 resource files per package") }
                 let tail = String(decoding: path.utf8.dropFirst(prefix), as: UTF8.self)
                 do { _ = try destinations.register(tail, resource: true) }
                 catch { throw failure(path, "has invalid or conflicting destination '\(tail)'") }

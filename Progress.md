@@ -7356,3 +7356,33 @@ SwiftPM passed 393 compiler, eleven inventory and 89 differential
 tests. Both Bazel suites, the persistent worker, both correctness
 drivers and the Wasm package checks passed. Chromium and WasmKit
 also passed the independent snapshot checks.
+
+### Separate the inventory from copied files
+
+Supply up to 1,024 non-Swift names from a folder snapshot. The
+manifest and Worker return unclaimedPaths separately. A name alone
+does not grant access to its bytes. Only selected copies are passed to
+the resource reader. An excessive inventory reports the total and a
+top-level group with the most entries.
+
+The limit of 128 files applies to claimed paths across the package.
+The 2 MiB content budget still applies to the selected product.
+Unclaimed names retain their spelling. A hidden file under a copied
+folder is refused by name.
+
+An isolated Chromium folder import used the original Shaker Toolkit
+directory and matched the packet made by Shaker's Swift host. The
+opt-in picker read Package.swift, two Swift files and the copied text.
+It skipped unclaimed files, the editor, tests and the other executable.
+Changing only the text changed the terminal output. Hidden and missing
+copies, a copy outside the test host's Resources grant and oversized
+contents all stopped after the manifest. Cancellation stopped further
+reads and the next import succeeded. This was a private adapter trial.
+Shaker's existing Swift-only picker still filters out non-Swift files.
+
+SwiftPM passed 394 compiler, eleven inventory and 89 differential
+tests. Both Bazel suites, the persistent worker, both correctness
+drivers and the Wasm package checks passed. Chromium checked the full
+inventory, refusal at 1,025 names, byte-distinct unclaimed spellings
+and stale selections. The 24 command comparisons and the WasmKit
+snapshot checks passed.

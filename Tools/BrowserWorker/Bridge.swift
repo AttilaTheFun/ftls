@@ -227,7 +227,9 @@ private struct ProductFields {
         guard body.count <= 524_288, let input = String(validating: body, as: UTF8.self) else {
             throw ContractError.invalid
         }
-        fields = input.split(separator: "\0", maxSplits: 768, omittingEmptySubsequences: false)[...]
+        // The selection can echo up to 1,024 unused names in addition to
+        // the initial inventory. The existing 512 KiB byte cap still applies.
+        fields = input.split(separator: "\0", maxSplits: 2816, omittingEmptySubsequences: false)[...]
     }
 
     private mutating func next(empty: Bool = false) throws -> String {
@@ -286,7 +288,7 @@ private struct ProductFields {
         if fields.first == "inventory" {
             fields.removeFirst()
             description = try Session.Manifest(file, paths: paths, withheldPaths: list(0...1),
-                                               resourcePaths: list(0...128))
+                                               resourcePaths: list(0...1024))
         } else {
             description = try Session.Manifest(file, paths: paths)
         }
@@ -314,6 +316,9 @@ private struct ProductFields {
             }
             if !description.unassignedPaths.isEmpty {
                 result += ["unassigned", String(description.unassignedPaths.count)] + description.unassignedPaths
+            }
+            if !description.unclaimedPaths.isEmpty {
+                result += ["unclaimed", String(description.unclaimedPaths.count)] + description.unclaimedPaths
             }
             if !selected.resources.isEmpty {
                 result += ["copies", String(selected.resources.count)]
@@ -344,7 +349,8 @@ private struct ProductFields {
         // The Swift Selection describes the Wasm graph only. Compare
         // native metadata separately when the host echoes a description.
         let stale = file.error(0, "platform metadata changed since product selection")
-        if !description.platforms.isEmpty || (!fields.isEmpty && fields.first != "unassigned") {
+        if !description.platforms.isEmpty ||
+            (!fields.isEmpty && fields.first != "unassigned" && fields.first != "unclaimed") {
             guard !fields.isEmpty, try count(1...2) == description.platforms.count else { throw stale }
             for platform in description.platforms {
                 guard try next() == platform.name.rawValue, try next() == platform.version else { throw stale }
@@ -356,6 +362,12 @@ private struct ProductFields {
             guard fields.popFirst() == "unassigned",
                   try list(1...64) == description.unassignedPaths else {
                 throw file.error(0, "unassigned paths changed since product selection")
+            }
+        }
+        if !description.unclaimedPaths.isEmpty || fields.first == "unclaimed" {
+            guard fields.popFirst() == "unclaimed",
+                  try list(1...1024).elementsEqual(description.unclaimedPaths, by: { $0.utf8.elementsEqual($1.utf8) }) else {
+                throw file.error(0, "unclaimed paths changed since product selection")
             }
         }
         guard fields.isEmpty else { throw ContractError.invalid }

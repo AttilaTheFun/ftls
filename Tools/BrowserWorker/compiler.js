@@ -51,8 +51,21 @@ export class FTLSCompiler {
         // Discovery sends only a manifest and an inventory. In particular
         // never forward embedded source records in an invalid request.
         project = structuredClone(project);
-        if (Array.isArray(project?.resourcePaths) && project.resourcePaths.length > 128) {
-            return Promise.resolve({diagnostic:"Package.swift:1:1: error: expected at most 128 resource files"});
+        if (Array.isArray(project?.resourcePaths) && project.resourcePaths.length > 1024) {
+            const paths = project.resourcePaths;
+            const folders = new Map();
+            let high = 0, largest = ".";
+            for (const name of paths) {
+                if (typeof name !== "string") return Promise.resolve({diagnostic:"Invalid non-Swift file name"});
+                const first = name.slice(0,1024);
+                const slash = first.indexOf("/");
+                const folder = slash < 0 ? "." : first.slice(0,slash);
+                const count = (folders.get(folder) || 0) + 1;
+                folders.set(folder,count);
+                if (count > high) { high = count; largest = folder; }
+            }
+            return Promise.resolve({diagnostic:"Package.swift:1:1: error: received " + paths.length +
+                " non-Swift names, limit 1024. '" + largest + "' accounts for " + high});
         }
         if (!productInventory(project)) {
             return Promise.resolve({diagnostic:"Invalid local Swift product request"});
@@ -147,7 +160,7 @@ function productInventory(value) {
     return value && Object.getPrototypeOf(value) === Object.prototype &&
         Object.keys(value).length === 6 + Number(Object.hasOwn(value, "resourcePaths")) +
                                           Number(Object.hasOwn(value, "withheldPaths")) &&
-        (!Object.hasOwn(value, "resourcePaths") || names(value.resourcePaths, 128)) &&
+        (!Object.hasOwn(value, "resourcePaths") || names(value.resourcePaths, 1024)) &&
         (!Object.hasOwn(value, "withheldPaths") || names(value.withheldPaths, 1)) &&
         value.version === 1 && typeof value.identity === "string" && typeof value.product === "string" &&
         typeof value.output === "string" && typeof value.manifest === "string" &&
