@@ -200,6 +200,7 @@ struct ValueIndex: Sendable {
     private(set) var wordRecords: [String: WordRecord] = [:]
     private(set) var describedRecords: [String: DescribedPOD] = [:]
     private(set) var pairEnums: [String: EnumDescriptor.PairCase] = [:]
+    private(set) var stringCases: [String: EnumDescriptor.StringCases] = [:]
     private(set) var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
@@ -428,13 +429,18 @@ struct ValueIndex: Sendable {
                         let name = tree.text(inheritance)
                         if isIdentifier(name), !tree.publicNominals.contains(name), !tree.privateNominals.contains(name),
                            let id = tree.enumerations.first(where: { tree.text($0) == name }),
-                           tree.children(id).count == 2, tree.equatableEnums.contains(id),
+                           tree.equatableEnums.contains(id),
                            !trees.contains(where: { source in
                                source.functions.contains(where: { $0.owner == name }) ||
                                source.staticProperties.contains(where: { $0.owner == name })
                            }) {
+                            if let shape = EnumDescriptor.StringCases(tree, id),
+                               SwiftSymbol.enumContext(module: module.name, name: name) != nil {
+                                stringCases[name] = shape
+                                continue
+                            }
                             let cases = Array(tree.children(id))
-                            if let i = cases.firstIndex(where: { !tree.children($0).isEmpty }),
+                            if cases.count == 2, let i = cases.firstIndex(where: { !tree.children($0).isEmpty }),
                                tree.children(cases[1-i]).isEmpty, tree.associatedLabels[cases[i]] == nil,
                                tree.children(cases[i]).count == 1, let value = tree.children(cases[i]).first,
                                let pair = wordRecords[tree.text(value)], pair.stringPair, pair.hashable,
@@ -486,6 +492,10 @@ struct ValueIndex: Sendable {
                 }
                 let type = ValueType.record(name)
                 types[name] = type
+                // Reserve the type name for duplicate checking. Native metadata
+                // is sufficient for stock callers. FTLS expression lowering
+                // cannot yet construct an enum with two associated values.
+                if stringCases[name] != nil { continue }
                 cases[type] = names
                 if tree.caseIterableEnums.contains(id) { caseIterableEnums.insert(type) }
                 if let raw = tree.stringRawValues[id] {
@@ -548,7 +558,9 @@ struct ValueIndex: Sendable {
                 }
                 types[name] = type
             }
-            for id in tree.enumerations { try layout(tree.text(id), path: []) }
+            for id in tree.enumerations where stringCases[tree.text(id)] == nil {
+                try layout(tree.text(id), path: [])
+            }
             for record in tree.records {
                 try layout(fileTypes[tree.file.name]?[record.name] ?? record.name, path: [])
             }
@@ -559,10 +571,19 @@ struct ValueIndex: Sendable {
             try indexClassEntries(trees, module)
             for tree in trees {
                 for inheritance in tree.inheritances where errorEnums.contains(tree.text(inheritance)) ||
-                    describedRecords[tree.text(inheritance)] != nil || pairEnums[tree.text(inheritance)] != nil {
+                    describedRecords[tree.text(inheritance)] != nil || pairEnums[tree.text(inheritance)] != nil ||
+                    stringCases[tree.text(inheritance)] != nil {
+                    if stringCases[tree.text(inheritance)] != nil {
+                        guard protocols["String"] == nil, resolve("String", file: tree.file.name) == .string,
+                              !module.dependencies.contains(where: { dep in
+                                  tree.moduleImports.contains { tree.text($0) == dep.name } && dep.declaresType("String")
+                              }) else {
+                            throw tree.file.error(Int(tree[inheritance].offset), "cannot resolve shadowed String")
+                        }
+                    }
                     for base in tree.children(inheritance) {
                         let name = tree.text(base)
-                        guard protocols[name] == nil, resolve(name, file: tree.file.name) == nil,
+                        guard protocols[name] == nil, stringCases[name] == nil, resolve(name, file: tree.file.name) == nil,
                               !module.dependencies.contains(where: { dep in
                                   tree.moduleImports.contains { tree.text($0) == dep.name } && dep.declaresType(name)
                               }) else {
@@ -1004,6 +1025,7 @@ struct ValueIndex: Sendable {
     }
 
     func resolve(_ name: String, owner: ValueType? = nil, file: String? = nil, depth: Int = 0) -> ValueType? {
+        if stringCases[name] != nil { return nil }
         if let file, let entry = classes[name], classImports[file]?.contains(entry.module) != true { return nil }
         if name == "Self" { return owner }
         if let file, let key = fileTypes[file]?[name] { return .record(key) }

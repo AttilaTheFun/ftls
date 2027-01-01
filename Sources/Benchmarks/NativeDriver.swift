@@ -424,6 +424,11 @@ private func verifyPairEnums(_ root: URL, _ temp: URL, _ driver: String) throws 
     try """
         enum Choice: Hashable { case empty, some(Selection) }
         enum Reverse: Hashable { case some(Selection), empty }
+        enum Path: Hashable {
+            case base(String)
+            case pair(left: String, right: String)
+            case alias(String)
+        }
         public func matches(_ a: String, _ b: String, _ c: String, _ d: String) -> Bool {
             let left: Choice = Choice.some(Selection(device: a, id: b))
             let right: Choice = Choice.some(Selection(device: c, id: d))
@@ -479,6 +484,73 @@ private func verifyPairEnums(_ root: URL, _ temp: URL, _ driver: String) throws 
         let tags = rows.map { $0 == nil ? 0 : 1 }
         verify(choices, tags, rows)
         verify(reversed, tags.map { 1 - $0 }, rows)
+        struct Guarded<T> { var value: T; var tail: UInt8 }
+        @inline(never) func verifyPaths<T: Hashable>(_ values: [T], _ ids: [Int], _ hashes: [Int]) {
+            precondition(MemoryLayout<T>.size == 33 && MemoryLayout<T>.stride == 40)
+            precondition(MemoryLayout<T??>.size == 33 && MemoryLayout<Guarded<T>>.size == 34)
+            precondition(_typeByName(_mangledTypeName(T.self)!) == T.self)
+            var boxes: [Any] = values
+            var guarded = values.map { Guarded(value: $0, tail: 71) }
+            for i in values.indices {
+                let a = boxes[i] as! T
+                var h = Hasher()
+                a.hash(into: &h)
+                precondition(h.finalize() == hashes[i] && (boxes[i] as! any Hashable).hashValue == hashes[i])
+                for j in values.indices {
+                    let b = guarded[j].value
+                    precondition((a == b) == (ids[i] == ids[j]))
+                    let nested: [T??] = [nil, .some(nil), .some(.some(a)), .some(.some(b))]
+                    precondition(withUnsafeBytes(of: nested[0]) { $0[32] } == 254)
+                    precondition(withUnsafeBytes(of: nested[1]) { $0[32] } == 255)
+                    precondition(nested[2]!! == a && nested[3]!! == b)
+                    guarded[j].value = a
+                    precondition(guarded[j].tail == 71 && guarded[j].value == a)
+                    guarded[j].value = b
+                    boxes[j] = a
+                    precondition(boxes[j] as! T == a)
+                    boxes[j] = b
+                }
+            }
+            precondition(Set(values).count == Set(ids).count)
+        }
+        let long = String(repeating: "Ä🧭", count: 64)
+        let paths: [Path] = [.base(""), .pair(left: "", right: ""), .alias(""), .base(long), .alias(long),
+                             .pair(left: long, right: ""), .pair(left: "", right: long),
+                             .pair(left: "Café", right: long), .pair(left: "Cafe\u{301}", right: long), .base(long)]
+        let ids = [0, 1, 2, 3, 4, 5, 6, 7, 7, 3]
+        var hashes = [Int]()
+        for (i, x) in paths.enumerated() {
+            let mirror = Mirror(reflecting: x)
+            precondition(mirror.displayStyle == .enum && mirror.children.count == 1)
+            let child = mirror.children.first!
+            var h = Hasher()
+            switch x {
+            case .base(let s):
+                h.combine(0)
+                h.combine(s)
+                precondition(child.label == "base" && child.value as? String == s)
+            case .pair(let a, let b):
+                h.combine(1)
+                h.combine(a)
+                h.combine(b)
+                let tuple = Mirror(reflecting: child.value)
+                precondition(child.label == "pair" && tuple.displayStyle == .tuple)
+                precondition(tuple.children.map(\.label) == ["left", "right"])
+                precondition(tuple.children.compactMap { $0.value as? String } == [a, b])
+            case .alias(let s):
+                h.combine(2)
+                h.combine(s)
+                precondition(child.label == "alias" && child.value as? String == s)
+            }
+            let hash = h.finalize()
+            hashes.append(hash)
+            precondition(x.hashValue == hash)
+            var direct = Hasher()
+            x.hash(into: &direct)
+            precondition(direct.finalize() == hash)
+            for j in paths.indices { precondition((x == paths[j]) == (ids[i] == ids[j])) }
+        }
+        verifyPaths(paths, ids, hashes)
         for i in choices.indices {
             precondition(choices[i].hashValue == expected(tags[i], rows[i]))
             precondition(reversed[i].hashValue == expected(1 - tags[i], rows[i]))
@@ -505,7 +577,7 @@ private func verifyPairEnums(_ root: URL, _ temp: URL, _ driver: String) throws 
     let compile = [driver, "--compatible", "--ftls-runtime"] + flags
     try run(compile + sources + ["-o", path("Whole.o"), "-emit-module-interface-path", path("Pairs.swiftinterface")])
     let interface = try String(contentsOfFile: path("Pairs.swiftinterface"), encoding: .utf8)
-    guard !interface.contains("Choice"), !interface.contains("Reverse") else {
+    guard !interface.contains("Choice"), !interface.contains("Reverse"), !interface.contains("Path") else {
         throw Failure("internal payload enum leaked into the public interface")
     }
     try run(compile + ["-output-file-map", path("map.json")] + sources)

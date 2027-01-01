@@ -668,12 +668,16 @@ private struct Adapter: ~Copyable {
                 for element in group.elements {
                     var payload: [NodeID] = []
                     if let clause = element.parameterClause {
-                        guard !strings, !inherited.contains("CaseIterable"), clause.parameters.count == 1,
-                              let param = clause.parameters.first, param.secondName == nil,
-                              param.defaultValue == nil, param.modifiers.isEmpty else {
-                            throw error(clause, "expected one associated value")
+                        guard !strings, !inherited.contains("CaseIterable"), (1...2).contains(clause.parameters.count),
+                              clause.parameters.last?.trailingComma == nil else {
+                            throw error(clause, "expected one or two associated values")
                         }
-                        payload.append(typeNode(param.type))
+                        for param in clause.parameters {
+                            guard param.secondName == nil, param.defaultValue == nil, param.modifiers.isEmpty else {
+                                throw error(param, "expected an ordinary associated value")
+                            }
+                            payload.append(typeNode(param.type))
+                        }
                     }
                     if let value = element.rawValue?.value {
                         guard strings, let literal = value.as(StringLiteralExprSyntax.self),
@@ -688,6 +692,8 @@ private struct Adapter: ~Copyable {
                     if let label = element.parameterClause?.parameters.first?.firstName?.text, label != "_" {
                         tree.associatedLabels[node] = label
                     }
+                    if payload.count == 2, let label = element.parameterClause?.parameters.last?.firstName?.text,
+                       label != "_" { tree.secondAssociatedLabels[node] = label }
                     cases.append(node)
                 }
             } else if let child = item.decl.as(StructDeclSyntax.self) {

@@ -587,7 +587,7 @@ private struct Overlay {
             throw ValidationError("unexpected VisorUI build rule")
         }
         var values = ["SessionSelection", "String+Trimmed"]
-        if includeGeometry { values += ["OutlineMetrics", "TrailingPane"] }
+        if includeGeometry { values += ["OutlineMetrics", "SubSessionRoute", "TrailingPane"] }
         let paths = values.sorted().map { "\"Sources/\($0).swift\"" }.joined(separator: ", ")
         changes[path] = """
             load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
@@ -992,7 +992,7 @@ struct ApplicationOverlay: ParsableCommand {
             }
             if mixedUI {
                 try verifyInputs("libraries/visor_ui/Sources", count: 103)
-                let uiCount = revision == boxes ? 4 : 2
+                let uiCount = revision == boxes ? 5 : 2
                 try overlay.mixedUI(includeGeometry: revision == boxes)
                 print("VisorUI implementations split between FTLS (\(uiCount)) and official Swift (\(103 - uiCount)).")
             }

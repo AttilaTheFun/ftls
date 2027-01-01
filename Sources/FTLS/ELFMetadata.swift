@@ -23,6 +23,40 @@ struct EnumDescriptor: Sendable {
         let type: String
     }
     var pair: PairCase?
+
+    /// In a multi-payload enum of String and (String, String), the tag
+    /// indexes both the reflection type and the arity bit in this mask.
+    struct StringCases: Sendable {
+        let references: [String]
+        let pairs: Int
+
+        init?(_ tree: FileTree, _ id: NodeID) {
+            let items = tree.children(id)
+            guard (2...32).contains(items.count) else { return nil }
+            var entries = [String](), mask = 0
+            func label(_ value: String?) -> String {
+                guard let value else { return "" }
+                return String(value.utf8.count) + value
+            }
+            for (i, item) in items.enumerated() {
+                let types = tree.children(item)
+                let first = tree.associatedLabels[item], second = tree.secondAssociatedLabels[item]
+                guard (1...2).contains(types.count), types.allSatisfy({ tree.text($0) == "String" }),
+                      [first, second].compactMap({ $0 }).allSatisfy(isIdentifier),
+                      second == nil || second != first else { return nil }
+                if types.count == 2 {
+                    entries.append("SS" + label(first) + "_SS" + label(second) + "t")
+                    mask |= 1 << i
+                } else {
+                    entries.append(first == nil ? "SS" : "SS" + label(first) + "_t")
+                }
+            }
+            guard mask != 0 else { return nil }
+            references = entries
+            pairs = mask
+        }
+    }
+    var strings: StringCases?
 }
 
 #if !arch(wasm32)
@@ -214,6 +248,49 @@ struct ELFMetadata {
         loadImmediate(layout.shape, register: register, text: &text)
     }
 
+    private mutating func stringCaseWitnesses(_ shape: EnumDescriptor.StringCases, getTag: Int, storeTag: Int,
+                                              text: inout Bytes, strings: inout Bytes) -> Int {
+        let buffer = text.count
+        retainValueBuffer(text: &text, strings: &strings)
+        let take = text.count
+        // Copy exactly 33 bytes. A following field may occupy the tail padding.
+        text.words(0xa9400c22, 0xa9000c02, 0xa9410c22, 0xa9010c02, 0x39408022, 0x39008002)
+        let project = text.count
+        text.words(0xd65f03c0)
+        var entries = [Int]()
+        for op in ["destroy", "copy", "assign", "takeAssign"] {
+            entries.append(text.count)
+            loadImmediate(shape.pairs, register: op == "destroy" ? 2 : 3, text: &text)
+            tailCall("ftls1_stringCases_" + op, text: &text, strings: &strings)
+        }
+        // Normal tags are 0..<N. The extra inhabitants used by Optional
+        // run from 255 down, indexed from one by the runtime callback.
+        let count = shape.references.count
+        let get = text.count
+        text.words(0x10000043)
+        textRelocations.quads(text.count, (getTag << 32) | 282, 0)
+        text.words(0x14000000, 0x39408000, 0x7100001f | (count << 10), 0x52802009, 0x4b000120, 0x1a9f2000, 0xd65f03c0)
+        let store = text.count
+        text.words(0x10000044)
+        textRelocations.quads(text.count, (storeTag << 32) | 282, 0)
+        text.words(0x14000000, 0x4b0103e1)
+        let inject = text.count
+        text.words(0x39008001, 0xd65f03c0)
+        let tag = text.count
+        text.words(0x39408000, 0xd65f03c0)
+        let rw = Section.metadata.rawValue
+        let offset = parts[rw].data.count
+        for addr in [buffer, entries[0], entries[1], entries[2], take, entries[3], get, store] {
+            parts[rw].pointer(to: localCount, offset: addr, absolute: true)
+        }
+        parts[rw].data.quads(33, 40)
+        parts[rw].data.words(0x2230007, 256 - count)
+        for addr in [tag, project, inject] {
+            parts[rw].pointer(to: localCount, offset: addr, absolute: true)
+        }
+        return offset
+    }
+
     private mutating func unionWitnesses(_ layout: UnionLayout, getTag: Int, storeTag: Int,
                                          text: inout Bytes, strings: inout Bytes) -> Int {
         if layout.stringError == true && !layout.stringArrayError {
@@ -308,12 +385,15 @@ struct ELFMetadata {
                     reference: reference)
     }
 
-    // The condition tests the spare word, but Hashable combines the case
-    // number in source order. Concrete callers pass four words per value.
-    private mutating func pairConformances(_ pair: EnumDescriptor.PairCase, prefix: String, descriptor: Int, value: Int,
-                                           text: inout Bytes, strings: inout Bytes) {
+    // A 32-byte value arrives in registers for concrete calls. At 33 bytes
+    // it arrives indirectly, just like the generic callers' arguments.
+    private mutating func stringConformances(_ shape: Int, indirect: Bool, prefix: String, descriptor: Int, value: Int,
+                                             text: inout Bytes, strings: inout Bytes) {
+        let runtime = indirect ? "ftls1_stringCases_" : "ftls1_pairEnum_"
         let equal = text.count
-        tailCall("ftls1_pairEnum_equal", text: &text, strings: &strings)
+        if indirect { loadImmediate(shape, register: 2, text: &text) }
+        tailCall(runtime + "equal", text: &text, strings: &strings)
+        let equalEnd = text.count
         let equality = conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
             Witness("SQ2eeoiySbx_xtFZTq", function: equal)
         ], strings: &strings)
@@ -324,15 +404,23 @@ struct ELFMetadata {
         tailCall("swift_getWitnessTable", text: &text, strings: &strings)
         let hash = text.count
         text.words(0xaa1403e0)
-        loadImmediate(pair.index, register: 1, text: &text)
-        tailCall("ftls1_pairEnum_hashValue", text: &text, strings: &strings)
+        loadImmediate(shape, register: 1, text: &text)
+        tailCall(runtime + "hashValue", text: &text, strings: &strings)
         let combine = text.count
         text.words(0xaa1403e1)
-        loadImmediate(pair.index, register: 2, text: &text)
-        tailCall("ftls1_pairEnum_hash", text: &text, strings: &strings)
+        loadImmediate(shape, register: 2, text: &text)
+        tailCall(runtime + "hash", text: &text, strings: &strings)
+        let combineEnd = text.count
         emitHashWitnesses(prefix: prefix, descriptor: descriptor, base: base, hash: hash, combine: combine,
                           text: &text, strings: &strings)
 
+        if indirect {
+            recordMethod(prefix + "21__derived_enum_equalsySbAC_ACtFZ", equal, equalEnd, hidden: true, strings: &strings)
+            recordMethod(prefix + "9hashValueSivg", hash, combine, hidden: true, strings: &strings)
+            recordMethod(prefix + "4hash4intoys6HasherVz_tF", combine, combineEnd, hidden: true, strings: &strings)
+            computedProperty(prefix + "9hashValueSivg", hidden: true, strings: &strings)
+            return
+        }
         // Materialize temporary, borrowed values for the indirect witnesses.
         // x0 is the hasher for hash(into:), otherwise the first value.
         for (suffix, first, arguments, entry) in [
@@ -1211,7 +1299,10 @@ struct ELFMetadata {
             let owner = type.name
             let count = type.cases.count
             var unionTable: Int?
-            if type.pair != nil {
+            if let shape = type.strings {
+                unionTable = stringCaseWitnesses(shape, getTag: getTag, storeTag: getTag + 1,
+                                                text: &text, strings: &strings)
+            } else if type.pair != nil {
                 unionTable = stringEnumWitnesses(emptyCount: 1, pair: true, getTag: getTag, storeTag: getTag + 1,
                                                  text: &text, strings: &strings)
             } else if let layout = type.union {
@@ -1260,7 +1351,7 @@ struct ELFMetadata {
             parts[ro].pointer(to: accessor)
             let fieldOffset = parts[fields].data.count
             parts[ro].pointer(to: Section.fields.symbol, offset: fieldOffset)
-            let payloads = type.pair != nil ? 1 : (type.union?.payloadCount ?? 0)
+            let payloads = type.strings?.references.count ?? (type.pair != nil ? 1 : (type.union?.payloadCount ?? 0))
             parts[ro].data.words(payloads, count - payloads)
 
             // The descriptor offset was reserved above. Finish its entire
@@ -1316,7 +1407,11 @@ struct ELFMetadata {
                 }
                 let fieldName = parts[ro].data.string(item)
                 parts[fields].data.words(0)
-                if let pair = type.pair, index == pair.index {
+                if let shape = type.strings {
+                    parts[refs].data.align(2)
+                    let ref = parts[refs].data.string(shape.references[index])
+                    parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
+                } else if let pair = type.pair, index == pair.index {
                     parts[refs].data.align(2)
                     let ref = parts[refs].data.string(pair.type)
                     parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
@@ -1338,9 +1433,9 @@ struct ELFMetadata {
                 parts[fields].pointer(to: Section.descriptors.symbol, offset: fieldName)
             }
             parts[registrations].pointer(to: Section.descriptors.symbol, offset: descriptor)
-            if let pair = type.pair {
-                pairConformances(pair, prefix: prefix, descriptor: descriptor, value: value,
-                                 text: &text, strings: &strings)
+            if let shape = type.strings?.pairs ?? type.pair?.index {
+                stringConformances(shape, indirect: type.strings != nil, prefix: prefix, descriptor: descriptor,
+                                   value: value, text: &text, strings: &strings)
                 continue
             }
             if let layout = type.union {

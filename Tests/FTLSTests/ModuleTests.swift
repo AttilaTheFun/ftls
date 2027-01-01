@@ -237,6 +237,63 @@ func rejectsInvalidExports(_ source: String) {
     }
 }
 
+@Test func multiPayloadStringCases() throws {
+    let compiler = Compiler(module: NativeModule("Paths", runtime: true))
+    func file(_ body: String) -> SourceFile {
+        SourceFile(name: "Route.swift", source: "enum Route: Hashable { case \(body) }")
+    }
+    let source = file("list(String), details(left: String, right: String)")
+    var session = compiler.makeSession()
+    session.update(source)
+    let image = try session.compile(to: .arm64(.linux))
+    #expect(try session.moduleInterface?.swiftDeclarations().contains("Route") == false)
+    let symbols = String(decoding: image.bytes, as: UTF8.self)
+    for suffix in ["SHAAMc", "SQAAMc", "Ma", "Mn", "N", "9hashValueSivg"] {
+        #expect(symbols.contains("$s5Paths5RouteO" + suffix))
+    }
+    #expect(symbols.contains("SS4left_SS5rightt"))
+    let changed = file("list(String), details(left: String, id: String)")
+    session.update(changed)
+    let updated = try session.compile(to: .arm64(.linux))
+    #expect(image.bytes != updated.bytes)
+    #expect(try compiler.compile(sources: [changed], to: .arm64(.linux)).bytes == updated.bytes)
+    session.update(file("list(String), details(left: String, id: Int)"))
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    session.update(source)
+    #expect(try session.compile(to: .arm64(.linux)).bytes == image.bytes)
+    let group = (0..<31).map { "tag\($0)(String)" }.joined(separator: ", ")
+    _ = try compiler.compile(sources: [file(group + ", pair(String, String)")], to: .arm64(.linux))
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile(sources: [file(group + ", pair(String, String), extra(String)")], to: .arm64(.linux))
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(sources: [source], to: .arm64(.macOS)) }
+}
+
+@Test func unsupportedStringCases() throws {
+    let valid = "enum Path: Hashable { case item(String), child(left: String, right: String) }"
+    let compiler = Compiler(module: NativeModule("Paths", runtime: true))
+    for source in [
+        "public " + valid, "private " + valid, "indirect " + valid, "@MainActor " + valid,
+        valid + "\nextension Path { var raw: Int { 0 } }",
+        valid + "\nprotocol String {}", valid + "\nprotocol Hashable {}",
+        valid + "\npublic func id(_ x: Path) -> Path { x }",
+        valid + "\nfunc test() -> Bool { Path.item(\"a\") == Path.item(\"a\") }",
+        valid + "\npublic struct Item { public var path: Path? }",
+        valid.replacingOccurrences(of: "Hashable", with: "Hashable, Sendable"),
+        valid.replacingOccurrences(of: "right:", with: "left:"),
+        valid.replacingOccurrences(of: "right: String", with: "right: String?"),
+        valid.replacingOccurrences(of: "right: String", with: "right: Int"),
+        valid.replacingOccurrences(of: "right: String", with: "right: String, x: String"),
+        valid.replacingOccurrences(of: "item(String)", with: "item"),
+        "enum Path: Hashable { case pair(String, String) }",
+        "enum Path: Equatable { case list(String), child(String, String) }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self, Comment(rawValue: source)) {
+            try compiler.compile(source, to: .arm64(.linux))
+        }
+    }
+}
+
 @Test func internalPairEnum() throws {
     let compiler = Compiler(module: NativeModule("Pairs", runtime: true))
     var session = compiler.makeSession()

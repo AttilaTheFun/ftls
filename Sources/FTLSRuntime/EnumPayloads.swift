@@ -108,6 +108,70 @@ public func hashValuePairEnum(_ value: UnsafeRawPointer, _ index: Int) -> Int {
     return hasher.finalize()
 }
 
+// At least one case stores two Strings. All cases have a tag at byte
+// 32. For a one-String case, bytes 16..<32 never own a reference.
+private func stringCaseTag(_ value: UnsafeRawPointer) -> Int {
+    Int(value.load(fromByteOffset: 32, as: UInt8.self))
+}
+
+private func stringCaseCount(_ value: UnsafeRawPointer, _ pairs: Int) -> Int {
+    1 + ((pairs >> stringCaseTag(value)) & 1)
+}
+
+@_silgen_name("ftls1_stringCases_destroy")
+public func destroyStringCase(_ value: UnsafeMutableRawPointer, _ type: Any.Type, _ pairs: Int) {
+    value.assumingMemoryBound(to: String.self).deinitialize(count: stringCaseCount(value, pairs))
+}
+
+@_silgen_name("ftls1_stringCases_copy")
+public func copyStringCase(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                           _ type: Any.Type, _ pairs: Int) -> UnsafeMutableRawPointer {
+    destination.assumingMemoryBound(to: String.self)
+        .initialize(from: source.assumingMemoryBound(to: String.self), count: stringCaseCount(source, pairs))
+    destination.storeBytes(of: UInt8(stringCaseTag(source)), toByteOffset: 32, as: UInt8.self)
+    return destination
+}
+
+@_silgen_name("ftls1_stringCases_assign")
+public func assignStringCase(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                             _ type: Any.Type, _ pairs: Int) -> UnsafeMutableRawPointer {
+    if destination == source { return destination }
+    destroyStringCase(destination, type, pairs)
+    return copyStringCase(destination, source, type, pairs)
+}
+
+@_silgen_name("ftls1_stringCases_takeAssign")
+public func takeStringCase(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                           _ type: Any.Type, _ pairs: Int) -> UnsafeMutableRawPointer {
+    if destination != source {
+        destroyStringCase(destination, type, pairs)
+        destination.copyMemory(from: source, byteCount: 33)
+    }
+    return destination
+}
+
+@_silgen_name("ftls1_stringCases_equal")
+public func equalStringCases(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer, _ pairs: Int) -> Bool {
+    guard stringCaseTag(lhs) == stringCaseTag(rhs) else { return false }
+    let a = lhs.assumingMemoryBound(to: String.self), b = rhs.assumingMemoryBound(to: String.self)
+    return a[0] == b[0] && (stringCaseCount(lhs, pairs) == 1 || a[1] == b[1])
+}
+
+@_silgen_name("ftls1_stringCases_hash")
+public func hashStringCase(_ hasher: inout Hasher, _ value: UnsafeRawPointer, _ pairs: Int) {
+    hasher.combine(stringCaseTag(value))
+    let fields = value.assumingMemoryBound(to: String.self)
+    hasher.combine(fields[0])
+    if stringCaseCount(value, pairs) == 2 { hasher.combine(fields[1]) }
+}
+
+@_silgen_name("ftls1_stringCases_hashValue")
+public func hashValueStringCase(_ value: UnsafeRawPointer, _ pairs: Int) -> Int {
+    var hasher = Hasher()
+    hashStringCase(&hasher, value, pairs)
+    return hasher.finalize()
+}
+
 // The ARM64 ELF multi-payload layout stores a Swift value at byte zero
 // and a discriminant at byte 16. Only read the active payload. In
 // particular neither padding nor an empty case owns a reference.
