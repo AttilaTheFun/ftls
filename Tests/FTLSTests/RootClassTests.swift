@@ -754,3 +754,48 @@ private let isolatedCounter = """
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(spill, to: target) }
     }
 }
+
+@Test func storedClassCallbacks() throws {
+    let source = """
+        @MainActor
+        public final class Handler {
+            public var onToken: (() -> Void)?
+            public init() {}
+            public func notify() { onToken?() }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Handler.swift", source: source))
+    let target = Target.arm64(.linux)
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 127)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("(() -> Swift.Void)?"))
+    let symbols = try session.definitions().flatMap { $0 }
+    #expect(symbols.contains("$s5Cells7HandlerC7onTokenyycSgvg"))
+    #expect(symbols.contains("$s5Cells7HandlerC7onTokenyycSgvs"))
+    let client = Compiler(module: NativeModule("Access", dependencies: [api], runtime: true))
+    let call = """
+        public final class Listener {
+            public var count = 0
+            public init() {}
+            public func notify(_ item: Handler) { item.onToken?() }
+        }
+        """
+    _ = try client.compile("import Cells\n@MainActor " + call, to: target)
+    #expect(throws: CompilerDiagnostic.self) { try client.compile("import Cells\n" + call, to: target) }
+    for substitution in ["(Int) -> Void", "() throws -> Void", "() async -> Void", "() -> Int"] {
+        let wrong = source.replacingOccurrences(of: "() -> Void", with: substitution)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(wrong, to: target) }
+    }
+    for bad in ["onToken?(1)", "onToken()", "let x = onToken?()", "let onToken = 1; onToken?()"] {
+        let text = source.replacingOccurrences(of: "onToken?()", with: bad)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        try compiler.compile("public typealias Void = Int\n" + source, to: target)
+    }
+}

@@ -484,7 +484,32 @@ extension ValueChecker {
 
     private func optionalChain(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let parts = tree.children(id)
-        let source = try expr(parts.first!)
+        let base = parts.first!, suffix = parts.last!
+        if tree[suffix].kind == .invoke, let input = tree.children(suffix).first, tree[input].kind == .chainInput {
+            guard discardedExpression == id, tree.children(suffix).count == 1,
+                  localName == nil, !inDefault, info.function.kind != .deinitializer else {
+                throw error(id, "expected a standalone optional callback with no arguments")
+            }
+            let parent: Value
+            let name = tree.text(base)
+            if tree[base].kind == .reference, local(name) == nil, localFunctions[name] == nil, let receiver {
+                parent = try read(receiver, at: base)
+            } else if tree[base].kind == .member, let value = tree.children(base).first {
+                parent = try expr(value)
+            } else {
+                throw error(base, "expected a stored optional class callback")
+            }
+            guard case .object(let owner) = parent.type, let entry = index.classes[owner],
+                  let field = entry.fields[name], field.type == "(() -> Void)?" else {
+                throw error(base, "expected a stored optional class callback")
+            }
+            try checkIsolation(entry, reading: field, at: base)
+            push(parent)
+            body.code.append(.call(index.functions.count + field.getter))
+            body.code.append(.optionalCallback(release: index.functions.count + index.releaseObject))
+            return .void
+        }
+        let source = try expr(base)
         guard case .optional(let payload) = source.type else {
             throw error(id, "optional chaining requires an optional receiver")
         }

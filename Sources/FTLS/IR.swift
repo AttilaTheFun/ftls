@@ -173,15 +173,18 @@ struct Index: Sendable {
         // Collect all names before resolving a strong field, even across files.
         let protocols = Set(trees.flatMap { $0.protocols.map(\.name) })
         let usesText = trees.contains { $0.rootClasses.contains { $0.fields.contains(where: \.isText) } }
+        let usesCallback = trees.contains { $0.rootClasses.contains { $0.fields.contains(where: \.isCallback) } }
         func shadowed(_ name: String) -> Bool {
-            name == "Int" || (usesText && name == "String") || classSources[name] != nil
+            name == "Int" || (usesText && name == "String") || (usesCallback && name == "Void") ||
+                classSources[name] != nil
         }
         for tree in trees where !tree.rootClasses.isEmpty {
             guard target == .arm64(.linux), let module, !module.enumBodies else {
                 throw tree.file.error(tree.classOffsets[0].name, "final classes require a Linux ARM64 native module")
             }
             for (item, location) in zip(tree.rootClasses, tree.classOffsets) {
-                if protocols.contains(item.name) || protocols.contains("Int") || (usesText && protocols.contains("String")) {
+                if protocols.contains(item.name) || protocols.contains("Int") ||
+                    (usesText && protocols.contains("String")) || (usesCallback && protocols.contains("Void")) {
                     throw tree.file.error(location.name, "protocol conflicts with class layout for '\(item.name)'")
                 }
                 guard classSources.updateValue(tree.file.name, forKey: item.name) == nil else {
@@ -194,7 +197,7 @@ struct Index: Sendable {
         }
         for tree in trees {
             for (i, item) in tree.rootClasses.enumerated() {
-                for (j, field) in item.fields.enumerated() where !field.isText && field.type != "Int" && classSources[field.type] == nil {
+                for (j, field) in item.fields.enumerated() where !field.isPair && field.type != "Int" && classSources[field.type] == nil {
                     let offsets = tree.classFieldOffsets[i]
                     let location = j < offsets.count ? offsets[j] : tree.classOffsets[i].name
                     throw tree.file.error(location, "unsupported stored class field type '\(field.type)'")
@@ -338,6 +341,8 @@ struct StringWitness {
 /// a Boolean produced by a short-circuiting conditional.
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
+    /// Invoke the owned (code, context) pair and release its context.
+    case optionalCallback(release: Int)
     case witnessBool(Int, BorrowedLayout)
     case witnessString(StringWitness)
     case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), absolute(Scalar), not

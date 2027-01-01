@@ -130,9 +130,10 @@ in the front end against the original source files.
    instances](Progress.md#shared-mainactor-class-instances-on-linux-arm64).
    [Stored strings and
    setter visibility](Progress.md#stored-class-strings-and-restricted-setters)
-   cover the text fields of VisorNotificationHandler. Next check the
-   lifetime of an optional callback through a reentrant invocation,
-   then its notification record and observed writes. All 28 classes in the
+   cover the text fields of VisorNotificationHandler. [Stored class
+   callbacks](Progress.md#stored-class-callbacks) now cover invoking
+   a nullary closure. Next check its notification record, observed
+   writes and callback arguments. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add
    suspended calls in VisorAgentServer

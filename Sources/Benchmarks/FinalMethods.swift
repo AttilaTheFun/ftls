@@ -589,6 +589,90 @@ func verifyClassStringMethods(_ root: URL, _ temp: URL, _ driver: String) throws
     print("ClassStringMethods checks passed")
 }
 
+func verifyClassCallbacks(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("ClassCallbacks")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func write(_ name: String, _ source: String) throws {
+        try source.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", #"""
+        @MainActor
+        public final class Handler {
+            public var onToken: (() -> Void)?
+            public var count = 0
+            public var text = ""
+            public init() {}
+            public func notify() {
+                count = count + 1
+                onToken?()
+                count = count + 1
+            }
+        }
+        """#)
+    try write("Access.swift", #"""
+        import Cells
+        @MainActor
+        public final class Accessor {
+            public var count = 0
+            public init() {}
+            public func update(_ handler: Handler) {
+                handler.onToken?()
+                count = count + 1
+            }
+        }
+        """#)
+    try write("main.swift", #"""
+        import Cells
+        import Access
+        final class Key { let n: Int; init(_ n: Int) { self.n = n } }
+        @MainActor func clear(_ callback: inout (() -> Void)?) { callback = nil }
+        @MainActor @inline(never) func check() {
+            let helper = Accessor()
+            let item = Handler()
+            precondition(item.onToken == nil)
+            item.notify()
+            helper.update(item)
+            precondition(item.count == 2 && helper.count == 1)
+            precondition(Mirror(reflecting: item).children.map(\.label) == ["onToken","count","text"])
+            for n in 1...4096 {
+                weak var alive: Key?
+                let text = String(repeating: "abc", count:n % 15)
+                do {
+                    let capture = Key(n)
+                    alive = capture
+                    item.onToken = { [capture, weak item] in
+                        guard let item else { preconditionFailure() }
+                        item.onToken = nil
+                        precondition(capture === alive && capture.n == n)
+                        item.text = text
+                    }
+                }
+                precondition(alive != nil)
+                if n % 2 == 0 { item.notify() } else { helper.update(item) }
+                precondition(item.onToken == nil && alive == nil && item.text == text)
+                item.onToken = { [weak item] in item?.text = "again" }
+                item.notify()
+                precondition(item.text == "again")
+                clear(&item.onToken)
+                precondition(item.onToken == nil)
+            }
+            precondition(item.count == 12290 && helper.count == 2049)
+            weak var final: Key?
+            do {
+                let other = Handler()
+                let key = Key(123)
+                final = key
+                other.onToken = { [key] in precondition(key.n == 123) }
+            }
+            precondition(final == nil)
+        }
+        check()
+        print("4096 callback passes")
+        """#)
+    try checkClassModules(dir, driver, sources: ["Cells.swift"], expected: "4096 callback passes")
+    print("ClassCallbacks checks passed")
+}
+
 private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String,
                                runtime: [String] = []) throws {
     func path(_ file: String) -> String { dir.appendingPathComponent(file).path }

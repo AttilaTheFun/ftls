@@ -252,6 +252,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                                classes: [RootClass]?) -> Int {
         if protocols?.contains(where: { $0.asyncMethods != nil }) == true { return 130 }
         if protocols?.contains(where: { $0.errorMethods != nil }) == true { return 128 }
+        if classes?.contains(where: { $0.fields.contains(where: \.isCallback) }) == true { return 127 }
         if exports.contains(where: { $0.classOwner != nil && $0.parameters.contains("String") }) { return 126 }
         if unions?.contains(where: { $0.stringError != nil }) == true ||
             protocols?.contains(where: { decl in
@@ -508,7 +509,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
             for item in rootClasses {
                 guard owners.insert(item.name).inserted,
-                      item.fields.allSatisfy({ $0.isText || $0.type == "Int" || classes.contains($0.type) }),
+                      item.fields.allSatisfy({ $0.isPair || $0.type == "Int" || classes.contains($0.type) }),
                       SwiftSymbol.rootClass(module: name, item) != nil else {
                     throw file.error(0, "invalid final class '\(item.name)'")
                 }
@@ -841,7 +842,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for item in rootClasses ?? [] {
             if item.mainActor == true { text += "@_Concurrency.MainActor " }
             let storage = item.fields
-            let types = storage.map { $0.type == "Int" || $0.isText ? "Swift.\($0.type)" : "`\($0.type)`" }
+            let types = storage.map {
+                if $0.isCallback { return "(() -> Swift.Void)?" }
+                return $0.type == "Int" || $0.isText ? "Swift.\($0.type)" : "`\($0.type)`" }
             text += "final public class `\(item.name)` {\n"
             for name in item.staticInstances ?? [] {
                 text += "  public static let `\(name)`: `\(item.name)`\n"
