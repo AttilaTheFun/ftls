@@ -382,7 +382,8 @@ func verifyStaticInstances(_ temp: URL, _ driver: String) throws {
         public final class Handler {
             public static let shared = Handler()
             public static let second: Handler = Handler()
-            public var value = 0
+            public private(set) var value = 0
+            public var revision = -17
             public init() {}
             public func bump() -> Int { value = value + 1; return value }
             public func primary() -> Handler { Handler.shared }
@@ -392,7 +393,7 @@ func verifyStaticInstances(_ temp: URL, _ driver: String) throws {
         import Cells
         @MainActor
         public final class Accessor {
-            public var calls = 0
+            public private(set) var calls = 0
             public init() {}
             public func primary() -> Handler { Handler.shared }
             public func update() -> Int {
@@ -413,7 +414,10 @@ func verifyStaticInstances(_ temp: URL, _ driver: String) throws {
             weak var alive = Handler.second
             for n in 1...4096 {
                 precondition(first === helper.primary())
-                precondition(helper.update() == n)
+                // A stock client may use a fixed offset for the field after
+                // a private setter. Writing it must leave value untouched.
+                first.revision = -n
+                precondition(helper.update() == n && first.revision == -n)
                 precondition(Handler.shared.value == n && helper.calls == n)
                 precondition(Handler.second.value == 0 && alive === Handler.second)
                 precondition(Handler().value == 0)
@@ -431,7 +435,162 @@ func verifyStaticInstances(_ temp: URL, _ driver: String) throws {
     print("Static instance checks passed")
 }
 
-private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String) throws {
+func verifyClassText(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("ClassText")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func write(_ name: String, _ source: String) throws {
+        try source.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", #"""
+        @MainActor
+        public final class Handler {
+            public static let shared = Handler()
+            public private(set) var token: String?
+            public private(set) var topic = ""
+            public var revision = 0
+            public var user: String = ""
+            public var key: String?
+            public init() {}
+            public func copy(_ other: Handler) {
+                token = other.key
+                topic = other.user
+                revision = revision + 1
+            }
+            public func clear() {
+                token = nil
+                topic = ""
+            }
+        }
+        """#)
+    try write("Access.swift", #"""
+        import Cells
+        @MainActor
+        public final class Accessor {
+            public let version = 1
+            public init() {}
+            public func swap(_ first: Handler, _ second: Handler) {
+                let a = first.user
+                let b = first.key
+                first.user = second.topic
+                first.key = second.token
+                second.user = a
+                second.key = b
+            }
+        }
+        """#)
+    try write("main.swift", #"""
+        import Cells
+        import Access
+        @MainActor @inline(never) func check() {
+            let helper = Accessor()
+            let first = Handler.shared
+            let second = Handler()
+            precondition(first.token == nil && first.key == nil && first.topic.isEmpty && first.user.isEmpty)
+            precondition(Mirror(reflecting: first).children.map(\.label) == ["token","topic","revision","user","key"])
+            for n in 1...4096 {
+                let text = String(repeating: "\(n)🌈", count: n % 19)
+                let key: String? = n % 3 == 0 ? nil : String(repeating: "hello\(n)", count: n % 8)
+                first.user = text
+                first.key = key
+                first.copy(first)
+                precondition(first.token == key && first.topic == text && first.revision == n)
+                second.user = String(text.reversed())
+                second.key = second.user
+                second.copy(second)
+                helper.swap(first, second)
+                precondition(first.user == String(text.reversed()) && first.key == first.user)
+                precondition(second.user == text && second.key == key)
+                second.user += "!"
+                second.key?.append("!")
+                precondition(second.user == text + "!" && second.key == key.map { $0 + "!" })
+                first.clear()
+                precondition(first.token == nil && first.topic.isEmpty && first.revision == n)
+            }
+        }
+        check()
+        print("4096 string passes")
+        """#)
+    let runtime = dir.appendingPathComponent("Strings.o").path
+    try run(["swiftc", "-parse-as-library", "-c", root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
+             "-o", runtime])
+    try checkClassModules(dir, driver, sources: ["Cells.swift"], expected: "4096 string passes", runtime: [runtime])
+    print("Stored String and optional String checks passed")
+}
+
+func verifyClassStringMethods(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("ClassStringMethods")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func write(_ name: String, _ source: String) throws {
+        try source.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", #"""
+        @MainActor
+        public final class Handler {
+            public static let shared = Handler()
+            public private(set) var token: String?
+            public private(set) var platform = ""
+            public private(set) var environment = ""
+            public private(set) var topic = ""
+            public var count = 0
+            public init() {}
+            public func update(token: String, platform: String, environment: String, topic: String) {
+                self.token = token
+                self.platform = platform
+                self.environment = environment
+                self.topic = topic
+            }
+            public func change(_ s: String, n: Int, _ t: String, pin: Bool) -> Int {
+                if pin { topic = s } else { topic = t }
+                count = n
+                return count
+            }
+        }
+        """#)
+    try write("Access.swift", #"""
+        import Cells
+        @MainActor
+        public final class Accessor {
+            public let version = 1
+            public init() {}
+            public func rotate(_ first: Handler) {
+                first.update(token: first.topic, platform: first.environment, environment: first.platform, topic: first.platform)
+            }
+            public func install(_ a: String, _ b: String, _ c: String, _ d: String) {
+                Handler.shared.update(token: a, platform: b, environment: c, topic: d)
+            }
+        }
+        """#)
+    try write("main.swift", #"""
+        import Cells
+        import Access
+        @MainActor @inline(never) func check() {
+            let helper = Accessor()
+            let item = Handler.shared
+            for n in 1...4096 {
+                let a = String(repeating: "\(n)🌈", count: n % 19)
+                let b = String(repeating: "ab", count: n % 17)
+                let c = "c\(n)"
+                let d = String(repeating: "d\(n)", count: n % 13)
+                helper.install(a, b, c, d)
+                precondition(item.token == a && item.platform == b && item.environment == c && item.topic == d)
+                helper.rotate(item)
+                precondition(item.token == d && item.platform == c && item.environment == b && item.topic == b)
+                let pin = n % 2 == 0
+                precondition(item.change(a, n: n, d, pin: pin) == n && item.topic == (pin ? a : d))
+            }
+        }
+        check()
+        print("4096 string passes")
+        """#)
+    let runtime = dir.appendingPathComponent("Strings.o").path
+    try run(["swiftc", "-parse-as-library", "-c", root.appendingPathComponent("Sources/FTLSRuntime/Strings.swift").path,
+             "-o", runtime])
+    try checkClassModules(dir, driver, sources: ["Cells.swift"], expected: "4096 string passes", runtime: [runtime])
+    print("ClassStringMethods checks passed")
+}
+
+private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String,
+                               runtime: [String] = []) throws {
     func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
     let implementations = ["stock", "ftls"]
     for name in implementations {
@@ -460,7 +619,7 @@ private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], 
             for helper in implementations {
                 for classes in implementations {
                     let binary = path("check")
-                    try linkNative(["swiftc", main, path(helper + "/Access.o"), path(classes + "/Cells.o"), "-o", binary])
+                    try linkNative(["swiftc", main, path(helper + "/Access.o"), path(classes + "/Cells.o"), "-o", binary] + runtime)
                     guard try run([binary]) == expected else {
                         throw Failure("incorrect class behavior with \(headers) interface, \(helper) helper and \(classes) provider")
                     }

@@ -172,12 +172,16 @@ struct Index: Sendable {
     private mutating func indexClasses(_ trees: [FileTree], _ module: NativeModule?) throws {
         // Collect all names before resolving a strong field, even across files.
         let protocols = Set(trees.flatMap { $0.protocols.map(\.name) })
+        let usesText = trees.contains { $0.rootClasses.contains { $0.fields.contains(where: \.isText) } }
+        func shadowed(_ name: String) -> Bool {
+            name == "Int" || (usesText && name == "String") || classSources[name] != nil
+        }
         for tree in trees where !tree.rootClasses.isEmpty {
             guard target == .arm64(.linux), let module, !module.enumBodies else {
                 throw tree.file.error(tree.classOffsets[0].name, "final classes require a Linux ARM64 native module")
             }
             for (item, location) in zip(tree.rootClasses, tree.classOffsets) {
-                if protocols.contains(item.name) || protocols.contains("Int") {
+                if protocols.contains(item.name) || protocols.contains("Int") || (usesText && protocols.contains("String")) {
                     throw tree.file.error(location.name, "protocol conflicts with class layout for '\(item.name)'")
                 }
                 guard classSources.updateValue(tree.file.name, forKey: item.name) == nil else {
@@ -190,19 +194,19 @@ struct Index: Sendable {
         }
         for tree in trees {
             for (i, item) in tree.rootClasses.enumerated() {
-                for (j, field) in item.fields.enumerated() where field.type != "Int" && classSources[field.type] == nil {
+                for (j, field) in item.fields.enumerated() where !field.isText && field.type != "Int" && classSources[field.type] == nil {
                     let offsets = tree.classFieldOffsets[i]
                     let location = j < offsets.count ? offsets[j] : tree.classOffsets[i].name
                     throw tree.file.error(location, "unsupported stored class field type '\(field.type)'")
                 }
             }
-            for alias in tree.aliases where tree.text(alias) == "Int" || classSources[tree.text(alias)] != nil {
+            for alias in tree.aliases where shadowed(tree.text(alias)) {
                 throw tree.file.error(Int(tree[alias].offset), "typealias conflicts with class layout")
             }
-            for record in tree.records where record.name == "Int" || classSources[record.name] != nil {
+            for record in tree.records where shadowed(record.name) {
                 throw tree.file.error(record.offset, "unsupported redeclaration or extension of '\(record.name)'")
             }
-            for node in tree.enumerations where tree.text(node) == "Int" || classSources[tree.text(node)] != nil {
+            for node in tree.enumerations where shadowed(tree.text(node)) {
                 throw tree.file.error(Int(tree[node].offset), "enum conflicts with class layout")
             }
             for fn in tree.functions where classSources[fn.owner] != nil &&

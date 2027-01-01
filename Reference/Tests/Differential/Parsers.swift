@@ -474,7 +474,16 @@ func rejection(_ source: String) {
     let native = try Compiler(module: module).compile(source, to: .arm64(.linux))
     let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(source, to: .arm64(.linux))
     #expect(native == reference)
-    for (token, replacement) in [("let item", "private(set) var item"), ("_ input", "_ self"),
+    let setter = source.replacingOccurrences(of: "let item", with: "private(set) var item")
+    let restricted = SourceFile(name: file.name, source: setter)
+    let parsed = try NativeParser().parse(restricted)
+    let adapted = try SwiftSyntaxParser().parse(restricted)
+    #expect(parsed.rootClasses == adapted.rootClasses)
+    #expect(parsed.rootClasses.first?.privateSetters == ["item"])
+    let object = try Compiler(module: module).compile(setter, to: .arm64(.linux))
+    let other = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(setter, to: .arm64(.linux))
+    #expect(object == other)
+    for (token, replacement) in [("let item", "private(set) let item"), ("_ input", "_ self"),
                                  ("self.item = input", "self.item = input; log()"),
                                  ("class Box", "class Box: Parent"), ("_ input: Point", "_ input: Int")] {
         let bad = SourceFile(name: file.name, source: source.replacingOccurrences(of: token, with: replacement))
@@ -2167,4 +2176,64 @@ func applicationSources() throws {
     let a = try Compiler(configuration: config, parser: native, module: module).compile(source, to: .arm64(.linux))
     let b = try Compiler(configuration: config, parser: reference, module: module).compile(source, to: .arm64(.linux))
     #expect(a == b)
+}
+
+
+@Test func restrictedClassProperties() throws {
+    let text = """
+        @MainActor public final class Handler {
+            public static let shared = Handler()
+            public private(set) var value = 0
+            public static let other: Handler = Handler()
+            public init() {}
+            public func update(_ x: Int) { value = x }
+        }
+        """
+    let file = SourceFile(name: "Handler.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.rootClasses.first?.privateSetters == ["value"])
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
+    for (old, new) in [("private(set) var", "private(set) let"), ("private(set)", "private(get)"),
+                       ("private(set)", "private"), ("private(set)", "fileprivate(set)")] {
+        let bad = SourceFile(name: file.name, source: text.replacingOccurrences(of: old, with: new))
+        #expect(throws: CompilerDiagnostic.self) { try NativeParser().parse(bad) }
+        #expect(throws: CompilerDiagnostic.self) { try SwiftSyntaxParser().parse(bad) }
+    }
+}
+
+@Test func classTextStorage() throws {
+    let text = """
+        @MainActor
+        public final class Handler {
+            public static let shared = Handler()
+            public private(set) var token: String?
+            public private(set) var topic = ""
+            public var revision = 0
+            public var user: String = ""
+            public var key: String?
+            public init() {}
+            public func copy(_ other: Handler) {
+                token = other.key
+                topic = other.user
+                revision = revision + 1
+            }
+            public func clear() {
+                token = nil
+                topic = ""
+            }
+        }
+        """
+    let file = SourceFile(name: "Handler.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
 }

@@ -256,13 +256,21 @@ public struct RootClass: Codable, Equatable, Sendable {
     public let mainActor: Bool?
     /// Public static let properties initialized by calling this class's init().
     public let staticInstances: [String]?
+    /// Mutable fields whose setter is accessible only in this class.
+    public let privateSetters: [String]?
     /// Absent for immutable storage in existing module interfaces.
     public let mutable: Bool?
     public enum Initial: Codable, Equatable, Sendable {
         case integer(Int64)
+        case emptyText
+        case absentText
 
         public var type: String {
-            switch self { case .integer: "Int" }
+            switch self {
+            case .integer: "Int"
+            case .emptyText: "String"
+            case .absentText: "String?"
+            }
         }
 
         public static func decimal(_ text: String) -> Initial? {
@@ -275,6 +283,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         public let name, type: String
         public let mutable: Bool
         public let initial: Initial?
+        public var isText: Bool { type == "String" || type == "String?" }
         public init(_ name: String, _ type: String, mutable: Bool, initial: Initial? = nil) {
             self.initial = initial
             self.name = name
@@ -303,9 +312,14 @@ public struct RootClass: Codable, Equatable, Sendable {
                   Set(names).count == names.count, names.allSatisfy(Self.accepts),
                   Set(names).isDisjoint(with: storage.map(\.name)) else { return false }
         }
+        if let names = privateSetters {
+            guard !names.isEmpty, Set(names).count == names.count,
+                  names == storage.filter({ $0.mutable && names.contains($0.name) }).map(\.name) else { return false }
+        }
         let required = storage.indices.filter { storage[$0].initial == nil }
         guard mainActor != false, mutable != false, additional?.isEmpty != true, storage.count <= 8,
               storage.allSatisfy({ $0.initial == nil || $0.initial?.type == $0.type }),
+              storage.allSatisfy({ !$0.isText || ($0.mutable && $0.initial != nil) }),
               Set(storage.map(\.name)).count == storage.count, parameters.count == required.count,
               parameters.map(\.field).sorted() == required,
               parameters.allSatisfy({ $0.label == "_" || Self.accepts($0.label) }) else { return false }
@@ -315,7 +329,7 @@ public struct RootClass: Codable, Equatable, Sendable {
     /// Shared check for the direct assignments recognized by both parsers.
     public init?(name: String, fields: [Field], arguments: [(label: String, name: String, type: String)],
                  assignments: [(field: String, argument: String)], mainActor: Bool = false,
-                 staticInstances: [String] = []) {
+                 staticInstances: [String] = [], privateSetters: [String] = []) {
         guard let first = fields.first, fields.count <= 8, arguments.count <= fields.count,
               arguments.count == assignments.count, Set(arguments.map(\.name)).count == arguments.count else { return nil }
         var order: [Parameter] = []
@@ -328,6 +342,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         self.name = name
         self.mainActor = mainActor ? true : nil
         self.staticInstances = staticInstances.isEmpty ? nil : staticInstances
+        self.privateSetters = privateSetters.isEmpty ? nil : privateSetters
         field = first.name
         type = first.type
         mutable = first.mutable ? true : nil
@@ -344,6 +359,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         self.mutable = mutable ? true : nil
         mainActor = nil
         staticInstances = nil
+        privateSetters = nil
         initial = nil
         additional = nil
         initializer = nil

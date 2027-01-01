@@ -88,6 +88,9 @@ extension ValueChecker {
             throw error(id, "incorrect argument count or labels for '\(name)'")
         }
         if let api = item.referenceAPI {
+            if !item.stringParameters.isEmpty && !index.runtime {
+                throw error(id, "String arguments require FTLSRuntime")
+            }
             if let owner = api.classOwner, let entry = index.classes[owner] {
                 try checkIsolation(entry, at: id)
             }

@@ -173,7 +173,7 @@ extension Index {
                 let name = item.name + "." + field.name
                 if field.initial != nil { result.append((name + ".initial", symbols.property + "pfi")) }
                 result.append((name, symbols.property + "g"))
-                if field.mutable {
+                if field.mutable, item.privateSetters?.contains(field.name) != true {
                     result.append((name + ".set", symbols.property + "s"))
                     result.append((name + ".modify", symbols.property + "M"))
                 }

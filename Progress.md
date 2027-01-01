@@ -6267,3 +6267,26 @@ Both parsers matched 164 of 164 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed. A separate stock and mixed rebuild produced
 the same two executable hashes and the same per-test results.
+
+### Stored class strings and restricted setters
+
+On Linux ARM64, a final class can store `String` and `String?`.
+The generated accessor retains the replacement before dropping the
+previous value. The setter ends its exclusive access before releasing
+the old owner. The module interface preserves a get-only view for
+clients of a public field with a private setter. Stock clients also
+exercise offsets of fields that follow the restricted field.
+
+The separate class, helper and main modules exercised reads, writes,
+method calls and clears across both sets of headers. The Swift 6
+method fixture ran 4,096 iterations for each combination of headers,
+helper and provider under `-Onone` and `-O`.
+
+SwiftPM passed 308 compiler, ten inventory and 72 differential tests.
+The parsers agreed on all 164 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed. Re-emitting all five existing FTLS objects
+and their five interfaces reproduced all ten files byte for byte.
+The last linked VisorHeadless count stays at 160 implementations
+(including one synthesized) and four descriptor-only files out of
+348. This change did not move an application source or rerun the app.

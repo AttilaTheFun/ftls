@@ -934,6 +934,11 @@ final class ValueChecker {
                   let type = resolve(field.type), let setter = field.setter else {
                 throw error(lhs, "expected a mutable stored class property")
             }
+            if entry.item.privateSetters?.contains(tree.text(lhs)) == true {
+                guard entry.local, info.function.kind == .finalMethod, info.function.owner == owner else {
+                    throw error(lhs, "setter for '\(tree.text(lhs))' is private to '\(owner)'")
+                }
+            }
             guard op == "=", localName == nil, !inDefault else {
                 throw error(lhs, "only direct class property assignment is supported")
             }
@@ -942,9 +947,14 @@ final class ValueChecker {
             let mark = temporaries.count
             let value = try require(rhs, type)
             // The setter consumes its operand even if it aliases the old field.
-            if index.managed(type), !consumeTemporary(value) { push(ownedCopy(value)) }
-            else { push(value) }
-            push(receiver)
+            let operand = index.managed(type) && !consumeTemporary(value) ? ownedCopy(value) : value
+            if type.payload == .string {
+                push(receiver)
+                push(operand)
+            } else {
+                push(operand)
+                push(receiver)
+            }
             body.code.append(.call(index.functions.count + setter))
             _ = endOperands(mark, preserving: .void)
             return
