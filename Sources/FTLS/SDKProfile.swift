@@ -41,6 +41,7 @@ struct SDKProfileIndex: Codable, Equatable, Sendable {
     let families: [Family]
     var owned: Owned?
     var callbacks: Callbacks?
+    var generated: SDKProfileFamilies?
 }
 
 /// The host supplies the trusted pin, SHA-256 implementation, canonical
@@ -85,7 +86,8 @@ struct SDKProfile {
         guard pin.target == idx.target, idx.target == "wasm32-unknown-wasip1" else { throw Failure.mismatch("target") }
         guard pin.language == idx.language, idx.language == "6" else { throw Failure.mismatch("language mode") }
         let abi: String
-        if idx.callbacks != nil { abi = "swift-wasm-callback-v1" }
+        if idx.generated != nil { abi = "swift-wasm-families-v1" }
+        else if idx.callbacks != nil { abi = "swift-wasm-callback-v1" }
         else if idx.owned == nil { abi = "swift-wasm-f32-v1" }
         else { abi = idx.owned?.method == nil ? "swift-wasm-static-v1" : "swift-wasm-owned-v2" }
         guard pin.abi == idx.abi, idx.abi == abi
@@ -121,10 +123,43 @@ struct SDKProfile {
         }
         try idx.owned?.validate(idx, exports)
         try idx.callbacks?.validate(idx, exports)
+        try idx.generated?.validate(exports)
         index = idx
         identity = try pin.fingerprint(sha256: sha256)
         base = exports
         self.layouts = layouts
+    }
+}
+
+private extension SDKProfileFamilies {
+    func validate(_ exports: SDKBaseExports) throws {
+        typealias Failure = SDKProfile.Failure
+        let valueABI = SDKBaseExports.Signature(parameters: Array(repeating: 0x7f, count: 4), results: [0x7f])
+        let callABI = SDKBaseExports.Signature(parameters: Array(repeating: 0x7f, count: 5), results: [])
+        guard graph.count == 64, graph.allSatisfy(\.isHexDigit), (1...128).contains(values.count),
+              (1...1024).contains(entries.count), exports.functions["family_value"] == valueABI
+        else { throw Failure.invalid("generated SDK index") }
+        var types = Set<String>(), ids = Set<String>()
+        for value in values {
+            guard !value.name.isEmpty, !value.id.isEmpty, types.insert(value.name).inserted,
+                  ids.insert(value.id).inserted, let layout = value.layout,
+                  (1...65536).contains(layout.size), [1, 2, 4, 8, 16].contains(layout.alignment),
+                  layout.stride == (layout.size + layout.alignment - 1) / layout.alignment * layout.alignment
+            else { throw Failure.invalid(value.name) }
+        }
+        for (i, e) in entries.enumerated() {
+            guard !e.module.isEmpty, !e.id.isEmpty, !e.name.isEmpty,
+                  e.symbol == "family_\(i)", exports.functions[e.symbol] == callABI,
+                  types.contains(e.result), e.receiver.map(types.contains) ?? true,
+                  e.parameters.count <= 8, e.parameters.filter({ $0.type == "() -> [Node]" }).count <= 1
+            else { throw Failure.invalid(e.symbol) }
+            for p in e.parameters {
+                let input = p.type.hasSuffix("?") ? String(p.type.dropLast()) : p.type
+                guard !p.label.isEmpty, types.contains(input) || p.type == "() -> [Node]" else {
+                    throw Failure.invalid(p.type)
+                }
+            }
+        }
     }
 }
 #endif

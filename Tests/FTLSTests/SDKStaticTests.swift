@@ -171,11 +171,11 @@ private let mixed = """
     #expect(throws: CompilerDiagnostic.self) { try p.compile(SourceFile(name: "Mix.swift", source: shadow)) }
 }
 
-private func callbacks(_ signature: String = "() -> [Node]", adapter: String? = "invoke")
+private func callbacks(_ signature: String = "() -> [Node]", adapter: String? = "invoke", effect: String? = nil)
     -> SDKProfileIndex.Callbacks {
     .init(module: "Probe", calls: [
         .init(name: "visit", id: "probe.visit", declaration: "func visit(_ body: \(signature)) -> [Node]",
-              adapter: adapter)
+              adapter: adapter, effect: effect)
     ], leaf: "leaf", drop: "release", resultStride: 4)
 }
 
@@ -188,7 +188,8 @@ private func callbacks(_ signature: String = "() -> [Node]", adapter: String? = 
         #expect(throws: SDKProfile.Failure.self) {
             try profile(bytes: 512, method: blend(), callbacks: callbacks(signature))
         }
-        let p = try profile(bytes: 512, method: blend(), callbacks: callbacks(signature, adapter: nil))
+        let denied = callbacks(signature, adapter: nil, effect: effect == "closure type" ? nil : effect)
+        let p = try profile(bytes: 512, method: blend(), callbacks: denied)
         #expect(throws: SDKProfile.Failure.invalid("visit: \(effect)")) { try p.scopedCalls(["visit"]) }
     }
     #expect(throws: SDKProfile.Failure.self) {
@@ -218,5 +219,24 @@ private func callbacks(_ signature: String = "() -> [Node]", adapter: String? = 
     for value in [small, large] {
         #expect(throws: SDKProfile.Failure.range("callback frame")) { try value.scopedCalls(["visit"]) }
     }
+}
+
+@Test func sdkRefusalReasonsUseDeclarationFragments() {
+    typealias SDK = SDKProfileFamilies
+    for name in ["asyncLoad", "escaping", "rethrowsError", "async", "throws"] {
+        #expect(SDK.modifier(kind: "identifier", spelling: name) == nil)
+        #expect(SDK.modifier(kind: "text", spelling: name) == nil)
+    }
+    #expect(SDK.modifier(kind: "keyword", spelling: "async") == "async")
+    #expect(SDK.modifier(kind: "attribute", spelling: "@escaping ") == "@escaping")
+    #expect(SDK.modifier(kind: "attribute", spelling: "@Sendable") == "@Sendable")
+    let permitted = SDKProfileIndex.Callbacks.Call(
+        name: "asyncLoad", id: "test", declaration: "func asyncLoad(_ body: () -> [Node]) -> [Node]",
+        adapter: "invoke")
+    #expect(permitted.refusal == nil)
+    let refused = SDKProfileIndex.Callbacks.Call(
+        name: "asyncLoad", id: "test", declaration: "func asyncLoad(_ body: (Int) -> [Node]) -> [Node]",
+        adapter: nil)
+    #expect(refused.refusal == "closure type")
 }
 #endif

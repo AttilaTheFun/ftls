@@ -167,13 +167,47 @@ func callbackIndex() throws -> Index.Callbacks {
         let name = String(path.dropLast(4))
         let adapter = ["once", "zero", "twice"].contains(name) ? "probe_" + name : nil
         return .init(name: name, id: symbol.identifier.precise,
-                     declaration: fragments.map(\.spelling).joined(), adapter: adapter)
+                     declaration: fragments.map(\.spelling).joined(), adapter: adapter,
+                     effect: fragments.compactMap {
+                         SDKProfileFamilies.modifier(kind: $0.kind, spelling: $0.spelling)
+                     }.first)
     }
     return .init(module: graph.module.name, calls: calls.sorted { $0.id < $1.id },
                  leaf: "probe_leaf", drop: "probe_drop", resultStride: 4)
 }
 
-func prepare(_ directory: String, _ bytes: [UInt8], owned: Bool, callbacks: Bool) throws -> Index {
+func generatedIndex(_ directory: String) throws -> SDKProfileFamilies {
+    var families = try JSONDecoder().decode(SDKProfileFamilies.self, from: Data(read("families.json")))
+    let reviewed = try String(contentsOfFile: directory + "/Generate/Graph.sha256", encoding: .utf8)
+    guard reviewed == families.graph + "\n" else { throw Failure.pin }
+    // Only the trusted offline producer measures layout. Clients get these
+    // values in the index pinned with the digest of this exact provider.
+    let task = Process(), pipe = Pipe()
+    task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    task.arguments = ["node", "-e", """
+        const bytes = require("node:fs").readFileSync("build.wasm")
+        const b = new WebAssembly.Instance(new WebAssembly.Module(bytes)).exports
+        b._initialize()
+        if (!b.seal()) process.exit(1)
+        const slot = b.malloc(32)
+        if (!slot) process.exit(1)
+        console.log(JSON.stringify(Array.from({length: \(families.values.count)}, (_, i) => {
+            const read = op => b.family_value(i, op, slot, slot)
+            return {size: read(0), stride: read(1), alignment: read(2)}
+        })))
+        """]
+    task.standardOutput = pipe
+    try task.run()
+    let result = pipe.fileHandleForReading.readDataToEndOfFile()
+    task.waitUntilExit()
+    guard task.terminationStatus == 0 else { throw Failure.base }
+    let layouts = try JSONDecoder().decode([SDKProfileFamilies.Layout].self, from: result)
+    guard layouts.count == families.values.count else { throw Failure.base }
+    for i in layouts.indices { families.values[i].layout = layouts[i] }
+    return families
+}
+
+func prepare(_ directory: String, _ bytes: [UInt8], owned: Bool, callbacks: Bool, families: Bool) throws -> Index {
     let source = try read(directory + (owned ? "/Static.json" : "/Declarations.json"))
     let d = try JSONDecoder().decode(Declarations.self, from: Data(source))
     guard owned == (d.owned != nil) else { throw Failure.base }
@@ -182,11 +216,13 @@ func prepare(_ directory: String, _ bytes: [UInt8], owned: Bool, callbacks: Bool
     let graph = try JSONDecoder().decode(Graph.self, from: Data(read("graphs/\(d.module).symbols.json")))
     try graph.checkStatics(d)
     let page = 65536
-    let index = Index(target: d.target, language: d.language, abi: callbacks ? "swift-wasm-callback-v1" : d.abi, module: d.module,
+    let abi = families ? "swift-wasm-families-v1" : (callbacks ? "swift-wasm-callback-v1" : d.abi)
+    let index = Index(target: d.target, language: d.language, abi: abi, module: d.module,
         baseSHA256: try sha256(bytes), memory: base.memoryName, table: base.tableName,
         pages: base.pages, maximumPages: base.maximumPages, tableStart: base.tableStart,
         dataStart: base.pages * page, dataBytes: page, layouts: d.layouts, declarations: d.declarations,
-        families: try graph.families(d), owned: d.owned, callbacks: callbacks ? try callbackIndex() : nil)
+        families: try graph.families(d), owned: d.owned, callbacks: callbacks ? try callbackIndex() : nil,
+        generated: families ? try generatedIndex(directory) : nil)
     try write(encode(index), "profile.json")
     return index
 }
@@ -197,6 +233,28 @@ struct Report: Encodable {
     let start, end, tableStart: Int
     let borrowedInput: Int?
     var tableEnd: Int?
+}
+
+func checkFamilies(_ profile: SDKProfile) throws {
+    let index = profile.index
+    let range = index.dataStart..<(index.dataStart + index.dataBytes)
+    let owner = "Material"
+    for (file, member, module) in [("NativeOak", "oak", "ShakerMaterials"),
+                                   ("ImportedSpruce", "spruce", "Furniture")] {
+        let candidate = try profile.generatedProperty(owner: owner, name: member, imports: [module])
+        let c = candidate.client
+        try candidate.validate(c, reserved: range, tableStart: index.tableStart)
+        let report = Report(profile: c.profile, digest: try sha256(c.bytes), entry: c.entry,
+            memory: c.memory, functions: c.functions.map(\.symbol),
+            start: c.data.lowerBound, end: c.data.upperBound, tableStart: c.table.lowerBound, borrowedInput: nil)
+        try write(c.bytes, file + ".wasm")
+        try write(encode(report), file + ".bindings")
+        print(file, c.bytes.count, report.digest)
+    }
+    do {
+        _ = try profile.generatedProperty(owner: owner, name: "spruce", imports: ["ShakerMaterials"])
+        throw Failure.expectedDiagnostic
+    } catch SDKProfile.Failure.invalid("Material.spruce") {}
 }
 
 func checkCallbacks(_ profile: SDKProfile) throws {
@@ -269,10 +327,11 @@ func run() throws {
     let args = CommandLine.arguments
     guard args.count == 3 || args.count == 4 else { throw Failure.usage }
     let bytes = try read("build.wasm")
-    let callbacks = args[1] == "prepare-callbacks"
+    let families = args[1] == "prepare-families"
+    let callbacks = families || args[1] == "prepare-callbacks"
     let packaging = args[1] == "prepare" || args[1] == "prepare-static" || callbacks
     guard packaging ? args.count == 3 : args.count == 4 && args[1] == "check" else { throw Failure.usage }
-    if packaging { _ = try prepare(args[2], bytes, owned: args[1] != "prepare", callbacks: callbacks) }
+    if packaging { _ = try prepare(args[2], bytes, owned: args[1] != "prepare", callbacks: callbacks, families: families) }
     let encoded = try read("profile.json")
     let index = try JSONDecoder().decode(Index.self, from: Data(encoded))
     let pin = SDKProfile.Pin(target: index.target, language: index.language, abi: index.abi,
@@ -285,6 +344,7 @@ func run() throws {
         encode: encode, validateBase: validateBase)
     try compare(profile, args[2])
     if index.callbacks != nil { try checkCallbacks(profile) }
+    if index.generated != nil { try checkFamilies(profile) }
 }
 
 do { try run() }

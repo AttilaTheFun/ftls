@@ -12,10 +12,11 @@ let sdkHash = "889b89e160f46481feb08c51e62d373bd8610fded4ea6798c514edfb9f64cb3b"
 let modules = ["ShakerGeometry", "ShakerMaterials", "ShakerScene", "Furniture"]
 let fm = FileManager.default
 let root = fm.currentDirectoryPath + "/Tools/SDKProfile"
-let callbacks = CommandLine.arguments.last == "--callbacks"
+let families = CommandLine.arguments.last == "--families"
+let callbacks = families || CommandLine.arguments.last == "--callbacks"
 let owned = CommandLine.arguments.count == 5 && (callbacks || CommandLine.arguments.last == "--static")
 guard CommandLine.arguments.count == 4 || owned else {
-    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY [--static|--callbacks]")
+    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY [--static|--callbacks|--families]")
 }
 let paths = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0).standardizedFileURL.path }
 let checkout = paths[0], archive = paths[1], work = paths[2]
@@ -63,7 +64,8 @@ for name in modules {
 // Index the actual module visible to this one-import client. Retain the
 // whole public graph even though only two declarations have ABI recipes.
 try fm.createDirectory(atPath: "graphs", withIntermediateDirectories: false)
-for name in owned ? ["ShakerMaterials", "Furniture"] : [modules[0]] {
+let inventory = families ? modules : (owned ? ["ShakerMaterials", "Furniture"] : [modules[0]])
+for name in inventory {
     try run(["swift-symbolgraph-extract", "-target", target, "-sdk", sdk + "/WASI.sdk",
              "-resource-dir", lib + "/swift_static", "-Xcc", "-D_WASI_EMULATED_SIGNAL",
              "-module-cache-path", work + "/cache", "-I", work + "/modules",
@@ -138,6 +140,29 @@ if owned {
     var provider = objects + ["Operations.o"]
     var sources = ["Operations.swift", observer]
     var helpers = ["valueInfo", "inspect", "prepareInput"]
+    if families {
+        let generator = root + "/Generate/"
+        try run(["swiftc", "-swift-version", "6", "-j1", "-use-ld=lld",
+                 root + "/../../Sources/FTLS/SDKProfileFamilies.swift",
+                 generator + "main.swift", "-o", "generate"])
+        try run(["./generate", generator + "Graph.sha256"])
+        struct Exports: Decodable {
+            struct Entry: Decodable { let symbol: String }
+            let entries: [Entry]
+        }
+        let data = try Data(contentsOf: URL(fileURLWithPath: "families.json"))
+        let generated = try JSONDecoder().decode(Exports.self, from: data)
+        try run(compile + ["-D", "STOCK", "-emit-object", "-module-name", "Oracle",
+            root + "/Samples/ImportedSpruce.swift", observer, "-o", "ImportedSpruce.o"])
+        try link(["ImportedSpruce.o"] + objects, ["--export=control"], "ImportedSpruce.stock.wasm")
+        helpers.append("family_value")
+        helpers += generated.entries.map(\.symbol)
+        for module in modules + ["Value"] {
+            let name = module + "Bindings"
+            try run(compile + ["-emit-object", "-module-name", name, name + ".swift", "-o", name + ".o"])
+            provider.append(name + ".o")
+        }
+    }
     if callbacks {
         let probe = root + "/Samples/CallbackProbe.swift"
         let adapter = root + "/Samples/CallbackAdapter.swift"
