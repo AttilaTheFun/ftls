@@ -6410,3 +6410,36 @@ SwiftPM passed 316 compiler, ten inventory and 80 differential tests.
 The parsers agreed on all 166 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Temporary interface caches and sign-in verification
+
+Each Linux SwiftCompileFTLSInterface action now creates a separate
+temporary module cache and removes it on exit. Bazel previously declared
+two outputs, the binary Swift module and a module-cache directory. Its
+SDK intermediates were specific to that invocation and no downstream
+action consumed the directory. The binary Swift module is now the only
+output. Separate targets already used separate cache directories.
+
+At Visor `a382febf` on Linux ARM64, one clean Bazel build of
+VisorServices per variant took 103.049 s before and 105.403 s after. Each
+used four jobs and a fresh output base with no disk or remote action
+cache. Repository downloads were cached. Both builds included
+compiling the FTLS tool. The one-minute machine load at the start
+was 15.26 and 12.48 respectively. These shared-machine checks
+cannot establish a speed difference. The FTLS object and textual
+interface matched byte for byte. Six bytes differed in the
+stock-generated 93,020-byte binary module. Reproducing the two
+input modification times on a copy reproduced both binary hashes,
+with either a fixed or a random cache path.
+
+For the preceding VisorServices run, sign-in-code on stock showed
+chat and then the alert. Mixed showed the identical alert first. In an
+earlier control of 48 starts per build, stock opened on that exact chat
+twice and on the alert 46 times. Mixed opened on chat three times and
+on the alert 45 times. This is a startup ordering difference. The
+control does not explain first-read differences on other fixtures.
+
+The new [sign-in check](Tools/VisorSignIn.swift) requires the exact
+alert, optionally preceded only by the known underlying chat. It
+accepted 20 archived launches and refused nine invalid inputs,
+including reversed order, a third screen and a missing alert.
