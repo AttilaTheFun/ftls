@@ -238,6 +238,16 @@ struct Lexer: ~Copyable {
         } else if letter(c) {
             repeat { position += 1 } while letter(peek()) || digit(peek())
             kind = .identifier
+        } else if c == 96 {
+            // Escaped names are still unsupported. Diagnose spelling before
+            // returning the opening delimiter as a separate symbol.
+            position += 1
+            var end = position
+            while end < bytes.count && (letter(bytes[end]) || digit(bytes[end])) { end += 1 }
+            if end < bytes.count && bytes[end] == 96 {
+                try file.checkIdentifierSpelling(String(decoding: bytes[start...end], as: UTF8.self), at: start)
+            }
+            kind = .symbol
         } else if digit(c) {
             kind = try number()
         } else if c == 34 || c == 35 {
@@ -262,6 +272,7 @@ struct Lexer: ~Copyable {
         }
         let text = String(decoding: bytes[start..<position], as: UTF8.self)
         if kind == .identifier && !text.utf8.allSatisfy({ $0 < 128 }) {
+            try file.checkIdentifierSpelling(text, at: start)
             var offset = start
             for scalar in text.unicodeScalars {
                 let valid = offset == start ? scalar.properties.isXIDStart : scalar.properties.isXIDContinue

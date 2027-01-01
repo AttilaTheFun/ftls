@@ -3,6 +3,32 @@ import FTLS
 import FTLSParser
 import Testing
 
+@Test func nonCanonicalIdentifiersAreLocatedByBothParsers() throws {
+    let split = "cafe\u{301}"
+    let allowed = SourceFile(name: "Words.swift", source:
+        "// \(split)\nfunc café() -> String { \"\(split)\" }")
+    for parser: any SourceParser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
+        _ = try parser.parse(allowed)
+        for name in [split, "\u{212A}", "\u{212B}", "\u{60}\(split)\u{60}", "\u{60}\u{212A}\u{60}"] {
+            let prefix = "// café\nfunc "
+            let denied = SourceFile(name: "Names.swift", source: prefix + name + "() -> Int { 1 }")
+            do {
+                _ = try parser.parse(denied)
+                Issue.record("accepted a non-NFC identifier")
+            } catch let error as CompilerDiagnostic {
+                #expect(error.file == denied.name)
+                #expect(error.offset == prefix.utf8.count)
+                #expect(error.message.contains("non-NFC identifier"))
+                #expect(error.message.utf8.starts(with: "non-NFC identifier '\(name)'".utf8))
+                #expect(error.message.contains("Use NFC"))
+                if name.utf8.first == 96 && name.contains("K") {
+                    #expect(error.message.contains("Use NFC '\u{60}K\u{60}' (U+004B)"))
+                }
+            }
+        }
+    }
+}
+
 /// Compare structural order, interned payloads and source offsets independently
 /// of allocation order. Byte comparison alone cannot detect location defects.
 private func snapshot(_ tree: FileTree) -> [String] {

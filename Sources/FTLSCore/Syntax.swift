@@ -7,6 +7,36 @@ public struct SourceFile: Sendable, Equatable {
         self.source = source
     }
 
+    /// Swift compares identifier spellings by bytes. A String-keyed scope can
+    /// otherwise bind a reference to a different, canonically equivalent name.
+    /// Keep only the NFC representative until every lookup uses byte keys.
+    @_spi(IdentifierSpelling)
+    public func checkIdentifierSpelling(_ text: String, at offset: Int) throws {
+        guard !text.utf8.allSatisfy({ $0 < 128 }) else { return }
+        // Use the standard library on WASI as well. Never rewrite the source.
+        guard !text.utf8.elementsEqual(text._nfcCodeUnits) else { return }
+        // SwiftSyntax includes the backticks. Report the same payload and
+        // offset as the native lexer, preserving the delimiters for a fix.
+        let raw = text.utf8.first == 96 && text.utf8.last == 96
+        let name = raw ? String(decoding: text.utf8.dropFirst().dropLast(), as: UTF8.self) : text
+        let normalized = String(decoding: Array(name._nfcCodeUnits), as: UTF8.self)
+        let shared = zip(name.unicodeScalars, normalized.unicodeScalars).lazy.prefix { $0 == $1 }.count
+        let start = name.unicodeScalars.prefix(49).count <= 48 ? 0 : max(0, shared - 16)
+        func describe(_ spelling: String) -> String {
+            // Keep the first mismatch visible even in a very long identifier.
+            let scalars = spelling.unicodeScalars.dropFirst(start)
+            let excerpt = scalars.prefix(48)
+            let points = excerpt.map { scalar in
+                let hex = String(scalar.value, radix: 16, uppercase: true)
+                return "U+" + String(repeating: "0", count: max(0, 4 - hex.count)) + hex
+            }
+            let tick = raw ? "\u{60}" : ""
+            let value = (start > 0 ? "…" : "") + String(excerpt) + (excerpt.endIndex != scalars.endIndex ? "…" : "")
+            return "'\(tick)\(value)\(tick)' (\(points.joined(separator: " ")))"
+        }
+        throw error(offset, "non-NFC identifier \(describe(name)) is not supported yet. Use NFC \(describe(normalized))")
+    }
+
     public func error(_ offset: Int, _ message: String) -> CompilerDiagnostic {
         let prefix = source.utf8.prefix(max(0, offset))
         let last = prefix.lastIndex(of: 10).map { prefix.index(after: $0) } ?? prefix.startIndex

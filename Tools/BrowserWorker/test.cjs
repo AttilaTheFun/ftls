@@ -66,6 +66,12 @@ async function check() {
                 ]);
                 const {instance} = await WebAssembly.instantiate(plain.wasm);
                 if (instance.exports.square(9) !== 81 || !bad.diagnostic) throw Error("request routing failed");
+                const miss = await compiler.compile("func check() -> Int32 { let K: Int32 = 2; return \u212a }");
+                if (!miss.diagnostic?.includes("U+212A") || !miss.diagnostic.includes("Use NFC 'K'"))
+                    throw Error("identifier spelling was lost in the Worker");
+                const fixed = await compiler.compile("func check() -> Int32 { let K: Int32 = 2; return K }");
+                if ((await WebAssembly.instantiate(fixed.wasm)).instance.exports.check() !== 2)
+                    throw Error("corrected identifier did not recover");
                 const casts = ["func wrap(_ x: Float, _ p: Float) -> Float { Float(Int32(x / p)) }"];
                 for (const type of ["Float", "Double"]) {
                     for (const dest of ["Int32", "UInt32", "Int64", "UInt64"]) {

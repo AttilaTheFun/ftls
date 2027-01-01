@@ -1,6 +1,102 @@
 import FTLS
 import Testing
 
+@Test func identifierLookupPreservesSpelling() throws {
+    let split = "cafe\u{301}"
+    let prefix = String(repeating: "x", count: 200)
+    do {
+        _ = try Compiler().compile("func \(prefix)\u{212A}() -> Int32 { 4 }")
+        Issue.record("accepted a non-NFC suffix")
+    } catch let diagnostic as CompilerDiagnostic {
+        #expect(diagnostic.message.contains("U+212A"))
+        #expect(diagnostic.message.contains("U+004B"))
+        #expect(diagnostic.message.utf8.count < 1024)
+    }
+    for (declaration, expression, name) in [
+        ("enum Café { static func get() -> Int { 4 } }", "Cafe\u{301}.get()", "Cafe\u{301}"),
+        ("enum M { static func café() -> Int { 4 } }", "M.\(split)()", split),
+        ("enum M { static func f() -> Int { 1 }; static var café: Int { 4 } }", "M.\(split)", split),
+        ("func café() -> Int { 4 }", "\(split)()", split),
+        ("", "let café: Int = 4; return \(split)", split),
+        ("", "let Å: Int = 4; return \u{212B}", "\u{212B}"),
+        ("", "let K: Int = 4; return \u{212A}", "\u{212A}")
+    ] {
+        let source = declaration + "\nfunc check() -> Int { \(expression) }"
+        do {
+            _ = try Compiler().compile(source)
+            Issue.record("accepted a different spelling of \(name)")
+        } catch let diagnostic as CompilerDiagnostic {
+            #expect(diagnostic.line == 2)
+            #expect(diagnostic.message.contains("non-NFC identifier"))
+            #expect(diagnostic.message.utf8.starts(with: "non-NFC identifier '\(name)'".utf8))
+            if name.utf8.elementsEqual("\u{212A}".utf8) {
+                #expect(diagnostic.message.contains("U+212A"))
+                #expect(diagnostic.message.contains("Use NFC 'K' (U+004B)"))
+            } else if name.utf8.elementsEqual("\u{212B}".utf8) {
+                #expect(diagnostic.message.contains("U+212B"))
+                #expect(diagnostic.message.contains("Use NFC 'Å' (U+00C5)"))
+            } else {
+                #expect(diagnostic.message.contains("U+0065 U+0301"))
+                #expect(diagnostic.message.contains("U+00E9"))
+            }
+            #expect(source.utf8.dropFirst(diagnostic.offset).starts(with: name.utf8))
+        }
+    }
+}
+
+@Test func hostExportNamesMatchBytes() throws {
+    let source = "func K() -> Int32 { 4 }"
+    let exact = WasmEntryPoint("K", parameters: [], result: .int32)
+    let other = WasmEntryPoint("\u{212A}", parameters: [], result: .int32)
+    _ = try Compiler(plugins: [exact]).compile(source)
+    #expect(throws: CompilerDiagnostic.self) { try Compiler(plugins: [other]).compile(source) }
+}
+
+@Test func targetEdgesAndUpdatesRequireExactNames() throws {
+    typealias Project = WasmPackageSession
+    let other = "\u{212A}"
+    let source = SourceFile(name: "K.swift", source: "public func answer() -> Int32 { 1 }")
+    let k = Project.Target("K", sources: [source])
+    let main = Project.Product(package: "board", name: "Main", target: "Main")
+    let wrong = Project.Product(package: "board", name: "K", target: other)
+    #expect(throws: CompilerDiagnostic.self) { try Project(product: wrong, targets: [k]) }
+    #expect(throws: CompilerDiagnostic.self) {
+        try Project(product: main, targets: [k, .init("Main", dependencies: [other], sources: [])])
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        try Project(product: main, targets: [.init(other, sources: [source]), .init("Main", sources: [])])
+    }
+    let product = Project.Product(package: "board", name: "K", target: "K")
+    var project = try Project(product: product, targets: [k])
+    let original = try project.compile().bytes
+    #expect(throws: CompilerDiagnostic.self) {
+        try project.update(.init(name: source.name, source: "broken"), in: other)
+    }
+    #expect(try project.compile().bytes == original)
+}
+
+@Test func identifierOnlyEditInvalidatesTheCaller() throws {
+    let callee = SourceFile(name: "A.swift", source: "func café() -> Int32 { 4 }")
+    let caller = SourceFile(name: "B.swift", source: "func check() -> Int32 { café() }")
+    let changed = SourceFile(name: caller.name, source: "func check() -> Int32 { cafe\u{301}() }")
+    for target in [Target.wasm, .arm64(.linux), .arm64(.macOS)] {
+        var session = Compiler().makeSession()
+        session.update(callee)
+        session.update(caller)
+        let bytes = try session.compile(to: target).bytes
+        session.update(changed)
+        do {
+            _ = try session.compile(to: target)
+            Issue.record("reused a differently spelled name")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.file == "B.swift")
+            #expect(error.message.contains("non-NFC identifier"))
+        }
+        session.update(caller)
+        #expect(try session.compile(to: target).bytes == bytes)
+    }
+}
+
 @Test func moduleHeaderAndDeterminism() throws {
     let source = "func identity(_ n: Int32) -> Int32 { n }"
     let first = try Compiler().compile(source)

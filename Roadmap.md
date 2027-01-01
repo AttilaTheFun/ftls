@@ -224,6 +224,11 @@ in the front end against the original source files.
    IDs and coordinates on both targets. Connecting these to unchanged
    app sources still needs native storage and importable declarations,
    actor isolation, observation and app entry point resolution.
+   [Guard identifier spellings](Progress.md#preserve-identifier-spelling)
+   while lookups use Swift String equality. Move symbol tables, scope
+   keys, signatures and reuse checks to byte-exact keys. Restore
+   decomposed identifiers when both spellings can coexist, resolve
+   independently and keep distinct exports through edits.
    Both parsers retain top-level `@MainActor` locations. Resolve the
    actor identity and propagate isolation to members before checking
    cross-actor calls and emitting executor hops.
