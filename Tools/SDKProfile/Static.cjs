@@ -116,5 +116,147 @@ module.exports = async function staticValues(files) {
         trap((await install(false)).drop)
     }
     require(!same(results.Walnut, results.Oak), "edit did not change result")
+    function checkHooks(b, out) {
+        const n = b.liveBlocks()
+        const alloc = b.__wrap_malloc, free = b.__wrap_free, resize = b.__wrap_realloc
+        free(0)
+        const first = resize(0, 32), guard = alloc(128)
+        require(first && guard && resize(first, 24) === first, "resize in place")
+        require(!resize(first, -1) && b.liveBlocks() === n + 2, "failed resize")
+        const moved = resize(first, 4096)
+        require(moved && first !== moved && b.liveBlocks() === n + 2, "moving resize")
+        const minimum = resize(moved, 0)
+        require(minimum && b.liveBlocks() === n + 2, "zero resize")
+        free(minimum)
+        free(guard)
+        b.__wrap___libc_free(b.__wrap___libc_malloc(32))
+        free(b.__wrap___libc_calloc(2, 8))
+        free(b.__wrap_calloc(4, 4))
+        free(b.__wrap_aligned_alloc(16, 64))
+        require(b.__wrap_posix_memalign(out, 3, 32) !== 0 && b.liveBlocks() === n, "invalid alignment")
+        require(!b.__wrap_posix_memalign(out, 16, 32) && b.liveBlocks() === n + 1, "aligned block")
+        free(new DataView(b.memory.buffer).getUint32(out, true))
+        require(b.liveBlocks() === n, "allocation hooks")
+    }
+
+    // Observer format after the surface words and UTF-8 name is a sequence
+    // of (finish byte count, UTF-8 bytes, Float bits) in application order.
+    function layers(read, depth) {
+        const bytes = read(0)
+        require(bytes > 0 && bytes <= 256 && read(1) === depth, "material header")
+        const words = Array.from({length: 11 + bytes}, (_, i) => read(i))
+        for (let j = 0; j < depth; j++) {
+            const count = read(words.length)
+            require(count > 0 && count <= 64, "finish length")
+            for (let k = 0; k < count + 2; k++) words.push(read(words.length))
+        }
+        return words
+    }
+    const bits = f => new Int32Array(new Float32Array([f]).buffer)[0]
+    for (const name of ["Layer", "EditedLayer", "Coat"]) {
+        const input = name === "Coat", plan = json(name + ".bindings")
+        const oracle = await instantiate(name + ".stock.wasm")
+        const expected = input ? [0, 1].map(long => [0, 1, 2].map(depth =>
+            layers(i => oracle.control(long, depth, 0.53, 0.81, i), depth))) : layers(oracle.control, 1)
+        const mod = await WebAssembly.compile(files[name + ".wasm"])
+        const functions = [type.copy, type.take, type.destroy, type.method.symbol]
+        const field = type.properties.find(p => p.name === "walnut")
+        if (!input) functions.unshift(field.accessor)
+        require(same(plan.functions, functions) && same(WebAssembly.Module.imports(mod).map(i => i.name),
+            [profile.memory, ...functions]), "owned method bindings")
+        const slot = i => plan.start + i * type.stride
+        require(plan.start === profile.dataStart && plan.end === slot(input ? 4 : 3) &&
+            plan.borrowedInput === (input ? slot(3) : undefined) && slot(6) <= plan.start + profile.dataBytes,
+            "input overlaps owned storage")
+        for (const counted of [false, true]) {
+            const b = await instantiate(counted ? "ledger.wasm" : "build.wasm")
+            const bytes = 2 * profile.dataBytes
+            const allocation = (counted ? b.__wrap_malloc : b.malloc)(bytes)
+            require(allocation && allocation <= plan.start && allocation + bytes >= plan.start + profile.dataBytes &&
+                plan.memory === profile.memory && plan.tableStart === profile.tableStart &&
+                b[profile.table].length === profile.tableStart, "slot reservation")
+            if (counted) checkHooks(b, slot(4))
+            const env = Object.create(null)
+            for (const i of WebAssembly.Module.imports(mod)) env[i.name] = b[i.name]
+            const c = (await WebAssembly.instantiate(mod, {env})).exports
+            const run = c[plan.entry], dispose = c["ftls.dispose"]
+            const destroy = b[type.destroy], copy = b[type.copy]
+            function check(ptr, words) {
+                const value = layers(i => b.inspect(ptr, i), words[1])
+                require(same(value, words), "stock mismatch " + name)
+            }
+            const original = slot(4), survivor = slot(5), source = plan.borrowedInput
+            function round(long, dropFirst) {
+                if (!input) {
+                    const result = run()
+                    require(result === slot(2), "literal result")
+                    check(result, expected)
+                    dispose()
+                    check(b[field.storage].value, results.Walnut)
+                    return
+                }
+                const [zero, one, two] = expected[long]
+                b.prepareInput(original, long)
+                copy(source, original)
+                const first = run(bits(0.53))
+                require(first === slot(2), "first result")
+                check(source, zero)
+                destroy(source)
+                copy(survivor, first)
+                if (dropFirst) {
+                    dispose()
+                    check(survivor, one)
+                } else {
+                    destroy(survivor)
+                    check(first, one)
+                    copy(survivor, first)
+                    dispose()
+                }
+                copy(source, survivor)
+                const second = run(bits(0.81))
+                require(second === slot(2), "second result")
+                check(source, one)
+                destroy(source)
+                check(original, zero)
+                check(survivor, one)
+                check(second, two)
+                if (dropFirst) {
+                    destroy(original)
+                    destroy(survivor)
+                    check(second, two)
+                    dispose()
+                } else {
+                    dispose()
+                    check(survivor, one)
+                    destroy(survivor)
+                    check(original, zero)
+                    destroy(original)
+                }
+            }
+            for (let i = 0; i < 4; i++) round(i & 1, i & 2)
+            if (counted && input) {
+                b.markBaseline()
+                const blocks = b.liveBlocks(), objects = b.liveObjects()
+                const balanced = () => b.liveBlocks() === blocks && b.liveObjects() === objects
+                // Deliberately retain a single non-inline String without layers.
+                b.prepareInput(original, 1)
+                require(!balanced() && b.liveBlocks() === blocks + 1 &&
+                    b.liveObjects() === objects + 1, "missed retained object")
+                destroy(original)
+                require(balanced(), "control failed to recover")
+                const before = b.allocatedObjects(), total = b.allocatedBlocks()
+                for (let i = 0; i < 1000; i++) {
+                    round(i & 1, i & 2)
+                    require(balanced(), "live allocation after round " + i)
+                }
+                require(b.allocatedObjects() >= before + 2000 && b.allocatedBlocks() >= total + 2000,
+                    "missing allocations")
+                results.counts = [blocks, objects, b.allocatedBlocks() - total, b.allocatedObjects() - before]
+            }
+            require(!b.refusal(), "runtime")
+        }
+        results[name] = expected
+    }
+    require(!same(results.Layer, results.EditedLayer) && same(results.Layer, results.Coat[0][1]), "literal edit")
     return results
 }

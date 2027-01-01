@@ -1,7 +1,7 @@
 {
   "target": "wasm32-unknown-wasip1",
   "language": "6",
-  "abi": "swift-wasm-static-v1",
+  "abi": "swift-wasm-owned-v2",
   "module": "ShakerMaterials",
   "layouts": [],
   "declarations": [],
@@ -17,6 +17,18 @@
     "take": "profile_take_Material",
     "destroy": "profile_destroy_Material",
     "convention": "static-let-borrowed-address-typed-owned-copy",
+    "method": {
+      "id": "s:15ShakerMaterials8MaterialV8applying_6amountA2C6FinishO_SftF",
+      "name": "applying",
+      "symbol": "$s15ShakerMaterials8MaterialV8applying_6amountA2C6FinishO_SftF",
+      "convention": "indirect-owned-tag-f32-guaranteed-self-error",
+      "enumName": "Finish",
+      "enumID": "s:15ShakerMaterials8MaterialV6FinishO",
+      "caseName": "varnish",
+      "caseID": "s:15ShakerMaterials8MaterialV6FinishO7varnishyA2EmF",
+      "tag": 0,
+      "label": "amount"
+    },
     "properties": [
       {
         "module": "ShakerMaterials",

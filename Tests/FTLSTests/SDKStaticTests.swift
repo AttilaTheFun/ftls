@@ -16,33 +16,35 @@ private let red = Owned.Property(module: "Extra", name: "red", id: "extra.red", 
 private func staticBase() -> [UInt8] {
     var image = WasmBuffer(), exports = WasmBuffer()
     image.bytes = [0,97,115,109,1,0,0,0,
-                   1,16,3, 0x60,2,127,127,1,127, 0x60,2,127,127,0, 0x60,1,127,0,
-                   3,5,4,0,1,1,2, 4,4,1,0x70,0,1, 5,4,1,1,1,3,
+                   1,24,4, 0x60,2,127,127,1,127, 0x60,2,127,127,0, 0x60,1,127,0,
+                   0x60,5,127,127,125,127,127,0,
+                   3,6,5,0,1,1,2,3, 4,4,1,0x70,0,1, 5,4,1,1,1,3,
                    6,16,3, 127,0,0x41,16,11, 127,0,0x41,32,11, 127,0,0x41,48,11]
-    exports.byte(9)
+    exports.byte(10)
     for (name, kind, slot) in [("mem",2,0), ("table",1,0), ("metadata",3,0), ("descriptor",3,1), ("stored",3,2),
-                               ("address",0,0), ("copy",0,1), ("take",0,2), ("drop",0,3)] {
+                               ("address",0,0), ("copy",0,1), ("take",0,2), ("drop",0,3), ("blend",0,4)] {
         exports.unsigned(name.utf8.count)
         exports.bytes += name.utf8
         exports.unsigned(kind)
         exports.unsigned(slot)
     }
     image.section(7, exports)
-    image.bytes += [10,15,4, 4,0,0x41,0,11, 2,0,11, 2,0,11, 2,0,11]
+    image.bytes += [10,18,5, 4,0,0x41,0,11, 2,0,11, 2,0,11, 2,0,11, 2,0,11]
     return image.bytes
 }
 
 private func profile(size: Int = 20, stride: Int = 32, bytes: Int = 64, metadata: String = "metadata",
                      copy: String = "copy", take: String = "take", drop: String = "drop",
                      convention: String = "static-let-borrowed-address-typed-owned-copy",
-                     properties: [Owned.Property] = [blue, red]) throws -> SDKProfile {
+                     properties: [Owned.Property] = [blue, red], method: Owned.Method? = nil) throws -> SDKProfile {
     let base = staticBase(), baseKey = String(repeating: "a", count: 64)
     let indexKey = String(repeating: "b", count: 64)
-    let pin = SDKProfile.Pin(target: "wasm32-unknown-wasip1", language: "6", abi: "swift-wasm-static-v1",
+    let pin = SDKProfile.Pin(target: "wasm32-unknown-wasip1", language: "6",
+                             abi: method == nil ? "swift-wasm-static-v1" : "swift-wasm-owned-v2",
                              baseSHA256: baseKey, indexSHA256: indexKey)
     let recipe = Owned(type: "Ink", id: "paint.ink", metadata: metadata, descriptor: "descriptor",
                        size: size, stride: stride, alignment: 16, copy: copy, take: take, destroy: drop,
-                       convention: convention, properties: properties)
+                       convention: convention, properties: properties, method: method)
     let index = SDKProfileIndex(target: pin.target, language: pin.language, abi: pin.abi, module: "Paint",
         baseSHA256: baseKey, memory: "mem", table: "table", pages: 1, maximumPages: 3,
         tableStart: 1, dataStart: start, dataBytes: bytes, layouts: [], declarations: [], families: [], owned: recipe)
@@ -101,5 +103,65 @@ private func profile(size: Int = 20, stride: Int = 32, bytes: Int = 64, metadata
         #expect(diagnostic.message.contains("import Extra"))
         #expect(diagnostic.line == 2)
     }
+}
+
+private func blend(_ symbol: String = "blend", caseID: String = "tone.warm",
+                   convention: String = "indirect-owned-tag-f32-guaranteed-self-error") -> Owned.Method {
+    Owned.Method(id: "ink.blend", name: "blended", symbol: symbol, convention: convention,
+                 enumName: "Tone", enumID: "ink.tone", caseName: "warm", caseID: caseID, tag: 2, label: "amount")
+}
+
+private let mixed = """
+    import Paint
+    public func swatch(_ ink: Ink, _ x: Float) -> Ink { ink.blended(.warm, amount: x) }
+    """
+
+@Test func sdkStaticMethodStorage() throws {
+    let p = try profile(bytes: 128, method: blend())
+    let candidate = try p.compile(SourceFile(name: "Mix.swift", source: mixed))
+    let c = candidate.client
+    #expect(c.functions.map(\.symbol) == ["copy", "take", "drop", "blend"])
+    #expect(c.data == start..<(start + 128))
+    #expect(c.borrowedInput == start + 96)
+    try candidate.validate(c, reserved: c.data, tableStart: 1)
+    var forged = c
+    forged.borrowedInput = start + 64
+    #expect(throws: SDKProfile.Failure.self) {
+        try candidate.validate(forged, reserved: c.data, tableStart: 1)
+    }
+    let literal = sample.replacing("Ink.blue", with: "Ink.blue.blended(.warm, amount: 0.53)")
+    let first = try p.compile(SourceFile(name: "Mix.swift", source: literal)).client
+    #expect(first.borrowedInput == nil)
+    #expect(first.functions.map(\.symbol) == ["address", "copy", "take", "drop", "blend"])
+    #expect(first.data == start..<(start + 96))
+    let edit = literal.replacing("0.53", with: "0.81")
+    let second = try p.compile(SourceFile(name: "Mix.swift", source: edit)).client
+    #expect(first.bytes != second.bytes)
+    let narrow = try profile(bytes: 127, method: blend())
+    #expect(throws: CompilerDiagnostic.self) { try narrow.compile(SourceFile(name: "Mix.swift", source: mixed)) }
+}
+
+@Test func sdkStaticRejectsUnprovenMethod() throws {
+    #expect(throws: SDKProfile.Failure.self) { try profile(method: blend("address")) }
+    #expect(throws: SDKProfile.Failure.self) { try profile(method: blend("copy")) }
+    #expect(throws: SDKProfile.Failure.self) { try profile(method: blend(caseID: "paint.ink")) }
+    #expect(throws: SDKProfile.Failure.self) { try profile(method: blend(convention: "consuming")) }
+    let legacy = try profile(bytes: 128)
+    #expect(throws: CompilerDiagnostic.self) { try legacy.compile(SourceFile(name: "Mix.swift", source: mixed)) }
+    let p = try profile(bytes: 128, method: blend())
+    for (text, replacement) in [
+        (".warm", ".cold"), (".warm", ".warm()"), (".warm", "Other.warm"),
+        ("blended", "mutate"), ("amount:", "value:"), ("amount:", ""), ("amount: x", "amount: y"),
+        ("_ ink", "color ink"), ("_ ink", "ink"), ("ink: Ink", "ink: inout Ink"),
+        ("ink: Ink", "ink: consuming Ink"), ("ink: Ink", "ink: borrowing Ink"),
+        ("_ x: Float", "_ x: Double"), ("_ x: Float", "_ x: Float = 0.1"),
+        ("ink.blended", "try ink.blended"), ("ink.blended", "ink?.blended"),
+        ("ink.blended", "other.blended"), ("ink.blended", "ink.blended(.warm, amount: x).blended")
+    ] {
+        let input = SourceFile(name: "Mix.swift", source: mixed.replacing(text, with: replacement))
+        #expect(throws: CompilerDiagnostic.self, "unexpectedly accepted \(input.source)") { try p.compile(input) }
+    }
+    let shadow = "import Paint\npublic func swatch(_ Ink: Float) -> Ink { Ink.blue.blended(.warm, amount: Ink) }"
+    #expect(throws: CompilerDiagnostic.self) { try p.compile(SourceFile(name: "Mix.swift", source: shadow)) }
 }
 #endif
