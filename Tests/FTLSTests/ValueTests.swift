@@ -3,6 +3,54 @@ import Testing
 
 private let fast = Compiler(configuration: .init(typeChecking: .fast))
 
+// Swift 6.4.2 wasm32-wasip1, -Onone and -Osize. Each stock function
+// returns the bitPattern of the Float, including signed zero and overflow.
+@Test func wasmFloatLiteralBits() throws {
+    let cases: [(String, UInt32)] = [
+        ("1.0000000596046448", 0x3f80_0000),
+        ("1.0000001788139343", 0x3f80_0002),
+        ("1.000000059604644775390625", 0x3f80_0000),
+        ("-1.0000000596046448", 0xbf80_0000),
+        ("-1.0000001788139343", 0xbf80_0002),
+        ("0.0", 0x0000_0000),
+        ("-0.0", 0x8000_0000),
+        ("-0", 0x0000_0000),
+        ("0x1p-149", 0x0000_0001),
+        ("-0x1p-149", 0x8000_0001),
+        ("0x1.00000000000001p-150", 0x0000_0000),
+        ("0x1.7fffffffffffffp-149", 0x0000_0002),
+        ("0x1.fffffcp-127", 0x007f_ffff),
+        ("0x1p-126", 0x0080_0000),
+        ("0x1.fffffep127", 0x7f7f_ffff),
+        ("-0x1.fffffep127", 0xff7f_ffff),
+        ("3.4028234663852886e38", 0x7f7f_ffff),
+        ("0x1.00000100000001p0", 0x3f80_0000),
+        ("0x1.000002ffffffffp0", 0x3f80_0002),
+        ("-0x1.0000_0100_0000_01p+0", 0xbf80_0000),
+        ("1.401298464324817e-45", 0x0000_0001),
+        ("18014399583223809", 0x5a80_0001),
+        ("0x40000040000001", 0x5a80_0001),
+        ("3.4028236e38", 0x7f80_0000),
+        ("-0x1p+128", 0xff80_0000),
+        ("-1e-60", 0x8000_0000),
+        ("0x1.fffffeffffffffp+127", 0x7f80_0000),
+        ("0x1.ffffffp127", 0x7f80_0000)
+    ]
+    for (text, expected) in cases {
+        let bytes = try fast.compile("public func value() -> Float { \(text) }")
+        let payload = withUnsafeBytes(of: expected.littleEndian) { Array($0) }
+        #expect(bytes.contains([0x43] + payload), "wrong f32.const for \(text)")
+    }
+    let aggregate = try fast.compile("""
+        struct Pair { var x: Float; var y: Float }
+        public func aggregate() -> Float {
+            let p: Pair = Pair(x: 1.0000000596046448, y: 0.0)
+            return p.x
+        }
+        """)
+    #expect(aggregate.contains([0x43, 0, 0, 0x80, 0x3f]))
+}
+
 @Test func booleanTupleSwitches() throws {
     let source = """
         public func pick(_ a: Bool, _ b: Bool) -> Int32 {

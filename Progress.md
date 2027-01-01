@@ -8054,3 +8054,30 @@ suites and both correctness drivers passed. Of 90 differential tests,
 89 passed and one skipped because no corpus was supplied. A separate
 run of `applicationSources` matched all eleven SDK client files across
 both parsers. The Chromium and WasmKit regression checks passed.
+
+## Round Float literals like stock Swift
+
+The scalar checker and both typed SDK profiles now round floating-point
+literals through Double before narrowing to Float. This matters when
+the intermediate value lands exactly halfway between adjacent Float
+values. Integer tokens still round directly, including an unsigned zero
+for `-0`. The floating token `-0.0` retains its sign. Scalar floating-point
+overflow now produces signed infinity like stock Swift. FTLS does not
+yet issue stock's loss-of-precision warnings. The SDK profiles continue
+to require finite inputs.
+
+All 29 Wasm results matched the stock Swift 6.4.2 bit patterns at
+`-Onone` and `-Osize`. With the same fuel limit of 1,000,000, native and
+Chromium-hosted FTLS emitted identical bytes for both client modules.
+The package and Examples counts stayed at 4/12 and
+0/11. The geometry, material, callback and Studio SDK fixtures and the
+two Scoreboard clients retained their hashes. No golden file changed.
+Rebuilding the compiler with the new rounding code changed the local
+reactor SHA-256 prefix from `60145901f9af` to `552fe4daf915`.
+The reactor grew by 686 bytes raw and 1,057 bytes at gzip level 6.
+
+All 460 compiler tests and 11 inventory checks passed. Both Bazel
+suites and both correctness drivers passed. Of 90 differential tests,
+89 passed and one skipped because no corpus was supplied. A separate
+run of `applicationSources` matched all eleven SDK client files across
+both parsers. The Chromium and WasmKit regression checks passed.

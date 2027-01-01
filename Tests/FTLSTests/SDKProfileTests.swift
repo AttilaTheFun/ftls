@@ -109,7 +109,7 @@ private func syntheticBuilder(_ body: String, ambiguous: Bool = false) throws ->
 }
 
 @Test func sdkSceneResolvesImplicitBuilderCalls() throws {
-    let program = try syntheticBuilder("Shape([-1.25, 0, 1])")
+    let program = try syntheticBuilder("Shape([-1.25, -0, 1.0000000596046448])")
     #expect(program.name == "demo")
     guard case .call(let outer, let args) = program.block,
           case .call(let inner, let inputs)? = args.first ?? nil,
@@ -121,7 +121,7 @@ private func syntheticBuilder(_ body: String, ambiguous: Bool = false) throws ->
     #expect(outer.name == "buildBlock")
     #expect(inner.name == "buildExpression")
     #expect(shape.owner == "Shape")
-    #expect(lanes == [-1.25, 0, 1, 0])
+    #expect(lanes.map(\.bitPattern) == [0xbfa0_0000, 0, 0x3f80_0000, 0])
 }
 
 @Test func sdkSceneRefusesUnresolvedExpressions() {

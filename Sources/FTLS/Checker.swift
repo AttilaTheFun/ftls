@@ -253,14 +253,27 @@ struct Checker: ~Copyable {
 }
 
 extension FileTree {
+    /// Stock Swift rounds floating literals through Double. Going directly
+    /// to binary32 differs when the binary64 value lands on a midpoint.
+    func floatLiteral(_ id: NodeID, negative: Bool = false) -> Float? {
+        let digits = text(id).filter { $0 != "_" }
+        if self[id].kind == .floating, let value = Double(digits) {
+            return Float(negative ? -value : value)
+        }
+        // Integer literals convert directly. Their zero has no sign.
+        guard self[id].kind == .integer, let value = Float(digits), value.isFinite else { return nil }
+        return negative && value != 0 ? -value : value
+    }
+
     func literal(_ id: NodeID, _ expected: Scalar?, negative: Bool, target: Target) throws -> (Scalar, UInt64) {
         let type = expected ?? (self[id].kind == .floating ? .f64 : (target == .wasm ? .int : .nativeInt))
+        if type == .f32, let number = floatLiteral(id, negative: negative) {
+            return (type, UInt64(number.bitPattern))
+        }
         let digits = self.text(id).filter { $0 != "_" }
         let text = (negative ? "-" : "") + digits
         let bits: UInt64
-        if type == .f32, let number = Float(text), number.isFinite {
-            bits = UInt64(number.bitPattern)
-        } else if type == .f64, let number = Double(text), number.isFinite {
+        if type == .f64, let number = Double(text), number.isFinite {
             bits = number.bitPattern
         } else if type.integer && self[id].kind == .integer {
             let radix = ["0x": 16, "0o": 8, "0b": 2][String(digits.prefix(2))] ?? 10

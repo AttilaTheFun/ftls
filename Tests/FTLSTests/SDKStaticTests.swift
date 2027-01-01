@@ -140,6 +140,10 @@ private let mixed = """
     #expect(first.borrowedInput == nil)
     #expect(first.functions.map(\.symbol) == ["address", "copy", "take", "drop", "blend"])
     #expect(first.data == start..<(start + 96))
+    let midpoint = literal.replacing("0.53", with: "1.0000000596046448")
+    let exact = literal.replacing("0.53", with: "1.0")
+    #expect(try p.compile(SourceFile(name: "Mix.swift", source: midpoint)).client ==
+        p.compile(SourceFile(name: "Mix.swift", source: exact)).client)
     let edit = literal.replacing("0.53", with: "0.81")
     let second = try p.compile(SourceFile(name: "Mix.swift", source: edit)).client
     #expect(first.bytes != second.bytes)

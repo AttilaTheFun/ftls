@@ -127,7 +127,7 @@ extension SDKProfile {
             } else {
                 let text = tree.text(number)
                 guard tree[number].kind == .floating, text.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
-                      let f = Float(text), f.isFinite else {
+                      let f = tree.floatLiteral(number), f.isFinite else {
                     throw file.error(Int(tree[number].offset), "expected a decimal Float or Float input")
                 }
                 amount = .literal(f.bitPattern)
