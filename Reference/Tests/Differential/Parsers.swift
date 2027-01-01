@@ -2237,3 +2237,25 @@ func applicationSources() throws {
     let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
     #expect(native == reference)
 }
+
+@Test func optionalClassCallback() throws {
+    let text = """
+        @MainActor
+        public final class Handler {
+            public var onToken: (() -> Void)?
+            public init() {}
+            public func notify() {
+                onToken?()
+                self.onToken?()
+            }
+        }
+        """
+    let file = SourceFile(name: "Handler.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
+}

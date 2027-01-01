@@ -6290,3 +6290,26 @@ and their five interfaces reproduced all ten files byte for byte.
 The last linked VisorHeadless count stays at 160 implementations
 (including one synthesized) and four descriptor-only files out of
 348. This change did not move an application source or rerun the app.
+
+### Stored class callbacks
+
+On Linux ARM64 a final class can store and call an optional
+`(() -> Void)?`. The getter keeps the closure context alive during
+a call, including when the closure clears its own property. Swift
+native reference counting manages this context separately from
+the bridge operations used for strings. General closure construction
+and arbitrary argument signatures are still outside this subset.
+
+The Swift 6 fixture exercised a nil callback, a self-clearing callback,
+a replacement, weak references and captured values. It ran 4,096
+iterations for each of the eight combinations of headers, helper and
+provider under both `-Onone` and `-O`.
+
+SwiftPM passed 309 compiler, ten inventory and 73 differential tests.
+The parsers agreed on all 164 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed. Re-emitting all five existing FTLS objects
+and their five interfaces reproduced all ten files byte for byte.
+The last linked VisorHeadless count stays at 160 implementations
+(including one synthesized) and four descriptor-only files out of
+348. This change did not move an application source or rerun the app.

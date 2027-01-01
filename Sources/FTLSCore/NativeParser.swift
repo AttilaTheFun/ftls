@@ -437,7 +437,16 @@ struct Parser: ~Copyable {
             guard !fields.contains(where: { $0.name == name.text }) else {
                 throw tree.file.error(name.offset, "duplicate class field '\(name.text)'")
             }
-            let annotation = try take(":") ? try className() : nil
+            let typed = try take(":")
+            if typed, token.text == "(" {
+                let offset = token.offset
+                for part in ["(", "(", ")", "->", "Void", ")", "?"] { try require(part) }
+                fields.append(.init(name.text, "(() -> Void)?", mutable: mutable, initial: .absentCallback))
+                fieldTypes.append(offset)
+                try separator()
+                continue
+            }
+            let annotation = typed ? try className() : nil
             var initial: RootClass.Initial?
             if annotation?.text == "String", try take("?") {
                 initial = .absentText
@@ -1305,10 +1314,10 @@ struct Parser: ~Copyable {
                     let content = try block()
                     e.id = tree.append(.builder, at: whereAt, children: [e.id, content])
                 }
-            } else if !token.leadingSpace, token.text == "?", lexer.startsMemberOrSubscript {
+            } else if !token.leadingSpace, token.text == "?", lexer.startsOptionalPostfix {
                 tree.needsValues = true
                 try advance()
-                guard token.text == "." || token.text == "[" else { throw error("expected a member or subscript") }
+                guard [".", "[", "("].contains(token.text) else { throw error("expected a member, subscript or call") }
                 chains.append((e.id, whereAt))
                 e.id = tree.append(.chainInput, at: whereAt)
             } else if !token.leadingSpace, try take("!") {

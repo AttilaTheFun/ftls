@@ -100,6 +100,16 @@ private struct Adapter: ~Copyable {
                 restricted.append(field.text)
             }
             tokens += [storage.bindingSpecifier.text, field.text]
+            if let syntax, let optional, annotation == nil {
+                tokens += [":", "(", "(", ")", "->", "Void", ")", "?"]
+                guard storage.tokens(viewMode: .sourceAccurate).map(\.text) == tokens else {
+                    throw error(optional, "expected a stored optional callback without arguments")
+                }
+                fields.append(.init(field.text, "(() -> Void)?", mutable: storage.bindingSpecifier.text == "var",
+                                    initial: .absentCallback))
+                offsets.append(base + syntax.offset)
+                continue
+            }
             if let annotation { tokens += [":", annotation.text] }
             var initial: RootClass.Initial?
             if let optional {

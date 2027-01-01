@@ -789,7 +789,11 @@ struct ValueIndex: Sendable {
                     let lane: Scalar = field.type == "Int" ? .nativeInt : word
                     var read = Signature(parameters: [word], result: lane, context: .instance)
                     var write = Signature(parameters: [lane, word], result: .void, context: .instance)
-                    if field.isText {
+                    if field.isCallback {
+                        read = Signature(parameters: [word], result: word, moreResults: [word],
+                                         swiftTuple: true, context: .instance)
+                        write = Signature(parameters: [word, word, word], result: .void, context: .method)
+                    } else if field.isText {
                         let optional = field.type == "String?"
                         read = Signature(parameters: [word], result: optional ? .bool : .u64,
                                          moreResults: optional ? [.u64, .u64] : [.u64],

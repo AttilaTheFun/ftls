@@ -23,10 +23,11 @@ public enum SwiftSymbol {
         var classes: [String: String] = [:]
         for field in storage {
             var getter = words
-            guard isIdentifier(field.name), field.isText || isIdentifier(field.type), name != field.type,
+            guard isIdentifier(field.name), field.isPair || isIdentifier(field.type), name != field.type,
                   RootClass.accepts(field.name), RootClass.accepts(field.type),
                   let property = getter.encode(field.name) else { return nil }
             if field.type == "Int" { properties.append((prefix + property + "Siv", "Si")) }
+            else if field.isCallback { properties.append((prefix + property + "yycSgv", "yycSg")) }
             else if field.isText {
                 let type = field.type == "String" ? "SS" : "SSSg"
                 properties.append((prefix + property + type + "v", type))

@@ -53,7 +53,7 @@ struct Lexer: ~Copyable {
         return i < bytes.count ? bytes[i] : 0
     }
 
-    var startsMemberOrSubscript: Bool { peek() == 46 || peek() == 91 } // . or [
+    var startsOptionalPostfix: Bool { peek() == 46 || peek() == 91 || peek() == 40 } // . [ (
 
     @inline(__always)
     private func space(_ byte: UInt8) -> Bool {

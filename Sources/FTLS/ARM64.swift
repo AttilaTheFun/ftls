@@ -73,6 +73,9 @@ private struct Frame {
             case .alternate: if controls.last == true { depth -= 1 }
             case .end: controls.removeLast()
             case .exit: depth -= signature.resultCount
+            case .optionalCallback:
+                savesLink = true
+                depth -= 2
             case .witnessBool(_, let layout):
                 savesLink = true
                 depth += 1 - layout.parameters.count
@@ -378,6 +381,30 @@ struct ARM64: ~Copyable {
         code.adjustStack(16, allocate: false)
     }
 
+    // The getter owns the context until the callback returns, even if
+    // user code clears or replaces the property during this invocation.
+    private mutating func optionalCallback(release: Int) {
+        let context = pop()
+        let function = pop()
+        let live = min(stack.count, Frame.registers)
+        for i in 0..<live {
+            code.access(register(i, stack[i]), stack[i], frame.spill(i), load: false)
+        }
+        code.move(0, function, .nativeUInt)
+        code.move(1, context, .nativeUInt)
+        code.emit(0xb40000e0) // cbz x0, +28
+        code.emit(0xa9bf7bf4) // stp x20, x30, [sp, #-16]!
+        code.emit(0xaa0103f4) // mov x20, x1
+        code.emit(0xd63f0000) // blr x0
+        code.emit(0xaa1403e0) // mov x0, x20
+        code.calls.append(.init(offset: code.words.count * 4, symbol: release))
+        code.emit(0x94000000)
+        code.emit(0xa8c17bf4) // ldp x20, x30, [sp], #16
+        for i in 0..<live {
+            code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
+        }
+    }
+
     private mutating func call(_ slot: Int, witness: BorrowedLayout? = nil, stringWitness: Signature? = nil) {
         let callee = stringWitness ?? witness?.getterSignature ?? index.signature(slot)
         let arguments = Arguments(callee, platform)
@@ -595,7 +622,7 @@ struct ARM64: ~Copyable {
         var candidates: [Int] = []
         scan: for op in body.code[start...] {
             switch op {
-            case .call, .witnessBool, .witnessString, .loop: return
+            case .call, .optionalCallback, .witnessBool, .witnessString, .loop: return
             case .repeatLoop: break scan
             case .set(let i): writes.insert(i)
             case .packed(let p):
@@ -739,6 +766,7 @@ struct ARM64: ~Copyable {
                 else { code.access(reg, type, frame.local(i), load: false) }
             case .packed(let op): packed(op, body)
             case .call(let slot): call(slot)
+            case .optionalCallback(let release): optionalCallback(release: release)
             case .witnessBool(let slot, let layout): call(slot, witness: layout)
             case .witnessString(let witness): call(Int(witness.slot), stringWitness: witness.signature)
             case .exit:

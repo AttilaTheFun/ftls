@@ -454,7 +454,7 @@ struct ELFMetadata {
     /// Ordinary accesses use a tracked 32-byte buffer above saved x19 and LR.
     /// The modify coroutine instead borrows the caller's frame across yield.
     private mutating func mutableAccessors(_ property: String, strong: Bool, offset: Int, privateSetter: Bool,
-                                           string: Bool, text: inout Bytes, strings: inout Bytes) {
+                                           pair: Bool, string: Bool, text: inout Bytes, strings: inout Bytes) {
         func call(_ name: String) {
             classCall(name, at: text.count, strings: &strings)
             text.words(0x94000000)
@@ -466,7 +466,7 @@ struct ELFMetadata {
             call("swift_beginAccess")
         }
         func end() {
-            text.words(string ? 0x910083e0 : 0x910043e0) // add x0, sp, #32 or #16
+            text.words(pair ? 0x910083e0 : 0x910043e0) // add x0, sp, #32 or #16
             call("swift_endAccess")
         }
         func finish(_ suffix: String, _ start: Int) {
@@ -474,17 +474,16 @@ struct ELFMetadata {
             recordMethod(property + suffix, start, text.count, hidden: privateSetter && suffix == "s", strings: &strings)
         }
 
-        if string {
+        if pair {
             // Store two words at sp + 16, with the access buffer at sp + 32.
-            // Optional.none has a null object word. Swift's bridge operations
-            // also handle immortal inline strings and nil.
+            // Callback contexts use native ARC. String storage uses bridge ARC.
             let high = ((offset / 8) + 1) << 10
             let getter = text.count
             text.words(0xa9bc7bf3, 0x910083e1)
             begin(write: false)
             text.words(0xf9400280 | slot, 0xf9400281 | high)
             text.words(0xa90107e0, 0xaa0103e0) // save x0 and x1, retain x1
-            call("swift_bridgeObjectRetain")
+            call(string ? "swift_bridgeObjectRetain" : "swift_retain")
             end()
             text.words(0xa94107e0, 0xa8c47bf3, 0xd65f03c0)
             finish("g", getter)
@@ -496,7 +495,7 @@ struct ELFMetadata {
             text.words(0xf9000280 | slot, 0xf9000281 | high)
             end()
             text.words(0xaa1303e0, 0xa8c47bf3)
-            tailCall("swift_bridgeObjectRelease", text: &text, strings: &strings)
+            tailCall(string ? "swift_bridgeObjectRelease" : "swift_release", text: &text, strings: &strings)
             finish("s", setter)
         } else {
             let getter = text.count
@@ -539,7 +538,7 @@ struct ELFMetadata {
     }
 
     /// Fixed-layout native root classes. The two header words belong to the
-    /// runtime. String and optional String fields occupy two words.
+    /// runtime. Stored strings and optional callbacks occupy two words.
     private mutating func emitClass(_ item: RootClass, destructor: Int?, module: String, strings: inout Bytes,
                                     text: inout Bytes) throws {
         guard let s = SwiftSymbol.rootClass(module: module, item) else {
@@ -549,7 +548,7 @@ struct ELFMetadata {
         let count = storage.count
         var size = 16
         let offsets = storage.map { field in
-            defer { size += field.isText ? 16 : 8 }
+            defer { size += field.isPair ? 16 : 8 }
             return size
         }
         func textDefault(_ field: RootClass.Field) -> Int64 {
@@ -592,7 +591,7 @@ struct ELFMetadata {
                 switch initial {
                 case .integer(let value):
                     loadImmediate(value, register: 0, text: &text)
-                case .emptyText, .absentText:
+                case .emptyText, .absentText, .absentCallback:
                     text.words(0xaa1f03e0) // mov x0, xzr
                     loadImmediate(textDefault(storage[i]), register: 1, text: &text)
                 }
@@ -603,7 +602,7 @@ struct ELFMetadata {
             if storage[i].mutable {
                 mutableAccessors(symbol.property, strong: strong, offset: offsets[i],
                                  privateSetter: item.privateSetters?.contains(storage[i].name) == true,
-                                 string: storage[i].isText, text: &text, strings: &strings)
+                                 pair: storage[i].isPair, string: storage[i].isText, text: &text, strings: &strings)
             } else {
                 let getter = text.count
                 text.words(0xf9400280 | ((offsets[i] / 8) << 10)) // ldr x0, [x20, #offset]
@@ -621,7 +620,7 @@ struct ELFMetadata {
                 if case .integer(let value) = field.initial {
                     loadImmediate(value, register: 8, text: &text)
                     text.words(0xf9000008 | (base << 5) | ((offsets[slot] / 8) << 10))
-                } else if field.isText {
+                } else if field.isPair {
                     let offset = offsets[slot] / 8
                     loadImmediate(textDefault(field), register: 8, text: &text)
                     text.words(0xf900001f | (base << 5) | (offset << 10))
@@ -662,7 +661,7 @@ struct ELFMetadata {
         }
         for i in storage.indices where storage[i].type != "Int" {
             let string = storage[i].isText
-            let slot = offsets[i] / 8 + (string ? 1 : 0)
+            let slot = offsets[i] / 8 + (storage[i].isPair ? 1 : 0)
             text.words(0xa9bf7bf4, 0xf9400280 | (slot << 10)) // preserve self and LR
             classCall(string ? "swift_bridgeObjectRelease" : "swift_release", at: text.count, strings: &strings)
             text.words(0x94000000, 0xa8c17bf4)
