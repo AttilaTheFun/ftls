@@ -234,9 +234,9 @@ public struct WasmPackageSession: ~Copyable {
         var importCount = 0
         var textModules = [BundleTextModule]()
         var textMetrics = [String: Metrics]()
-        if product.kind == .command {
+        if product.kind == .command || product.kind == .snapshotView {
             let root = targets[product.target]!
-            // Type-check immutable providers before parsing print operands.
+            // Type-check immutable providers before binding the executable.
             // They export data only, so occupy no Wasm function slots.
             var available = WasmCommand.textLimit
             for name in root.dependencies where selectedSizes != nil {
@@ -275,6 +275,9 @@ public struct WasmPackageSession: ~Copyable {
                 saved?.entries[name] = .init(edges: [], files: sources, resources: copies,
                                               environment: input, object: object)
             }
+        }
+        if product.kind == .command {
+            let root = targets[product.target]!
             let owners = Dictionary(uniqueKeysWithValues: textModules.map { ($0.target, Set($0.members.map(\.owner))) })
             root.bindCommandOwners(owners, configuration)
             if let cached = root.object?.command {
@@ -295,7 +298,7 @@ public struct WasmPackageSession: ~Copyable {
             var imports = WasmImports()
             for child in target.dependencies {
                 if targets[child]!.object!.text != nil && name != product.target {
-                    throw Self.error("only the command can import resource text from '\(child)'")
+                    throw Self.error("only the executable can import resource text from '\(child)'")
                 }
                 imports[child] = targets[child]!.object!.exports
             }
@@ -304,7 +307,7 @@ public struct WasmPackageSession: ~Copyable {
             let first = definitions.count + importCount
             var input = WasmEnvironment(module: name, first: first, imports: imports,
                                         snapshot: product.kind == .snapshotView, command: root && product.kind == .command)
-            if input.command { input.textModules = textModules }
+            if root { input.textModules = textModules }
             if root && product.kind == .snapshotView {
                 let (values, metrics) = try target.snapshot(input, configuration)
                 guard let plan = values.snapshot else { throw Self.error("missing snapshot plan") }
@@ -423,7 +426,7 @@ public struct WasmPackageSession: ~Copyable {
             let modules = input.imports.mapValues { Set($0.map(\.name)) }
             let tree = try LiveViewParser.packageSnapshot(files, modules: modules)
             let values = try ValueIndex([tree], target: .wasm, module: nil, checking: configuration.typeChecking,
-                                        wasmImports: input.imports)
+                                        wasmImports: input.imports, viewText: input.textModules)
             metrics.filesParsed = files.count
             metrics.functions = values.functions.count
             screen = values

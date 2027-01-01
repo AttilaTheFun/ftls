@@ -362,6 +362,13 @@ extension Parser {
         live.helpers = helpers
         live.previewCalls = previewCalls
         live.dimensions = dimensions
+        if requiresEntry {
+            // Preserve the names that would shadow an imported type. The
+            // checker also checks bindings local to each builder scope.
+            live.reservedNames = reserved.union(helpers.keys).union(calls)
+            live.reservedNames.formUnion(["SwiftUI", "Isomer", "Observation", "App", "WindowGroup"])
+            if let app { live.reservedNames.insert(app.name.text) }
+        }
         // The mutation is checked as a free function, outside the View's
         // scope. Keep an imported function from bypassing a shadowing member.
         calls.subtract(reserved)

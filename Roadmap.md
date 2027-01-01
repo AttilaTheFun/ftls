@@ -36,8 +36,10 @@ features visible in diagnostics and retain the working guest on a failed edit.
    across hosts. [Check bundled text](Progress.md#check-computed-bundle-text)
    in a library. [Import the values](Progress.md#import-immutable-text-into-a-command)
    in a command. [Report unclaimed files](Progress.md#separate-the-inventory-from-copied-files)
-   apart from the selected copies. Next make the checked String available
-   to a SwiftUI snapshot through a direct library import.
+   apart from the selected copies. [Show imported String values](Progress.md#display-imported-bundle-text-in-snapshots)
+   in SwiftUI snapshots. Next select a test target independently of the
+   package's products. Compile its supported Swift Testing declarations
+   and execute the assertions in Wasm.
    Retire `TextChecker` once library code can pass String and optional
    values through ordinary calls. Resolve `Bundle.module.url` and
    `String(contentsOf:encoding:)` as imported functions over the

@@ -257,7 +257,7 @@ struct ValueIndex: Sendable {
     let hasFoundationExtensions: Bool
 
     init(_ trees: [FileTree], target: Target, module: NativeModule?, checking: Configuration.TypeChecking,
-         wasmImports: WasmImports? = nil) throws {
+         wasmImports: WasmImports? = nil, viewText: [BundleTextModule] = []) throws {
         standalone = module == nil
         runtime = module?.runtime == true
         hasFoundationExtensions = trees.contains(where: \.importsFoundation)
@@ -916,7 +916,7 @@ struct ValueIndex: Sendable {
             guard imports.isEmpty || (live.snapshot && imports.count == wasmImportSlots.count) else {
                 throw tree.file.error(0, "shared views cannot import functions")
             }
-            var view = ViewBody(tree: tree, index: self)
+            var view = ViewBody(tree: tree, index: self, viewText: viewText)
             _ = try view.lower(live.body)
             sharedPlan = view.plan?.bytes
             snapshot = view.snapshot

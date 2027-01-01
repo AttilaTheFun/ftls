@@ -7465,3 +7465,58 @@ function. WasmKit agreed on fresh and reset snapshots.
 For the same staging procedure the browser compiler grew from
 11,905,665 to 11,915,110 bytes, or 3,580,618 to 3,584,953 with
 gzip level 9. This adds no separately shipped Unicode database.
+
+### Display imported bundle text in snapshots
+
+An executable snapshot can import a library's checked String property
+directly in `Text` or `Text(verbatim:)`. A computed String displays
+verbatim. Its Markdown punctuation and Unicode spelling survive the
+round trip. No new snapshot operation or host filesystem is needed.
+The screen file must import the direct dependency. A sibling App's
+import cannot supply it. Ambiguous and shadowed names are refused.
+
+Only the same resource-backed leaf libraries as in commands qualify.
+A label still fits at most 32,768 bytes and the complete snapshot must
+fit 49,152 bytes. A changed getter or resource invalidates the affected
+binding. Failed compilation preserves the last successful build.
+
+Shaker's generated Notebook package supplies the original SwiftUI
+screen, App, preview and ProjectLibrary. The Worker and native FTLS
+compiled the same MyApp selection in Explicit and Fast modes. Hello
+produced a 364-byte guest. Six resource revisions per mode covered
+Hello, Unicode, embedded NUL, invalid UTF-8, empty content and
+restoration. Invalid UTF-8 displayed the Swift getter's own fallback.
+Chromium matched all twelve native images and snapshot payloads.
+WasmKit checked two draws per image in fresh and reset instances.
+Stock SwiftPM exercised the common getter through the command target.
+The [browser check](Tools/BrowserWorker/README.md#notebook-comparison)
+now includes the unchanged template, a native FTLS comparison and
+three invalid edits. The page needed only the test document, two
+scripts and the FTLS reactor. No Apple SwiftUI or installed Shaker
+application run was made here.
+
+A separate three-target trial combined label and increment libraries.
+Changing only the resource reused the rules library. Changing the
+increment reused the resource library. The host carried the page
+count through eight taps from 0 to 2, 4, 10 and 12 with stable node
+IDs. Chromium matched all four native images. Three rejected edits
+left the last guest active. Restoring both inputs produced the
+original bytes. WasmKit replayed the action and draw traces.
+
+In an isolated Chromium host the four executable products from
+Shaker's seven templates ran offline. The host fetched one FTLS
+reactor and no LLVM assets. A fresh tab reopened Toolkit MyApp and
+displayed Hello. The five standalone library products and all eleven
+Examples products remain outside the verified set for this compiler.
+The Examples manifest exceeds the eight-product limit. SwiftPM
+reported eight dependency-free executable targets. Supplying those
+graphs directly exposed language or import errors in all eight. The
+other three still need SDK products.
+
+SwiftPM passed 406 compiler, eleven inventory and 90 differential
+tests. Both Bazel suites, the persistent worker, both correctness
+drivers and the Wasm package checks passed. The template check
+retained the previous screen after invalid syntax, a missing property
+and an unsupported String call. The browser compiler grew by 10,104
+bytes, or 3,194 bytes with gzip level 9. Staging still copies the
+same four files. The default compiler is unchanged.

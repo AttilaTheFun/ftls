@@ -686,6 +686,7 @@ public struct FileTree: Sendable {
         }
         public internal(set) var helpers: [String: Helper] = [:]
         @_spi(PackageViews) public internal(set) var previewCalls: [NodeID] = []
+        @_spi(PackageViews) public internal(set) var reservedNames = Set<String>()
         public internal(set) var usedActionBodies: Set<NodeID> = []
         public let modifiers: [String: (method: Modifier, option: Int)]
         public internal(set) var updates: [Range<Int>] = []

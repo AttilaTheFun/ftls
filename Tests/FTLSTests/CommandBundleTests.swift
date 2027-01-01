@@ -19,7 +19,7 @@ private let page = "Sources/Reading/Page.swift"
 
 private func command(_ data: [UInt8], _ body: String = main, provider: String = chapter,
                      name: String = "Cover.txt", cache: Project.DependencyCache? = nil,
-                     extra: String? = nil, flags: Configuration = .init()) throws -> Project {
+                     extra: String? = nil, flags: Configuration = .init(), view: Bool = false) throws -> Project {
     let package = """
         // swift-tools-version: 6.2
         import PackageDescription
@@ -28,12 +28,13 @@ private func command(_ data: [UInt8], _ body: String = main, provider: String = 
             .executableTarget(name: "App", dependencies: ["Reading"])
         ])
         """
-    var files = [SourceFile(name: page, source: provider), SourceFile(name: entry, source: body)]
+    let path = view ? "Sources/App/Screen.swift" : entry
+    var files = [SourceFile(name: page, source: provider), SourceFile(name: path, source: body)]
     if let extra { files.append(SourceFile(name: "Sources/App/Local.swift", source: extra)) }
     let input = Project.ResourceInput(target: "Reading", path: "Sources/Reading/Files/Book/" + name, bytes: data)
     let manifest = try Project.Manifest(.init(name: "Package.swift", source: package),
                                         paths: files.map(\.name), resourcePaths: [input.path])
-    let selected = try manifest.selection(package: "folder", product: "App", kind: .command)
+    let selected = try manifest.selection(package: "folder", product: "App", kind: view ? .snapshotView : .command)
     let toolchain = try Project.ToolchainDigests(compiler: .init(repeating: 1, count: 32),
                                                  runtime: .init(repeating: 2, count: 32))
     return try selected.makeSession(sources: files, resources: [input], configuration: flags,
@@ -184,4 +185,102 @@ private func command(_ data: [UInt8], _ body: String = main, provider: String = 
             Issue.record("used an imported text property hidden by \(declaration)")
         } catch is CompilerDiagnostic {}
     }
+}
+
+private let window = """
+    import SwiftUI
+    @main struct Reader: App { var body: some Scene { WindowGroup { Book() } } }
+    """
+
+private func book(_ content: String = "Text(Chapter.heading)", property: String = "") -> String {
+    """
+    import SwiftUI
+    import Reading
+    struct Book: View {
+        \(property)
+        var body: some View { \(content) }
+    }
+    """
+}
+
+@Test func snapshotTextUsesBundleBytes() throws {
+    for flags in [Configuration(typeChecking: .explicit), Configuration(typeChecking: .fast)] {
+        let original = Array("**Book**".utf8)
+        var first = try command(original, book(), extra: window, flags: flags, view: true)
+        let built = try first.compile()
+        #expect(built.modules.map(\.name) == ["Reading", "App"])
+        var warm = try command(original, book("Text(verbatim: Chapter.heading)"),
+                               cache: built.dependencies, extra: window, flags: flags, view: true)
+        let hit = try warm.compile()
+        #expect(hit.reusedDependencies == ["Reading"])
+        #expect(hit.bytes == built.bytes)
+        for bytes: [UInt8] in [[], [0, 65, 0], Array("📚 e\u{301}\n".utf8), [255]] {
+            var edited = try command(bytes, book(), cache: built.dependencies, extra: window, flags: flags, view: true)
+            var fresh = try command(bytes, book(), extra: window, flags: flags, view: true)
+            let result = try edited.compile()
+            #expect(result.reusedDependencies.isEmpty)
+            #expect(result.bytes != built.bytes)
+            #expect(try fresh.compile().bytes == result.bytes)
+        }
+        var missing = try command([65], book(), name: "Other.txt", extra: window, flags: flags, view: true)
+        var fallback = try command(Array("Unknown".utf8), book(), extra: window, flags: flags, view: true)
+        #expect(try missing.compile().bytes == fallback.compile().bytes)
+    }
+}
+
+@Test func snapshotTextChecksScopeAndRecovers() throws {
+    var project = try command([65], book(), extra: "import Reading\n" + window, view: true)
+    let original = try project.compile()
+    let path = "Sources/App/Screen.swift"
+    for bad in [
+        book().replacingOccurrences(of: "import Reading", with: ""),
+        book("Text(Chapter.absent)"), book("Text(Chapter.heading.uppercased())"),
+        book(property: "@State private var Chapter = 0"),
+        book("GeometryReader { Chapter in Text(Chapter.heading) }"),
+        book("Text(Reader.heading)"), book("Text(Book.heading)"),
+    ] {
+        try project.update(.init(name: path, source: bad), in: "App")
+        #expect(throws: CompilerDiagnostic.self) { try project.compile() }
+        #expect(project.lastSuccessfulBuild?.bytes == original.bytes)
+    }
+    try project.update(.init(name: path, source: book()), in: "App")
+    #expect(try project.compile().bytes == original.bytes)
+    for name in ["Reader", "Book", "Text"] {
+        let local = book("Text(\(name).heading)")
+        let provider = chapter.replacingOccurrences(of: "Chapter", with: name)
+        var shadowed = try command([65], local, provider: provider, extra: window, view: true)
+        do {
+            _ = try shadowed.compile()
+            Issue.record("bound a shadowed namespace")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.message.contains("shadowed text namespace"))
+        }
+    }
+}
+
+@Test func snapshotProviderEditRebindsScreen() throws {
+    var project = try command([255], book(), extra: window, view: true)
+    let original = try project.compile()
+    let changed = chapter.replacingOccurrences(of: "Unknown", with: "Changed")
+    try project.update(.init(name: page, source: changed), in: "Reading")
+    let next = try project.compile()
+    var cold = try command([255], book(), provider: changed, extra: window, view: true)
+    #expect(next.bytes != original.bytes)
+    #expect(try next.bytes == cold.compile().bytes)
+    let broken = changed.replacingOccurrences(of: "return title", with: "return title.uppercased()")
+    try project.update(.init(name: page, source: broken), in: "Reading")
+    #expect(throws: CompilerDiagnostic.self) { try project.compile() }
+    #expect(project.lastSuccessfulBuild?.bytes == next.bytes)
+    try project.update(.init(name: page, source: chapter), in: "Reading")
+    #expect(try project.compile().bytes == original.bytes)
+}
+
+@Test func snapshotImportedTextBounds() throws {
+    var edge = try command(.init(repeating: 65, count: 32_768), book(), extra: window, view: true)
+    _ = try edge.compile()
+    var tooLong = try command(.init(repeating: 65, count: 32_769), book(), extra: window, view: true)
+    #expect(throws: CompilerDiagnostic.self) { try tooLong.compile() }
+    let twice = book("VStack { Text(Chapter.heading); Text(Chapter.heading) }")
+    var tooMany = try command(.init(repeating: 65, count: 24_576), twice, extra: window, view: true)
+    #expect(throws: CompilerDiagnostic.self) { try tooMany.compile() }
 }

@@ -142,7 +142,11 @@ struct ViewBody {
     private var states: [String: UInt64] = [:]
     private var slots: [String: Int] = [:]
 
-    init(tree: FileTree, index: ValueIndex) {
+    private let importedText: [BundleTextModule]
+
+    init(tree: FileTree, index: ValueIndex, viewText: [BundleTextModule] = []) {
+        let imports = Set(tree.moduleImports.map(tree.text))
+        importedText = viewText.filter { imports.contains($0.target) }
         self.tree = tree
         self.index = index
         if let live = tree.liveView, live.snapshot { snapshot = SnapshotPlan(live, file: tree.file) }
@@ -273,6 +277,24 @@ struct ViewBody {
             throw error(id, "expected a literal size")
         }
         return try tree.literal(literal, .f64, negative: negative, target: index.target).1
+    }
+
+    private mutating func importedString(_ id: NodeID) throws {
+        guard let base = tree.children(id).first, tree[base].kind == .reference else {
+            throw error(id, "expected a text namespace")
+        }
+        let owner = tree.text(base), name = tree.text(id)
+        guard let live = tree.liveView, !live.reservedNames.contains(owner),
+              !tree.moduleImports.contains(where: { tree.text($0) == owner }),
+              inputs[owner] == nil, constants[owner] == nil, geometry != owner, item?.parameter != owner else {
+            throw error(base, "cannot resolve shadowed text namespace '\(owner)'")
+        }
+        let matches = importedText.filter { $0.members.contains { $0.owner == owner } }
+        guard matches.count == 1,
+              let member = matches[0].members.first(where: { $0.owner == owner && $0.name == name }) else {
+            throw error(id, "expected one directly imported text property '\(owner).\(name)'")
+        }
+        try bytes(member.bytes, at: id)
     }
 
     private mutating func literal(_ id: NodeID) throws {
@@ -1173,6 +1195,11 @@ struct ViewBody {
                 try call(.text, 1)
             } else if tree[text].kind == .reference, let stored = constants[tree.text(text)] {
                 try literal(stored)
+                try call(.text, 1)
+            } else if tree[text].kind == .member, !importedText.isEmpty {
+                // Text(String) displays the value verbatim, including any
+                // Markdown delimiters. It is never a localized literal key.
+                try importedString(text)
                 try call(.text, 1)
             } else {
                 try literal(text)
