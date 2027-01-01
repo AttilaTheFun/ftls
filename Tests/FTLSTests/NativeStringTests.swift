@@ -2760,6 +2760,66 @@ func singleStringErrorAndProtocolResults(_ optimize: Bool) throws {
     #expect(throws: CompilerDiagnostic.self) { try noRuntime.compile(failures, to: target) }
 }
 
+@Test func errorWithStringAndArray() throws {
+    let source = """
+        public enum RequestError: Error, Equatable, Sendable {
+            case unavailable
+            case details(String)
+            case missing
+            case rejected([String])
+        }
+        public enum Problem: Error, Equatable, Sendable {
+            case names([String])
+            case reason(String)
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible),
+                            module: NativeModule("Transport", runtime: true))
+    var session = compiler.makeSession()
+    let target = Target.arm64(.linux)
+    session.update(SourceFile(name: "Failure.swift", source: source))
+    let result = try session.compile(to: target)
+    let symbols = String(decoding: result.bytes, as: UTF8.self)
+    #expect(symbols.contains("$s9Transport12RequestErrorOs0C0AAMc"))
+    #expect(!symbols.contains("$s9Transport12RequestErrorOs5ErrorAAMc"))
+    #expect(symbols.contains("$s9Transport7ProblemOs5ErrorAAMc"))
+    #expect(symbols.contains("$sSSN"))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 140)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("case `rejected`([Swift.String])"))
+    #expect(declarations.contains("case `names`([Swift.String])"))
+    #expect(declarations.contains("Swift.Equatable, Swift.Error, Swift.Sendable"))
+    let data = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (from, to) in [
+        ("\"version\":140", "\"version\":125"),
+        ("\"kinds\":[0,4,0,9]", "\"kinds\":[0,4,0,5]"),
+        ("\"kinds\":[9,4]", "\"kinds\":[9,9]"),
+        ("\"stringError\":true", "\"stringError\":false"),
+    ] {
+        let changed = data.replacingOccurrences(of: from, with: to)
+        #expect(changed != data)
+        let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    }
+    for type in ["[Int]", "[String]?", "[String?]", "[String:String]", "[RequestError]", "String"] {
+        let edit = source.replacingOccurrences(of: "[String]", with: type)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(edit, to: target) }
+    }
+    for edit in [
+        source.replacingOccurrences(of: "missing", with: "missing([String])"),
+        source.replacingOccurrences(of: "rejected([String])", with: "rejected(names: [String])"),
+        source + "\npublic func echo(_ value: RequestError) -> RequestError { value }",
+        source + "\nextension RequestError { public var _code: Int { 3 } }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(edit, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    let plain = Compiler(module: NativeModule("Transport"))
+    #expect(throws: CompilerDiagnostic.self) { try plain.compile(source, to: target) }
+}
+
 @Test func nativeErrorWitnesses() throws {
     let source = """
         public struct Refusal: Error, Sendable, CustomStringConvertible {

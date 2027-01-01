@@ -2214,6 +2214,16 @@ func applicationSources() throws {
             case reason(String)
             case invalid
         }
+        public enum RequestError: Error, Equatable, Sendable {
+            case unavailable
+            case details(String)
+            case missing
+            case rejected([String])
+        }
+        public enum Problem: Error, Equatable, Sendable {
+            case names([String])
+            case reason(String)
+        }
         """
     let file = SourceFile(name: "Loader.swift", source: text)
     let native = NativeParser(), reference = SwiftSyntaxParser()

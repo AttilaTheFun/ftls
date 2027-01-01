@@ -182,9 +182,22 @@ struct ELFMetadata {
         return offset
     }
 
+    // Runtime collection operations use the metadata immediately before
+    // the shape argument as their element type. Recursive cases receive
+    // Self from Swift. An Array of String needs String metadata instead.
+    private mutating func payloadShape(_ layout: UnionLayout, register: Int, text: inout Bytes, strings: inout Bytes) {
+        if layout.stringArrayError {
+            let element = register - 1
+            let offset = cell("$sSSN", strings: &strings)
+            address(.metadata, offset, register: element, text: &text)
+            text.words(0xf9400000 | (element << 5) | element)
+        }
+        loadImmediate(layout.shape, register: register, text: &text)
+    }
+
     private mutating func unionWitnesses(_ layout: UnionLayout, getTag: Int, storeTag: Int,
                                          text: inout Bytes, strings: inout Bytes) -> Int {
-        if layout.stringError == true {
+        if layout.stringError == true && !layout.stringArrayError {
             return stringEnumWitnesses(emptyCount: layout.cases.count - 1, getTag: getTag, storeTag: storeTag,
                                        text: &text, strings: &strings)
         }
@@ -197,12 +210,12 @@ struct ELFMetadata {
         if packed { text.words(0x39404009, 0x12001529, 0x39004009) }
         text.words(0xd65f03c0)
         let destroy = text.count
-        if !packed { loadImmediate(layout.shape, register: 2, text: &text) }
+        if !packed { payloadShape(layout, register: 2, text: &text, strings: &strings) }
         tailCall(packed ? "ftls1_packed_destroy" : "ftls1_payload_destroy", text: &text, strings: &strings)
         var entries: [Int] = []
         for op in ["copy", "assign", "takeAssign"] {
             entries.append(text.count)
-            if !packed { loadImmediate(layout.shape, register: 3, text: &text) }
+            if !packed { payloadShape(layout, register: 3, text: &text, strings: &strings) }
             tailCall((packed ? "ftls1_packed_" : "ftls1_payload_") + op, text: &text, strings: &strings)
         }
         // Byte-tagged enums assign extra inhabitants from 255 down.
@@ -258,7 +271,11 @@ struct ELFMetadata {
         return offset
     }
 
-    private mutating func errorConformance(prefix: String, descriptor: Int, text: inout Bytes, strings: inout Bytes) {
+    private mutating func errorConformance(module: String, owner: String, prefix: String, descriptor: Int,
+                                           text: inout Bytes, strings: inout Bytes) throws {
+        guard let reference = SwiftSymbol.standardProtocol(module: module, owner: owner, name: "Error") else {
+            throw SourceFile(name: module, source: "").error(0, "unsupported Error conformance symbol")
+        }
         // Linux Swift uses these three Error witnesses. An Apple target
         // would also need the _getEmbeddedNSError witness. The defaults
         // accept the metadata, witness table and indirect self unchanged.
@@ -268,13 +285,14 @@ struct ELFMetadata {
             tailCall("$ss5ErrorPsE" + accessor, text: &text, strings: &strings)
             requirements.append(Witness("s5ErrorP" + accessor + "Tq", function: thunk))
         }
-        conformance("s5Error", prefix: prefix, descriptor: descriptor, requirements: requirements, strings: &strings)
+        conformance("s5Error", prefix: prefix, descriptor: descriptor, requirements: requirements, strings: &strings,
+                    reference: reference)
     }
 
     private mutating func unionEquality(_ layout: UnionLayout, module: String, prefix: String, descriptor: Int,
-                                       value: Int, text: inout Bytes, strings: inout Bytes) {
+                                       value: Int, text: inout Bytes, strings: inout Bytes) throws {
         let witness = text.count
-        if layout.stringError == true {
+        if layout.stringError == true && !layout.stringArrayError {
             // The indirect witness unpacks two pointers. Concrete equality
             // receives x0...x3 directly. Ignore the first word of empty cases.
             text.words(0xa9400c22, 0xa9400400)
@@ -286,7 +304,8 @@ struct ELFMetadata {
             conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
                 Witness("SQ2eeoiySbx_xtFZTq", function: witness)
             ], strings: &strings)
-            errorConformance(prefix: prefix, descriptor: descriptor, text: &text, strings: &strings)
+            try errorConformance(module: module, owner: layout.name, prefix: prefix, descriptor: descriptor,
+                                 text: &text, strings: &strings)
             return
         }
         // The indirect Equatable requirement already supplies Self in x2.
@@ -296,7 +315,7 @@ struct ELFMetadata {
             text.words(0xf9400042)
             tailCall("ftls1_packed_equal", text: &text, strings: &strings)
         } else {
-            loadImmediate(layout.shape, register: 3, text: &text)
+            payloadShape(layout, register: 3, text: &text, strings: &strings)
             tailCall("ftls1_payload_equal", text: &text, strings: &strings)
         }
         conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
@@ -314,6 +333,10 @@ struct ELFMetadata {
         let operands = layout.nestedType == nil ? "AC_ACtFZ" : "AE_AEtFZ"
         recordMethod(prefix + "21__derived_enum_equalsySb" + operands, start, text.count, strings: &strings)
         recordMethod(prefix + "2eeoiySb" + operands, start, text.count, strings: &strings)
+        if layout.stringArrayError {
+            try errorConformance(module: module, owner: layout.name, prefix: prefix, descriptor: descriptor,
+                                 text: &text, strings: &strings)
+        }
     }
 
     // Each stub supplies declaration-specific operands then tail calls
@@ -1223,7 +1246,7 @@ struct ELFMetadata {
             }
             parts[registrations].pointer(to: Section.descriptors.symbol, offset: descriptor)
             if let layout = type.union {
-                unionEquality(layout, module: module, prefix: prefix, descriptor: descriptor, value: value, text: &text, strings: &strings)
+                try unionEquality(layout, module: module, prefix: prefix, descriptor: descriptor, value: value, text: &text, strings: &strings)
                 continue
             }
             try enumEntries(type, module: module, value: value, raw: raw, cases: cases,
@@ -1308,7 +1331,7 @@ extension ELFMetadata {
     // in swift5_protocol_conformances must outlive the process's first cast.
     @discardableResult
     private mutating func conformance(_ name: String, prefix: String, descriptor: Int,
-                                      requirements: [Witness], strings: inout Bytes) -> Int {
+                                      requirements: [Witness], strings: inout Bytes, reference: String? = nil) -> Int {
         let ro = Section.descriptors.rawValue
         let cache = Section.caches.rawValue
         let proto = cell("$s" + name + "Mp", strings: &strings)
@@ -1329,7 +1352,7 @@ extension ELFMetadata {
         parts[ro].pointer(to: Section.caches.symbol, offset: parts[cache].data.count)
         parts[cache].data.zeroes(16 * 8)
         parts[Section.conformances.rawValue].pointer(to: Section.descriptors.symbol, offset: start)
-        globals.words(strings.string(prefix + name + "AAMc"), (Section.descriptors.index << 16) | (exported ? 0x311 : 0x211))
+        globals.words(strings.string(prefix + (reference ?? name) + "AAMc"), (Section.descriptors.index << 16) | (exported ? 0x311 : 0x211))
         globals.quads(start, parts[ro].data.count - start)
         return start
     }
@@ -3536,7 +3559,8 @@ extension ELFMetadata {
             ], strings: &strings)
         }
         if record.errorConformance == true {
-            errorConformance(prefix: prefix, descriptor: descriptor, text: &text, strings: &strings)
+            try errorConformance(module: module, owner: record.name, prefix: prefix, descriptor: descriptor,
+                                 text: &text, strings: &strings)
         }
         if record.customDescription == true {
             guard let descriptionGetter else {

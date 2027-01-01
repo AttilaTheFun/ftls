@@ -5,7 +5,7 @@ import FTLSCore
 // tag at byte 16. Single-String errors use String's extra inhabitants.
 struct UnionLayout: Codable, Equatable, Sendable {
     enum Kind: Int, Codable, Sendable {
-        case empty, flag, integer, real, text, list, map, optionalText, nested
+        case empty, flag, integer, real, text, list, map, optionalText, nested, stringArray
 
         func spelling(_ name: String) -> String {
             switch self {
@@ -15,6 +15,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
             case .real: return "Swift.Double"
             case .optionalText: return "Swift.String?"
             case .text: return "Swift.String"
+            case .stringArray: return "[Swift.String]"
             case .list: return "[`\(name)`]"
             case .map: return "[Swift.String: `\(name)`]"
             }
@@ -28,6 +29,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
             case .real: return "Sd"
             case .optionalText: return "SSSg"
             case .text: return "SS"
+            case .stringArray: return "SaySSG"
             case .list: return "SayACG"
             case .map: return "SDySSACG"
             }
@@ -62,6 +64,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
             case .scalar(.f64): result.append(.real)
             case .optional(.string): result.append(.optionalText)
             case .string: result.append(.text)
+            case .array(.string) where stringError: result.append(.stringArray)
             case .collection(let owner, let keyed) where owner == name: result.append(keyed ? .map : .list)
             default: return nil
             }
@@ -71,6 +74,7 @@ struct UnionLayout: Codable, Equatable, Sendable {
     }
 
     var optionalTexts: Bool { kinds.allSatisfy { $0 == .optionalText } }
+    var stringArrayError: Bool { stringError == true && kinds.contains(.stringArray) }
 
     var valid: Bool {
         if let labels {
@@ -91,8 +95,11 @@ struct UnionLayout: Codable, Equatable, Sendable {
               kinds.count == cases.count, cases.allSatisfy({ isIdentifier($0) && $0 != "_" }),
               Set(cases).count == cases.count else { return false }
         if stringError == true {
-            return (2...16).contains(cases.count) && kinds.filter { $0 != .empty } == [.text]
+            let payloads = kinds.filter { $0 != .empty }
+            return (2...16).contains(cases.count) &&
+                (payloads == [.text] || payloads == [.text, .stringArray] || payloads == [.stringArray, .text])
         }
+        guard !kinds.contains(.stringArray) else { return false }
         if twoPayloads { return true }
         guard (3...16).contains(cases.count) else { return false }
         return optionalTexts || (!kinds.contains(.optionalText) && kinds.contains(.empty) &&
@@ -122,7 +129,9 @@ struct UnionLayout: Codable, Equatable, Sendable {
         let shared = sharedEmptyTag
         return order.enumerated().reduce(0) { bits, entry in
             let kind: Kind = entry.offset == shared ? .integer : kinds[entry.element]
-            return bits | (kind.rawValue << (entry.offset * 4))
+            // The payload helpers receive String metadata for [String].
+            let code: Kind = kind == .stringArray ? .list : kind
+            return bits | (code.rawValue << (entry.offset * 4))
         }
     }
 

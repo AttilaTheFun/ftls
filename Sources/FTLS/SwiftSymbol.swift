@@ -514,6 +514,15 @@ public enum SwiftSymbol {
         return "$s" + context + type + "PAAE" + name + suffix + (getter ? "vg" : "yF")
     }
 
+    static func standardProtocol(module: String, owner: String, name: String) -> String? {
+        var words = Words()
+        guard words.encode(module) != nil else { return nil }
+        for part in owner.split(separator: ".") {
+            guard words.encode(String(part)) != nil else { return nil }
+        }
+        return words.encode(name).map { "s" + $0 }
+    }
+
     static func enumContext(module: String, name: String) -> String? {
         var words = Words()
         return enumContext(module: module, name: name, words: &words)

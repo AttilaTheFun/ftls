@@ -6516,3 +6516,48 @@ drivers and both Wasm package checks passed. The rebase changed only
 the Bazel interface cache and added the independent sign-in check
 to the tested source tree. The linked checks above ran again on
 the rebased tree.
+
+### Linked AgentServerError
+
+An Error enum can carry one String case and one [String] case in
+either declaration order, with or without empty cases. The Swift
+cross-link checks cover the 17-byte value, 24-byte stride, optional
+layout, associated values, equality across cases and a round trip
+through throw and catch. The interface version for this shape is 140.
+
+One limit from the previous step remains. A stock sibling primary
+omitting an empty or nonempty [String] initializer default looks
+for a hidden generator that FTLS does not emit. FolderListing
+uses a Bool default. Run the [sibling test](Tools/CheckArrayDefaults.swift)
+from the root with
+`swift Tools/CheckArrayDefaults.swift .build/debug/swiftc`.
+Stock linked and ran. The mixed link reproduced exactly the two
+missing array symbols for Selection and Batch with Swift 5 and 6,
+both unoptimized and optimized, with the runtime linked.
+
+At Visor `a382febf` on Linux ARM64, VisorClient moved from seven to
+eight FTLS files out of 69. VisorHeadless moved from 164 to 165
+implementations (one synthesized) and four descriptor-only files out
+of 348. Stock Swift emitted nine binary modules and linked the app.
+
+All six strong definitions matched stock. AgentServerConnection refers
+to the metadata and Equatable conformance. AccountAuthenticator uses
+the metadata and Error conformance. The mixed link has no separate
+AgentServerError primary or VisorClient archive.
+
+The relink reproduced all 184 application objects and both executables.
+The first observations matched on 17 of 18 fixtures, down from 18 on
+the same binaries. Only `inspector-container` differed. The mixed
+response lacked “Waiting for approval” (hash prefix `193fc042`).
+All 18 settled screens and 12 named phases matched. In a separate
+control, 24 fresh stock processes followed by 24 fresh mixed processes
+each returned the other response (`3d5fc4ee`) on their first read.
+The first-read difference remains open.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+All 34 argument rows matched. SwiftPM passed 319 compiler, ten inventory
+and 81 differential tests. The parsers agreed on all 169 original
+sources. Both Bazel configurations, the persistent worker, both
+correctness drivers and both Wasm package checks passed before
+rebasing the interface cache and adding standalone checks.
+The link, app tests and screens above were verified after the rebase.
