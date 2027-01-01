@@ -358,6 +358,8 @@ struct StringWitness {
 /// a Boolean produced by a short-circuiting conditional.
 enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
+    /// One checked field of an immutable indirect Swift record.
+    case borrowedLoad(Scalar, offset: Int)
     /// Invoke the owned (code, context) pair and release its context.
     case optionalCallback(release: Int)
     case callRecordCallback

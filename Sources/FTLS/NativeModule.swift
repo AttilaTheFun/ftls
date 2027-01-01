@@ -1639,6 +1639,11 @@ extension Index {
                     declarations[slot].hidden = true
                     continue
                 }
+                if let predicate = values?.functions[slot].importedPredicate {
+                    declarations[slot].linkName = predicate.symbol
+                    declarations[slot].hidden = true
+                    continue
+                }
                 if let plan = values?.functions[slot].installer {
                     declarations[slot].linkName = plan.symbol
                     actorInstallers.append(plan.declaration)

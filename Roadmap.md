@@ -130,7 +130,7 @@ in the front end against the original source files.
    [HTTP defaults](Progress.md#visorhttpservice-defaults),
    [VisorNotificationHandler](Progress.md#linked-visornotificationhandler)
    and [VisorHost](Progress.md#all-visorservices-implementations-on-ftls)
-   bring the application to 172 implementations (one synthesized)
+   bring the application to 173 implementations (one synthesized)
    plus four descriptor-only files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
    exercise one-word storage, strong fields and destruction in a
    stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)
@@ -154,6 +154,8 @@ in the front end against the original source files.
    complete VisorServices. The configured Isomer facade supplies the
    [forwarded property](Progress.md#forward-isolated-static-text-properties)
    in [VisorPasteboard](Progress.md#linked-visorpasteboard).
+   [Predicates on imported records](Progress.md#linked-transcriptentry-predicate)
+   cover a VisorClient extension on VisorProtocol.
    Move on to MessageCache and the remaining
    VisorClient and VisorUI sources. All 28 classes in the
    audited build are final, so defer subclass dispatch.

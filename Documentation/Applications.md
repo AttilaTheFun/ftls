@@ -609,6 +609,20 @@ ConnectionCodeSection, DeviceKeySection, ProjectSettingsView,
 SessionInspector and VisorRootView call the setter. These checks identify
 linked code. The headless test does not exercise a system clipboard.
 
+### Transcript entries in VisorClient
+
+Use the [VisorPasteboard overlay](#visorpasteboard) above. In the
+VisorClient action check for `TranscriptEntry+ToolCall.swift` and
+the interface from VisorProtocol. The link must have no stock primary
+for this extension. Run `readelf -Ws` on the FTLS object to check
+the global hidden definition of `TranscriptEntry.isToolCall`. In
+`AgentServerConnection+Earlier.swift.o`, check `readelf -Wr` for
+one AArch64 call and one absolute 64-bit key-path reference to the
+getter. Stock also emits a property descriptor. Neither relocation
+uses it. Compare calls with a stock client using both a direct read
+and `allSatisfy(\.isToolCall)` for every role with empty and
+nonempty text, activities and images.
+
 ### MessageCache and VisorUI
 
 For the [SubSessionRoute build](../Progress.md#linked-subsessionroute)

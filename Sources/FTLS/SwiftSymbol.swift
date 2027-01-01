@@ -149,6 +149,14 @@ public enum SwiftSymbol {
         return symbol
     }
 
+    static func importedBoolGetter(origin: String, owner: String, module: String, name: String) -> String? {
+        var words = Words()
+        guard origin != module, [origin, owner, module, name].allSatisfy({ isIdentifier($0) && $0 != "_" }),
+              let defining = words.encode(origin), let record = words.encode(owner),
+              let extending = words.encode(module), let property = words.encode(name) else { return nil }
+        return "$s" + defining + record + "V" + extending + "E" + property + "Sbvg"
+    }
+
     static func recordMember(module: String, owner: String, member: WordRecord.Member) -> String? {
         let owner = member.arrayExtension && owner.hasPrefix("Array<") ? String(owner.dropFirst(6).dropLast()) : owner
         var words = Words()

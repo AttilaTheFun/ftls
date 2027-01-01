@@ -7170,3 +7170,39 @@ the browser's results and full memory for the Counter edit.
 
 All 40 focused package tests passed in isolation on the dependency
 reuse base. The next entry records the combined checks.
+
+### Linked TranscriptEntry predicate
+
+An internal Boolean getter can switch on a nested enum in an
+imported record. The ARM64 implementation borrows the receiver,
+reads fields at checked offsets from the defining module and
+short-circuits Boolean expressions. It accepts exhaustive, distinct
+cases and checks String and supported Array emptiness. Other cases
+receive diagnostics. No copy of the provider's metadata is emitted.
+
+The unchanged `TranscriptEntry+ToolCall.swift` moved VisorClient from
+10 to 11 of 69 sources. The headless build links 173 implementations
+(one synthesized) plus four descriptor-only files out of 348. The
+stock caller in `AgentServerConnection+Earlier.swift` retains one
+direct call and one key-path relocation to the hidden getter. The
+mixed link omits stock's unused property descriptor. A separate
+Swift 5 and 6 check at both optimization levels exercised direct and
+key-path reads, array predicates and mutation on a copy. All 16
+combinations agreed on 405 inputs.
+
+The executable linked six FTLS and 171 stock application objects.
+Stock Swift emitted all nine binary modules, three from FTLS
+interfaces, and linked the executable. Only the VisorClient object
+changed among the 177 retained paths. All 34 argument rows matched.
+The first reads matched on 17 of 18 screens. For sign-in the stock
+build opened on the alert. The mixed build showed chat first, then
+the same alert on read two. All 18 settled screens and 12 named
+phases matched.
+
+Both builds ran 83 tests, passed 83, skipped the same 12 and failed none.
+The linked run used the predicate change on the dependency reuse base,
+before the independent manifest change. Its 368 compiler, eleven inventory
+and 89 differential tests passed. Together the changes passed 372 compiler,
+eleven inventory and 89 differential tests, both correctness drivers,
+both Bazel suites, the persistent worker, both Wasm package checks
+and Chromium. Both parsers agreed on 177 original Visor files.

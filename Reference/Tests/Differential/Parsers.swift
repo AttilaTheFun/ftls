@@ -2799,3 +2799,46 @@ func applicationSources() throws {
     let right = try Compiler(parser: reference, module: module).compile(sources: [file], to: .arm64(.linux))
     #expect(left.bytes == right.bytes)
 }
+
+@Test func importedPredicateParsing() throws {
+    let schema = SourceFile(name: "Packet.swift", source: """
+        public struct Packet: Codable, Hashable, Sendable {
+            public enum Kind: String, Codable, Sendable { case notice, data, end }
+            public var name: String
+            public var kind: Kind
+            public var messages: [String]
+            public var hint: String?
+            public var pinned: Bool
+
+            public init(name: String, kind: Kind, messages: [String], hint: String?, pinned: Bool) {
+                self.name = name
+                self.kind = kind
+                self.messages = messages
+                self.hint = hint
+                self.pinned = pinned
+            }
+        }
+        """)
+    let source = SourceFile(name: "Check.swift", source: """
+        import StreamCore
+        extension Packet {
+            var isVisible: Bool {
+                switch self.kind {
+                case .data: !self.messages.isEmpty && (name.isEmpty || pinned)
+                case .notice: !self.name.isEmpty
+                case .end: false
+                }
+            }
+        }
+        """)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    #expect(try snapshot(native.parse(source)) == snapshot(reference.parse(source)))
+    var own = Compiler(parser: native, module: NativeModule("StreamCore", runtime: true)).makeSession()
+    own.update(schema)
+    _ = try own.compile(to: .arm64(.linux))
+    let metadata = own.moduleInterface
+    let module = NativeModule("StreamUI", dependencies: [try #require(metadata)], runtime: true)
+    let x = try Compiler(parser: native, module: module).compile(sources: [source], to: .arm64(.linux))
+    let y = try Compiler(parser: reference, module: module).compile(sources: [source], to: .arm64(.linux))
+    #expect(x.bytes == y.bytes)
+}

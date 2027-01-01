@@ -792,6 +792,13 @@ struct ARM64: ~Copyable {
                 else { code.access(reg, type, frame.local(i), load: false) }
             case .packed(let op): packed(op, body)
             case .call(let slot): call(slot)
+            case .borrowedLoad(let type, let offset):
+                let pointer = pop()
+                let byte = type == .u8 || type == .bool
+                let displacement = byte ? offset : offset / 8
+                let opcode: UInt32 = byte ? 0x39400000 : 0xf9400000
+                code.rr(opcode | UInt32(displacement) << 10, register(stack.count, type), pointer)
+                push(type)
             case .optionalCallback(let release): optionalCallback(release: release)
             case .callRecordCallback: callRecordCallback()
             case .witnessBool(let slot, let layout): call(slot, witness: layout)
