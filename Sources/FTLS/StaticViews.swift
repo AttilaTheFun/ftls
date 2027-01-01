@@ -1,4 +1,4 @@
-import FTLSCore
+@_spi(PackageViews) import FTLSCore
 
 /// A separate front end for a restricted class of Isomer view bodies.
 /// Calls a versioned Swift runtime surface. No SwiftUI dependency in FTLS.
@@ -167,6 +167,19 @@ struct ViewBody {
         tree.file.error(Int(tree[id].offset), message)
     }
 
+    // Validate preview-only child views using normal call and builder
+    // rules. Each check gets its own snapshot. Share the expansion limit
+    // and the set of checked bodies, never layout, IDs or emitted records.
+    @inline(never)
+    private mutating func checkPreviews(_ calls: [NodeID]) throws {
+        for call in calls {
+            var trial = self
+            try trial.emit(call, depth: 0)
+            usedHelpers = trial.usedHelpers
+            helperCalls = trial.helperCalls
+        }
+    }
+
     mutating func lower(_ root: NodeID) throws -> Body {
         // Reject callbacks before expanding helpers or selecting records.
         // An unsupported callback must never disappear with its receiver.
@@ -202,6 +215,7 @@ struct ViewBody {
         for (slot, name) in (tree.viewBoolStates[root] ?? []).enumerated() {
             states[name] = UInt64(slot)
         }
+        if let calls = tree.liveView?.previewCalls, !calls.isEmpty { try checkPreviews(calls) }
         _ = try emit(view, depth: 0, viewport: true)
         if let live = tree.liveView {
             usedHelpers.formUnion(live.usedActionBodies)

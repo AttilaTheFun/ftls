@@ -370,9 +370,30 @@ still holds the previous image. Start a new session for a changed graph.
 
 For a [shared screen](Documentation/SharedViews.md), pass
 `product: .init(package: "demo", name: "Counter", target: "TapApp", kind: .snapshotView)`.
-The App and screen may share a file or occupy separate files. A
-read-only screen needs no state. An optional trailing `#Preview`
-must present the same root as the window.
+Put one `@main` App and its screen in one file or in separate files.
+Only its WindowGroup selects the live root. A read-only screen
+needs no state. Each file can end with one `#Preview { Card() }`
+or `#Preview("Name") { NavigationStack { Card() } }`. A preview
+can also occupy its own file with `import SwiftUI`. Use a plain
+name and a zero-argument local view. FTLS checks this syntax and
+the view body without expanding a macro or displaying the preview.
+Other scene shapes, preview arguments and traits are unsupported.
+
+The snapshot parser uses these answers on Wasm. A companion with
+no active declarations other than imports may only use the first
+two rows. Conditions allow parentheses, `!`, `&&` and `||`.
+
+| Test | Answer |
+| --- | --- |
+| `os(Name)` | True for WASI. False for Linux, Windows, macOS, iOS, tvOS, watchOS, visionOS, Android, FreeBSD and OpenBSD. |
+| `canImport(Name)` | True for Swift, SwiftUI and directly selected library dependencies. False for other simple names. |
+| `arch(Name)` | True for wasm32 only. |
+| Bare flag or Boolean | True for SWIFT_PACKAGE and true. False for false and other flags. |
+
+An unlisted OS cannot justify omitting a companion. In a file
+with active declarations it compares unequal to WASI. There is no
+SDK search, version comparison or module loading in these tests.
+
 The screen can import a direct library dependency and use a public unary
 function in a scalar button action. Only memory, the plan and the actions
 are visible to the host. The [browser Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages)

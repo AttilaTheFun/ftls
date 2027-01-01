@@ -727,6 +727,39 @@ struct Scoreboard: View {
                 const {wasm:minimum} = await compiler.compileProduct(app, chosen, files);
                 check(plain.length === minimum.length && plain.every((value,i) => minimum[i] === value));
 
+                // The app entry chooses the launch screen. A local view used
+                // only by a preview must still have a valid body.
+                const launch = 'import SwiftUI\n@main struct Book: App {\n' +
+                    '    var body: some Scene { WindowGroup { Page() } }\n}';
+                const book = 'import SwiftUI\nstruct Page: View { var body: some View { Text("Launch") } }\n' +
+                    'struct Sample: View { var body: some View { Text("Preview") } }';
+                const companion = '\n#Preview("Sample") { Sample() }';
+                const parts = [
+                    {path:"Sources/Screen/Views.swift", source:book + companion},
+                    {path:"Sources/Screen/App.swift", source:launch},
+                    {path:"Sources/Screen/Native.swift", source:"#if os(iOS)\nimport UIKit\n#endif"},
+                ];
+                const split = {...project, paths:parts.map(f => f.path), manifest:header +
+                    'let package = Package(name:"Book",products:[.executable(name:"Points",targets:["Screen"])],' +
+                    'targets:[.executableTarget(name:"Screen")])'};
+                const screen = await describe(split);
+                const shown = await module(split, screen, parts);
+                const launchText = new TextDecoder().decode(new Uint8Array(shown.memory.buffer,16384,shown.ftls_plan3()));
+                check(launchText.includes("Launch") && !launchText.includes("Preview"));
+                const a = await compiler.compileProduct(split, screen, parts);
+                parts[0].source = book.replace("Preview", "Other");
+                parts[1].source = launch + companion;
+                const b = await compiler.compileProduct(split, screen, parts.slice().reverse());
+                check(a.wasm && b.wasm && a.wasm.length === b.wasm.length && a.wasm.every((v,i) => b.wasm[i] === v));
+                parts[0].source = book.replace('Text("Preview")', "Bad()");
+                check((await refuse(compiler.compileProduct(split, screen, parts))).includes("Views.swift:3:"));
+                parts[0].source = book;
+                parts[1].source = launch + companion.replace("Sample()", "Missing()");
+                check((await refuse(compiler.compileProduct(split, screen, parts))).includes("App.swift:5:"));
+                parts[1].source = launch + companion;
+                const afterRefusal = await compiler.compileProduct(split, screen, parts);
+                check(a.wasm.length === afterRefusal.wasm.length && a.wasm.every((v,i) => afterRefusal.wasm[i] === v));
+
                 // Same root, order and paths. Only the direct edge changes.
                 const inputs = [
                     {path:"Sources/Base/F.swift", source:"public func base(_ n: Int32) -> Int32 { n + 2 }"},

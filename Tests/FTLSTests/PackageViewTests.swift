@@ -179,12 +179,15 @@ private func viewPackage(_ source: String = increment, entry: String = app,
         let entry = app.replacing("Taps()", with: root)
         var project = try viewPackage(entry: entry)
         let expected = try project.compile().bytes
+        let independent = navigation ? "Taps()" : "NavigationStack { Taps() }"
+        try project.update(.init(name: appPath, source: entry + "\n#Preview { \(independent) }"), in: "Counter")
+        #expect(try project.compile().bytes == expected)
         let preview = "\n#Preview { \(root) }"
         try project.update(.init(name: appPath, source: entry + preview), in: "Counter")
         #expect(try project.compile().bytes == expected)
         for invalid in [
             "#Preview { Other() }",
-            navigation ? "#Preview { Taps() }" : "#Preview { NavigationStack { Taps() } }",
+            "#Preview { NavigationStack { Unknown() } }",
             "#Preview { \(root); sideEffect() }", "#Preview { \(root) }\(preview)",
             "#Editor { \(root) }", "# Preview { \(root) }",
         ] {
@@ -226,4 +229,127 @@ private func viewPackage(_ source: String = increment, entry: String = app,
     try package.update(.init(name: path, source: bad), in: "Screen")
     #expect(throws: CompilerDiagnostic.self) { try package.compile() }
     #expect(package.lastSuccessfulBuild?.bytes == build.bytes)
+}
+
+private let childScreen = screen.replacing("VStack {", with: "VStack {\n            Badge()") + """
+
+    struct Badge: View {
+        var body: some View { Text("Local") }
+    }
+    """
+
+@Test func packagePreviewsDoNotChooseTheRoot() throws {
+    let path = "Sources/Counter/Preview.swift"
+    let preview = "\n#Preview(\"One badge\") { Badge() }"
+    let additional = "import SwiftUI" + preview
+    for reverse in [false, true] {
+        var package = try viewPackage(view: childScreen, reverse: reverse)
+        let expected = try package.compile()
+        #expect(expected.modules.last?.exports == ["memory", "ftls_plan3", "ftls_action3_0"])
+        try package.update(.init(name: viewPath, source: childScreen + preview), in: "Counter")
+        #expect(try package.compile().bytes == expected.bytes)
+        try package.update(.init(name: path, source: additional), in: "Counter")
+        #expect(try package.compile().bytes == expected.bytes)
+        try package.update(.init(name: path, source: "import SwiftUI\n#Preview { Taps() }"), in: "Counter")
+        #expect(try package.compile().bytes == expected.bytes)
+        try package.remove(appPath)
+        let entry = app.replacing("import SwiftUI\n", with: "")
+        for source in [childScreen + "\n" + entry, childScreen.replacing("struct Taps:", with: entry + "\nstruct Taps:")] {
+            try package.update(.init(name: viewPath, source: source), in: "Counter")
+            #expect(try package.compile().bytes == expected.bytes)
+        }
+    }
+}
+
+@Test func previewOnlyViewsAreCheckedSeparately() throws {
+    let helpers = """
+
+        struct Local: View {
+            var body: some View { Caption() }
+        }
+        struct Caption: View {
+            var body: some View { Text("Preview") }
+        }
+        """
+    let preview = "\n#Preview { Local() }"
+    for inApp in [false, true] {
+        var package = try viewPackage()
+        let launch = try package.compile()
+        let source = screen + helpers + (inApp ? "" : preview)
+        if inApp { try package.update(.init(name: appPath, source: app + preview), in: "Counter") }
+        try package.update(.init(name: viewPath, source: source), in: "Counter")
+        #expect(try package.compile().bytes == launch.bytes)
+        for body in ["Unknown()", "Text(count)", "Local()", "Button(\"Act\") { count += 1 }"] {
+            let edit = source.replacing("Text(\"Preview\")", with: body)
+            try package.update(.init(name: viewPath, source: edit), in: "Counter")
+            do {
+                _ = try package.compile()
+                Issue.record("accepted preview body \(body)")
+            } catch let error as CompilerDiagnostic {
+                #expect(error.file == viewPath)
+            }
+            #expect(package.lastSuccessfulBuild?.bytes == launch.bytes)
+        }
+        try package.update(.init(name: viewPath, source: source.replacing("Preview\")", with: "Edited\")")), in: "Counter")
+        #expect(try package.compile().bytes == launch.bytes)
+        try package.update(.init(name: appPath, source: app), in: "Counter")
+        try package.update(.init(name: viewPath, source: screen + helpers), in: "Counter")
+        #expect(throws: CompilerDiagnostic.self) { try package.compile() }
+    }
+}
+
+@Test func packagePreviewFailuresKeepOriginalLocation() throws {
+    let path = "Sources/Counter/Preview.swift"
+    var package = try viewPackage(view: childScreen)
+    let bytes = try package.compile().bytes
+    for (line, suffix) in [
+        (3, "#Preview { Unknown() }"),
+        (3, "#Preview { Badge(text: \"x\") }"),
+        (3, "#Preview { Taps(); Badge() }"),
+        (3, "#Preview(\"Title\", traits: .landscapeLeft) { Badge() }"),
+        (3, "#Preview(makeName()) { Taps() }"),
+        (3, "#Other { Taps() }"),
+        (4, "#Preview { Badge() }\n#Preview { Taps() }"),
+        (4, "#Preview { Badge() }\nfunc hidden() {}"),
+        (4, "#Preview {\n    sideEffect()\n}"),
+        (5, "#Preview {\n    Taps()\n    sideEffect()\n}"),
+    ] {
+        let text = "// Preview\nimport SwiftUI\n" + suffix
+        try package.update(.init(name: path, source: text), in: "Counter")
+        do {
+            _ = try package.compile()
+            Issue.record("accepted \(text)")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.file == path)
+            #expect(issue.line == line, "\(issue)")
+        }
+        #expect(package.lastSuccessfulBuild?.bytes == bytes)
+    }
+    try package.update(.init(name: path, source: "import SwiftUI\n#Preview { Badge() }"), in: "Counter")
+    #expect(try package.compile().bytes == bytes)
+}
+
+@Test func packageInactiveSnapshotSources() throws {
+    let path = "Sources/Counter/Platform.swift"
+    var package = try viewPackage()
+    let expected = try package.compile().bytes
+    for condition in ["os(iOS)", "!os(WASI)", "canImport(Missing)",
+                      "!(canImport(Swift) && canImport(SwiftUI) && canImport(Rules))"] {
+        let file = "#if \(condition)\nimport UIKit\nstruct NativeOnly {}\n#endif"
+        try package.update(.init(name: path, source: file), in: "Counter")
+        #expect(try package.compile().bytes == expected)
+    }
+    for condition in ["os(WASI)", "canImport(SwiftUI)", "!SWIFT_PACKAGE", "SWIFT_PACKAGE && os(iOS)",
+                      "os(Imaginary)", "arch(arm64)", "false", "CUSTOM", "swift(>=6)", "canImport(A.B)"] {
+        let file = "// native\n#if \(condition)\nimport UIKit\n#endif"
+        try package.update(.init(name: path, source: file), in: "Counter")
+        do {
+            _ = try package.compile()
+            Issue.record("unexpected omission for \(condition)")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.file == path)
+            #expect(issue.line == (condition == "os(WASI)" || condition == "canImport(SwiftUI)" ? 3 : 2))
+        }
+        #expect(package.lastSuccessfulBuild?.bytes == expected)
+    }
 }
