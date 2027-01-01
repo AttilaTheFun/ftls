@@ -6936,3 +6936,34 @@ SwiftPM passed 346 compiler, ten inventory and 86 differential tests.
 The parsers agreed on all 174 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Link a package command with stdout
+
+Select `.command` in Swift or `"command"` in the browser.
+FTLS links a scalar main.swift with its package libraries and
+exports memory and _start. The linker reads the root syntax before
+assigning call indices and reuses it for type checking. A silent
+command needs no imports. A printing command imports only fd_write.
+
+For static text and the line ending the 65,504-byte maximum is
+inclusive. Reserve twelve bytes per signed 32-bit integer including
+the line ending. The first extra byte produced a diagnostic and
+left the previous build intact. The stock command and guest agreed
+on all bytes at the limit. Empty, comment-only and declaration-only
+programs compiled. An invalid unused body was refused.
+
+Shaker's two-target Report produced the same 500-byte guest in
+native FTLS and Chromium. The unmodified program printed -14 and 7.
+An edit to the library changed these to -9 and 5. A broken edit
+produced a diagnostic and restoring the source recovered identical
+bytes. Chromium, Node and WasmKit ran the commands. The hosts tested
+short writes, and the correctness driver also checked errors,
+over-reporting, zero progress, re-entry and exhausted fuel.
+
+The original Command Line Tool still stops at readLine on line 2.
+No stdin, arguments, environment or filesystem are available.
+
+SwiftPM passed 351 compiler, ten inventory and 86 differential
+tests. The parsers agreed on 174 selected Visor sources. Both
+Bazel tests, the persistent worker, both correctness drivers,
+both Wasm package checks and the Chromium suite passed.

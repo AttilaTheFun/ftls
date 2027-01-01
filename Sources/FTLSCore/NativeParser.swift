@@ -1,6 +1,9 @@
 /// Streaming parser for the FTLS language subset.
 public struct NativeParser: SourceParser {
-    public init() {}
+    private let command: Bool
+
+    public init() { command = false }
+    @_spi(PackageCommands) public init(command: Bool) { self.command = command }
 
     public func parse(_ file: SourceFile) throws -> FileTree {
         var source = file.source
@@ -9,7 +12,7 @@ public struct NativeParser: SourceParser {
         }
         return try source.withUTF8 { bytes in
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
-            try parser.parse()
+            try parser.parse(command: command)
             parser.tree.directives = parser.lexer.directives
             return parser.tree
         }
@@ -60,9 +63,16 @@ struct Parser: ~Copyable {
         return result
     }
 
-    mutating func parse() throws {
+    mutating func parse(command: Bool = false) throws {
+        if command { tree.needsValues = true }
         try advance()
         while token.kind != .end {
+            if command {
+                if token.text == "print" { return try parseCommandOutput() }
+                guard ["func", "public", "import"].contains(token.text) else {
+                    throw error("expected imports, scalar functions or top-level print calls in this command")
+                }
+            }
             var mainActor: Int?, entry: Int?
             var observable: (String, Int)?
             while token.text == "@" {
@@ -97,6 +107,7 @@ struct Parser: ~Copyable {
                 continue
             }
             let isPublic = try take("public")
+            if command && isPublic && token.text != "func" { throw error("expected a public function") }
             let limited = !isPublic && (token.text == "private" || token.text == "fileprivate")
             if limited {
                 try advance()

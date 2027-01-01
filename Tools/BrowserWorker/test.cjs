@@ -705,7 +705,7 @@ struct Scoreboard: View {
                 for (const change of [
                     {paths:paths.slice(1)}, {paths:[...paths, paths[1]]}, {paths:Array(65).fill(paths[0])},
                     {manifest:manifest.padEnd(65537)}, {manifest:"x".repeat(524289)}, {files},
-                    {output:"command"}, {identity:""}, {manifest:manifest + "\n#if os(macOS)\n#endif"},
+                    {output:"archive"}, {identity:""}, {manifest:manifest + "\n#if os(macOS)\n#endif"},
                 ]) await refuse(compiler.describeProduct({...project,...change}));
                 const unsupported = manifest.replace("products:", "platforms: compute(), products:");
                 const message = await refuse(compiler.describeProduct({...project, manifest:unsupported}));
@@ -747,6 +747,45 @@ struct Scoreboard: View {
                 const lib = await module(library, indirect, inputs);
                 check(Object.keys(lib).join() === "result" && lib.result(4) === 17 && lib.result(-2) === -1);
                 check((await module(direct, both, inputs)).result(8) === 29);
+
+                const report = [
+                    {path:"Sources/ScoreApp/main.swift", source:
+                        'import Rules\nprint("Points 🧮")\nprint(score(-5))\nprint(score(2))'},
+                    {path:"Sources/Rules/Rule.swift", source:"public func score(_ a: Int) -> Int { a * 3 + 1 }"},
+                ];
+                const tool = {...project, output:"command",
+                    paths:["Tests/Specs/Test.swift", ...report.map(file => file.path)]};
+                const command = await describe(tool);
+                check(command.output === "command");
+                await refuse(compiler.compileProduct(tool, {...command,output:"snapshot"}, report));
+                const product = await compiler.compileProduct(tool, command, report);
+                check(product.wasm, product.diagnostic);
+                const image = await WebAssembly.compile(product.wasm);
+                const imports = WebAssembly.Module.imports(image);
+                check(imports.length === 1 && imports[0].module === "wasi_snapshot_preview1" &&
+                      imports[0].name === "fd_write" && imports[0].kind === "function");
+                const stdout = [];
+                function write(fd, ptr, count, out) {
+                    const data = new DataView(guest.memory.buffer);
+                    check(fd === 1 && count === 1 && data.byteLength === 65536);
+                    const start = data.getUint32(ptr,true), n = Math.min(2,data.getUint32(ptr+4,true));
+                    check(n > 0 && stdout.length + n <= 65504);
+                    stdout.push(...new Uint8Array(data.buffer,start,n));
+                    data.setUint32(out,n,true);
+                    return 0;
+                }
+                const guest = new WebAssembly.Instance(image,{wasi_snapshot_preview1:{fd_write:write}}).exports;
+                check(Object.keys(guest).join() === "memory,_start");
+                guest._start();
+                check(new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(stdout)) === "Points 🧮\n-14\n7\n");
+                report[0].source = "import Rules\n";
+                const silent = await compiler.compileProduct(tool, command, report);
+                check(silent.wasm, silent.diagnostic);
+                const quietModule = await WebAssembly.compile(silent.wasm);
+                check(WebAssembly.Module.imports(quietModule).length === 0);
+                new WebAssembly.Instance(quietModule).exports._start();
+                report[0].source += "\nprint(CommandLine.arguments.count)";
+                check((await refuse(compiler.compileProduct(tool, command, report))).includes("main.swift"));
             } finally { compiler.close(); }
         }, project);
         console.log("Product descriptions, direct edges, linked library, snapshot edits and recovery passed.");

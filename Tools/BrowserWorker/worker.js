@@ -151,7 +151,7 @@ function productPacket(request) {
     const keys = ["version", "identity", "product", "output"];
     function header(value, extra) {
         record(value, [...keys, ...extra]);
-        check(value.version === 1 && (value.output === "library" || value.output === "snapshot"));
+        check(value.version === 1 && ["library","snapshot","command"].includes(value.output));
         add("1"); add(value.identity); add(value.product); add(value.output);
     }
     const {project, describe, selection, files, options} = request;

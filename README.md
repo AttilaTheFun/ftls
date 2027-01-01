@@ -224,9 +224,9 @@ Pass the complete path inventory under Sources and Tests, including
 unselected products and tests. The host controls access and must verify
 that inventory. Request bytes only for the chosen closure. Use the host's
 package identity, which can differ from the package display name.
-Inspect `products` to see which targets each product needs. An executable
-can be selected for a snapshot attempt. Describing a command does not
-make its entry point runnable.
+Inspect `products` to see which targets each product needs. Select an executable
+as a SwiftUI snapshot or a [command](#run-a-package-command). Both
+paths check the entry point when compiling.
 
 This reader accepts the Swift tools header `// swift-tools-version: 6.2`,
 `import PackageDescription` and one literal `let package = Package(...)`.
@@ -280,9 +280,9 @@ if (selection) {
 }
 ```
 
-Choose `library` for linked Wasm that exports root functions, or
-`snapshot` for a supported SwiftUI executable. A library here does
-not produce a Swift module or an archive. The returned selection
+Choose `library` for linked Wasm that exports root functions,
+`snapshot` for a SwiftUI executable or `command` for main.swift.
+The library returns a complete Wasm image. The returned selection
 repeats the four identity fields and gives `targets` in build order,
 root last. Each has `name`, direct `dependencies` and `paths`.
 Before granting any text, compare the entire selection with your
@@ -380,6 +380,38 @@ accepts the same resolved targets through `compilePackage`.
 
 Run `swift run Benchmarks --wasm-package-only` to compare the
 [two-target package](Tests/WasmPackage) with stock Swift in Node.
+
+### Run a package command
+
+For an executable product, choose `kind: .command` in Swift or
+`output: "command"` in the browser. Use the same selection and file
+checks as for a library. Here main.swift calls a function in a
+direct dependency.
+
+```swift
+import Rules
+print("Points")
+print(score(-5))
+```
+
+Put any imports and scalar functions before the top-level statements.
+Only main.swift can have statements. Use at most 128 calls to `print`,
+each with one ordinary string literal or a supported Int expression.
+Int is signed 32-bit on wasm32. Each call appends LF. FTLS reserves
+the exact UTF-8 length plus LF for a literal and twelve bytes per Int.
+A reservation above 65,504 bytes fails compilation without truncation.
+A failed edit leaves the previous successful build available.
+
+Instantiate a fresh guest per run. The only exports are `memory`
+(one fixed 64 KiB page) and `_start` (no parameters or result).
+A printing command imports only `wasi_snapshot_preview1.fd_write`.
+A silent main.swift needs no imports. The guest writes one iovec
+at a time to descriptor 1. A host can accept part of it, even
+one byte. Collect bytes before decoding them as UTF-8. A nonzero
+errno, zero progress, an excessive byte count or a repeat call to
+`_start` traps. Stage output until a successful return if it must
+be shown atomically. The guest has no access to stdin, files,
+arguments, environment variables or clocks.
 
 ## Check integer contracts
 

@@ -1,4 +1,4 @@
-@_spi(PackageViews) import FTLSCore
+@_spi(PackageViews) @_spi(PackageCommands) import FTLSCore
 
 /// Compile one product of an already resolved Swift package. The host supplies
 /// target membership and file contents. No manifest or filesystem is accessed.
@@ -7,7 +7,7 @@ public struct WasmPackageSession: ~Copyable {
     /// A selected single-target product. The package identity, product
     /// name and resolved Swift module name need not match.
     public struct Product: Equatable, Sendable {
-        public enum Kind: Sendable { case library, snapshotView }
+        public enum Kind: Sendable { case library, snapshotView, command }
         public let package: String
         public let name: String
         public let target: String
@@ -41,8 +41,8 @@ public struct WasmPackageSession: ~Copyable {
 
     public struct Build: Sendable {
         public let product: Product
-        /// Dependency order, with the requested root last. Only the root's
-        /// public functions are exposed by the linked WebAssembly instance.
+        /// Dependency order, with the requested root last. A library exposes
+        /// only root functions. A command exposes memory and _start.
         public let modules: [Module]
         public let bytes: [UInt8]
     }
@@ -65,9 +65,8 @@ public struct WasmPackageSession: ~Copyable {
             throw Self.error("Wasm packages require a fuel budget for per-call metering and do not support batch adapters")
         }
         var configuration = configuration
-        // Snapshot actions initialize the fuel global on every host entry.
         // Compile all linked helpers against the same budget.
-        if product.kind == .snapshotView && configuration.wasmFuel == nil { configuration.wasmFuel = 1_000_000 }
+        if product.kind != .library && configuration.wasmFuel == nil { configuration.wasmFuel = 1_000_000 }
         var states: [String: State] = [:], owners: [String: String] = [:]
         for target in targets {
             let name = target.name
@@ -87,7 +86,7 @@ public struct WasmPackageSession: ~Copyable {
                     throw source.error(0, "duplicate package source")
                 }
             }
-            states[name] = try State(target, configuration)
+            states[name] = try State(target, configuration, command: product.kind == .command && name == product.target)
         }
         // Explicit stack so a deep dependency chain cannot exhaust a Wasm stack.
         var pending = targets.reversed().map { ($0.name, false) }
@@ -172,14 +171,28 @@ public struct WasmPackageSession: ~Copyable {
     public mutating func compile() throws -> Build {
         var definitions: [Declaration] = [], modules: [Module] = []
         var chunks: [[UInt8]] = []
+        var entry: CompilationSession.ParsedTarget?
+        var importCount = 0
+        if product.kind == .command {
+            let root = targets[product.target]!
+            if let cached = root.object?.command {
+                importCount = cached.importCount
+            } else {
+                let parsed = try root.session.parseWasmTarget()
+                importCount = WasmCommand.importCount(parsed.trees)
+                entry = parsed
+            }
+        }
         for name in order {
             try Task.checkCancellation()
             let target = targets[name]!
             var imports = WasmImports()
             for child in target.dependencies { imports[child] = targets[child]!.object!.exports }
-            let input = WasmEnvironment(module: name, first: definitions.count, imports: imports,
-                                        snapshot: product.kind == .snapshotView)
             let root = name == product.target
+            // WASI imports precede all definitions including the dependencies.
+            let first = definitions.count + importCount
+            let input = WasmEnvironment(module: name, first: first, imports: imports,
+                                        snapshot: product.kind == .snapshotView, command: root && product.kind == .command)
             if root && product.kind == .snapshotView {
                 let (values, metrics) = try target.snapshot(input, configuration)
                 guard let plan = values.snapshot else { throw Self.error("missing snapshot plan") }
@@ -191,16 +204,23 @@ public struct WasmPackageSession: ~Copyable {
                 lastSuccessfulBuild = result
                 return result
             }
-            let (object, metrics) = try target.compile(input)
-            if root && object.exports.isEmpty {
+            let (object, metrics) = try target.compile(input, prepared: root ? entry : nil)
+            if root && object.command == nil && object.exports.isEmpty {
                 throw Self.error("root target '\(name)' requires a public scalar function")
             }
             for var declaration in object.definitions {
                 declaration.hidden = !root || !declaration.function.isPublic
                 definitions.append(declaration)
             }
-            modules.append(Module(name: name, exports: object.exports.map(\.name), metrics: metrics))
             chunks.append(object.artifact.bytes)
+            if let command = object.command {
+                let bytes = command.image(definitions, chunks, configuration)
+                modules.append(Module(name: name, exports: ["memory", "_start"], metrics: metrics))
+                let result = Build(product: product, modules: modules, bytes: bytes)
+                lastSuccessfulBuild = result
+                return result
+            }
+            modules.append(Module(name: name, exports: object.exports.map(\.name), metrics: metrics))
         }
         var image = WebAssembly(Index(wasmDefinitions: definitions), configuration: configuration,
                                 includeHeader: true, cachedHeader: nil)
@@ -218,10 +238,10 @@ public struct WasmPackageSession: ~Copyable {
         var filenames = [Substring: String]()
         var screen: ValueIndex?
 
-        init(_ target: Target, _ configuration: Configuration) throws {
+        init(_ target: Target, _ configuration: Configuration, command: Bool) throws {
             dependencies = target.dependencies
-            let parser = ConditionalParser(os: "WASI", architecture: "wasm32", modules: Set(dependencies),
-                                           defines: ["SWIFT_PACKAGE"])
+            let parser = ConditionalParser(NativeParser(command: command), os: "WASI", architecture: "wasm32",
+                                           modules: Set(dependencies), defines: ["SWIFT_PACKAGE"])
             session = Compiler(configuration: configuration, parser: parser).makeSession()
             for file in target.sources { try update(file) }
         }
@@ -258,7 +278,7 @@ public struct WasmPackageSession: ~Copyable {
             return (values, metrics)
         }
 
-        func compile(_ input: WasmEnvironment) throws -> (WasmObject, Metrics) {
+        func compile(_ input: WasmEnvironment, prepared: CompilationSession.ParsedTarget?) throws -> (WasmObject, Metrics) {
             let unchanged = input == environment
             if unchanged, let object {
                 var metrics = Metrics()
@@ -269,7 +289,7 @@ public struct WasmPackageSession: ~Copyable {
             }
             // A signature, argument label, export slot or target base change
             // invalidates encoded calls even if all client sources are identical.
-            let result = try session.compileWasmTarget(input, reuseBodies: unchanged)
+            let result = try session.compileWasmTarget(input, reuseBodies: unchanged, prepared: prepared)
             environment = input
             object = result
             return (result, result.artifact.metrics)
@@ -290,6 +310,7 @@ struct WasmObject {
     let definitions: [Declaration]
     let exports: [WasmExport]
     let artifact: Artifact
+    let command: WasmCommand?
 }
 
 struct WasmEnvironment: Equatable {
@@ -297,6 +318,7 @@ struct WasmEnvironment: Equatable {
     let first: Int
     let imports: WasmImports
     let snapshot: Bool
+    let command: Bool
 
     func resolve(_ trees: [FileTree], _ index: Index) throws -> ([WasmExport], [Int]) {
         guard let source = trees.first?.file else {
