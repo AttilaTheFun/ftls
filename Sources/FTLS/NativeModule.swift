@@ -7,13 +7,45 @@ public struct NativeModule: Sendable {
     public let dependencies: [ModuleInterface]
     public let runtime: Bool
     public let enumBodies: Bool
+    public let swiftVersion: Int
 
     public init(_ name: String, dependencies: [ModuleInterface] = [], runtime: Bool = false,
-                enumBodies: Bool = false) {
+                enumBodies: Bool = false, swiftVersion: Int = 6) {
+        self.swiftVersion = swiftVersion
         self.enumBodies = enumBodies
         self.runtime = runtime
         self.name = name
         self.dependencies = dependencies
+    }
+}
+
+/// A MainActor function whose body assigns its arguments to static
+/// properties, in order. The namespace supplies the concrete field types.
+struct ActorInstaller: Codable, Equatable, Sendable {
+    struct Input: Codable, Equatable, Sendable {
+        let label: String
+        let property: String
+        let inject: Bool   // nonoptional existential assigned to Optional
+        let defaulted: Bool
+    }
+    let name: String
+    let owner: String
+    let inputs: [Input]
+
+    func fields(in item: ActorNamespace) -> [ActorNamespace.Property]? {
+        guard owner == item.name, !inputs.isEmpty,
+              Set(inputs.map(\.property)).count == inputs.count else { return nil }
+        var fields: [ActorNamespace.Property] = []
+        for input in inputs {
+            guard let field = item.properties.first(where: { $0.name == input.property }) else { return nil }
+            switch field.kind {
+            case .existential: if input.inject && input.defaulted { return nil }
+            case .string: if input.inject { return nil }
+            case .boolean, .callback: return nil
+            }
+            fields.append(field)
+        }
+        return fields
     }
 }
 
@@ -212,6 +244,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     let protocols: [ProtocolDecl]?
     let integerLabels: [String]?
     let rootClasses: [RootClass]?
+    let actorNamespaces: [ActorNamespace]?
+    let actorInstallers: [ActorInstaller]?
 
     public let version: Int
     public let name: String
@@ -220,6 +254,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     /// Names supplied by a dependency can shadow unqualified attributes.
     func declaresType(_ type: String) -> Bool {
+        if actorNamespaces?.contains(where: { $0.name == type }) == true { return true }
         if rootClasses?.contains(where: { $0.name == type }) == true { return true }
         if protocols?.contains(where: { $0.name == type }) == true { return true }
         if rawEnums?.contains(where: { $0.name == type }) == true { return true }
@@ -234,7 +269,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     init(name: String, platform: ARM64Platform, exports: [Export], rawEnums: [RawEnum], wordRecords: [WordRecord] = [],
          integerLabels: [String] = [], unions: [UnionLayout] = [], protocols: [ProtocolDecl] = [],
-         rootClasses: [RootClass] = []) {
+         rootClasses: [RootClass] = [], actorNamespaces: [ActorNamespace] = [], actorInstallers: [ActorInstaller] = []) {
+        self.actorInstallers = actorInstallers.isEmpty ? nil : actorInstallers
+        self.actorNamespaces = actorNamespaces.isEmpty ? nil : actorNamespaces
         self.rootClasses = rootClasses.isEmpty ? nil : rootClasses
         self.protocols = protocols.isEmpty ? nil : protocols
         self.unions = unions.isEmpty ? nil : unions
@@ -243,7 +280,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         self.rawEnums = rawEnums.isEmpty ? nil : rawEnums
         self.version = Self.format(exports: exports, enums: self.rawEnums, records: self.wordRecords,
                                    integers: self.integerLabels, unions: self.unions, protocols: self.protocols,
-                                   classes: self.rootClasses)
+                                   classes: self.rootClasses, actorNamespaces: self.actorNamespaces,
+                                   actorInstallers: self.actorInstallers)
         self.name = name
         self.platform = platform
         self.exports = exports
@@ -251,7 +289,10 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
 
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
-                               classes: [RootClass]?) -> Int {
+                               classes: [RootClass]?, actorNamespaces: [ActorNamespace]?,
+                               actorInstallers: [ActorInstaller]?) -> Int {
+        if actorInstallers != nil { return 137 }
+        if actorNamespaces != nil { return 136 }
         if classes?.contains(where: { $0.observedField != nil }) == true { return 135 }
         if classes?.contains(where: { $0.privateFields != nil }) == true { return 134 }
         if classes?.contains(where: { $0.fields.contains { $0.callbackInput != nil } }) == true { return 132 }
@@ -497,7 +538,8 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
         }
         let expected = Self.format(exports: exports, enums: rawEnums, records: wordRecords,
-                                   integers: integerLabels, unions: unions, protocols: protocols, classes: rootClasses)
+                                   integers: integerLabels, unions: unions, protocols: protocols, classes: rootClasses,
+                                   actorNamespaces: actorNamespaces, actorInstallers: actorInstallers)
         if let integerLabels {
             guard platform == .linux, !integerLabels.isEmpty, Set(integerLabels).count == integerLabels.count,
                   integerLabels.allSatisfy({ $0 != "exactly" && SwiftSymbol.integerInitializer(module: name, label: $0) != nil }) else {
@@ -509,6 +551,39 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
         var names = Set<String>(), symbols = Set<String>()
         var owners = Set(exports.compactMap(\.enumOwner))
+        if let actorNamespaces {
+            guard platform == .linux, !actorNamespaces.isEmpty,
+                  !["MainActor", "String", "Bool", "Void"].contains(where: declaresType) else {
+                throw file.error(0, "invalid main actor namespace")
+            }
+            for item in actorNamespaces {
+                guard isIdentifier(item.name), RootClass.accepts(item.name), owners.insert(item.name).inserted,
+                      !item.properties.isEmpty, Set(item.properties.map(\.name)).count == item.properties.count,
+                      item.properties.contains(where: { $0.kind == .callback }) == (item.sendableCallbacks != nil) else {
+                    throw file.error(0, "invalid isolated storage in '\(item.name)'")
+                }
+                for property in item.properties {
+                    guard let symbol = SwiftSymbol.actorProperty(module: name, owner: item, property: property),
+                          symbols.insert(symbol + "gZ").inserted else {
+                        throw file.error(0, "invalid isolated static property")
+                    }
+                    if case .existential(let type) = property.kind,
+                       protocols?.contains(where: { $0.name == type }) != true {
+                        throw file.error(0, "expected a local protocol '\(type)'")
+                    }
+                }
+            }
+        }
+        if let actorInstallers {
+            guard !actorInstallers.isEmpty else { throw file.error(0, "empty isolated function list") }
+            for fn in actorInstallers {
+                guard let owner = actorNamespaces?.first(where: { $0.name == fn.owner }),
+                      let symbol = SwiftSymbol.actorInstaller(module: name, fn, owner: owner),
+                      names.insert(fn.name).inserted, symbols.insert(symbol).inserted else {
+                    throw file.error(0, "invalid isolated assignment function")
+                }
+            }
+        }
         if let rootClasses {
             let classes = Set(rootClasses.map(\.name))
             guard platform == .linux, !classes.isEmpty, classes.count == rootClasses.count else {
@@ -845,12 +920,53 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for label in integerLabels ?? [] {
             text += "extension Swift.FixedWidthInteger { public init(`\(label)` value: Swift.Double) }\n"
         }
-        if rootClasses?.contains(where: { $0.mainActor == true }) == true ||
+        if actorNamespaces != nil || rootClasses?.contains(where: { $0.mainActor == true }) == true ||
             exports.contains(where: { $0.mainActor == true }) ||
             protocols?.contains(where: { $0.mainActor || $0.hasCallbacks || $0.requirements.contains(where: \.isAsync) }) == true {
             text += "import _Concurrency\n"
         }
         for item in protocols ?? [] { text += item.declaration }
+        for item in actorNamespaces ?? [] {
+            text += "@_Concurrency.MainActor public enum `\(item.name)` {\n"
+            for property in item.properties {
+                let type: String
+                switch property.kind {
+                case .string: type = "Swift.String"
+                case .boolean: type = "Swift.Bool"
+                case .existential(let name): type = "(any `\(name)`)?"
+                case .callback:
+                    let sendable = item.sendableCallbacks == true ? "@Sendable " : ""
+                    type = "(@_Concurrency.MainActor \(sendable)() -> Swift.Void)?"
+                }
+                // This is stored. Printing a computed property here makes
+                // clients materialize a temporary for inout, losing the
+                // access that must stay live across the call.
+                text += "  @_hasInitialValue public static var `\(property.name)`: \(type)\n"
+            }
+            text += "}\n"
+            // Stock Swift serializes the inferred global-actor conformance.
+            // Interface imports do not infer it again.
+            text += "extension `\(item.name)` : Swift.Sendable {}\n"
+        }
+        for fn in actorInstallers ?? [] {
+            guard let owner = actorNamespaces?.first(where: { $0.name == fn.owner }),
+                  let fields = fn.fields(in: owner) else {
+                throw SourceFile(name: name, source: "").error(0, "unknown isolated function owner")
+            }
+            var arguments: [String] = []
+            for (i, input) in fn.inputs.enumerated() {
+                let label = input.label == "_" ? "_" : "`\(input.label)`"
+                let type: String
+                switch fields[i].kind {
+                case .string: type = "Swift.String" + (input.defaulted ? " = \"\"" : "")
+                case .existential(let name):
+                    type = input.inject ? "any `\(name)`" : "(any `\(name)`)?" + (input.defaulted ? " = nil" : "")
+                default: throw SourceFile(name: name, source: "").error(0, "invalid isolated assignment")
+                }
+                arguments.append("\(label) p\(i): \(type)")
+            }
+            text += "@_Concurrency.MainActor public func `\(fn.name)`(\(arguments.joined(separator: ", ")))\n"
+        }
         for item in rootClasses ?? [] {
             if item.mainActor == true { text += "@_Concurrency.MainActor " }
             let storage = item.fields
@@ -882,6 +998,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             text += "  public init(\(params.joined(separator: ", ")))\n"
             for method in exports where method.classOwner == item.name { text += declaration(method, member: true) }
             text += "  deinit\n}\n"
+            if item.mainActor == true { text += "extension `\(item.name)` : Swift.Sendable {}\n" }
         }
         for item in unions ?? [] { text += item.declarations }
         for record in wordRecords ?? [] {
@@ -1199,7 +1316,28 @@ extension Index {
         var protocols = trees.flatMap(\.protocols)
         let protocolIndices = Dictionary(uniqueKeysWithValues: protocols.indices.map { (protocols[$0].name, $0) })
         let namespaces = Set(trees.flatMap(\.publicNamespaces))
+        var actorNamespaces: [ActorNamespace] = []
+        var actorInstallers: [ActorInstaller] = []
+        let isolated = Set(trees.flatMap { $0.actorNamespaces.map(\.name) })
         for tree in trees {
+            if !isolated.isEmpty, let member = tree.functions.first(where: { isolated.contains($0.owner) }) {
+                throw tree.file.error(member.offset, "unsupported extension of an isolated namespace")
+            }
+            for var item in tree.actorNamespaces {
+                guard platform == .linux, module.runtime, !module.enumBodies,
+                      values?.resolve("MainActor", file: tree.file.name) == nil,
+                      !module.dependencies.contains(where: { dep in
+                          tree.moduleImports.contains { tree.text($0) == dep.name } &&
+                              ["MainActor", "String", "Bool", "Void"].contains(where: dep.declaresType)
+                      }) else {
+                    throw tree.file.error(0, "isolated namespaces require unshadowed Swift types and the Linux runtime")
+                }
+                if item.properties.contains(where: { $0.kind == .callback }) {
+                    item.sendableCallbacks = module.swiftVersion == 6
+                }
+                actorNamespaces.append(item)
+                byteEnums.append(EnumDescriptor(name: item.name, cases: [], source: tree.file.name, exported: true))
+            }
             if module.enumBodies {
                 let owners = Set(tree.enumerations.map(tree.text))
                 guard !owners.isEmpty, tree.records.isEmpty, tree.aliases.isEmpty,
@@ -1261,6 +1399,11 @@ extension Index {
                 if fn.kind == .finalMethod, fn.name == "didSet.body" {
                     declarations[slot].linkName = prefix + "observer_\(fn.owner)"
                     declarations[slot].hidden = true
+                    continue
+                }
+                if let plan = values?.functions[slot].installer {
+                    declarations[slot].linkName = plan.symbol
+                    actorInstallers.append(plan.declaration)
                     continue
                 }
                 if fn.kind == .deinitializer {
@@ -1756,7 +1899,8 @@ extension Index {
         let result = ModuleInterface(name: module.name, platform: platform, exports: exports,
                                      rawEnums: rawEnums, wordRecords: wordRecords,
                                      integerLabels: values?.integerInitializers.keys.sorted() ?? [], unions: unions,
-                                     protocols: protocols, rootClasses: trees.flatMap(\.rootClasses))
+                                     protocols: protocols, rootClasses: trees.flatMap(\.rootClasses),
+                                     actorNamespaces: actorNamespaces, actorInstallers: actorInstallers)
         try result.validate()
         if let values {
             let localSymbols = Set(declarations.map(\.symbol))

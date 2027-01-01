@@ -1610,7 +1610,18 @@ func payloadGetterWidths(_ width: Int) throws {
                             module: NativeModule("TreeTools", runtime: true))
     let head = "public enum Tree: Equatable { case none, text(String), number(Double), children([Tree])\n"
     let op = "public static func == (a: Tree, b: Tree) -> Bool { true }"
-    _ = try compiler.compile(head + "}", to: .arm64(.linux))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Tree.swift", source: head + "}"))
+    let output = try session.compile(to: .arm64(.linux))
+    let snapshot = session.moduleInterface
+    let module = try #require(snapshot)
+    let declarations = try module.swiftDeclarations()
+    #expect(declarations.contains("@_implements(Swift.Equatable, ==(_:_:))"))
+    #expect(declarations.contains("public static func __derived_enum_equals("))
+    #expect(!declarations.contains("public static func =="))
+    let symbols = String(decoding: output.bytes, as: UTF8.self)
+    #expect(symbols.contains("21__derived_enum_equalsySbAC_ACtFZ"))
+    #expect(symbols.contains("2eeoiySbAC_ACtFZ"))
     for source in [head + op + "\n}", head + "}\nextension Tree { " + op + " }"] {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.linux)) }
     }
@@ -1995,9 +2006,12 @@ func protocolStringMethods(_ optimize: Bool) throws {
     let text = try api.swiftDeclarations()
     #expect(text.contains("@_Concurrency.MainActor public var `active`: Swift.Bool { get }"))
     let symbol = "$s8Services4LinkPAAE6activeSbvg"
+    let descriptor = "$s8Services4LinkPAAE6activeSbvpMV"
     #expect(String(decoding: bytes, as: UTF8.self).contains(symbol + "\0"))
+    #expect(String(decoding: bytes, as: UTF8.self).contains(descriptor + "\0"))
     try session.emitObjects { path, object in
         #expect(String(decoding: object, as: UTF8.self).contains(symbol + "\0") == (path == "Defaults.swift"))
+        #expect(String(decoding: object, as: UTF8.self).contains(descriptor + "\0") == (path == "Link.swift"))
     }
     let changed = ext.replacingOccurrences(of: "false", with: "get { true }")
     session.update(SourceFile(name: "Defaults.swift", source: changed))
@@ -2163,6 +2177,197 @@ func protocolStringMethods(_ optimize: Bool) throws {
     }
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(source, to: .wasm) }
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+}
+
+@Test(arguments: [false, true])
+func isolatedStaticAssignments(_ optimize: Bool) throws {
+    let types = """
+        public protocol Provider: Sendable { func title() -> String }
+        @MainActor public protocol Sink: AnyObject { func notify() }
+        @MainActor public protocol Store { func update() }
+        """
+    let properties = """
+        @MainActor public enum Hub {
+            public static var live: (any Provider)?
+            public static var fallback: (any Provider)?
+            public static var sink: (any Sink)?
+            public static var store: (any Store)?
+            public static var archive: (any Provider)?
+            public static var extra: (any Store)?
+            public static var event: (any Sink)?
+            public static var finalSink: (any Sink)?
+            public static var first = ""
+            public static var last = ""
+            public static var text = ""
+            public static var enabled = true
+            public static var muted = false
+            public static var onReset: (@MainActor () -> Void)?
+        }
+        """
+    let installer = """
+        @MainActor
+        public func install(live: any Provider, archive: any Provider, store: any Store,
+                            fallback: (any Provider)? = nil, extra: (any Store)? = nil,
+                            sink: (any Sink)? = nil, event: (any Sink)? = nil, finalSink: (any Sink)? = nil,
+                            text: String = "", first: String = "", last: String = "") {
+            Hub.live = live
+            Hub.archive = archive
+            Hub.store = store
+            Hub.fallback = fallback
+            Hub.extra = extra
+            Hub.sink = sink
+            Hub.event = event
+            Hub.finalSink = finalSink
+            Hub.text = text
+            Hub.first = first
+            Hub.last = last
+        }
+        @MainActor public func replace(_ observer: any Sink) { Hub.sink = observer }
+        @MainActor public func updateTitle(title text: String, alternate item: (any Store)? = nil) {
+            Hub.text = text
+            Hub.extra = item
+        }
+        """
+    let config = Configuration(typeChecking: .compatible, optimize: optimize)
+    let target = Target.arm64(.linux)
+    let prefix = "$s8Registry7install4live7archive5store8fallback5extra4sink5event9finalSink4text5first4last"
+    let symbol = prefix + "yAA8Provider_p_AaN_pAA5Store_pAaN_pSgAaO_pSgAA0K0_pSgA2SS3StF"
+    let source = types + "\n" + properties + "\n" + installer
+    for version in [5, 6] {
+        let compiler = Compiler(configuration: config, module: .init("Registry", runtime: true, swiftVersion: version))
+        var session = compiler.makeSession()
+        session.update(SourceFile(name: "A.swift", source: installer))
+        session.update(SourceFile(name: "Hub.swift", source: properties))
+        session.update(SourceFile(name: "Types.swift", source: types))
+        _ = try session.compile(to: target)
+        let snapshot = session.moduleInterface
+        let api = try #require(snapshot)
+        #expect(api.version == 137)
+        let data = try JSONEncoder().encode(api)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+        let declarations = try decoded.swiftDeclarations()
+        #expect(declarations.contains("@_Concurrency.MainActor public func `install`"))
+        #expect(declarations.contains("`archive` p1: any `Provider`"))
+        #expect(declarations.contains("`fallback` p3: (any `Provider`)? = nil"))
+        #expect(declarations.contains("`last` p10: Swift.String = \"\""))
+        let entries = try session.definitions()
+        #expect(entries[0].contains(symbol))
+        #expect(entries[0].contains("$s8Registry7replaceyyAA4Sink_pF"))
+        #expect(entries[0].contains("$s8Registry11updateTitle5title9alternateySS_AA5Store_pSgtF"))
+        try session.emitObjects { path, bytes in
+            let text = String(decoding: bytes, as: UTF8.self)
+            #expect(text.contains(symbol + "\0") == (path == "A.swift"))
+            #expect(text.contains("sZ_ftls_copy\0") == (path != "Types.swift"))
+        }
+        let json = String(decoding: data, as: UTF8.self)
+        for (old, replacement) in [("\"version\":137", "\"version\":136"), ("\"install\"", "\"replace\""),
+                                   ("\"property\":\"live\"", "\"property\":\"archive\""),
+                                   ("\"property\":\"sink\"", "\"property\":\"onReset\""),
+                                   ("\"inject\":false", "\"inject\":true")] {
+            let modified = json.replacingOccurrences(of: old, with: replacement)
+            #expect(modified != json)
+            let bad = try JSONDecoder().decode(ModuleInterface.self, from: Data(modified.utf8))
+            #expect(throws: CompilerDiagnostic.self) { try bad.swiftDeclarations() }
+        }
+    }
+    let compiler = Compiler(configuration: config, module: .init("Registry", runtime: true))
+    for (old, replacement) in [("Hub.live = live", "Hub.live = archive"), ("Hub.live =", "Hub.archive ="),
+                               ("Hub.last = last", ""), ("Hub.first =", "Other.first ="), ("Hub.text =", "Hub.text +="),
+                               ("@MainActor\npublic func install", "public func install"),
+                               ("store: any Store", "store: any Provider"), ("live: any Provider", "live: any Provider = nil"),
+                               (" = nil,", " = other,"), ("text: String = \"\"", "text: String = \"prefill\""),
+                               ("last: String = \"\") {", "last: String = \"\") throws {"),
+                               ("_ observer: any", "_ Hub: any"), ("event: (any Sink)?", "event: String"),
+                               ("Hub.extra = item", "Hub.extra = item\n    Hub.text = text")] {
+        let bad = source.replacingOccurrences(of: old, with: replacement)
+        #expect(bad != source)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: target) }
+    }
+}
+
+@Test(arguments: [false, true])
+func isolatedStaticStorage(_ optimize: Bool) throws {
+    let types = """
+        public protocol Provider: Sendable { func title() -> String }
+        @MainActor public protocol Sink: AnyObject { func notify() }
+        @MainActor public protocol Store { func update() }
+        """
+    let properties = """
+        @MainActor public enum Hub {
+            public static var live: (any Provider)?
+            public static var fallback: (any Provider)?
+            public static var sink: (any Sink)?
+            public static var store: (any Store)?
+            public static var text = ""
+            public static var enabled = true
+            public static var muted = false
+            public static var onReset: (@MainActor () -> Void)?
+        }
+        """
+    let config = Configuration(typeChecking: .compatible, optimize: optimize)
+    let target = Target.arm64(.linux)
+    let source = types + "\n" + properties
+    for version in [5, 6] {
+        let compiler = Compiler(configuration: config, module: .init("Registry", runtime: true, swiftVersion: version))
+        var session = compiler.makeSession()
+        session.update(SourceFile(name: "Hub.swift", source: properties))
+        session.update(SourceFile(name: "Types.swift", source: types))
+        _ = try session.compile(to: target)
+        let snapshot = session.moduleInterface
+        let api = try #require(snapshot)
+        #expect(api.version == 136)
+        let data = try JSONEncoder().encode(api)
+        let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+        let declarations = try decoded.swiftDeclarations()
+        #expect(declarations.contains("@_Concurrency.MainActor public enum"))
+        #expect(declarations.contains("@Sendable") == (version == 6))
+        #expect(declarations.contains("@_hasInitialValue public static var `live`: (any `Provider`)?\n"))
+        #expect(declarations.contains("extension `Hub` : Swift.Sendable {}"))
+        let expected = version == 5 ? "yyScMYccSg" : "yyYbScMYccSg"
+        let prefix = "$s8Registry3HubO"
+        let symbols = try session.definitions()
+        #expect(symbols[0].count == 32)
+        #expect(symbols[0].contains(prefix + "7onReset" + expected + "vgZ"))
+        try session.emitObjects { path, bytes in
+            let text = String(decoding: bytes, as: UTF8.self)
+            for property in ["4liveAA8Provider_pSg", "4sinkAA4Sink_pSg", "4textSS", "7enabledSb", "7onReset" + expected] {
+                for suffix in ["gZ", "sZ", "MZ", "au", "pZ", "pZMV"] {
+                    #expect(text.contains(prefix + property + "v" + suffix + "\0") == (path == "Hub.swift"))
+                }
+            }
+            #expect(text.contains("swift_beginAccess") == (path == "Hub.swift"))
+            #expect(text.contains("ftls1_copyOptionalExistential") == (path == "Hub.swift"))
+        }
+        let json = String(decoding: data, as: UTF8.self)
+        for (old, replacement) in [("\"version\":136", "\"version\":130"), ("\"Hub\"", "\"Provider\""),
+                                   ("\"fallback\"", "\"live\""), ("\"live\"", "\"_\""),
+                                   ("\"Sink\"", "\"MainActor\"")] {
+            let modified = json.replacingOccurrences(of: old, with: replacement)
+            #expect(modified != json)
+            let bad = try JSONDecoder().decode(ModuleInterface.self, from: Data(modified.utf8))
+            #expect(throws: CompilerDiagnostic.self) { try bad.swiftDeclarations() }
+        }
+    }
+    let compiler = Compiler(configuration: config, module: .init("Registry", runtime: true))
+    let implicit = try compiler.compile(source, to: target)
+    let explicit = Compiler(configuration: config, module: .init("Registry", runtime: true, swiftVersion: 6))
+    let six = try explicit.compile(source, to: target)
+    #expect(implicit == six)
+    for mode in [0, 4, 7] {
+        let invalid = Compiler(configuration: config, module: .init("Registry", runtime: true, swiftVersion: mode))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.compile(source, to: target) }
+    }
+    for (old, replacement) in [("live:", "fallback:"), ("Provider)?", "Missing)?"), ("any Sink", "Sink"),
+                               ("@MainActor ()", "@Sendable ()"), ("@MainActor ()", "@MainActor (String)"),
+                               ("text = \"\"", "text = \"value\""), ("enabled = true", "enabled = 3"),
+                               ("static var muted", "static let muted"), ("@MainActor public enum", "public enum"),
+                               ("var live:", "var live: Int = 1\n    public static var other:")] {
+        let invalid = source.replacingOccurrences(of: old, with: replacement)
+        #expect(invalid != source)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler(module: NativeModule("Registry")).compile(source, to: target) }
 }
 
 @Test(arguments: [false, true])
@@ -2488,6 +2693,7 @@ func singleStringErrorAndProtocolResults(_ optimize: Bool) throws {
     for name in ["23__derived_struct_equals", "2eeoi"] {
         #expect(object.contains("$s6Values6HandleV" + name + "ySbAC_ACtFZ\0"))
     }
+    #expect(object.contains("$s6Values6HandleV9hashValueSivpMV\0"))
     #expect(!declarations.contains("Codable"))
     #expect(!declarations.contains("Decoder"))
     #expect(!declarations.contains("Encoder"))

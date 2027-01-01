@@ -201,6 +201,26 @@ final class ValueChecker {
     func check() throws -> Body {
         let fn = info.function
         if let forward = info.forward { return Body(forward: forward) }
+        if let plan = info.installer {
+            // The entry borrows each argument. A class existential or String
+            // uses two ordinary words, which can straddle x7 and the stack.
+            // An opaque existential uses one indirect argument.
+            var result = Body(locals: Array(repeating: .nativeUInt, count: info.parameters.count))
+            var word = 0
+            for (input, write) in zip(plan.declaration.inputs, plan.writes) {
+                result.code.append(.get(word))
+                if write.indirect {
+                    result.code.append(.literal(.bool, input.inject ? 1 : 0))
+                } else {
+                    word += 1
+                    result.code.append(.get(word))
+                }
+                result.code.append(.call(index.functions.count + write.setter))
+                word += 1
+            }
+            result.code.append(.exit)
+            return result
+        }
         if let (slot, layout) = info.borrowedGetter {
             let locals = layout.parameters
             return Body(locals: locals, code: locals.indices.map(Instruction.get) + [.witnessBool(slot, layout), .exit])

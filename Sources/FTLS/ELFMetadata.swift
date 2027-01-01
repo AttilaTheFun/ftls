@@ -446,9 +446,175 @@ struct ELFMetadata {
         parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
         parts[fields].data.words(0, (12 << 16) | (classOnly ? 5 : 4), 0)
         for (suffix, offset) in [("Mp", descriptor), ("TL", base)] {
+            helpers[prefix + suffix] = firstGlobal + globals.count / 24
             globals.words(strings.string(prefix + suffix), (Section.descriptors.index << 16) | 0x311)
             globals.quads(offset, parts[ro].data.count - offset)
         }
+        // A concrete conformance can form a key path to a default getter.
+        // Its identity is the property declared in the extension.
+        for req in decl.requirements where req.getter && decl.defaultMethods?.contains(req.name) == true {
+            guard let getter = SwiftSymbol.protocolDefault(module: module, owner: decl.name,
+                                                           method: req.name, result: req.result, getter: true) else {
+                throw SourceFile(name: module, source: "").error(0, "unsupported default property descriptor")
+            }
+            computedProperty(getter, strings: &strings)
+        }
+    }
+
+    /// Swift symbolic reference to an existential. A direct relative pointer
+    /// to the local protocol descriptor is also valid in a split object.
+    private mutating func existentialReference(_ name: String, module: String, strings: inout Bytes) throws -> Int {
+        guard let prefix = SwiftSymbol.protocolContext(module: module, name: name) else {
+            throw SourceFile(name: module, source: "").error(0, "unsupported existential type")
+        }
+        let descriptor = external(prefix + "Mp", strings: &strings)
+        let refs = Section.typeRefs.rawValue
+        parts[refs].data.align(2)
+        let offset = parts[refs].data.count
+        parts[refs].data.data.append(1)
+        parts[refs].pointer(to: descriptor)
+        _ = parts[refs].data.string("_p")
+        return offset
+    }
+
+    /// Stored static properties with constant initial bytes need no once
+    /// token. All accessor paths refer to the same Swift storage, including
+    /// the addressor and the in-place yield of the modify coroutine.
+    mutating func actorStorage(_ item: ActorNamespace, module: String, protocols: [ProtocolDecl],
+                               borrowedSetters: Set<String>, text: inout Bytes, strings: inout Bytes) throws {
+        let data = Section.caches.rawValue
+        let ro = Section.descriptors.rawValue
+        for property in item.properties {
+            guard let stem = SwiftSymbol.actorProperty(module: module, owner: item, property: property) else {
+                throw SourceFile(name: module, source: "").error(0, "unsupported isolated static property")
+            }
+            let kind = property.kind
+            parts[data].data.align(8)
+            let offset = parts[data].data.count
+            var reference: Int?
+            switch kind {
+            case .boolean(let flag): parts[data].data.data.append(flag ? 1 : 0)
+            case .string: parts[data].data.quads(0, -0x2000000000000000) // Swift small empty String
+            case .callback: parts[data].data.zeroes(16)
+            case .existential(let type):
+                guard let proto = protocols.first(where: { $0.name == type }) else {
+                    throw SourceFile(name: module, source: "").error(0, "missing protocol for isolated property")
+                }
+                if proto.bases.contains("AnyObject") { parts[data].data.zeroes(16) }
+                else {
+                    reference = try existentialReference(type, module: module, strings: &strings)
+                    parts[data].data.zeroes(40)
+                }
+            }
+            globals.words(strings.string(stem + "pZ"), (Section.caches.index << 16) | 0x311)
+            globals.quads(offset, parts[data].data.count - offset)
+            parts[ro].data.align(4)
+            globals.words(strings.string(stem + "pZMV"), (Section.descriptors.index << 16) | 0x311)
+            globals.quads(parts[ro].data.count, 4)
+            parts[ro].data.words(0)
+
+            func call(_ symbol: String) {
+                classCall(symbol, at: text.count, strings: &strings)
+                text.words(0x94000000)
+            }
+            func finish(_ suffix: String, _ start: Int) {
+                helpers[stem + suffix] = firstGlobal + globals.count / 24
+                recordMethod(stem + suffix, start, text.count, strings: &strings)
+            }
+            let addressor = text.count
+            address(.caches, offset, register: 0, text: &text)
+            text.words(0xd65f03c0)
+            finish("au", addressor)
+
+            // Save the argument or indirect result across dynamic access.
+            // x19 is storage, x20:x21 hold a pair, sp+48 is the access buffer.
+            for write in [false, true] {
+                let start = text.count
+                text.words(0xa9bb7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5)
+                if write { text.words(0xaa0003f4, 0xaa0103f5) }
+                else if reference != nil { text.words(0xaa0803f4) }
+                address(.caches, offset, register: 19, text: &text)
+                text.words(0xaa1303e0, 0x9100c3e1, write ? 0x52800422 : 0x52800402, 0xaa1f03e3)
+                call("swift_beginAccess")
+                if let reference {
+                    // Opaque existential getters initialize the result in x8.
+                    // Setters consume an indirect optional, including nil.
+                    if write { text.words(0xaa1303e0, 0xaa1403e1) }
+                    else { text.words(0xaa1403e0, 0xaa1303e1, 0xaa1f03e3) }
+                    address(.typeRefs, reference, register: 2, text: &text)
+                    call(write ? "ftls1_takeOptionalExistential" : "ftls1_copyOptionalExistential")
+                } else if case .boolean = kind {
+                    text.words(write ? 0x39000274 : 0x39400274)
+                } else if write {
+                    // Transfer the pair before releasing the previous owner.
+                    text.words(0xa9400660, 0xa9005674, 0xaa0003f4, 0xaa0103f5)
+                    retainOrReleaseStatic(kind, copy: false, text: &text, strings: &strings)
+                } else {
+                    text.words(0xa9405674)
+                    retainOrReleaseStatic(kind, copy: true, text: &text, strings: &strings)
+                }
+                text.words(0x9100c3e0)
+                call("swift_endAccess")
+                if !write, reference == nil { text.words(0xaa1403e0, 0xaa1503e1) }
+                text.words(0xa9425bf5, 0xa94153f3, 0xa8c57bfd, 0xd65f03c0)
+                finish(write ? "sZ" : "gZ", start)
+            }
+
+            let modify = text.count
+            text.words(0xa9bf7bfd, 0x910003fd, 0xaa0003e1) // caller's buffer in x1
+            address(.caches, offset, register: 0, text: &text)
+            text.words(0x52800422, 0xaa1f03e3)
+            call("swift_beginAccess")
+            address(.caches, offset, register: 1, text: &text)
+            text.words(0x10000060, 0xa8c17bfd, 0xd65f03c0) // resume PC x0, yield location x1
+            finish("MZ", modify)
+            tailCall("swift_endAccess", text: &text, strings: &strings)
+
+            // Public Swift setters consume their input. Functions accepting
+            // borrowed arguments copy each one just before its assignment.
+            if borrowedSetters.contains(property.name) {
+                let copy = text.count
+                if let reference {
+                    // x0 is the borrowed source, x1 requests injection. The
+                    // owned five-word Optional lives at sp+16 until consumed.
+                    text.words(0xa9bc7bfd, 0x910003fd, 0xaa0103e3, 0xaa0003e1, 0x910043e0)
+                    address(.typeRefs, reference, register: 2, text: &text)
+                    call("ftls1_copyOptionalExistential")
+                    text.words(0x910043e0)
+                    call(stem + "sZ")
+                    text.words(0xa8c47bfd, 0xd65f03c0)
+                } else {
+                    text.words(0xa9be7bfd, 0x910003fd, 0xa90107e0)
+                    if kind == .string { text.words(0xaa0103e0) }
+                    call(kind == .string ? "swift_bridgeObjectRetain" : "swift_retain")
+                    text.words(0xa94107e0, 0xa8c27bfd)
+                    tailCall(stem + "sZ", text: &text, strings: &strings)
+                }
+                let name = stem + "sZ_ftls_copy"
+                helpers[name] = firstGlobal + globals.count / 24
+                recordMethod(name, copy, text.count, hidden: true, strings: &strings)
+            }
+        }
+    }
+
+    private mutating func retainOrReleaseStatic(_ kind: ActorNamespace.Property.Kind, copy: Bool,
+                                                text: inout Bytes, strings: inout Bytes) {
+        let symbol: String
+        switch kind {
+        case .boolean: return
+        case .string:
+            text.words(0xaa1503e0) // String bridge object in x21
+            symbol = copy ? "swift_bridgeObjectRetain" : "swift_bridgeObjectRelease"
+        case .callback:
+            // The context word of a nil closure need not be initialized.
+            text.words(0xb4000074, 0xaa1503e0)
+            symbol = copy ? "swift_retain" : "swift_release"
+        case .existential:
+            text.words(0xaa1403e0) // nullable class instance in x20
+            symbol = copy ? "swift_retain" : "swift_release"
+        }
+        classCall(symbol, at: text.count, strings: &strings)
+        text.words(0x94000000)
     }
 
     /// Ordinary accesses use a tracked 32-byte buffer above saved x19 and LR.
@@ -3597,6 +3763,7 @@ extension ELFMetadata {
         let hashValueStart = text.count
         wordCall(hashName, first: 0, record: record, keys: hashKeys, text: &text, strings: &strings)
         recordMethod(prefix + "9hashValueSivg", hashValueStart, text.count, strings: &strings)
+        computedProperty(prefix + "9hashValueSivg", strings: &strings)
         let base = accessorRef(text.count)
         address(.descriptors, equality, register: 0, text: &text)
         address(.metadata, value, register: 1, text: &text)

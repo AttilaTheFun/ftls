@@ -401,7 +401,58 @@ public struct RootClass: Codable, Equatable, Sendable {
     }
 }
 
+/// An uninhabited public enum whose main-actor isolated static storage
+/// can be initialized entirely in the object file.
+public struct ActorNamespace: Codable, Equatable, Sendable {
+    public struct Property: Codable, Equatable, Sendable {
+        public enum Kind: Codable, Equatable, Sendable {
+            case string, boolean(Bool), callback, existential(String)
+        }
+        public let name: String
+        public let kind: Kind
+
+        public init?(name: String, annotation: [String]?, initial: String?) {
+            self.name = name
+            if initial == "\"\"", annotation == nil || annotation == ["String"] {
+                kind = .string
+            } else if let initial, let value = Bool(initial), annotation == nil || annotation == ["Bool"] {
+                kind = .boolean(value)
+            } else if let annotation, initial == nil || initial == "nil" {
+                if annotation == ["(", "@", "MainActor", "(", ")", "->", "Void", ")", "?"] {
+                    kind = .callback
+                } else if annotation.count == 5, annotation.prefix(2) == ["(", "any"], annotation.suffix(2) == [")", "?"] {
+                    kind = .existential(annotation[2])
+                } else { return nil }
+            } else { return nil }
+        }
+    }
+
+    public let name: String
+    public let properties: [Property]
+    /// Swift 6 infers Sendable on global-actor function types. The object
+    /// and the textual interface must agree about the type of the callback.
+    public var sendableCallbacks: Bool?
+
+    public init(name: String, properties: [Property]) {
+        self.name = name
+        self.properties = properties
+    }
+}
+
 public struct FileTree: Sendable {
+    public private(set) var actorNamespaces: [ActorNamespace] = []
+    public private(set) var actorNamespaceAttributes: Set<Int> = []
+
+    public mutating func recordNamespace(_ item: ActorNamespace, offset: Int, attribute: Int) {
+        actorNamespaces.append(item)
+        actorNamespaceAttributes.insert(attribute)
+        let id = append(.reference, at: offset, text: item.name)
+        enumerations.append(id)
+        publicNominals.insert(item.name)
+        publicNamespaces.insert(item.name)
+        needsValues = true
+    }
+
     public private(set) var rootClasses: [RootClass] = []
     public private(set) var classOffsets: [(name: Int, fieldType: Int)] = []
     public private(set) var classFieldOffsets: [[Int]] = []

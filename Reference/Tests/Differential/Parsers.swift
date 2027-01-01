@@ -2017,6 +2017,75 @@ func applicationSources() throws {
     }
 }
 
+@Test func isolatedStaticStorage() throws {
+    let source = """
+        public protocol Provider: Sendable { func title() -> String }
+        @MainActor public protocol Sink: AnyObject { func notify() }
+        @MainActor public protocol Store { func update() }
+
+        @MainActor public enum Hub {
+            public static var live: (any Provider)?
+            public static var fallback: (any Provider)?
+            public static var sink: (any Sink)?
+            public static var store: (any Store)?
+            public static var text = ""
+            public static var enabled = true
+            public static var muted = false
+            public static var onReset: (@MainActor () -> Void)?
+        }
+        """
+    let file = SourceFile(name: "Hub.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let a = try native.parse(file), b = try reference.parse(file)
+    #expect(snapshot(a) == snapshot(b))
+    #expect(a.actorNamespaces == b.actorNamespaces)
+    #expect(a.actorNamespaceAttributes == b.actorNamespaceAttributes)
+    for version in [5, 6] {
+        let config = Configuration(typeChecking: .compatible)
+        let module = NativeModule("Registry", runtime: true, swiftVersion: version)
+        let left = try Compiler(configuration: config, parser: native, module: module).compile(source, to: .arm64(.linux))
+        let right = try Compiler(configuration: config, parser: reference, module: module).compile(source, to: .arm64(.linux))
+        #expect(left == right)
+    }
+}
+
+@Test func isolatedStaticAssignments() throws {
+    let source = """
+        public protocol Provider: Sendable { func title() -> String }
+        @MainActor public protocol Sink: AnyObject { func notify() }
+        @MainActor public protocol Store { func update() }
+
+        @MainActor public enum Hub {
+            public static var live: (any Provider)?
+            public static var fallback: (any Provider)?
+            public static var sink: (any Sink)?
+            public static var store: (any Store)?
+            public static var text = ""
+            public static var enabled = true
+            public static var muted = false
+            public static var onReset: (@MainActor () -> Void)?
+        }
+        @MainActor
+        public func install(live: any Provider, store: any Store, fallback: (any Provider)? = nil,
+                            sink: (any Sink)? = nil, text: String = "") {
+            Hub.live = live
+            Hub.store = store
+            Hub.fallback = fallback
+            Hub.sink = sink
+            Hub.text = text
+        }
+        """
+    let file = SourceFile(name: "Registry.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let a = try native.parse(file), b = try reference.parse(file)
+    #expect(snapshot(a) == snapshot(b))
+    let config = Configuration(typeChecking: .compatible)
+    let module = NativeModule("Registry", runtime: true, swiftVersion: 5)
+    let left = try Compiler(configuration: config, parser: native, module: module).compile(source, to: .arm64(.linux))
+    let right = try Compiler(configuration: config, parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(left == right)
+}
+
 @Test func asyncProtocolStringDefault() throws {
     let source = """
         public protocol Relay: Sendable {

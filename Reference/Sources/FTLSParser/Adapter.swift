@@ -378,7 +378,10 @@ private struct Adapter: ~Copyable {
                 tree.moduleImports.append(node)
             }
         } else if let decl = item.item.as(EnumDeclSyntax.self) {
-            try enumeration(decl, owner: "")
+            if let mainActorOffset, decl.modifiers.contains(where: { $0.name.text == "public" }),
+               decl.attributes.count == 1 {
+                try actorNamespace(decl, attribute: mainActorOffset)
+            } else { try enumeration(decl, owner: "") }
         } else if let record = item.item.as(StructDeclSyntax.self) {
             try structure(record, parent: "")
         } else if let ext = item.item.as(ExtensionDeclSyntax.self) {
@@ -442,11 +445,34 @@ private struct Adapter: ~Copyable {
         return tree.append(.reference, at: base + type.offset, text: name)
     }
 
+    mutating func actorNamespace(_ decl: EnumDeclSyntax, attribute: Int) throws {
+        guard decl.modifiers.count == 1, decl.genericParameterClause == nil, decl.genericWhereClause == nil,
+              decl.inheritanceClause == nil else { throw error(decl, "unsupported isolated namespace") }
+        var properties: [ActorNamespace.Property] = []
+        for member in decl.memberBlock.members {
+            guard let field = member.decl.as(VariableDeclSyntax.self), field.attributes.isEmpty,
+                  field.modifiers.map(\.trimmedDescription) == ["public", "static"], field.bindingSpecifier.text == "var",
+                  field.bindings.count == 1, let binding = field.bindings.first, binding.accessorBlock == nil,
+                  let id = binding.pattern.as(IdentifierPatternSyntax.self),
+                  let property = ActorNamespace.Property(name: id.identifier.text,
+                      annotation: binding.typeAnnotation?.type.tokens(viewMode: .sourceAccurate).map(\.text),
+                      initial: binding.initializer?.value.trimmedDescription) else {
+                throw error(member, "unsupported isolated static property")
+            }
+            properties.append(property)
+        }
+        tree.recordNamespace(.init(name: decl.name.text, properties: properties), offset: decl.name.offset, attribute: attribute)
+    }
+
     func spelling(_ type: some SyntaxProtocol) -> String {
         if let erased = type.as(SomeOrAnyTypeSyntax.self), erased.someOrAnySpecifier.text == "any" {
             return "any " + erased.constraint.tokens(viewMode: .sourceAccurate).map(\.text).joined()
         }
-        return type.tokens(viewMode: .sourceAccurate).map(\.text).joined()
+        let tokens = type.tokens(viewMode: .sourceAccurate).map(\.text)
+        if tokens.count == 5, tokens.prefix(2) == ["(", "any"], tokens.suffix(2) == [")", "?"] {
+            return "(any " + tokens[2] + ")?"
+        }
+        return tokens.joined()
     }
 
     func protocolCallback(_ type: AttributedTypeSyntax, parameter: Bool) throws -> (ProtocolDecl.Callback, String) {

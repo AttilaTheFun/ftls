@@ -6374,3 +6374,39 @@ SwiftPM passed 314 compiler, ten inventory and 78 differential tests.
 The parsers agreed on all 165 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### All VisorServices implementations on FTLS
+
+VisorHost.swift completes the service module. FTLS now owns the
+main-actor service slots and the install function, including optional
+protocol values and default arguments. The mixed build linked one
+FTLS object for each of VisorProtocol (135 files) and VisorServices
+(20 files). An independent check of actual linker inputs found
+no stock implementation object or library for either module.
+
+Linux standalone imports use the registered Swift frontend to
+serialize the public interface with its own module flags. Enabling
+library evolution during import made a stock conformer reference
+requirement descriptors and dispatch thunks absent from the original
+fixed-layout ABI. The toolchain test covers a conformer in a separate
+consumer module. This path requires SDK-only imports.
+
+At Visor `a382febf`, Linux ARM64 VisorHeadless moved from 161 to
+162 implementations (one synthesized) and four descriptor-only
+files out of 348. All 88 checked VisorHost definitions were
+present in the FTLS object and the linked executable, including the
+57 entries in its source manifest. App calls the installer and
+VisorStore references the service slots. Stock Swift still emitted
+all nine binary modules and performed the final link.
+
+The first responses matched for 17 of 18 fixtures. The sign-in-code
+fixture produced different initial screens. The settled comparisons
+matched for all 18 fixtures, including 12 named phases. The rebuild
+reproduced both executable hashes and all 187 direct application
+object hashes from the screened run.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 316 compiler, ten inventory and 80 differential tests.
+The parsers agreed on all 166 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.

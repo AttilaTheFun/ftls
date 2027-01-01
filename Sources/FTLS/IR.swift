@@ -91,15 +91,27 @@ extension FileTree {
         fn.parameters.first { text(children($0).first!).hasPrefix("any ") }
     }
 
+    func isolatedAssignmentOwner(of fn: Function) -> String? {
+        guard fn.kind == .free, fn.mainActorOffset != nil,
+              let first = children(fn.body).first, self[first].kind == .assign,
+              let member = children(first).first, self[member].kind == .member,
+              let base = children(member).first, self[base].kind == .reference else { return nil }
+        return text(base)
+    }
+
     func checkDeclarationSupport(allowReaders: Bool = false) throws {
         let observation = observationAttributes.first
         if !mainActorDeclarations.isEmpty {
-            // Only declareReader checks isolation. Match by attribute location
-            // so another overload or an enclosing type cannot inherit permission.
+            // Match by attribute location so another overload or an enclosing
+            // type cannot inherit a checked declaration's isolation.
             var readers = Set<Int>()
             if allowReaders {
+                readers.formUnion(actorNamespaceAttributes)
                 for fn in functions {
-                    if let offset = fn.mainActorOffset, existentialParameter(of: fn) != nil { readers.insert(offset) }
+                    if let offset = fn.mainActorOffset,
+                       existentialParameter(of: fn) != nil || isolatedAssignmentOwner(of: fn) != nil {
+                        readers.insert(offset)
+                    }
                 }
             }
             if let first = mainActorDeclarations.first(where: { !readers.contains($0.attribute) }),
@@ -224,6 +236,9 @@ struct Index: Sendable {
     private init(_ trees: [FileTree], for target: Target, module: NativeModule?,
                  checking: Configuration.TypeChecking, wasmImports: WasmImports?) throws {
         self.target = target
+        if let module, module.swiftVersion != 5 && module.swiftVersion != 6 {
+            throw SourceFile(name: module.name, source: "").error(0, "expected Swift language mode 5 or 6")
+        }
         if trees.contains(where: { !$0.rootClasses.isEmpty }) {
             try indexClasses(trees, module)
         }

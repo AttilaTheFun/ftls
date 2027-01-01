@@ -101,6 +101,56 @@ _compile = rule(
     toolchains = [_TYPE],
 )
 
+def _linux_frontend(ctx):
+    toolchain = ctx.toolchains[_SWIFT].swift_toolchain
+    tools = depset([
+        tool
+        for config in toolchain.tool_configs.values()
+        for tool in config.additional_tools
+        if type(tool) == "File"
+    ])
+    frontends = [f for f in tools.to_list() if f.path.endswith("/usr/bin/swift-frontend")]
+    if len(frontends) != 1:
+        fail("Expected one swift-frontend in the registered Swift toolchain")
+    return frontends[0], tools
+
+def _module_impl(ctx):
+    # swift_import(swiftinterface = ...) unconditionally enables library
+    # evolution. A stock conformer would then expect resilient dispatch
+    # thunks and requirement descriptors absent from a fixed-layout object.
+    # Serialize only FTLS's public declarations, with their own module flags.
+    triple = ctx.toolchains[_TYPE].triple
+    if triple != "aarch64-unknown-linux-gnu":
+        fail("FTLS binary module imports require Linux ARM64")
+    frontend, tools = _linux_frontend(ctx)
+    base = ctx.label.name + "/"
+    binary = ctx.actions.declare_file(base + ctx.attr.module_name + ".swiftmodule")
+    cache = ctx.actions.declare_directory(base + "module-cache")
+    args = ctx.actions.args()
+    args.add("-module-cache-path", cache.path)
+    args.add("-target", triple)
+    args.add("-module-name", ctx.attr.module_name)
+    args.add("-compile-module-from-interface", ctx.file.interface)
+    args.add("-o", binary)
+    ctx.actions.run(
+        mnemonic = "SwiftCompileFTLSInterface",
+        executable = frontend,
+        inputs = depset([ctx.file.interface], transitive = [tools]),
+        arguments = [args],
+        outputs = [binary, cache],
+        toolchain = _SWIFT,
+    )
+    return [DefaultInfo(files = depset([binary]))]
+
+_module = rule(
+    implementation = _module_impl,
+    attrs = {
+        "interface": attr.label(mandatory = True, allow_single_file = [".swiftinterface"]),
+        "module_name": attr.string(mandatory = True),
+    },
+    toolchains = [_TYPE, _SWIFT],
+)
+
 def _native_library(
         name,
         srcs,
@@ -117,6 +167,7 @@ def _native_library(
         type_checking = "fast",
         mixed_imports = [],
         swift_version = "6",
+        standalone = False,
         inference_limit = None):
     """Select a stock swift_library or the FTLS implementation and swift_import.
 
@@ -157,10 +208,31 @@ def _native_library(
         visibility = private,
         tags = internal_tags,
     )
+    interface = ":" + name + "_interface"
+    binary = None
+    if standalone:
+        # Whole modules here depend only on SDK declarations. Imports with
+        # external Swift dependencies still need rules_swift's search paths.
+        _module(
+            name = name + "_module",
+            interface = interface,
+            module_name = module_name,
+            visibility = private,
+            tags = internal_tags,
+        )
+        binary = select({
+            "@platforms//os:linux": ":" + name + "_module",
+            "//conditions:default": None,
+        })
+        interface = select({
+            "@platforms//os:linux": None,
+            "//conditions:default": interface,
+        })
     swift_import(
         name = name + "_ftls",
         module_name = module_name,
-        swiftinterface = ":" + name + "_interface",
+        swiftinterface = interface,
+        swiftmodule = binary,
         deps = deps + stock_deps + [":" + name + "_objects"] + ([Label("//:FTLSRuntime")] if runtime else []),
         visibility = visibility if view_bodies else private,
         tags = internal_tags,
@@ -173,6 +245,7 @@ def ftls_native_library(name, srcs, module_name, visibility = None, tags = [], r
         runtime = runtime,
         type_checking = type_checking,
         swift_version = swift_version,
+        standalone = True,
     )
     native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
 
@@ -238,17 +311,7 @@ def _primary_impl(ctx):
     triple = ctx.toolchains[_TYPE].triple
     if triple != "aarch64-unknown-linux-gnu":
         fail("Mixed primary files require Linux ARM64")
-    toolchain = ctx.toolchains[_SWIFT].swift_toolchain
-    tools = depset([
-        tool
-        for config in toolchain.tool_configs.values()
-        for tool in config.additional_tools
-        if type(tool) == "File"
-    ])
-    frontends = [f for f in tools.to_list() if f.path.endswith("/usr/bin/swift-frontend")]
-    if len(frontends) != 1:
-        fail("Expected one swift-frontend in the registered Swift toolchain")
-    frontend = frontends[0]
+    frontend, tools = _linux_frontend(ctx)
     swift_files = ctx.files.stock_srcs
     all_files = swift_files + ctx.files.ftls_srcs
     if len({f.basename: True for f in all_files}) != len(all_files):

@@ -86,21 +86,21 @@ struct ObjectFile {
             }
         }
         let imports = index.values?.imports ?? []
-        let classOperations = index.values?.classOperations ?? 0..<0
+        let metadataOperations = index.values?.metadataOperations ?? 0..<0
         var classCalls: [(offset: Int, symbol: String)] = []
-        if !classOperations.isEmpty {
+        if !metadataOperations.isEmpty {
             // The metadata writer also defines initializers and accessors.
             // Resolve these calls there so a whole object never imports its
-            // own definitions or publishes unused class operations.
+            // own definitions or publishes unused operations.
             let count = bodies.count
             table.calls.removeAll { site in
                 let slot = site.symbol - count
-                guard classOperations.contains(slot) else { return false }
+                guard metadataOperations.contains(slot) else { return false }
                 classCalls.append((site.offset, imports[slot].symbol))
                 return true
             }
         }
-        if range != nil || !classOperations.isEmpty {
+        if range != nil || !metadataOperations.isEmpty {
             // Calls use module-wide indices. A file defines only its own
             // range and has undefined entries for other symbols it uses.
             var external: [Int: Int] = [:]
@@ -188,6 +188,12 @@ struct ObjectFile {
                               initializers: initializers, identityGetters: identityGetters,
                               descriptionGetters: descriptionGetters, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count, needsRecordTable: needsRecordTable)
+            for item in api.actorNamespaces ?? [] where owners.contains(where: { $0.name == item.name }) {
+                let setters = (api.actorInstallers ?? []).filter { $0.owner == item.name }
+                    .flatMap { $0.inputs.map(\.property) }
+                try metadata.actorStorage(item, module: api.name, protocols: api.protocols ?? [],
+                                          borrowedSetters: Set(setters), text: &table.text, strings: &table.strings)
+            }
             for label in api.integerLabels ?? [] {
                 if let slot = index.values?.integerInitializers[label], definitions.contains(slot),
                    let symbol = SwiftSymbol.integerInitializer(module: api.name, label: label) {

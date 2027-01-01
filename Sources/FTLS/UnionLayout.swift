@@ -150,12 +150,10 @@ struct UnionLayout: Codable, Equatable, Sendable {
             }
             s += "\n"
         }
-        if stringError == true {
-            s += "  @_implements(Swift.Equatable, ==(_:_:))\n"
-            s += "  public static func __derived_enum_equals(_ a: `\(name)`, _ b: `\(name)`) -> Swift.Bool\n"
-        } else {
-            s += "  public static func == (lhs: `\(name)`, rhs: `\(name)`) -> Swift.Bool\n"
-        }
+        // Stock Swift gives synthesized payload equality a distinct symbol.
+        // An explicit operator declaration would import a user-defined ==.
+        s += "  @_implements(Swift.Equatable, ==(_:_:))\n"
+        s += "  public static func __derived_enum_equals(_ a: `\(name)`, _ b: `\(name)`) -> Swift.Bool\n"
         for entry in entries ?? [] where entry.form != .parse { s += entry.declaration(owner: name) }
         s += "}\n"
         for entry in entries ?? [] where entry.form == .parse { s += entry.declaration(owner: name) }
