@@ -1,4 +1,4 @@
-import FTLSCore
+@_spi(IdentifierSpelling) import FTLSCore
 import SwiftOperators
 import SwiftParser
 import SwiftParserDiagnostics
@@ -17,7 +17,12 @@ public struct SwiftSyntaxParser: SourceParser {
             throw file.error(first.position.utf8Offset, first.message)
         }
         var adapter = Adapter(tree: FileTree(file: file))
+        // Avoid materializing TokenKind payloads for ordinary ASCII files.
+        let checkSpelling = file.source.utf8.contains { $0 >= 128 }
         for token in syntax.tokens(viewMode: .sourceAccurate) {
+            if checkSpelling, case .identifier(let name) = token.tokenKind {
+                try file.checkIdentifierSpelling(name, at: token.positionAfterSkippingLeadingTrivia.utf8Offset)
+            }
             adapter.collect(token.leadingTrivia, at: token.position.utf8Offset)
             adapter.collect(token.trailingTrivia, at: token.endPositionBeforeTrailingTrivia.utf8Offset)
         }

@@ -31,7 +31,7 @@ public struct WasmEntryPoint: CompilerPlugin {
         let expected = "\(name)(\(types.joined(separator: ", "))) -> \(output)"
         var found = false
         for tree in context.trees {
-            for fn in tree.functions where fn.kind == .free && fn.name == name {
+            for fn in tree.functions where fn.kind == .free && fn.name.utf8.elementsEqual(name.utf8) {
                 guard !found else { throw tree.file.error(fn.offset, "ambiguous Wasm entry '\(name)'") }
                 let inputs = fn.parameters.map { tree.text(tree.children($0).first!) }
                 guard !fn.isThrowing, inputs == types, fn.result == output else {
@@ -42,7 +42,7 @@ public struct WasmEntryPoint: CompilerPlugin {
         }
         // Check both source and lowered signatures. For instance, a record
         // flattened into four floats must not silently replace four scalars.
-        guard found, let decl = context.index.declarations.first(where: { $0.symbol == name }),
+        guard found, let decl = context.index.declarations.first(where: { $0.symbol.utf8.elementsEqual(name.utf8) }),
               decl.signature.parameters.map(\.spelling) == types, decl.signature.result.spelling == output,
               decl.signature.moreResults.isEmpty else {
             throw file.error(0, "missing Wasm export '\(expected)'")

@@ -75,7 +75,7 @@ extension WasmPackageSession {
         /// name. Choose a command or SwiftUI preview for an executable.
         /// Its source and entry point are still checked by the compiler.
         public func selection(package: String, product: String, kind: Product.Kind) throws -> Selection {
-            guard let item = products.first(where: { $0.name == product }),
+            guard let item = products.first(where: { $0.name.utf8.elementsEqual(product.utf8) }),
                   let first = item.roots.first,
                   (item.kind == .library) == (kind == .library) else {
                 throw SourceFile(name: "Package.swift", source: "").error(0, "no matching product for this output kind")

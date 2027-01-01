@@ -41,6 +41,14 @@ import Testing
         try ModuleInterface(swiftInterface: .init(name: "Demo.swiftinterface", source: header + s), platform: .linux)
     }
     let result = try parse("public func add(_ a: Swift.Int, _ b: Swift.Int) -> Swift.Int")
+    _ = try parse("public enum Math { public static func K() -> Swift.Int }")
+    do {
+        _ = try parse("public enum Math { public static func \u{212A}() -> Swift.Int }")
+        Issue.record("accepted a non-NFC member in a Swift interface")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.message.contains("U+212A"))
+        #expect(error.message.contains("Use NFC 'K'"))
+    }
     #expect(result.exports.first?.symbol == "$s4Demo3addyS2i_SitF")
     #expect(try parse(result.swiftDeclarations()) == result)
     #expect(try parse("public func add(_ a: Swift::Int, _ b: Swift::Int) -> Swift::Int") == result)

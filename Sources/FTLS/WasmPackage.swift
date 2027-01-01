@@ -104,6 +104,9 @@ public struct WasmPackageSession: ~Copyable {
         guard !product.package.isEmpty, !product.name.isEmpty else {
             throw Self.error("expected a package identity and product name")
         }
+        guard product.roots.allSatisfy(isIdentifier) else {
+            throw Self.error("invalid Swift product target")
+        }
         guard configuration.wasmFloatBatch == nil,
               !configuration.wasmFuelPerCall || configuration.wasmFuel != nil else {
             throw Self.error("Wasm packages require a fuel budget for per-call metering and do not support batch adapters")
@@ -120,6 +123,9 @@ public struct WasmPackageSession: ~Copyable {
             guard isIdentifier(name), !["_", "Swift", "Foundation", "Builtin"].contains(name),
                   states[name] == nil else {
                 throw Self.error("invalid or duplicate Swift target '\(name)'")
+            }
+            guard target.dependencies.allSatisfy(isIdentifier) else {
+                throw Self.error("invalid dependency of target '\(name)'")
             }
             guard Set(target.dependencies).count == target.dependencies.count else {
                 throw Self.error("duplicate dependency of target '\(name)'")
@@ -190,7 +196,9 @@ public struct WasmPackageSession: ~Copyable {
             }
         }
         try Self.checkPath(source)
-        guard let state = targets[target] else { throw Self.error("missing Swift target '\(target)'") }
+        guard isIdentifier(target), let state = targets[target] else {
+            throw Self.error("missing Swift target '\(target)'")
+        }
         if let owner = owners[source.name], owner != target {
             throw source.error(0, "source already belongs to target '\(owner)'")
         }

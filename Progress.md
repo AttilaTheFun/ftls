@@ -7422,3 +7422,46 @@ ran after each refusal. A corrected rebuild reproduced the earlier
 image byte for byte. The combined changes also passed the 24 Notebook
 comparisons and 20 Chromium comparisons against SwiftPM for two
 libraries. The offline terminal reopened and recovered from edits.
+
+### Preserve identifier spelling
+
+Swift compares identifier spellings by bytes. Swift String equality
+can equate two spellings that name different declarations. Both FTLS
+parsers now reject non-NFC identifiers before binding them, including
+inside backticks. The diagnostic shows the original and NFC code points
+at the token. Long names show an excerpt around the first difference.
+No source text is normalized. Comments and string values keep their
+bytes. ASCII identifiers bypass normalization. The check uses the
+Swift standard library's underscored `_nfcCodeUnits` API on both hosts.
+
+Stock accepts distinct composed and decomposed declarations in the
+same scope. FTLS temporarily refuses the latter, even as an otherwise
+valid standalone Wasm export. The old decomposed export edit remains
+in the reuse test. Both fresh and warm compiles must refuse it, then
+produce the original bytes when the spelling is restored. A separate
+edit between two NFC names must still change the exported bytes.
+
+Seven probes exposed incorrect bindings in local, type, method,
+getter and function lookup, including K and U+212A. Swift 6.4
+refused all seven and FTLS now does too. Checked host inputs include
+product selection, dependency edges, target edits, interface members
+and Wasm entry names. Module and target names use the existing ASCII
+identifier subset. Product and export requests compare exact bytes.
+
+The standard libraries in Linux Swift 6.4 and WASI Swift 6.4.2
+agreed on all 20,034 rows of the [Unicode 17.0 normalization
+tests](https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt)
+for NFC. The check also compared Swift String equality against the
+expected NFC bytes for every pair of columns. All 1,094,978 scalars
+outside part 1 retained their spelling when normalized in isolation.
+These checks cover the standard library operations used here. They
+do not establish Unicode compatibility on other toolchains.
+
+SwiftPM passed 402 compiler, eleven inventory and 90 differential
+tests. Both Bazel suites, the persistent worker, both correctness
+drivers and the Wasm package checks passed. The Chromium Worker
+reported U+212A and the spelling K, then compiled and ran the corrected
+function. WasmKit agreed on fresh and reset snapshots.
+For the same staging procedure the browser compiler grew from
+11,905,665 to 11,915,110 bytes, or 3,580,618 to 3,584,953 with
+gzip level 9. This adds no separately shipped Unicode database.

@@ -138,11 +138,24 @@ private let targets: [Target] = [.wasm, .arm64(.linux), .arm64(.macOS)]
 
 @Test func wasmExportSpelling() throws {
     var session = Compiler().makeSession()
-    for name in ["é", "e\u{301}", "é"] {
+    var original: [UInt8]?
+    for name in ["é", "è", "é", "e\u{301}", "é"] {
         let code = "func \(name)() -> Int32 { 1 }"
         session.update(SourceFile(name: "A", source: code))
+        // Keep the decomposed edit in the sequence. Until names are
+        // byte-keyed it must be refused even on an export with no calls.
+        if name.utf8.elementsEqual("e\u{301}".utf8) {
+            #expect(throws: CompilerDiagnostic.self) { try session.compile() }
+            #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(code) }
+            continue
+        }
         let artifact = try session.compile()
         #expect(try artifact.bytes == Compiler().compile(code))
+        if let original {
+            #expect((original == artifact.bytes) == (name == "é"))
+        } else {
+            original = artifact.bytes
+        }
     }
 }
 

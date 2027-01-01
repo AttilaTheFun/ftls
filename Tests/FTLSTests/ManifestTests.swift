@@ -30,6 +30,17 @@ private func readPackage(_ text: String = manifestText, paths: [String] = manife
     try LocalManifest(.init(name: "Example/Package.swift", source: text), paths: paths)
 }
 
+@Test func requestedProductHasExactSpelling() throws {
+    let manifest = try readPackage()
+    _ = try manifest.selection(package: "board", product: "ScoreKit", kind: .library)
+    #expect(throws: CompilerDiagnostic.self) {
+        try manifest.selection(package: "board", product: "Score\u{212A}it", kind: .library)
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        try readPackage(manifestText.replacingOccurrences(of: "ScoreKit", with: "Score\u{212A}it"))
+    }
+}
+
 private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int? = nil,
                      _ message: String = "") {
     do {

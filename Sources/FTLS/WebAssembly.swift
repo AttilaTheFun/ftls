@@ -201,7 +201,7 @@ struct WebAssembly: ~Copyable {
         }
         // validateBatch has verified the export, its arity and absence of imports.
         batch = configuration.wasmFloatBatch.map { entry in
-            let slot = index.declarations.firstIndex { $0.symbol == entry.name }!
+            let slot = index.declarations.firstIndex { $0.symbol.utf8.elementsEqual(entry.name.utf8) }!
             return FloatBatch(slot: slot, arity: entry.parameters.count)
         }
         // Only host calls enter a refill wrapper. Guest calls, including
