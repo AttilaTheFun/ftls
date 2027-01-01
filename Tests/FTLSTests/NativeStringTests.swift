@@ -892,6 +892,92 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     #expect(first.bytes == recovered.bytes)
 }
 
+@Test func directStringListAndBool() throws {
+    let source = """
+        public struct Catalog: Equatable, Sendable {
+            public var title: String
+            public var names: [String]
+            public var active: Bool
+            public init(title: String, names: [String], active: Bool = true) {
+                self.title = title
+                self.names = names
+                self.active = active
+            }
+        }
+        public struct Selection: Equatable, Sendable {
+            public let enabled: Bool
+            public let elements: [String]
+            public let name: String
+            public init(enabled: Bool = false, elements: [String] = [], name: String) {
+                self.enabled = enabled
+                self.elements = elements
+                self.name = name
+            }
+        }
+        public struct Batch: Equatable {
+            public var icons: [String]
+            public var visible: Bool
+            public var label: String
+            public init(icons: [String] = ["first", "a longer default value"], visible: Bool, label: String) {
+                self.icons = icons
+                self.visible = visible
+                self.label = label
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Collections", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Catalog.swift", source: source))
+    let first = try session.compile(to: .arm64(.linux))
+    let symbols = String(decoding: first.bytes, as: UTF8.self)
+    #expect(symbols.contains("$s11Collections7CatalogV5title5names6activeACSS_SaySSGSbtcfcfA1_\0"))
+    #expect(symbols.contains("$s11Collections9SelectionV7enabled8elements4nameACSb_SaySSGSStcfcfA_\0"))
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 139)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("public init(`title`: Swift.String, `names`: [Swift.String], `active`: Swift.Bool = true)"))
+    #expect(declarations.contains("`enabled`: Swift.Bool = false, `elements`: [Swift.String] = []"))
+    #expect(declarations.contains("`icons`: [Swift.String] = [\"first\", \"a longer default value\"]"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (before, after) in [
+        ("\"version\":139", "\"version\":137"),
+        ("\"trueDefaults\":4", "\"trueDefaults\":2"),
+        ("\"booleans\":4", "\"booleans\":2"),
+        ("\"element\":\"String\"", "\"element\":\"Int\""),
+        ("\"parameters\":[0,1,2]", "\"parameters\":[2,1,0]"),
+    ] {
+        let invalid = json.replacingOccurrences(of: before, with: after)
+        #expect(invalid != json)
+        let stale = try JSONDecoder().decode(ModuleInterface.self, from: Data(invalid.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try stale.swiftDeclarations() }
+    }
+    for (before, after) in [
+        ("names: [String]", "names: [String]?"),
+        ("names: [String]", "names: [Int]"),
+        ("active: Bool", "active: Bool?"),
+        ("title: String", "title: String?"),
+        ("title: String, names:", "title: String, other names:"),
+        ("active: Bool = true", "active: Bool = 7"),
+        ("self.active = active", ""),
+        ("public var title: String", """
+            public var title: String
+            public init(title: String, names: [String]) {
+                self.title = title
+                self.names = names
+                self.active = false
+            }
+            """),
+    ] {
+        let edit = source.replacingOccurrences(of: before, with: after)
+        session.update(SourceFile(name: "Catalog.swift", source: edit))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    }
+    session.update(SourceFile(name: "Catalog.swift", source: source))
+    let recovered = try session.compile(to: .arm64(.linux))
+    #expect(first.bytes == recovered.bytes)
+}
+
 @Test func keyedDecoderRequiresMatchingReads() throws {
     let code = """
         public struct Row: Codable {

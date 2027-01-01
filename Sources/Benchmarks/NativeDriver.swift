@@ -1862,6 +1862,44 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         try FileManager.default.createDirectory(atPath: path(sub), withIntermediateDirectories: true)
     }
     let source = #"""
+        public struct Badge: Equatable, Sendable {
+            public var label: String
+            public var visible: Bool
+            public init(label: String, visible: Bool) {
+                self.label = label
+                self.visible = visible
+            }
+        }
+        public struct Catalog: Equatable, Sendable {
+            public var title: String
+            public var names: [String]
+            public var active: Bool
+            public init(title: String, names: [String], active: Bool = true) {
+                self.title = title
+                self.names = names
+                self.active = active
+            }
+        }
+        public struct Selection: Equatable, Sendable {
+            public let enabled: Bool
+            public let elements: [String]
+            public let name: String
+            public init(enabled: Bool = false, elements: [String] = [], name: String) {
+                self.enabled = enabled
+                self.elements = elements
+                self.name = name
+            }
+        }
+        public struct Batch: Equatable {
+            public var icons: [String]
+            public var visible: Bool
+            public var label: String
+            public init(icons: [String] = ["first", "a longer default value"], visible: Bool, label: String) {
+                self.icons = icons
+                self.visible = visible
+                self.label = label
+            }
+        }
         public struct Symbol: RawRepresentable, Codable, Hashable {
             public let rawValue: String
             public init(rawValue: String) { self.rawValue = rawValue }
@@ -2401,6 +2439,56 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         }
         let keyed = Symbol(rawValue: "property")
         precondition(keyed[keyPath: \.hashValue] == keyed.hashValue)
+        // Only the low bit of each standalone Bool register is defined.
+        let badgeEqual = unsafeBitCast(dlsym(nil, "$s5Model5BadgeV23__derived_struct_equalsySbAC_ACtFZ")!,
+                                       to: (@convention(thin) (String, UInt, String, UInt) -> Bool).self)
+        let catalogEqual = unsafeBitCast(dlsym(nil, "$s5Model7CatalogV23__derived_struct_equalsySbAC_ACtFZ")!,
+                                         to: (@convention(thin) (String, [String], UInt, String, [String], UInt) -> Bool).self)
+        for bit: UInt in [0, 1] {
+            let text = String(repeating: "catalog", count: 64)
+            precondition(badgeEqual(text, 254 | bit, text, 252 | bit))
+            precondition(!badgeEqual(text, 254 | bit, text, 252 | (bit ^ 1)))
+            precondition(catalogEqual(text, [text], 254 | bit, text, [text], 252 | bit))
+            precondition(!catalogEqual(text, [text], 254 | bit, text, [text], 252 | (bit ^ 1)))
+        }
+        @inline(never) func compareCatalogs<T: Equatable & Sendable>(_ first: T, _ second: T) -> Bool {
+            first == second
+        }
+        @inline(never) func exerciseCatalog(_ source: [String], _ text: String) {
+            let record = Catalog(title: text, names: source)
+            precondition(record.active && record.names == source && record.title == text)
+            var copy = Catalog(title: text, names: source, active: true)
+            precondition(record == copy && compareCatalogs(record, copy))
+            let boxed: Any = copy
+            precondition(boxed as? Catalog == record)
+            copy.names[0] += "!"
+            precondition(copy != record && !compareCatalogs(record, copy) && record.names == source)
+            copy.names = source
+            copy.active.toggle()
+            precondition(copy != record && !compareCatalogs(copy, record))
+            copy.active = true
+            copy.title += "?"
+            precondition(copy != record && !compareCatalogs(copy, record))
+            let selection = Selection(name: text)
+            precondition(!selection.enabled && selection.elements.isEmpty && selection.name == text)
+            let batch = Batch(visible: true, label: text)
+            precondition(batch.icons == ["first", "a longer default value"] && batch.visible && batch.label == text)
+            precondition(Batch(icons: source, visible: false, label: text) != batch)
+        }
+        precondition(MemoryLayout<Catalog>.size == 25 && MemoryLayout<Catalog>.stride == 32)
+        precondition(MemoryLayout<Catalog>.alignment == 8 && MemoryLayout<Catalog>.offset(of: \.title) == 0)
+        precondition(MemoryLayout<Catalog>.offset(of: \.names) == 16 && MemoryLayout<Catalog>.offset(of: \.active) == 24)
+        precondition(MemoryLayout<Selection>.size == 32 && MemoryLayout<Selection>.offset(of: \.elements) == 8)
+        precondition(MemoryLayout<Batch>.size == 32 && MemoryLayout<Batch>.offset(of: \.label) == 16)
+        for n in 1...32 {
+            let text = String(repeating: "café 🦦", count: n)
+            var names = Array(repeating: text, count: n)
+            let base = names.withUnsafeMutableBufferPointer { UInt(bitPattern: $0.baseAddress!) }
+            exerciseCatalog(names, text)
+            // A leaked owned argument would force a copy on the next mutation.
+            let after = names.withUnsafeMutableBufferPointer { UInt(bitPattern: $0.baseAddress!) }
+            precondition(base == after)
+        }
         print("packed Bool pairs")
         """#
     try source.write(toFile: path("Options.swift"), atomically: true, encoding: .utf8)
@@ -2420,6 +2508,11 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(x == x && x != y && same(x, x) && !same(x, y))
             precondition(Options(x: true) == Options(x: true, y: true))
             precondition(Device.Limits(note: text) != Device.Limits(note: text + "!"))
+            let entry = Catalog(title: text, names: [text])
+            precondition(entry == Catalog(title: text, names: [text], active: true))
+            precondition(!same(entry, Catalog(title: text, names: [text], active: false)))
+            precondition(Selection(name: text) == Selection(enabled: false, elements: [], name: text))
+            precondition(Batch(visible: true, label: text).icons == ["first", "a longer default value"])
             let token = Symbol(rawValue: text), other = Symbol(rawValue: text + "!")
             precondition(token != other && same(token, token))
             precondition(Set([token, token, other]).count == 2 && token.hashValue == hash(token))
@@ -2438,6 +2531,21 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
     try run(["swiftc", "-parse-as-library", "-module-name", "Support", "-whole-module-optimization",
              "-c", "-o", path("Support.o")] + files)
+    // A client importing the serialized module may inline defaults. A sibling
+    // primary calls the hidden generator in the defining file instead.
+    try """
+        let list = Catalog(title: "a", names: ["b"])
+        let item = Selection(elements: ["c"], name: "d")
+        precondition(list.active && !item.enabled)
+        print("sibling defaults")
+        """.write(toFile: path("stock/main.swift"), atomically: true, encoding: .utf8)
+    try run(["swiftc", "-frontend", "-c", "-swift-version", "5", "-Onone", "-module-name", "Model",
+             "-primary-file", path("stock/main.swift"), path("Options.swift"), "-o", path("Sibling.o")])
+    for provider in ["stock", "fast"] {
+        try linkNative(["swiftc", path("Sibling.o"), path(provider + "/Model.o"), path("Support.o"),
+                        "-o", path("sibling")])
+        guard try run([path("sibling")]) == "sibling defaults" else { throw Failure("sibling default arguments") }
+    }
     for mode in ["-Onone", "-O"] {
         for (headers, implementation) in [("stock", "stock"), ("stock", "fast"), ("fast", "fast")] {
             try linkNative(["swiftc", mode, "-swift-version", "5", "-I", path(headers), path("main.swift"),

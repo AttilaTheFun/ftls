@@ -291,6 +291,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?, actorNamespaces: [ActorNamespace]?,
                                actorInstallers: [ActorInstaller]?) -> Int {
+        if records?.contains(where: \.directStringListFlag) == true { return 139 }
         if records?.contains(where: { $0.tags.contains { $0.definingModule != nil } }) == true { return 138 }
         if actorInstallers != nil { return 137 }
         if actorNamespaces != nil { return 136 }
