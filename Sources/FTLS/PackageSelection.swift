@@ -67,10 +67,10 @@ extension WasmPackageSession {
         /// Validate just the union of the requested closures. A root may
         /// precede another in dependency order even when listed after it.
         public static func checkedTargets(_ targets: [Target], roots: [String]) throws -> [Target] {
-            guard (1...8).contains(targets.count), (1...targets.count).contains(roots.count),
+            guard (1...targetLimit).contains(targets.count), (1...targets.count).contains(roots.count),
                   roots.allSatisfy({ $0.utf8.count <= 128 && isIdentifier($0) }),
                   Set(roots).count == roots.count else {
-                throw invalid("expected 1 to 8 selected targets and distinct product roots")
+                throw invalid("expected 1 to \(targetLimit) selected targets and distinct product roots")
             }
             var checked = [Target]()
             var seen = [String: [String]]()
@@ -167,6 +167,7 @@ extension WasmPackageSession {
             return session
         }
 
+        static let targetLimit = 8
         static let byteLimit = 128 * 1024
 
         static func invalid(_ message: String) -> CompilerDiagnostic {

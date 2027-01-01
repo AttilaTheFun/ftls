@@ -7520,3 +7520,36 @@ retained the previous screen after invalid syntax, a missing property
 and an unsupported String call. The browser compiler grew by 10,104
 bytes, or 3,194 bytes with gzip level 9. Staging still copies the
 same four files. The default compiler is unchanged.
+
+### Select a small graph from a larger manifest
+
+A package can declare 32 products and 32 targets. Each target's
+dependency closure and the union of a product's roots and dependencies
+must still fit eight modules. Shared dependencies count once. Check
+all declared graphs before granting access to any file. The Worker
+and the native API keep the same file and byte budgets.
+
+The unchanged Shaker Examples manifest lists eleven products and
+fourteen targets. It now reaches the unsupported dependencies argument
+at line 20. No additional application runs. The browser still runs
+four of nine template products at the Notebook pin and none of the
+eleven examples. Shaker's integrated 0.76 draft adds Slide Deck,
+Document and Spreadsheet. Stock SwiftPM lists twelve products in ten
+manifests. Four run in Chromium. The three new libraries stop at
+their package dependencies.
+
+In a separate 32-library package with 64 files, stock SwiftPM built
+the last target. Native FTLS compiled every product separately.
+For the last product, Chromium read only the sixteen files in its
+eight modules. The native and Worker images matched byte for byte
+at 963 bytes with one million fuel units per call. Inputs −1000, 0
+and 232 gave −992, 8 and 240, matching the stock client. A 33rd
+product failed before any read. Restoring the manifest restored the
+same image. Tests also reject a 33rd target, a ninth transitive
+module and a ninth distinct module across multiple library roots.
+
+SwiftPM passed 408 compiler, eleven inventory and 90 differential
+tests. Both correctness drivers, both Bazel suites, the persistent
+worker and both Wasm package checks passed. Chromium matched all
+twelve native Notebook images and retained the previous screen
+through three invalid edits. WasmKit agreed on fresh and reset runs.

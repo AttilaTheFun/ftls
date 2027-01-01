@@ -91,6 +91,9 @@ extension WasmPackageSession {
 // A fixed-depth grammar for literal names, paths and declarations.
 // There is no general expression or recovery path.
 private struct ManifestReader {
+    // A package can offer many independent products. Each selection
+    // still fits the same bounded graph on both sides of the Worker.
+    static let declarationLimit = 32
     typealias Selection = WasmPackageSession.Selection
     typealias Item = WasmPackageSession.Manifest.Item
     typealias Platform = WasmPackageSession.Manifest.Platform
@@ -170,10 +173,10 @@ private struct ManifestReader {
             try require(",")
         }
         try label("products")
-        let exports = try list("products") { try $0.export() }
+        let exports = try list("products", limit: Self.declarationLimit) { try $0.export() }
         try require(",")
         try label("targets")
-        let modules = try list("targets") { try $0.module() }
+        let modules = try list("targets", limit: Self.declarationLimit) { try $0.module() }
         try require(")")
         skip()
         guard cursor == bytes.count else { throw file.error(cursor, "unexpected text after Package declaration") }
@@ -481,8 +484,8 @@ private struct ManifestReader {
             }
         }
 
-        // Bound recursion by the declaration count and reject cycles even
-        // in targets outside the requested product (including the tests).
+        // Bound recursion by the selected graph size. Validate every
+        // dependency closure, including tests and unselected targets.
         var closures = [String: [Selection.Target]]()
         for root in modules {
             var active = Set<String>(), done = Set<String>()
@@ -493,6 +496,9 @@ private struct ManifestReader {
                 }
                 if done.contains(name) { return }
                 guard active.insert(name).inserted else { throw file.error(at, "cyclic dependency on '\(name)'") }
+                guard active.count + done.count <= Selection.targetLimit else {
+                    throw file.error(at, "more than \(Selection.targetLimit) targets needed by '\(root.name)'")
+                }
                 for edge in module.dependencies { try visit(edge, from: module.offset) }
                 active.remove(name)
                 done.insert(name)
@@ -519,7 +525,12 @@ private struct ManifestReader {
                     throw file.error(product.offset,
                         "target '\(root)' at '\(path)' does not match product '\(product.name)'")
                 }
-                for target in closure where seen.insert(target.name).inserted { targets.append(target) }
+                for target in closure where seen.insert(target.name).inserted {
+                    guard seen.count <= Selection.targetLimit else {
+                        throw file.error(product.offset, "more than \(Selection.targetLimit) targets in product '\(product.name)'")
+                    }
+                    targets.append(target)
+                }
             }
             let resources = targets.flatMap { graph[$0.name]!.copies }.sorted(by: WasmPackageSession.Copy.ordered)
             products.append(Item(name: product.name, kind: product.kind, roots: product.roots,

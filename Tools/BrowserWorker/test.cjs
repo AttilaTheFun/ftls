@@ -717,6 +717,26 @@ struct Scoreboard: View {
                 const message = await refuse(compiler.describeProduct({...project, manifest:unsupported}));
                 check(message.includes("Package.swift:3:") && message.includes("expected '['"), message);
                 check((await refuse(compiler.describeProduct({...project, manifest:""}))).includes("Package.swift:1:1"));
+                // Many declarations still yield a small, exact read grant.
+                const names = Array.from({length:32}, (_,i) => "M"+i);
+                const catalog = (products, targets) => header + 'let package = Package(name:"Shelf",products:[' +
+                    products.map(n => '.library(name:"'+n+'",targets:["'+n+'"])').join(",") +
+                    '],targets:[' + targets.map(n => '.target(name:"'+n+'")').join(",") + '])';
+                const shelf = {...project, product:"M31", output:"library", manifest:catalog(names,names),
+                    paths:names.map(n => "Sources/"+n+"/Value.swift")};
+                const last = await describe(shelf);
+                check(last.targets.length === 1 && last.targets[0].name === "M31");
+                for (const [products, targets, reason] of [
+                    [[...names,"Next"], names, "32 products"], [names, [...names,"Next"], "32 targets"]
+                ]) {
+                    const tooMany = {...shelf, manifest:catalog(products,targets)};
+                    check((await refuse(compiler.describeProduct(tooMany))).includes(reason));
+                }
+                const end = await module(shelf,last,paths => {
+                    check(paths.length === 1 && paths[0] === shelf.paths[31]);
+                    return [{path:paths[0],source:"public func value() -> Int32 { 31 }"}];
+                });
+                check(end.value() === 31);
                 tap(await module(project, selection, files), 8n, 9n);
                 const targets = "platforms: [.macOS(.v14), .iOS(.v17)], products:";
                 const app = {...project, manifest:manifest.replace("products:", targets)};
