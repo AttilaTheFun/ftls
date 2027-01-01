@@ -167,7 +167,7 @@ function productPacket(request) {
         check(typeChecking === "explicit" || typeChecking === "fast");
         if (options.fuel !== undefined) fuel = options.fuel;
         add(typeChecking);
-        header(selection, ["targets","platforms"]);
+        header(selection, ["targets","platforms","unassignedPaths"]);
         list(selection.targets, 1, 8, target => {
             record(target, ["name","dependencies","paths"]);
             add(target.name);
@@ -185,6 +185,10 @@ function productPacket(request) {
                 add(minimum.name);
                 add(minimum.version);
             });
+        }
+        if (Object.hasOwn(selection, "unassignedPaths")) {
+            add("unassigned");
+            list(selection.unassignedPaths, 1, 64);
         }
     }
     const packet = new TextEncoder().encode(fields.join("\0"));
@@ -207,7 +211,14 @@ function readSelection(bytes) {
     const version = Number(next()), identity = next(), product = next(), output = next();
     const targets = list(8, () => ({name:next(), dependencies:list(7), paths:list(64)}));
     const result = {version, identity, product, output, targets};
-    if (i < fields.length) result.platforms = list(2, () => ({name:next(), version:next()}));
+    if (i < fields.length && fields[i] !== "unassigned") {
+        result.platforms = list(2, () => ({name:next(), version:next()}));
+    }
+    if (fields[i] === "unassigned") {
+        i++;
+        result.unassignedPaths = list(64);
+        if (!result.unassignedPaths.length) throw Error("Empty unassigned path list");
+    }
     if (version !== 1 || !targets.length || i !== fields.length) throw Error("Invalid product description");
     return result;
 }

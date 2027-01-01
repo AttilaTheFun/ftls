@@ -7149,3 +7149,60 @@ SwiftPM passed 366 compiler, eleven inventory and 88 differential
 tests. Both parsers agreed on 176 Visor sources. Both Bazel suites,
 the persistent worker, both correctness drivers, both Wasm package
 checks and the Chromium suite passed.
+
+### Local target paths
+
+The literal manifest reader now assigns files using target paths,
+exclusions and explicit sources. A project can place a target at
+the root or nest others inside it. The host supplies the full list
+of Swift paths. Unknown entries and overlapping owners stop the
+selection before it can request any source text. The Worker checks
+the unassigned file list on compile as well as the selected graph.
+
+In 38 SwiftPM comparisons on Linux, FTLS found identical owners in
+22 cases and refused the same six invalid selections. It also
+refused ten selections SwiftPM allowed, including missing exclusions,
+overlapping entries in one source list and unsupported paths.
+With both changes, the Chromium inventory checked all nine Shaker products. MyApp and
+MyCLI built. The remaining seven stopped at unsupported declarations
+or manifest arguments. The fresh and reset WasmKit runs reproduced
+the browser's results and full memory for the Counter edit.
+
+All 40 focused package tests passed in isolation on the dependency
+reuse base. The next entry records the combined checks.
+
+### Linked TranscriptEntry predicate
+
+An internal Boolean getter can switch on a nested enum in an
+imported record. The ARM64 implementation borrows the receiver,
+reads fields at checked offsets from the defining module and
+short-circuits Boolean expressions. It accepts exhaustive, distinct
+cases and checks String and supported Array emptiness. Other cases
+receive diagnostics. No copy of the provider's metadata is emitted.
+
+The unchanged `TranscriptEntry+ToolCall.swift` moved VisorClient from
+10 to 11 of 69 sources. The headless build links 173 implementations
+(one synthesized) plus four descriptor-only files out of 348. The
+stock caller in `AgentServerConnection+Earlier.swift` retains one
+direct call and one key-path relocation to the hidden getter. The
+mixed link omits stock's unused property descriptor. A separate
+Swift 5 and 6 check at both optimization levels exercised direct and
+key-path reads, array predicates and mutation on a copy. All 16
+combinations agreed on 405 inputs.
+
+The executable linked six FTLS and 171 stock application objects.
+Stock Swift emitted all nine binary modules, three from FTLS
+interfaces, and linked the executable. Only the VisorClient object
+changed among the 177 retained paths. All 34 argument rows matched.
+The first reads matched on 17 of 18 screens. For sign-in the stock
+build opened on the alert. The mixed build showed chat first, then
+the same alert on read two. All 18 settled screens and 12 named
+phases matched.
+
+Both builds ran 83 tests, passed 83, skipped the same 12 and failed none.
+The linked run used the predicate change on the dependency reuse base,
+before the independent manifest change. Its 368 compiler, eleven inventory
+and 89 differential tests passed. Together the changes passed 372 compiler,
+eleven inventory and 89 differential tests, both correctness drivers,
+both Bazel suites, the persistent worker, both Wasm package checks
+and Chromium. Both parsers agreed on 177 original Visor files.

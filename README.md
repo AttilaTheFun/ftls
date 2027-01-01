@@ -16,8 +16,8 @@ functions from Visor and stateless view bodies from Isomer's Storybook
 alongside stock Swift. An optional native runtime handles String and
 selected Array operations. The worker retains recently edited modules
 and reports which source declarations emitted each linked symbol.
-In the [Linux ARM64 VisorHeadless build](Progress.md#linked-visorpasteboard)
-at Visor `a382febf`, FTLS supplied 172 implementations (one synthesized)
+In the [Linux ARM64 VisorHeadless build](Progress.md#linked-transcriptentry-predicate)
+at Visor `a382febf`, FTLS supplied 173 implementations (one synthesized)
 and four descriptor-only files out of 348. FTLS compiled all 135
 VisorProtocol files, all 20 VisorServices files and VisorPasteboard's
 one file into three objects. Stock Swift imported all three interfaces,
@@ -265,7 +265,7 @@ literals and arrays. Declare each product as a single-target
 `.library` or `.executable`. Use `.target`, `.executableTarget` or
 `.testTarget` with a name and optional array of local library names.
 Give each executable exactly one explicit product. Other declarations,
-directives, package dependencies, custom paths, resources, settings,
+directives, package dependencies, resources, settings,
 macros and computed expressions are refused.
 
 An optional `platforms: [.macOS(.v14), .iOS(.v17)]` can follow
@@ -286,11 +286,41 @@ Apple-only list still takes the first arm.
 
 The manifest is limited to 64 KiB. Its grammar has four levels of
 parentheses and brackets, with no recursive expressions. Lists hold up
-to eight items. Names contain 1 to 128 ASCII letters, digits, underscores
+to eight items except for the path lists, which allow up to 64.
+Names contain 1 to 128 ASCII letters, digits, underscores
 or hyphens. Use identifier components for module and folder names.
-Put Swift files under Sources/Module or Tests/TestModule. The filename
-stem also allows a plus sign. Use up to 64 paths in the entire inventory.
+The filename stem also allows a plus sign. Use up to 64 paths in the entire inventory.
 The selected files still have the 128 KiB source budget above.
+
+### Local target paths
+
+For a literal package, pass the complete set of Swift source paths
+including tests and unselected targets. Leave the manifest itself
+out of the list. By default use Sources/Module and Tests/TestModule.
+The optional target arguments after dependencies are `path`, `exclude`
+and `sources`, in that order. The target directory is relative to the
+package. Both lists are relative to that directory. An entry can
+name a file or a subtree. A single dot denotes the current directory.
+For example, this target uses the root and leaves the test sources
+for a separate test target.
+
+```swift
+.target(name: "Game", path: ".", exclude: ["Tests", "Editor.swift"])
+```
+
+Use this example only when both excluded entries exist in the inventory.
+A root target also owns Swift files under Tests unless its lists or a
+narrower path keep them out. Exclusions win over explicit inclusions.
+Targets may share a directory if their file sets are disjoint. The
+reader rejects a missing entry, repeated or overlapping entries within
+a list, a target left with no files, or a file claimed by two targets.
+It does no filesystem discovery or path normalization.
+
+Check `Manifest.unassignedPaths` against the host's expected list of
+unowned files, such as a separate Editor.swift. The Worker includes
+`selection.unassignedPaths` when nonempty and checks it again before
+compiling. Files belonging to an unselected target still have an owner.
+Grant text only for the selected targets.
 
 For the [browser Worker](Tools/BrowserWorker/README.md), give
 `FTLSCompiler` the same inputs in two calls. Use a stable copy of

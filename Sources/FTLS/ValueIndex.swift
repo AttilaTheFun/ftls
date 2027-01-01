@@ -155,6 +155,7 @@ struct Callable: Sendable {
     // An internal Swift String method can be called by another primary.
     // Its receiver follows the ordinary arguments in Swift's value ABI.
     var directStringMethod = false
+    var importedPredicate: ImportedPredicate?
     var synchronousThrows: Bool { function.isThrowing && !function.isAsync && !initializer }
 
     var receiver: ValueType? {
@@ -698,6 +699,27 @@ struct ValueIndex: Sendable {
                     } else { try declareForward(tree, fn, decl) }
                     continue
                 }
+                if runtime, target == .arm64(.linux), let module, !module.enumBodies,
+                   fn.kind == .getter, resolve(fn.owner, file: tree.file.name) == nil,
+                   let (origin, layout) = visible[tree.file.name]?.records[fn.owner] {
+                    guard !fn.isPublic, !fn.isThrowing, fn.mainActorOffset == nil,
+                          tree.restrictions[fn.offset] == nil, fn.parameters.isEmpty, fn.result == "Bool",
+                          resolve("Bool", file: tree.file.name) == .bool, resolve("String", file: tree.file.name) == .string,
+                          !module.dependencies.contains(where: { dependency in
+                              tree.moduleImports.contains { tree.text($0) == dependency.name } &&
+                                  (dependency.declaresType("Bool") || dependency.declaresType("String"))
+                          }),
+                          let plan = ImportedPredicate(layout, fn.name, origin: origin, module: module.name),
+                          !functions.contains(where: { $0.importedPredicate?.symbol == plan.symbol }) else {
+                        throw tree.file.error(fn.offset, "expected an unambiguous internal Bool getter on an indirect imported record")
+                    }
+                    // The caller owns the whole record. Reads through self
+                    // borrow the field only long enough to perform the test.
+                    let pointer = Parameter(label: "_", type: .scalar(.nativeUInt), defaultValue: nil)
+                    functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: [pointer],
+                                              result: .bool, importedPredicate: plan))
+                    continue
+                }
                 try declare(tree, fn)
             }
         }
@@ -923,7 +945,7 @@ struct ValueIndex: Sendable {
             try dependency.validate()
         }
         var result = [String: RecordImports]()
-        for tree in trees where !tree.records.isEmpty {
+        for tree in trees where !tree.records.isEmpty || tree.functions.contains(where: { $0.kind == .getter }) {
             let imports = Set(tree.moduleImports.map(tree.text))
             let visible = module.dependencies.filter { imports.contains($0.name) }
             var available = RecordImports(tags: local)
@@ -1874,6 +1896,7 @@ struct ValueIndex: Sendable {
         }
         var signature = Signature(parameters: args, result: results.first ?? .void,
                                   moreResults: Array(results.dropFirst()))
+        if info.importedPredicate != nil { signature.context = .method }
         if info.stringExtension != nil || info.asyncForward != nil { signature.swiftString = info.result == .string }
         if info.errorRequirement != nil {
             signature.swiftOptional = info.result.payload == .scalar(.nativeInt)

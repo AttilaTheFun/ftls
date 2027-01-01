@@ -205,6 +205,9 @@ final class ValueChecker {
     func check() throws -> Body {
         let fn = info.function
         if let forward = info.forward { return Body(forward: forward) }
+        if let plan = info.importedPredicate {
+            return try plan.lower(tree, function: fn, imports: index.functions.count)
+        }
         if let plan = info.installer {
             // The entry borrows each argument. A class existential or String
             // uses two ordinary words, which can straddle x7 and the stack.

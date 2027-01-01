@@ -268,6 +268,9 @@ private struct ProductFields {
                 result.append(String(description.platforms.count))
                 for platform in description.platforms { result += [platform.name.rawValue, platform.version] }
             }
+            if !description.unassignedPaths.isEmpty {
+                result += ["unassigned", String(description.unassignedPaths.count)] + description.unassignedPaths
+            }
             return (Array(result.joined(separator: "\0").utf8), nil)
         }
         guard let mode = Configuration.TypeChecking(rawValue: try next()),
@@ -280,10 +283,18 @@ private struct ProductFields {
         // The Swift Selection describes the Wasm graph only. Compare
         // native metadata separately when the host echoes a description.
         let stale = file.error(0, "platform metadata changed since product selection")
-        if !description.platforms.isEmpty || !fields.isEmpty {
+        if !description.platforms.isEmpty || (!fields.isEmpty && fields.first != "unassigned") {
             guard !fields.isEmpty, try count(1...2) == description.platforms.count else { throw stale }
             for platform in description.platforms {
                 guard try next() == platform.name.rawValue, try next() == platform.version else { throw stale }
+            }
+        }
+        // Excluded and unclaimed files are names only. They cannot be
+        // granted as sources. A changed inventory requires rediscovery.
+        if !description.unassignedPaths.isEmpty || fields.first == "unassigned" {
+            guard fields.popFirst() == "unassigned",
+                  try list(1...64) == description.unassignedPaths else {
+                throw file.error(0, "unassigned paths changed since product selection")
             }
         }
         guard fields.isEmpty else { throw ContractError.invalid }

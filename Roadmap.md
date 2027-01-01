@@ -26,7 +26,9 @@ features visible in diagnostics and retain the working guest on a failed edit.
    support [bounded stdin and stdout](Progress.md#read-bounded-command-input).
    [App launch and preview validation](Progress.md#choose-the-window-from-the-app-entry)
    are separate. [Reuse compiled libraries](Progress.md#reuse-local-wasm-libraries-across-selections)
-   in a newly validated local selection. Broaden local target paths next.
+   in a newly validated local selection. [Local target paths](Progress.md#local-target-paths)
+   separate source ownership from permission to read. Extend library
+   products to multiple root targets next.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.
@@ -128,7 +130,7 @@ in the front end against the original source files.
    [HTTP defaults](Progress.md#visorhttpservice-defaults),
    [VisorNotificationHandler](Progress.md#linked-visornotificationhandler)
    and [VisorHost](Progress.md#all-visorservices-implementations-on-ftls)
-   bring the application to 172 implementations (one synthesized)
+   bring the application to 173 implementations (one synthesized)
    plus four descriptor-only files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
    exercise one-word storage, strong fields and destruction in a
    stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)
@@ -152,6 +154,8 @@ in the front end against the original source files.
    complete VisorServices. The configured Isomer facade supplies the
    [forwarded property](Progress.md#forward-isolated-static-text-properties)
    in [VisorPasteboard](Progress.md#linked-visorpasteboard).
+   [Predicates on imported records](Progress.md#linked-transcriptentry-predicate)
+   cover a VisorClient extension on VisorProtocol.
    Move on to MessageCache and the remaining
    VisorClient and VisorUI sources. All 28 classes in the
    audited build are final, so defer subclass dispatch.

@@ -649,9 +649,13 @@ private struct Overlay {
             throw ValidationError("unexpected VisorClient build rule")
         }
         var values = ["DictatedText", "SearchHit", "ServerIdentity", "StartChoice", "VisorAppearance"]
-        if currentClient { values += ["SessionStarting", "FolderListing", "AgentServerError", "String+LeftPadded", "ThreadChange"] }
+        if currentClient {
+            values += ["SessionStarting", "FolderListing", "AgentServerError", "String+LeftPadded",
+                       "ThreadChange", "TranscriptEntry+ToolCall"]
+        }
         let imports = currentClient
-            ? #"    mixed_imports = ["SwiftUI", "MessageCache", "VisorProtocol", "VisorServices"],"# + "\n"
+            ? #"    mixed_imports = ["SwiftUI", "MessageCache", "VisorServices"],"# + "\n"
+                + #"    imports = ["//libraries/visor_protocol:visor_protocol_metadata"],"# + "\n"
             : ""
         let paths = values.sorted().map { "\"Sources/\($0).swift\"," }.joined(separator: "\n    ")
         changes[path] = """
@@ -1041,7 +1045,7 @@ struct ApplicationOverlay: ParsableCommand {
             }
             if mixedClient {
                 try verifyInputs("libraries/visor_client/Sources", count: 69)
-                let clientCount = revision == boxes ? 10 : 5
+                let clientCount = revision == boxes ? 11 : 5
                 try overlay.mixedClient(currentClient: revision == boxes)
                 print("VisorClient implementations split between FTLS (\(clientCount)) and official Swift (\(69 - clientCount)).")
             }

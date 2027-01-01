@@ -383,7 +383,7 @@ struct WebAssembly: ~Copyable {
             case .packed(let op): instructions.packed(op, body)
             case .set(let i): instructions.local(0x21, i)
             case .optionalCallback, .callRecordCallback: preconditionFailure("class callbacks require Linux ARM64")
-            case .witnessBool, .witnessString: preconditionFailure("Swift witnesses require Linux ARM64")
+            case .witnessBool, .witnessString, .borrowedLoad: preconditionFailure("Swift native ABI requires Linux ARM64")
             case .call(let i):
                 let slot = callSlots?[i] ?? (i < definitionCount ? i + importCount : i - definitionCount)
                 instructions.local(0x10, slot)

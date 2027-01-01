@@ -126,11 +126,18 @@ private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int?
     refusal(manifestText, paths: manifestPaths.filter { !$0.hasPrefix("Sources/Base/") }, line: 13)
     refusal(manifestText.replacingOccurrences(of: "[\"Base\"]", with: "[\"Base\", \"Base\"]"),
             line: 12, "duplicate dependency")
-    for extra in ["Sources/Score/main.swift", "Sources/Extra/File.swift", "Sources/Base/Folder.docc/Extra.swift",
-                  "Sources/Score/Hidden/logic+bonus.swift", "Sources/Game/../View.swift", "Tests/Base/File.swift",
+    for extra in ["Sources/Score/main.swift", "Sources/Base/Folder.docc/Extra.swift",
+                  "Sources/Score/Hidden/logic+bonus.swift", "Sources/Game/../View.swift",
                   "Sources/Score/Package.swift", "Sources/Score/.private.swift", "Sources/Base/Rules.m"] {
         refusal(manifestText, paths: manifestPaths + [extra])
     }
+}
+
+@Test func unusedConventionalPathsAreReported() throws {
+    let extra = ["Tests/Base/File.swift", "Sources/Extra/File.swift"]
+    let full = try readPackage(paths: manifestPaths + extra)
+    #expect(full.unassignedPaths == extra.sorted())
+    #expect(full.products.map(\.targets) == (try readPackage()).products.map(\.targets))
 }
 
 @Test func literalPackageLimits() throws {
