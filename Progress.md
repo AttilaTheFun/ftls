@@ -6667,3 +6667,33 @@ tests. Both parsers agreed on the 170 sources selected in the preceding
 Visor build. Both Bazel tests, the persistent worker, both native
 correctness drivers and both Wasm package controls passed. No changes
 to the Shaker checkout, its default compiler or the guest imports.
+
+### Linked String leftPadded
+
+Linux ARM64 runtime builds can emit a synchronous internal String
+extension method with one required Int and a String result. The
+receiver follows the ordinary arguments. The hidden definition can
+satisfy another primary in its module without adding the method
+to the public interface. Implicit count and isEmpty respect local
+names. Both labeled calls and overloads are covered.
+
+The native driver checks the hidden definitions and references
+across primaries. A stock client exercises both padding directions,
+shadowing and six widths including Int.min. Invalid edits followed
+by a restore must reproduce the original object.
+
+At Visor `a382febf` the VisorClient action now includes nine of
+69 files. FTLS supplies 167 implementations (one synthesized) and
+four descriptor-only files out of 348. ConnectionLog has four
+calls to String.leftPadded and VisorAgentServer has one. All
+five resolve to the FTLS definition in the mixed link. Stock
+Swift emitted nine binary modules and performed the final link.
+
+Both builds agreed on 34 argument rows, all 18 first screen reads,
+all 18 settled screens and the 12 named phases.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 329 compiler, ten inventory and 83 differential tests.
+The parsers agreed on all 171 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.

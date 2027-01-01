@@ -646,7 +646,10 @@ private struct Overlay {
             throw ValidationError("unexpected VisorClient build rule")
         }
         var values = ["DictatedText", "SearchHit", "ServerIdentity", "StartChoice", "VisorAppearance"]
-        if currentClient { values += ["SessionStarting", "FolderListing", "AgentServerError"] }
+        if currentClient { values += ["SessionStarting", "FolderListing", "AgentServerError", "String+LeftPadded"] }
+        let imports = currentClient
+            ? #"    mixed_imports = ["SwiftUI", "MessageCache", "VisorProtocol", "VisorServices"],"# + "\n"
+            : ""
         let paths = values.sorted().map { "\"Sources/\($0).swift\"," }.joined(separator: "\n    ")
         changes[path] = """
             load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
@@ -663,7 +666,7 @@ private struct Overlay {
                 swift_version = "5",
                 ftls_srcs = VALUES,
                 stock_srcs = glob(["Sources/*.swift"], exclude = VALUES),
-            """ + "\n" + original[deps.lowerBound...]
+            """ + "\n" + imports + original[deps.lowerBound...]
     }
 
     // The pinned Linux target has no platform service implementations.
@@ -997,7 +1000,7 @@ struct ApplicationOverlay: ParsableCommand {
             }
             if mixedClient {
                 try verifyInputs("libraries/visor_client/Sources", count: 69)
-                let clientCount = revision == boxes ? 8 : 5
+                let clientCount = revision == boxes ? 9 : 5
                 try overlay.mixedClient(currentClient: revision == boxes)
                 print("VisorClient implementations split between FTLS (\(clientCount)) and official Swift (\(69 - clientCount)).")
             }

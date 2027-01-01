@@ -1329,6 +1329,40 @@ func applicationSources() throws {
     #expect(left.bytes == right.bytes)
 }
 
+@Test func internalStringMethods() throws {
+    let inputs = [
+        SourceFile(name: "Text.swift", source: """
+            extension String {
+                func aligned(_ width: Int) -> String {
+                    count >= width ? self : String(repeating: ".", count: width - count) + self
+                }
+                func aligned(to count: Int) -> String {
+                    self.count >= count ? self : self + String(repeating: ".", count: count - self.count)
+                }
+                func annotated(_ n: Int) -> String {
+                    let count = n
+                    let isEmpty = count == 0
+                    return isEmpty ? "-" : self
+                }
+                func caption(_ n: Int) -> String {
+                    isEmpty ? "empty" : self
+                }
+            }
+            """),
+        SourceFile(name: "Use.swift", source: """
+            public func align(_ text: String, _ width: Int) -> String {
+                text.aligned(width).aligned(to: width)
+            }
+            """),
+    ]
+    let module = NativeModule("TextKit", runtime: true)
+    let native = Compiler(configuration: .init(typeChecking: .fast), parser: NativeParser(), module: module)
+    let reference = Compiler(configuration: .init(typeChecking: .fast), parser: SwiftSyntaxParser(), module: module)
+    let left = try native.compile(sources: inputs, to: .arm64(.linux))
+    let right = try reference.compile(sources: inputs, to: .arm64(.linux))
+    #expect(left.bytes == right.bytes)
+}
+
 @Test func directStringListRecord() throws {
     let source = """
         public struct Catalog: Equatable, Sendable {

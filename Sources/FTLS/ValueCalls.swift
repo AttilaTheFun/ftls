@@ -860,6 +860,17 @@ extension ValueChecker {
                 return try acceptOwned(result, at: id)
             }
             let value = try expr(base)
+            // A concrete String extension can shadow a collection method
+            // such as prefix(_:). Check the visible signature before using
+            // a built-in implementation. Probe without evaluating the input.
+            if value.type == .string, args.count == 1, context == nil || context?.payload == .string,
+               index.overloads[name]?.contains(where: {
+                   let candidate = index.functions[$0]
+                   return candidate.directStringMethod && candidate.parameters[0].label == args[0].label &&
+                       visible(candidate)
+               }) == true, conversionCost(args[0].value, to: intType) != nil {
+                return try invoke(name, value.type, value, place(base), args, context: context, at: id)
+            }
             if value.type == .string || value.type == .substring, name == "drop", args.map(\.label) == ["while"],
                tree[args[0].value].kind == .keyPath, let path = tree.children(args[0].value).first,
                tree[path].kind == .member, tree.text(path) == "isWhitespace",
@@ -1394,8 +1405,9 @@ extension ValueChecker {
               !callee.mutates || writeback?.type == callee.receiver else {
             throw error(id, "invalid operands for '\(callee.function.name)'")
         }
-        if let base { push(base) }
+        if let base, !callee.directStringMethod { push(base) }
         for value in inputs { push(value) }
+        if let base, callee.directStringMethod { push(base) }
         body.code.append(.call(slot))
         let result = allocate(callee.result)
         if callee.function.isThrowing && !callee.initializer { return try throwingResult(result, at: id) }

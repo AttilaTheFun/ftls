@@ -242,7 +242,7 @@ final class ValueChecker {
             temporaries.removeAll(keepingCapacity: true)
             body = Body()
         }
-        if let owner = info.receiver {
+        if let owner = info.receiver, !info.directStringMethod {
             receiver = Place(value: allocate(owner), mutable: info.mutates)
         }
         for (id, parameter) in zip(fn.parameters, info.parameters) {
@@ -274,6 +274,7 @@ final class ValueChecker {
                 try bind(id, input, mutable: false)
             }
         }
+        if info.directStringMethod { receiver = Place(value: allocate(.string), mutable: false) }
         if info.owner == .fixedInteger || info.stringExtension != nil || info.errorRequirement != nil {
             witnessContext = body.locals.count
             body.locals += [.nativeUInt, .nativeUInt] // Self metadata and witness table

@@ -95,6 +95,122 @@ import Testing
     #expect(!object.contains("$sSS7TextKitE5otherSSvg"))
 }
 
+@Test func internalStringMethods() throws {
+    let source = """
+        import Formatting
+        extension String {
+            func aligned(_ width: Int) -> String {
+                count >= width ? self : String(repeating: ".", count: width - count) + self
+            }
+            func aligned(to count: Int) -> String {
+                self.count >= count ? self : self + String(repeating: ".", count: count - self.count)
+            }
+            func annotated(_ n: Int) -> String {
+                let count = n
+                let isEmpty = count == 0
+                return isEmpty ? "-" : self
+            }
+            func caption(_ n: Int) -> String {
+                isEmpty ? "empty" : self
+            }
+        }
+        """
+    let nameOnly = ModuleInterface(name: "Formatting", platform: .linux, exports: [])
+    let module = NativeModule("TextKit", dependencies: [nameOnly], runtime: true)
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: module)
+    var session = compiler.makeSession()
+    let use = SourceFile(name: "Use.swift", source: """
+        public func align(_ text: String, _ width: Int) -> String {
+            text.aligned(width).aligned(to: width)
+        }
+        """)
+    session.update(use)
+    session.update(SourceFile(name: "Text.swift", source: source))
+    let target = Target.arm64(.linux)
+    let first = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    let text = try api.swiftDeclarations()
+    #expect(text.contains("func `align`"))
+    #expect(!text.contains("aligned") && !text.contains("annotated") && !text.contains("caption"))
+    let symbols = String(decoding: first.bytes, as: UTF8.self)
+    #expect(symbols.contains("$sSS7TextKitE7alignedySSSiF\0"))
+    #expect(symbols.contains("$sSS7TextKitE7aligned2toSSSi_tF\0"))
+    #expect(symbols.contains("$sSS7TextKitE9annotatedySSSiF\0"))
+    #expect(symbols.contains("$sSS7TextKitE7captionySSSiF\0"))
+    for (from, to) in [
+        ("func aligned(_", "private func aligned(_"),
+        ("func aligned(to", "fileprivate func aligned(to"),
+        ("_ width: Int", "_ width: Int = 4"),
+        ("to count: Int", "_ count: Int"),
+        ("_ width: Int", "_ width: String"),
+        ("func aligned(_", "mutating func aligned(_"),
+        ("count >= width", "unavailable >= width"),
+        ("count >= width", "Formatting.width >= width"),
+        ("count >= width", "Formatting.measure(self) >= width"),
+        ("isEmpty ? \"empty\"", "isMissing ? \"empty\""),
+    ] {
+        let edit = source.replacingOccurrences(of: from, with: to)
+        #expect(edit != source)
+        session.update(SourceFile(name: "Text.swift", source: edit))
+        #expect(throws: CompilerDiagnostic.self) { try session.compile(to: target) }
+    }
+    session.update(SourceFile(name: "Text.swift", source: source))
+    let recovered = try session.compile(to: target)
+    #expect(recovered.bytes == first.bytes)
+    for invalid in [
+        "public func outside(_ s: String) -> Int { count }",
+        "public func outside(_ s: String) -> Bool { isEmpty }",
+        "extension String { static func outside(_ n: Int) -> Int { count } }",
+        "extension String { func padded(_ count: Int) -> String { count } }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+}
+
+@Test func stringExtensionMemberLookup() throws {
+    let source = """
+        extension String {
+            var count: Int { 9 }
+            var isEmpty: Bool { false }
+            func prefixing(_ count: Int) -> String {
+                let isEmpty: Bool = count == 0
+                return isEmpty || self.isEmpty ? self : String(repeating: ".", count: self.count)
+            }
+            func inspect(_ limit: Int) -> String {
+                count == limit && !isEmpty ? self : ""
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Checks", runtime: true))
+    let bytes = try compiler.compile(source, to: .arm64(.linux))
+    let symbols = String(decoding: bytes, as: UTF8.self)
+    #expect(symbols.contains("$sSS6ChecksE5countSivg\0"))
+    #expect(symbols.contains("$sSS6ChecksE7isEmptySbvg\0"))
+}
+
+@Test func stringMethodLabelsAndOverloads() throws {
+    let source = """
+        extension String {
+            func marked(marked n: Int) -> String { self }
+            func marked(Checks n: Int) -> String { self }
+            func Checks(_ n: Int) -> String { self }
+            func Checks(Checks n: Int) -> String { self }
+            func prefix(_ n: Int) -> String { self + "!" }
+            func contains(_ n: Int) -> String { self }
+        }
+        public func first(_ value: String, _ n: Int) -> String { value.prefix(n) }
+        public func check(_ value: String, _ n: Int) -> String { value.contains(n) }
+        public func original(_ value: String, _ other: String) -> Bool { value.contains(other) }
+        """
+    let compiler = Compiler(module: NativeModule("Checks", runtime: true))
+    let bytes = try compiler.compile(source, to: .arm64(.linux))
+    let object = String(decoding: bytes, as: UTF8.self)
+    for suffix in ["6markedABSSSi_tF", "6markedAASSSi_tF", "AAySSSiF", "A2ASSSi_tF"] {
+        #expect(object.contains("$sSS6ChecksE" + suffix + "\0"))
+    }
+}
+
 @Test func optionalTextFromMixedFields() throws {
     let source = """
         public struct PathSummary: Equatable {
