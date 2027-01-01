@@ -161,12 +161,59 @@ private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int?
     _ = try readPackage(paths: files)
     refusal(manifestText, paths: files + ["Sources/Base/Extra.swift"], "64 source paths")
 
-    let extra = (0...4).map { ".target(name: \"A\($0)\")," }
-    let eight = manifestText.replacingOccurrences(of: ".testTarget(", with: extra.prefix(4).joined() + ".testTarget(")
-    let names = (0..<4).map { "Sources/A\($0)/File.swift" }
-    _ = try readPackage(eight, paths: manifestPaths + names)
-    let nine = eight.replacingOccurrences(of: ".testTarget(", with: extra[4] + ".testTarget(")
-    refusal(nine, paths: manifestPaths + names, line: 14, "8 targets")
+    let extra = (0..<29).map { ".target(name: \"A\($0)\")," }
+    let names = (0..<29).map { "Sources/A\($0)/File.swift" }
+    let full = manifestText.replacingOccurrences(of: ".testTarget(", with: extra.dropLast().joined() + ".testTarget(")
+    _ = try readPackage(full, paths: manifestPaths + names.dropLast())
+    let overflow = full.replacingOccurrences(of: ".testTarget(", with: extra.last! + ".testTarget(")
+    refusal(overflow, paths: manifestPaths + names, line: 14, "32 targets")
+}
+
+@Test func independentProductLimits() throws {
+    let products = (0..<33).map { ".executable(name: \"Tool\($0)\", targets: [\"M\($0)\"])" }
+    let targets = (0..<33).map { ".executableTarget(name: \"M\($0)\")" }
+    let files = (0..<33).map { "Sources/M\($0)/main.swift" }
+    func package(_ n: Int) -> String {
+        """
+        // swift-tools-version: 6.2
+        import PackageDescription
+        let package = Package(name: "Tools", products: [\(products.prefix(n).joined(separator: ","))],
+                              targets: [\(targets.prefix(n).joined(separator: ","))])
+        """
+    }
+    for count in [8, 9, 11, 32] {
+        let parsed = try readPackage(package(count), paths: Array(files.prefix(count)))
+        #expect(parsed.products.count == count)
+        for i in 0..<count {
+            let selection = try parsed.selection(package: "tools", product: "Tool\(i)", kind: .command)
+            #expect(selection.targets.map(\.name) == ["M\(i)"])
+            #expect(selection.targets.flatMap(\.paths) == [files[i]])
+        }
+    }
+    refusal(package(33), paths: files, line: 3, "32 products")
+}
+
+@Test func selectedTargetLimitIncludesAllRoots() throws {
+    let names = (0..<9).map { "M\($0)" }
+    let paths = names.map { "Sources/\($0)/File.swift" }
+    func package(_ roots: String, join: Bool = false) -> String {
+        let targets = names.enumerated().map { i, name in
+            let edge = i == 0 || (i == 8 && !join) ? "" : ", dependencies: [\"M\(i-1)\"]"
+            return ".target(name: \"\(name)\"\(edge))"
+        }
+        return """
+        // swift-tools-version: 6.2
+        import PackageDescription
+        let package = Package(name: "Tools", products: [.library(name: "Pair", targets: [\(roots)])],
+                              targets: [\(targets.joined(separator: ","))])
+        """
+    }
+    // M6 is already reachable from M7. M8 adds a distinct ninth target.
+    let pair = try readPackage(package(#""M7","M6""#), paths: paths)
+    #expect(pair.products.first?.targets.map(\.name) == Array(names.prefix(8)))
+    refusal(package(#""M7","M8""#), paths: paths, line: 3, "more than 8 targets in product")
+    // Validate even an unselected library's transitive dependencies.
+    refusal(package(#""M0""#, join: true), paths: paths, line: 4, "more than 8 targets needed")
 }
 
 private func platforms(_ minimums: String) -> String {
