@@ -25,7 +25,8 @@ features visible in diagnostics and retain the working guest on a failed edit.
    are metadata. [Package commands](Progress.md#link-a-package-command-with-stdout)
    support [bounded stdin and stdout](Progress.md#read-bounded-command-input).
    [App launch and preview validation](Progress.md#choose-the-window-from-the-app-entry)
-   are separate. Reuse compiled libraries after edits next.
+   are separate. [Reuse compiled libraries](Progress.md#reuse-local-wasm-libraries-across-selections)
+   in a newly validated local selection. Broaden local target paths next.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.
