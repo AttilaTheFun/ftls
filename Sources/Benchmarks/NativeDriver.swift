@@ -4141,6 +4141,16 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
             case reason(String)
             case invalid
         }
+        public enum RequestError: Error, Equatable, Sendable {
+            case unavailable
+            case details(String)
+            case missing
+            case rejected([String])
+        }
+        public enum Problem: Error, Equatable, Sendable {
+            case names([String])
+            case reason(String)
+        }
         @MainActor public protocol Journal {
             var changed: (@MainActor () -> Void)? { get set }
             func read(_ key: String) -> String
@@ -4585,6 +4595,23 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         let long = String(repeating: CommandLine.arguments[1], count: 48)
         indirect(Issue.reason(long), Issue.cancelled)
         indirect(Issue.invalid, Issue.reason(long))
+        precondition(MemoryLayout<RequestError>.size == 17 && MemoryLayout<RequestError>.stride == 24)
+        precondition(MemoryLayout<RequestError?>.size == 17 && MemoryLayout<RequestError>.alignment == 8)
+        indirect(RequestError.details(long), RequestError.rejected([long]))
+        indirect(RequestError.rejected([long, long]), RequestError.rejected([long]))
+        indirect(RequestError.unavailable, RequestError.missing)
+        indirect(Problem.names([long]), Problem.reason(long))
+        precondition(RequestError.rejected(["é", long]) == .rejected(["e\u{301}", long]))
+        precondition(RequestError.rejected([long, ""]) != .rejected(["", long]))
+        precondition(RequestError.rejected([]) != .details(""))
+        let rejection = RequestError.rejected([long, "é"])
+        do {
+            throw rejection
+        } catch let error as RequestError {
+            precondition(error == rejection && error._domain.hasSuffix(".RequestError"))
+            guard case .rejected(let names) = error else { fatalError() }
+            precondition(names == [long, "é"])
+        } catch { fatalError() }
         \#(calls)
         let volume = Volume(count: 3, start: 1 << 34, end: 1 << 42)
         let mount = Mount(name: long, label: long, volume: volume, path: long)

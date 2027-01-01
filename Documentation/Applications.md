@@ -581,6 +581,17 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [AgentServerError build](../Progress.md#linked-agentservererror)
+use the MessageHit flags below. Inspect the metadata and conformance
+references from AgentServerConnection and AccountAuthenticator.
+The first `inspector-container` control sends a single `{"cmd":"ls"}`
+and hashes the complete response after `jq -eS .`. Keep the original
+order of the reads. The stock and mixed controls each returned
+`3d5fc4ee96652c4af03c7f5fd1ba9258c2ba101999812366ecf40b8338f24d77`
+on all 24 starts. The initial mixed read
+`193fc042e37ad4f18d5d84a0f2d51a9216e54ada81b7e037258b818cb27df67c`
+is still unmatched in these controls.
+
 For the [FolderListing build](../Progress.md#linked-folderlisting) use
 the MessageHit flags below. Check the calls from FixtureAgentServer
 in the mixed VisorClient action. Its reference to the default for

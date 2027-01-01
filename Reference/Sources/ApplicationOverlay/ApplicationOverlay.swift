@@ -646,7 +646,7 @@ private struct Overlay {
             throw ValidationError("unexpected VisorClient build rule")
         }
         var values = ["DictatedText", "SearchHit", "ServerIdentity", "StartChoice", "VisorAppearance"]
-        if currentClient { values += ["SessionStarting", "FolderListing"] }
+        if currentClient { values += ["SessionStarting", "FolderListing", "AgentServerError"] }
         let paths = values.sorted().map { "\"Sources/\($0).swift\"," }.joined(separator: "\n    ")
         changes[path] = """
             load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
@@ -997,7 +997,7 @@ struct ApplicationOverlay: ParsableCommand {
             }
             if mixedClient {
                 try verifyInputs("libraries/visor_client/Sources", count: 69)
-                let clientCount = revision == boxes ? 7 : 5
+                let clientCount = revision == boxes ? 8 : 5
                 try overlay.mixedClient(currentClient: revision == boxes)
                 print("VisorClient implementations split between FTLS (\(clientCount)) and official Swift (\(69 - clientCount)).")
             }
