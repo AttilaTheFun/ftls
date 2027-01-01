@@ -14,12 +14,16 @@ struct SourceGraph {
         let requirements: [String: ManifestReader.PackageRequirement]
         let edges: [String: [ManifestReader.Edge]]
         let products: [Item]
+        let unassigned: [String]
+        let platforms: [Package.Manifest.Platform]
         let withheld: [Package.Manifest.Withheld]
 
         init(_ input: Package.SourcePackage, grant: Package.LibraryGrant?) throws {
             var reader = ManifestReader(file: input.manifest, bytes: Array(input.manifest.source.utf8),
-                                        withheld: [], resources: nil, resolvePackages: true)
-            let (_, _, products, _, _) = try reader.read(paths: input.paths)
+                                        withheld: input.withheldPaths, resources: nil, resolvePackages: true)
+            let (_, platforms, products, unassigned, _) = try reader.read(paths: input.paths + input.withheldPaths)
+            self.unassigned = unassigned
+            self.platforms = platforms
             self.input = input
             self.grant = grant
             self.products = products
@@ -28,13 +32,13 @@ struct SourceGraph {
             edges = reader.edges
         }
 
-        func library(_ name: String) throws -> Item {
+        func product(_ name: String, kind: Package.Product.Kind = .library) throws -> Item {
             guard let item = products.first(where: { $0.name.utf8.elementsEqual(name.utf8) }),
-                  item.kind == .library else {
+                  (item.kind == .library) == (kind == .library) else {
                 if let failure = withheld.first(where: { $0.name.utf8.elementsEqual(name.utf8) }) {
                     throw failure.diagnostic
                 }
-                throw input.manifest.error(0, "no library product '\(name)' in '\(input.identity)'")
+                throw input.manifest.error(0, "no matching product '\(name)' in '\(input.identity)' for this output kind")
             }
             if let grant, grant.products[name] != item.roots {
                 throw input.manifest.error(0, "no matching product grant for '\(input.identity).\(name)'")
@@ -44,6 +48,8 @@ struct SourceGraph {
     }
 
     private let root: Parsed
+    var unassignedPaths: [String] { root.unassigned }
+    var platforms: [Package.Manifest.Platform] { root.platforms }
     private var packages: [String: Parsed] = [:]
     private var owners: [String: String] = [:]
     private var active = Set<String>()
@@ -64,6 +70,7 @@ struct SourceGraph {
             try charge(record.revision)
             budget -= record.inputDigest.count + record.manifestDigest.count
             for path in record.paths { try charge(path) }
+            for path in record.withheldPaths { try charge(path) }
         }
         for grant in libraries {
             try charge(grant.location)
@@ -125,12 +132,18 @@ struct SourceGraph {
         }
     }
 
-    mutating func select(_ name: String) throws -> Package.Product {
+    mutating func select(_ name: String, kind: Package.Product.Kind) throws -> Package.Product {
         guard (1...128).contains(name.utf8.count) else { throw Selection.invalid("invalid root product") }
-        let item = try root.library(name)
+        let item = try root.product(name, kind: kind)
         try visit(item, in: root)
         guard origins.count == packages.count else { throw Selection.invalid("unused package grant") }
-        return try Package.Product(package: root.input.identity, name: name, libraryTargets: item.roots)
+        if kind == .library {
+            return try Package.Product(package: root.input.identity, name: name, libraryTargets: item.roots)
+        }
+        guard item.roots.count == 1, let entry = item.roots.first else {
+            throw Selection.invalid("expected one executable target for '\(name)'")
+        }
+        return Package.Product(package: root.input.identity, name: name, target: entry, kind: kind)
     }
 
     private mutating func visit(_ item: Item, in package: Parsed) throws {
@@ -170,7 +183,7 @@ struct SourceGraph {
                 guard let child = packages[owner], child.grant != nil else {
                     throw Selection.invalid("'\(id).\(name)' needs a host grant for '\(owner).\(library)'")
                 }
-                let exposed = try child.library(library)
+                let exposed = try child.product(library)
                 try visit(exposed, in: child)
                 imports.append(contentsOf: exposed.roots)
             }

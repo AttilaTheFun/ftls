@@ -1,6 +1,21 @@
-import FTLSCore
+@_spi(PackageViews) import FTLSCore
 
 extension WasmPackageSession {
+    // The resolved source API shares a namespace with the host SDK. These
+    // are module names, not product names or a list of available imports.
+    private static let reservedSourceModules = Set(
+        WasmSDK.modules.union(reservedLibraryModules).union(["Swift"]).map { $0.lowercased() }
+    )
+
+    static func checkSourceModule(_ name: String, in file: SourceFile, at offset: Int) throws {
+        if name == "Swift" {
+            throw file.error(offset, "module name 'Swift' is reserved for the standard library")
+        }
+        if reservedSourceModules.contains(name.lowercased()) {
+            throw file.error(offset, "FTLS reserves '\(name)' for the SDK. Stock SwiftPM accepts this module name")
+        }
+    }
+
     /// The host resolves dependencies and computes both digests. A revision
     /// or a digest alone never supplies permission to read a file.
     public struct SourcePackage: Sendable {
@@ -10,9 +25,11 @@ extension WasmPackageSession {
         public let manifest: SourceFile
         public let manifestDigest: [UInt8]
         public let paths: [String]
+        public let withheldPaths: [String]
 
         public init(identity: String, revision: String, inputDigest: [UInt8],
-                    manifest: SourceFile, manifestDigest: [UInt8], paths: [String]) throws {
+                    manifest: SourceFile, manifestDigest: [UInt8], paths: [String],
+                    withheldPaths: [String] = []) throws {
             guard (1...128).contains(identity.utf8.count), identity == identity.lowercased(),
                   identity.first != ".", identity.last != ".",
                   identity.utf8.allSatisfy({ isNameByte($0) || $0 == 45 || $0 == 46 }),
@@ -21,8 +38,12 @@ extension WasmPackageSession {
                   inputDigest.count == 32, manifestDigest.count == 32 else {
                 throw Selection.invalid("expected canonical package identity, revision and two 32-byte digests")
             }
+            guard withheldPaths.isEmpty || withheldPaths == ["Editor.swift"] else {
+                throw Selection.invalid("only Editor.swift may be withheld")
+            }
             guard manifest.source.utf8.count <= 65_536, manifest.name.utf8.count <= 1024,
-                  (1...64).contains(paths.count), paths.allSatisfy({ $0.utf8.count <= 1024 }) else {
+                  (1...(64 - withheldPaths.count)).contains(paths.count),
+                  paths.allSatisfy({ $0.utf8.count <= 1024 }) else {
                 throw Selection.invalid("expected a manifest up to 64 KiB and 1 to 64 source paths")
             }
             self.identity = identity
@@ -31,6 +52,7 @@ extension WasmPackageSession {
             self.manifest = manifest
             self.manifestDigest = manifestDigest
             self.paths = paths
+            self.withheldPaths = withheldPaths
         }
     }
 
@@ -94,13 +116,19 @@ extension WasmPackageSession {
 
         public let product: Product
         public let modules: [Module]
+        /// Root inventory entries outside declared targets. These have no read grant.
+        public let unassignedPaths: [String]
+        public let platforms: [Manifest.Platform]
         private let scoped: Selection
         private let origins: [String: PackageOrigin]
 
-        public init(root: SourcePackage, product: String, libraries: [LibraryGrant]) throws {
+        public init(root: SourcePackage, product: String, kind: Product.Kind = .library,
+                    libraries: [LibraryGrant]) throws {
             var graph = try SourceGraph(root: root, libraries: libraries)
-            let selected = try graph.select(product)
+            let selected = try graph.select(product, kind: kind)
             self.product = selected
+            unassignedPaths = graph.unassignedPaths
+            platforms = graph.platforms
             modules = graph.modules
             origins = graph.origins
             // Keep the host grant package-relative. Internally each package

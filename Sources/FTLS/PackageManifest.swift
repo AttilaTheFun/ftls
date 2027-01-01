@@ -335,6 +335,9 @@ struct ManifestReader {
         else { throw file.error(at, "expected a local Swift target") }
         try label("name")
         let name = try literal()
+        if resolvePackages {
+            try WasmPackageSession.checkSourceModule(name, in: file, at: at)
+        }
         let conventional = (role == .test ? "Tests/" : "Sources/") + name
         var module = Module(offset: at, name: name, role: role, path: conventional)
         do {

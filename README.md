@@ -211,11 +211,11 @@ Files within a module must have distinct basenames. Use `update(_:in:)`
 for an edit. A change in file membership, imports between targets,
 product or root requires a new selection.
 
-### Host-resolved Swift libraries
+### Host-resolved Swift packages
 
-Use `WasmPackageSession.ResolvedSelection` in a native host to link
-a scalar Swift library against other source packages in memory. The
-host supplies the resolution. FTLS never fetches dependencies, runs
+A native host can use `WasmPackageSession.ResolvedSelection` to link
+a scalar library, command or SwiftUI snapshot against other source
+packages in memory. Supply the resolution and select a named product. FTLS never fetches dependencies, runs
 Package.swift or starts a plugin. The Worker uses the local API and
 cannot yet consume these grants.
 
@@ -285,10 +285,47 @@ single release against every incoming requirement. It accepts up
 to four packages including the root, 512 KiB of metadata and the
 existing eight-module, 64-file and 128 KiB selected source limits.
 
+The default output kind is `.library`. To select an executable,
+pass `kind: .command` or `kind: .snapshotView` before `libraries:`.
+Pass grants only for dependencies reached by that product. Inspect
+`platforms` and `unassignedPaths` on the returned selection. A host
+can supply `withheldPaths: ["Editor.swift"]` on a source package,
+omitting it from `paths`. A target that includes the root directory
+must exclude this file explicitly. Unassigned files never grant reads.
+
+The resolved API reserves the WASI SDK module names and public
+library modules of Isomer 0.87.1 and Shaker ddacb46d. A source target
+named `Foundation`, `SwiftUI` or `ShakerMedia` is refused at its
+declaration, including case variants and private dependencies.
+Stock SwiftPM accepted all three in a source dependency. Both
+compilers reserve `Swift` for the standard library. A product can use one of
+those names if its modules are distinct. Reservation alone does
+not make a module available to `canImport`.
+
+#### Updating SDK module reservations
+
+When changing the Shaker or Isomer pin, check the proposed full
+Shaker revision from the FTLS repository root. Use local checkouts
+that have the Shaker commit and the corresponding Isomer tag.
+
+```sh
+swift Tools/CheckSourceModules.swift ../shaker \
+    ddacb46de1261663fd4035785cbccd81aa079086 ../isomer
+```
+
+Replace the SHA above with the proposed revision. The check reads
+the Isomer version from that commit's MODULE.bazel, then reads both
+Package.swift files from Git without executing them. The generated
+file records both pins, so a changed pin fails even if the module
+set stays the same. Review the declarations, append `--write` to
+regenerate `Sources/FTLS/ReservedLibraryModules.swift`, rerun the
+check without `--write` and update the example SHA. Review new
+declaration forms before extending the tool. The WASI module names
+come from the compiler's SDK inventory.
+
 Only public scalar functions cross modules. Package-scoped access,
-resources, SDK binaries, macros, executable products and SwiftUI
-snapshots are outside this API. The existing local APIs still cover
-commands, snapshots and resource copies.
+resources, SDK binaries and macros are outside this API. Use the
+local package API for resource copies.
 
 ### SDK geometry in package snapshots
 

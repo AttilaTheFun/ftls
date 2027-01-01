@@ -7726,3 +7726,60 @@ and both Wasm package checks passed. The README client type-checked
 against the SwiftPM library. The Worker kept identical results on
 the twelve template products and eleven examples. The Chromium
 offline reopen and recovery tests and WasmKit checks passed.
+
+### Select executables from host-resolved packages
+
+The native host can request a command or a SwiftUI snapshot by name
+from a literal manifest with package dependencies. Only reached
+dependencies need grants. A root Editor.swift may be withheld. The
+host sees platform requirements and unassigned root paths before it
+reads sources. The compiler still links only scalar library exports.
+The Worker, app default and SDK bindings are unchanged.
+
+Resolved source targets cannot claim an SDK module. This check
+uses the pinned WASI inventory plus public library module names from
+Isomer 0.87.1 and Shaker ddacb46d. It applies to the root, dependency
+and private targets, before any source read, including case variants.
+The error names the target in its own manifest. Only module names
+are reserved. The list does not enable any extra import.
+
+I used Shaker's unchanged Examples package at ddacb46d with a
+41-file Swift inventory and a separate withheld Editor.swift.
+Previously the local reader refused the dependencies argument on
+line 20. The new native API selected eight independent executables,
+reading exactly 22 sources in total. Each produced the same first
+compiler diagnostic at the same location as the independent graph
+test, apart from the package prefix. None of the eleven examples ran.
+FallingVase, LivingRoom and PocketWatch needed a ShakerGeometry grant
+through ScenePlayer. All three stopped before any source reads.
+
+A separate package used the same external scoring library in a
+command and a snapshot. An offline SwiftPM mirror supplied version
+1.0.0. The command printed 5 and 13 in stock Swift and FTLS. The
+snapshot showed Points 1, Points 5 and Points 13 after two taps in
+Chromium with one stable button ID. WasmKit matched all three draws
+and both actions, including the entire memory page in fresh and
+reused instances. Stock SwiftPM checked the command. The snapshot
+has no stock SwiftUI rendering comparison.
+
+In a separate control, stock SwiftPM built a locally mirrored
+dependency with Foundation, SwiftUI and ShakerMedia as its three
+targets. Its client printed 1, 2 and 3. The previous FTLS library
+selection refused Foundation but let the latter two through. The
+resolved API now refuses all 57 module names and their lowercased
+spellings. An unrelated module still passed.
+
+The pin-update check follows Shaker's MODULE.bazel at a full Git
+revision to the corresponding Isomer release. It confirmed 48 public
+library modules. Combining them with the WASI names gives the 57 above.
+A different Shaker commit with the same Isomer version, an older pin
+using Isomer 0.86.1 and a missing ShakerMedia entry all failed the
+check. Regeneration restored identical bytes. Stock SwiftPM also
+refused the name Swift, reserved for the standard library. FTLS
+reports that case separately.
+
+SwiftPM passed 425 compiler tests, 11 inventory checks and 90
+differential tests. Both Bazel suites and both correctness drivers
+passed. The local Worker retained its previous results across all twelve
+template products and eleven examples. Notebook matched twelve native
+images and retained its screen after three invalid edits.

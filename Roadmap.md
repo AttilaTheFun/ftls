@@ -44,9 +44,10 @@ features visible in diagnostics and retain the working guest on a failed edit.
    through Foundation's CoreGraphics re-export. [Withhold oversized
    products](Progress.md#withhold-only-oversized-products-and-targets)
    while selecting smaller ones. [Bind source libraries](Progress.md#bind-host-resolved-swift-source-libraries)
-   to a native host's resolution. Next select commands and snapshots from
-   a resolved graph. Verify input digests and stale responses with
-   Shaker before exposing the Worker API. SDK archive linkage needs
+   to a native host's resolution and [select commands and snapshots](Progress.md#select-executables-from-host-resolved-packages)
+   from the resolved graph. Shaker independently matched the input
+   digest fixture. Verify stale responses and state preservation
+   with Shaker before exposing a Worker API. SDK archive linkage needs
    separate verification. After Shaker's 0.76 draft, select
    a test target independently and execute supported Swift Testing
    assertions in Wasm.

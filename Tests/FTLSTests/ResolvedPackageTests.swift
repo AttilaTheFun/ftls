@@ -332,3 +332,154 @@ private func tools(_ compiler: UInt8 = 5) throws -> Session.ToolchainDigests {
                        manifestDigest: digest(2), paths: package.paths)
     }
 }
+
+private struct Toolbox {
+    var manifest = header + """
+        let package = Package(name: "Board", platforms: [.iOS(.v17)], products: [
+            .executable(name: "Desk", targets: ["Preview"]),
+            .executable(name: "Score", targets: ["Report"]),
+            .executable(name: "Unrelated", targets: ["Other"])
+        ], dependencies: [
+            .package(url: "https://example.invalid/sdk/Moves.git", exact: "1.0.0")
+        ], targets: [
+            .executableTarget(name: "Report", dependencies: [.product(name: "Scoring", package: "moves")]),
+            .executableTarget(name: "Preview", dependencies: [.product(name: "Scoring", package: "moves")]),
+            .executableTarget(name: "Other"),
+            .testTarget(name: "Checks", dependencies: ["Preview","Report"])
+        ])
+        """
+    let library = header + """
+        let package = Package(name: "Moves", products: [
+            .library(name: "Scoring", targets: ["Rules"])
+        ], targets: [.target(name: "Rules")])
+        """
+    let paths = ["Sources/Report/main.swift", "Sources/Preview/Entry.swift", "Sources/Preview/Board.swift",
+                 "Sources/Other/main.swift", "Tests/Checks/Tests.swift", "Sources/Extra/File.swift"]
+    func root() throws -> Source {
+        try .init(identity: "board", revision: "v1", inputDigest: digest(3),
+                  manifest: .init(name: "Package.swift", source: manifest), manifestDigest: digest(4),
+                  paths: paths, withheldPaths: ["Editor.swift"])
+    }
+    func grant() throws -> Grant {
+        let dependency = try Source(identity: "moves", revision: "v1", inputDigest: digest(1),
+                                    manifest: .init(name: "Package.swift", source: library),
+                                    manifestDigest: digest(2), paths: [path("Rules")])
+        return try .init(package: dependency, location: "https://example.invalid/sdk/Moves.git", version: "1.0.0",
+                         products: ["Scoring": ["Rules"]], targets: [.init(name: "Rules", paths: [path("Rules")])])
+    }
+}
+
+@Test func resolvedExecutablesShareAnExternalLibrary() throws {
+    let book = Toolbox()
+    let grant = try book.grant()
+    let rules = Delivery(package: "moves", revision: "v1", inputDigest: digest(1),
+                         sources: [.init(name: path("Rules"), source: "public func advance(_ n: Int) -> Int { n * 2 + 3 }")])
+    let command = Delivery(package: "board", revision: "v1", inputDigest: digest(3), sources: [
+        .init(name: book.paths[0], source: "import Rules\nfunc score() -> Int { advance(1) }\nprint(score())")])
+    let preview = Delivery(package: "board", revision: "v1", inputDigest: digest(3), sources: [
+        .init(name: book.paths[1], source: """
+            import SwiftUI
+            @main struct BoardApp: App {
+                var body: some Scene { WindowGroup { Board() } }
+            }
+            """),
+        .init(name: book.paths[2], source: #"""
+            import SwiftUI
+            import Rules
+            struct Board: View {
+                @State private var points = 1
+                var body: some View {
+                    VStack {
+                        Text("Points \(points)")
+                        Button("Next") { points = advance(points) }
+                    }
+                }
+            }
+            """#)])
+    let score = try Resolution(root: book.root(), product: "Score", kind: .command, libraries: [grant])
+    let desk = try Resolution(root: book.root(), product: "Desk", kind: .snapshotView, libraries: [grant])
+    #expect(score.modules.flatMap(\.target.paths) == [path("Rules"), book.paths[0]])
+    #expect(desk.modules.flatMap(\.target.paths) == [path("Rules"), book.paths[2], book.paths[1]])
+    let printed = try score.compile([command, rules], toolchain: tools())
+    #expect(printed.modules.last?.exports == ["memory", "_start"])
+    #expect(throws: CompilerDiagnostic.self) {
+        _ = try desk.compile([command, rules], toolchain: tools(), reusing: printed.dependencies)
+    }
+    let live = try desk.compile([preview, rules], toolchain: tools(), reusing: printed.dependencies)
+    #expect(live.reusedDependencies.isEmpty)
+    #expect(live.modules.last?.exports == ["memory", "ftls_plan3", "ftls_action3_0"])
+    #expect(try desk.compile([preview, rules], toolchain: tools()).bytes == live.bytes)
+    #expect(try score.compile([rules, command], toolchain: tools(), reusing: live.dependencies).bytes == printed.bytes)
+}
+
+@Test func executableSelectionReadsOnlyReachablePackages() throws {
+    let book = Toolbox()
+    let root = try book.root()
+    let one = try Resolution(root: root, product: "Unrelated", kind: .command, libraries: [])
+    #expect(one.modules.map(\.package) == ["board"])
+    #expect(one.modules.flatMap(\.target.paths) == [book.paths[3]])
+    #expect(one.platforms.first?.major == 17)
+    #expect(one.unassignedPaths == ["Editor.swift", "Sources/Extra/File.swift"])
+    for name in ["Desk", "Score", "Checks"] {
+        #expect(throws: CompilerDiagnostic.self) {
+            _ = try Resolution(root: root, product: name, kind: .snapshotView, libraries: [])
+        }
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        _ = try Resolution(root: root, product: "Score", kind: .library, libraries: [book.grant()])
+    }
+    #expect(throws: CompilerDiagnostic.self) {
+        _ = try Source(identity: "board", revision: "v1", inputDigest: digest(1), manifest: root.manifest,
+                       manifestDigest: digest(2), paths: root.paths, withheldPaths: ["NotEditor.swift"])
+    }
+    var enclosing = book
+    enclosing.manifest = book.manifest.replacing(#"name: "Other")"#, with: #"name: "Other", path: ".")"#)
+    #expect(throws: CompilerDiagnostic.self) {
+        _ = try Resolution(root: enclosing.root(), product: "Unrelated", kind: .command, libraries: [])
+    }
+}
+
+@Test func resolvedPackagesCannotSupplySDKModules() throws {
+    let book = Toolbox()
+    let root = try book.root()
+    // The SDK check applies to the module, even when the vended
+    // product has an unrelated name or a different output kind.
+    for name in ["Foundation", "SwiftUI", "ShakerMedia", "shakermedia", "MapKit", "ShakerEditor", "Swift"] {
+        let text = book.library.replacing("Rules", with: name)
+        let library = try Source(identity: "moves", revision: "v1", inputDigest: digest(1),
+                                 manifest: .init(name: "Moves/Package.swift", source: text),
+                                 manifestDigest: digest(2), paths: [path(name)])
+        let grant = try Grant(package: library, location: "https://example.invalid/sdk/Moves.git",
+                              version: "1.0.0", products: ["Scoring": [name]],
+                              targets: [.init(name: name, paths: [path(name)])])
+        for (product, kind) in [("Score", Session.Product.Kind.command), ("Desk", .snapshotView)] {
+            do {
+                _ = try Resolution(root: root, product: product, kind: kind, libraries: [grant])
+                Issue.record("selected a source module named \(name)")
+            } catch let issue as CompilerDiagnostic {
+                #expect(issue.file == "Moves/Package.swift")
+                #expect(issue.line == 5)
+                if name == "Swift" {
+                    #expect(issue.message == "module name 'Swift' is reserved for the standard library")
+                } else {
+                    #expect(issue.message.contains("Stock SwiftPM accepts this module name"))
+                    #expect(issue.message.contains("reserves '\(name)' for the SDK"))
+                }
+            }
+        }
+    }
+    var sample = Drawing()
+    sample.libraryText = sample.libraryText.replacing("Pigment", with: "ShakerMedia")
+    do {
+        _ = try sample.select()
+        Issue.record("accepted a private SDK module")
+    } catch let issue as CompilerDiagnostic {
+        #expect(issue.message.contains("reserves 'ShakerMedia' for the SDK"))
+    }
+    // Another package may name its product after an SDK library
+    // without claiming the SDK module itself.
+    var other = book
+    other.manifest = book.manifest.replacing("Unrelated", with: "ShakerMedia")
+    let ok = try Resolution(root: other.root(), product: "ShakerMedia", kind: .command, libraries: [])
+    #expect(ok.modules.map(\.target.name) == ["Other"])
+}
