@@ -189,12 +189,22 @@ async function main() {
         const probes = ["Zero", "Once", "Twice", "Nested", "Limit", "Exhaust"]
         const bundle = {"build.wasm": files["build.wasm"], "profile.json": files["profile.json"],
             "ledger.wasm": files["ledger.wasm"], "Callbacks.stock.wasm": fs.readFileSync("Callbacks.stock.wasm")}
+        if (profile.abi === "swift-wasm-scene-v1") {
+            probes.push("Original", "Moved", "Kept", "Restored")
+            for (const name of ["Original", "Moved"]) {
+                bundle[name + ".stock.wasm"] = fs.readFileSync(name + ".stock.wasm")
+            }
+        }
         for (const name of probes) {
             const plan = fs.readFileSync(name + ".bindings"), code = fs.readFileSync(name + ".wasm")
             assert.equal(JSON.parse(plan).profile, process.argv[2])
             assert.equal(JSON.parse(plan).digest, digest(code))
             bundle[name + ".bindings"] = plan
             bundle[name + ".wasm"] = code
+        }
+        if (bundle["Kept.wasm"]) {
+            assert.deepEqual(bundle["Kept.wasm"], bundle["Moved.wasm"])
+            assert.deepEqual(bundle["Restored.wasm"], bundle["Original.wasm"])
         }
         const callbacks = require("./Callbacks.cjs")
         const counts = await nodeTest(bundle, callbacks)

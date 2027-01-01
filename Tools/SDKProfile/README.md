@@ -316,3 +316,41 @@ finish application against stock Swift. They also exercise the default
 timber argument of Chair, a Model extension call, layout queries and typed
 copy, take and destroy. This establishes selected adapter behavior.
 Admission alone does not imply Swift source resolution or test execution.
+
+## Compile a Studio starter
+
+Use the static profile commands with `--scene` and `prepare-scene`.
+The offline build reads [ScriptExample.source](https://github.com/AttilaTheFun/shaker/blob/ddacb46de1261663fd4035785cbccd81aa079086/studio/App/SceneScript.swift#L8-L21)
+from the pinned Git archive. Swift evaluates that literal in a temporary
+file. Check the UTF-8 digest before compiling the starter and a second
+revision with a different lamp position. Both compilers receive the same
+bytes. Only the offline SDK build and independent controls use stock
+Swift. The provider contains a test observer that encodes a borrowed
+Scene and checks that decoding it returns an equal value.
+
+The native FTLS trial accepts one parameterless synchronous function
+returning a Scene with a single capture-free trailing builder. The host
+grants modules independently of source imports. Resolve calls by visible
+module, declaration kind, receiver, ordered labels and declared defaults.
+Require one candidate before checking operand types. Select concrete
+Model specializations, call buildExpression on each result in order,
+then buildBlock once for up to eight expressions. Reject nested builders,
+control flow and unknown or ambiguous calls. Plain UTF-8 literals are
+limited to 1,024 bytes. The SDK initializes the actual String. Decimal
+Float literals and three-element Vector3 literals use the pinned layouts.
+An omitted optional retains its Swift default. The generated adapter
+promotes a supplied wrapped value.
+
+For this subset the closure context needs only a ticket. Allow one
+active frame, no reentry, at most 64 invocations and 64 KiB total scratch.
+Keep initializer and callback temporaries disjoint. Move the final owned
+array into SDK output storage. Destroy arguments in reverse order and
+retain the Scene until explicit disposal. The caller must discard the
+instance after any trap. Each edit has its own memory and table.
+
+The Node and Chromium checks compare all decoded fields, root order and
+child order against stock, then reuse the edited instance on rejection
+and restore the original bytes. The checks cover scene construction.
+Renderer output and compiling this client inside a browser remain open.
+The trial requires explicit imports even for some contextual members
+that stock Swift finds transitively, including Material.walnut.

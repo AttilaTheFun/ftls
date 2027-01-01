@@ -1,6 +1,6 @@
 #if !os(WASI)
 @testable import FTLS
-import FTLSCore
+@_spi(SDKClients) import FTLSCore
 import Foundation
 import Testing
 
@@ -84,6 +84,56 @@ private func profile(_ index: Index = fixture(), release: Profile.Pin = pin) thr
         sha256: { $0 == base ? baseKey : indexKey },
         decode: { try JSONDecoder().decode(Index.self, from: Data($0)) },
         encode: { Array(try encoder.encode($0)) }, validateBase: { _ in })
+}
+
+private func syntheticBuilder(_ body: String, ambiguous: Bool = false) throws -> SceneProgram {
+    typealias Families = SDKProfileFamilies
+    typealias Parameter = Families.Parameter
+    func entry(_ owner: String, _ name: String, _ types: [String], _ result: String) -> Families.Entry {
+        .init(module: "Shapes", owner: owner, id: owner + name, name: name,
+              kind: name == "init" ? "swift.init" : "swift.type.method", receiver: nil,
+              parameters: types.map { Parameter(label: "_", type: $0, hasDefault: false) },
+              result: result, symbol: owner + name)
+    }
+    let shape = entry("Shape", "init", ["Vector3"], "Shape")
+    var entries = [
+        entry("Scene", "init", ["String", "() -> [Node]"], "Scene"), shape,
+        entry("SceneBuilder", "buildExpression", ["Shape"], "[Node]"),
+        entry("SceneBuilder", "buildBlock", ["[Node]"], "[Node]")
+    ]
+    if ambiguous { entries.append(shape) }
+    let input = file("import Shapes\nfunc demo() -> Scene { return Scene(\"🌙\") { \(body) } }")
+    let t = try NativeParser(builderClosures: true).parse(input)
+    let fn = try #require(t.functions.first)
+    return try SceneProgram(tree: t, function: fn, index: .init(graph: "", values: [], entries: entries))
+}
+
+@Test func sdkSceneResolvesImplicitBuilderCalls() throws {
+    let program = try syntheticBuilder("Shape([-1.25, 0, 1])")
+    #expect(program.name == "demo")
+    guard case .call(let outer, let args) = program.block,
+          case .call(let inner, let inputs)? = args.first ?? nil,
+          case .call(let shape, let values)? = inputs.first ?? nil,
+          case .lanes(_, let lanes)? = values.first ?? nil else {
+        Issue.record("missing typed builder expressions")
+        return
+    }
+    #expect(outer.name == "buildBlock")
+    #expect(inner.name == "buildExpression")
+    #expect(shape.owner == "Shape")
+    #expect(lanes == [-1.25, 0, 1, 0])
+}
+
+@Test func sdkSceneRefusesUnresolvedExpressions() {
+    let valid = "Shape([1, 2, 3])"
+    #expect(throws: CompilerDiagnostic.self) { try syntheticBuilder(valid, ambiguous: true) }
+    for body in [
+        "Shape([0, 1])", "Shape(eye: [1, 2, 3])", "Shape([0, x, 1])", "Shape([1, 2, 3]) {}",
+        "Shape()", "return \(valid)", "if true { \(valid) }", "\(valid).unknown()",
+        Array(repeating: valid, count: 9).joined(separator: "\n")
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try syntheticBuilder(body) }
+    }
 }
 
 @Test func sdkProfileReadsRealSignaturesAndRanges() throws {

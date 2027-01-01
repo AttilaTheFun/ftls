@@ -216,7 +216,8 @@ func prepare(_ directory: String, _ bytes: [UInt8], owned: Bool, callbacks: Bool
     let graph = try JSONDecoder().decode(Graph.self, from: Data(read("graphs/\(d.module).symbols.json")))
     try graph.checkStatics(d)
     let page = 65536
-    let abi = families ? "swift-wasm-families-v1" : (callbacks ? "swift-wasm-callback-v1" : d.abi)
+    let abi = base.functions["family_string"] != nil ? "swift-wasm-scene-v1" :
+        families ? "swift-wasm-families-v1" : (callbacks ? "swift-wasm-callback-v1" : d.abi)
     let index = Index(target: d.target, language: d.language, abi: abi, module: d.module,
         baseSHA256: try sha256(bytes), memory: base.memoryName, table: base.tableName,
         pages: base.pages, maximumPages: base.maximumPages, tableStart: base.tableStart,
@@ -233,6 +234,55 @@ struct Report: Encodable {
     let start, end, tableStart: Int
     let borrowedInput: Int?
     var tableEnd: Int?
+}
+
+func checkScene(_ profile: SDKProfile) throws {
+    let index = profile.index
+    let range = index.dataStart..<(index.dataStart + index.dataBytes)
+    let grants: Set<String> = ["ShakerScene", "Furniture"]
+    let original = try String(contentsOfFile: "Original.swift", encoding: .utf8)
+    let moved = try String(contentsOfFile: "Moved.swift", encoding: .utf8)
+    func compile(_ source: String, _ allowed: Set<String>) throws -> SDKProfile.Client {
+        let candidate = try profile.compileScene(.init(name: "Input.swift", source: source), grants: allowed)
+        let c = candidate.client
+        try candidate.validate(c, reserved: range, tableStart: index.tableStart)
+        return c
+    }
+    func save(_ name: String, _ c: SDKProfile.Client) throws {
+        let report = Report(profile: c.profile, digest: try sha256(c.bytes), entry: c.entry,
+            memory: c.memory, functions: c.functions.map(\.symbol),
+            start: c.data.lowerBound, end: c.data.upperBound, tableStart: c.table.lowerBound,
+            borrowedInput: c.borrowedInput, tableEnd: c.table.upperBound)
+        try write(c.bytes, name + ".wasm")
+        try write(encode(report), name + ".bindings")
+        print(name, c.bytes.count, report.digest)
+    }
+    let initial = try compile(original, grants)
+    try save("Original", initial)
+    var active = try compile(moved, grants)
+    guard initial.bytes != active.bytes else { throw Failure.activation }
+    try save("Moved", active)
+    let previous = active
+    for (bad, allowed, reason) in [
+        (moved.replacingOccurrences(of: ".positioned", with: ".absent"), grants, "absent"),
+        (original, ["ShakerScene"], "Furniture"),
+        (original.replacingOccurrences(of: ".spruce", with: ".walnut"), grants, "walnut"),
+        (original.replacingOccurrences(of: "target:", with: "eye:"), grants, "Camera"),
+        (original.replacingOccurrences(of: "1.4, 1.2", with: "1.4"), grants, "three Float"),
+        (original.replacingOccurrences(of: ".sun", with: ".sun()"), grants, "sun")
+    ] {
+        do {
+            active = try compile(bad, allowed)
+            throw Failure.expectedDiagnostic
+        } catch let e as CompilerDiagnostic where e.message.contains(reason) {
+            guard active == previous else { throw Failure.activation }
+            print(e)
+        }
+    }
+    try save("Kept", active)
+    let restored = try compile(original, grants)
+    guard restored == initial else { throw Failure.activation }
+    try save("Restored", restored)
 }
 
 func checkFamilies(_ profile: SDKProfile) throws {
@@ -327,7 +377,7 @@ func run() throws {
     let args = CommandLine.arguments
     guard args.count == 3 || args.count == 4 else { throw Failure.usage }
     let bytes = try read("build.wasm")
-    let families = args[1] == "prepare-families"
+    let families = args[1] == "prepare-families" || args[1] == "prepare-scene"
     let callbacks = families || args[1] == "prepare-callbacks"
     let packaging = args[1] == "prepare" || args[1] == "prepare-static" || callbacks
     guard packaging ? args.count == 3 : args.count == 4 && args[1] == "check" else { throw Failure.usage }
@@ -345,6 +395,7 @@ func run() throws {
     try compare(profile, args[2])
     if index.callbacks != nil { try checkCallbacks(profile) }
     if index.generated != nil { try checkFamilies(profile) }
+    if index.abi == "swift-wasm-scene-v1" { try checkScene(profile) }
 }
 
 do { try run() }

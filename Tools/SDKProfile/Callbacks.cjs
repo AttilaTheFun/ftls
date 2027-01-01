@@ -28,9 +28,10 @@ module.exports = async function callbacks(files, cancel) {
         require(plan.memory === p.memory && table.length === first && first === p.tableStart &&
             count > 0 && count <= 8 && b.probe_stride() === p.callbacks.resultStride &&
             b.memory.buffer.byteLength === p.pages * 65536, "table or result layout")
+        const scene = ["Original", "Moved", "Restored"].includes(name)
         const address = (ledger ? b.__wrap_malloc : b.malloc)(2 * p.dataBytes)
         require(address && address <= p.dataStart && address + p.dataBytes >= p.dataStart &&
-            plan.start === p.dataStart && plan.borrowedInput === plan.start &&
+            plan.start === p.dataStart && (scene ? plan.borrowedInput === undefined : plan.borrowedInput === plan.start) &&
             plan.end + 16 <= p.dataStart + p.dataBytes, "reservation")
         const bindings = [p.memory, p.table, ...plan.functions], env = Object.create(null)
         const imports = WebAssembly.Module.imports(mod)
@@ -197,6 +198,59 @@ module.exports = async function callbacks(files, cancel) {
     check(current.b, current.run(), words((j, i) => control(2, 1, j, i)))
     current.drop()
     current.b[type.destroy](current.input)
+
+    if (p.abi === "swift-wasm-scene-v1") {
+        const size = 1 << 20
+        function read(b, address, buffer) {
+            const n = b.sceneJSON(address, buffer, size)
+            require(n > 0 && n <= size && !b.refusal(), "Scene round trip")
+            return JSON.parse(new TextDecoder().decode(new Uint8Array(b.memory.buffer, buffer, n)))
+        }
+        function equal(a, b) {
+            if (Object.is(a, b)) return true
+            if (!a || !b || typeof a !== "object" || typeof b !== "object" ||
+                Array.isArray(a) !== Array.isArray(b)) return false
+            return Object.keys(a).length === Object.keys(b).length &&
+                Object.keys(a).every(k => Object.hasOwn(b, k) && equal(a[k], b[k]))
+        }
+        function oracle(name, x) {
+            const b = base(name + ".stock.wasm")
+            const tree = read(b, 0, b.malloc(size))
+            require(tree.roots.map(n => n.id).join(",") === "chair,lamp,floor,key" &&
+                tree.roots[1].transform.position[0] === x, "unexpected stock scene")
+            return tree
+        }
+        function count(node) { return 1 + node.children.reduce((n, c) => n + count(c), 0) }
+        const original = oracle("Original", 0.42), moved = oracle("Moved", 0.74)
+        const first = install("Original"), second = install("Moved")
+        const inspect = (host, expected) => {
+            const ptr = host.run()
+            const buffer = host.b.malloc(size)
+            require(buffer && equal(read(host.b, ptr, buffer), expected), "scene differs")
+            host.b.free(buffer)
+            host.drop()
+        }
+        inspect(first, original)
+        require(first.table !== second.table && first.b.memory !== second.b.memory, "shared edit")
+        inspect(second, moved)
+        // Native validation rejected the invalid edit. Use the same live
+        // instance again before activating a fresh restoration.
+        inspect(second, moved)
+        inspect(install("Restored"), original)
+        trap(() => first.table.get(first.first)(first.scratch, 1))
+        trap(() => second.drop())
+        const ledger = install("Original", true)
+        ledger.run()
+        ledger.drop()
+        const {b} = ledger, blocks = b.liveBlocks(), objects = b.liveObjects()
+        b.markBaseline()
+        for (let i = 0; i < 100; i++) {
+            ledger.run()
+            ledger.drop()
+            require(b.liveBlocks() === blocks && b.liveObjects() === objects, "scene leaked")
+        }
+        result.scene = {nodes: original.roots.reduce((n, c) => n + count(c), 0), blocks, objects}
+    }
 
     // Notify the parent only after entering a callback with a live capture.
     // It terminates the worker inside the non-returning Wasm loop.

@@ -1,5 +1,5 @@
 #if !os(WASI)
-import FTLSCore
+@_spi(SDKClients) import FTLSCore
 
 extension SDKProfile {
     enum Operand {
@@ -25,11 +25,21 @@ extension SDKProfile {
         let end: Int
     }
 
-    func clientFunction(_ file: SourceFile) throws -> (FileTree, Function) {
+    func clientFunction(_ file: SourceFile, sceneGrants: Set<String>? = nil) throws -> (FileTree, Function) {
         guard file.source.utf8.count <= 65536 else { throw file.error(0, "SDK client is too large") }
-        let tree = try NativeParser().parse(file)
-        guard tree.moduleImports.count == 1, tree.moduleImports.map(tree.text) == [index.module],
-              !tree.importsFoundation, tree.records.isEmpty, tree.rootClasses.isEmpty,
+        let tree = try NativeParser(builderClosures: sceneGrants != nil).parse(file)
+        if let sceneGrants {
+            let modules = Set(index.generated?.entries.map(\.module) ?? [])
+            for node in tree.moduleImports {
+                let name = tree.text(node)
+                guard sceneGrants.contains(name), modules.contains(name) else {
+                    throw file.error(Int(tree[node].offset), "missing SDK grant or module '\(name)'")
+                }
+            }
+        } else if tree.moduleImports.map(tree.text) != [index.module] {
+            throw file.error(0, "expected import \(index.module) and one public synchronous function")
+        }
+        guard !tree.importsFoundation, tree.records.isEmpty, tree.rootClasses.isEmpty,
               tree.publicNominals.isEmpty, tree.privateNominals.isEmpty, tree.publicNamespaces.isEmpty,
               tree.protocols.isEmpty, tree.aliases.isEmpty, tree.enumerations.isEmpty,
               tree.publicExtensions.isEmpty, tree.operators.isEmpty, tree.staticProperties.isEmpty,
@@ -37,8 +47,9 @@ extension SDKProfile {
               tree.mainActorDeclarations.isEmpty, tree.observationAttributes.isEmpty,
               tree.entryType == nil, tree.restrictions.isEmpty, tree.readWriteProperties.isEmpty,
               tree.textForwards.isEmpty, tree.functions.count == 1, let fn = tree.functions.first,
-              fn.isPublic, fn.kind == .free, fn.owner.isEmpty, !fn.isThrowing, !fn.isAsync,
+              sceneGrants != nil || fn.isPublic, fn.kind == .free, fn.owner.isEmpty, !fn.isThrowing, !fn.isAsync,
               fn.mainActorOffset == nil, fn.parameters.count <= 16 else {
+            if sceneGrants != nil { throw file.error(0, "expected only SDK imports and one synchronous function") }
             throw file.error(0, "expected import \(index.module) and one public synchronous function")
         }
 
