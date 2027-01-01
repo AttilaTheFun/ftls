@@ -164,7 +164,9 @@ in the front end against the original source files.
    [AgentServerError](Progress.md#linked-agentservererror), four
    MessageCache values including [MessageHit](Progress.md#linked-messagehit)
    and two VisorUI files. Check each expansion against the
-   linked headless app and tests. For internal members, verify calls
+   linked headless app and tests. Check omitted arguments in a sibling
+   primary, including [string array defaults](Progress.md#hidden-string-array-defaults).
+   For internal members, verify calls
    from stock primary files as well as the symbol in the executable.
 
    Start with classes and ARC in MessageCache and imported protocol
