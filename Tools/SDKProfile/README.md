@@ -354,3 +354,48 @@ and restore the original bytes. The checks cover scene construction.
 Renderer output and compiling this client inside a browser remain open.
 The trial requires explicit imports even for some contextual members
 that stock Swift finds transitively, including Material.walnut.
+
+## Retained owner control
+
+[RetainedOwnerTests.swift](../../Tests/FTLSTests/RetainedOwnerTests.swift)
+is a stock Swift control for a stored, synchronous, throwing main-actor
+callback with an owned array result. SwiftPM and Bazel run the native
+test. To run the same checks offline in Node with Swift 6.4.2, use the
+path to the SDK's wasm32-unknown-wasip1 directory and a new output path.
+
+```sh
+swift Tools/SDKProfile/Retained.swift "$sdk" "$output"
+```
+
+The regular reactor and its allocation-tracking twin must each have
+zero imports. Both use the sealed runtime and a 32 MiB memory ceiling.
+Only the twin uses the larger 1,024-block test ledger. After one warmup
+the ledger protects every live block against release or reallocation.
+Each repeat must allocate new Swift objects, then restore both counts.
+
+The stock owner stores and copies a Swift closure. A weak slot table
+tracks live boxes. A ticket identifies the guest, slot and a monotonically
+increasing generation. Each invocation pins its box through the call.
+Retired boxes still held by Swift consume capacity and throw before
+dispatch. Exhausting the generation counter permanently refuses new
+boxes. The signature check takes a concrete parameter type before
+conversion. It refuses a nonthrowing parameter because retirement must
+be observable. A nonthrowing expression can still supply a throwing
+parameter. The test supplies the declaration type directly. Extracting
+it from an SDK index remains open.
+
+Limits are 64 live boxes, 256 bytes of inline capture layout per box
+and eight distinct nested invocations. Heap backing counts against
+guest memory. The probe passes immutable payloads to capture-free
+operations. Its error object and lifetime witness test identity and
+cleanup. They grant no compiler support for reference captures.
+
+Keep exactly one code revision per guest. Discard the entire retired
+guest instead of installing another revision into its table. The host
+design allows at most one active guest and one candidate or draining
+guest per project. At that bound discard the obsolete guest before
+admitting another. Drain in-flight work before normal teardown.
+Discard a trapped instance without calling guest destructors.
+This test models admission closing and checks old tickets. Host
+replacement during a draw, cancellation, traps, shared fuel, executor
+delivery and code generation are separate work.

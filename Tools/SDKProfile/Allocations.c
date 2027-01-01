@@ -3,7 +3,10 @@
 // freeing it cannot hide a different allocation at the same address.
 typedef unsigned Size;
 typedef struct { void *address; unsigned baseline, object; } Block;
-static Block live[256];
+#ifndef LEDGER_CAPACITY
+#define LEDGER_CAPACITY 256
+#endif
+static Block live[LEDGER_CAPACITY];
 static unsigned count, objects, total, created, marked;
 static void require(int valid) { if (!valid) __builtin_trap(); }
 
@@ -13,7 +16,7 @@ static unsigned find(void *p) {
 }
 static void *insert(void *p) {
     if (!p) return p;
-    require(count < 256 && find(p) == count);
+    require(count < LEDGER_CAPACITY && find(p) == count);
     live[count++] = (Block){.address = p};
     ++total;
     return p;

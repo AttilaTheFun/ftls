@@ -8081,3 +8081,34 @@ suites and both correctness drivers passed. Of 90 differential tests,
 89 passed and one skipped because no corpus was supplied. A separate
 run of `applicationSources` matched all eleven SDK client files across
 both parsers. The Chromium and WasmKit regression checks passed.
+
+## Stock control for retained main-actor callbacks
+
+The [stock owner](Tools/SDKProfile/README.md#retained-owner-control)
+stores, copies and replaces a synchronous throwing Swift closure.
+It checks value capture after the original changes, concrete error
+identity, cleanup after partial initialization, retired and foreign
+tickets, recursion, exhausted generations and the limits of 64 live
+boxes, 256 inline bytes and eight nested calls. A nonthrowing parameter
+cannot report retirement and is refused by name.
+
+Node and Chromium each ran one warmup and 64 repeats on both stock
+Swift 6.4.2 reactors with zero host imports. The instrumented one
+returned to 16 live blocks and one tracked Swift object after every
+repeat. Sizes include the linked Swift runtime.
+
+| Offline test artifact | Raw bytes | gzip -6 bytes |
+| --- | ---: | ---: |
+| Stock owner | 6,008,047 | 1,832,726 |
+| Allocation-tracking twin | 6,009,058 | 1,833,167 |
+
+This adds zero bytes to the shipped compiler, SDK or client. FTLS
+lowering, executor delivery, cancellation and host replacement are
+still open. Coverage stays at 1/2 Studio starters, 4/12 package
+products and 0/11 Examples.
+
+All 461 tests and 11 inventory checks passed. Both Bazel suites and
+both correctness drivers passed. Of 90 differential tests, 89 passed
+and one skipped because no corpus was supplied. A separate run of
+`applicationSources` matched all eleven SDK client files across both
+parsers.
