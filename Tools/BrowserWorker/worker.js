@@ -292,7 +292,8 @@ self.onmessage = ({data}) => {
         output = undefined;
         const status = runtime.ftls_compile(ptr, input.length, packet ? mode : sharedView === 3 ? -3 : sharedView ? -2 : liveView ? -1 : signature.length, fuel);
         if (!output) throw Error("compiler returned no result");
-        if (status) self.postMessage({id, diagnostic:new TextDecoder().decode(output)});
+        if (mode === -6 && status < 0) self.postMessage({id, wasm:output, commandStatusOffset:~status}, [output.buffer]);
+        else if (status) self.postMessage({id, diagnostic:new TextDecoder().decode(output)});
         else if (mode === -5) self.postMessage({id, selection:readSelection(output)});
         else self.postMessage({id, wasm:output}, [output.buffer]);
     } catch (error) { self.postMessage({fatal:String(error)}); }

@@ -7003,3 +7003,31 @@ SwiftPM passed 353 compiler, ten inventory and 87 differential tests.
 The parsers agreed on all 175 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Read bounded command input
+
+Package commands can use `if let name = readLine() { … }` with
+an optional else. The command checks the remaining input budget
+before each read, probes one extra byte only when needed, and
+charges fuel for scanning and UTF-8 decoding. It checks an entire
+print against the remaining output budget before the first write.
+A host can report limit errors using the optional commandStatusOffset
+in the Swift build and Worker reply. No new guest exports.
+
+Six silent and print-only controls retained identical bytes.
+Output matched stock Swift for raw quotes and backslashes, multiline
+indentation, escaped line endings, blank lines and exactly 65,504
+normalized bytes. The native parser already decodes these forms.
+Interpolation and malformed literals were refused.
+
+Shaker's unchanged Command Line Tool (1,090 bytes) and three-target
+Chain (1,526 bytes) produced the same guests in Chromium and native
+FTLS. WasmKit and Chromium matched stock Swift on 13 byte streams
+per command, including split UTF-8, malformed input, NUL, CRLF and
+a final bare CR. Each command linked again without input and
+recovered its original image after a broken edit.
+
+SwiftPM passed 356 compiler, ten inventory and 87 differential
+tests. The parsers agreed on 175 selected Visor sources. Both
+Bazel tests, the persistent worker, both correctness drivers,
+both Wasm package checks and the Chromium suite passed.

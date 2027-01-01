@@ -500,6 +500,7 @@ public struct FileTree: Sendable {
 
     public var functions: [Function] = []
     @_spi(PackageCommands) public enum CommandOutput: Sendable {
+        case readLine(Int), input, otherwise, endRead, lineBreak
         case literal(NodeID)
         case integer(Int)
     }

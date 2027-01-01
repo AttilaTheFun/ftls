@@ -23,7 +23,8 @@ features visible in diagnostics and retain the working guest on a failed edit.
    can check the description and compile the selected source files.
    [Native platform minimums](Progress.md#read-minimum-apple-platform-versions)
    are metadata. [Package commands](Progress.md#link-a-package-command-with-stdout)
-   support bounded stdout. Add bounded input next.
+   support [bounded stdin and stdout](Progress.md#read-bounded-command-input).
+   Check preview declarations independently of app launch next.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.
