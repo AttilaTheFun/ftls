@@ -128,9 +128,11 @@ in the front end against the original source files.
    now check isolation across module boundaries. [Stored integer defaults](Progress.md#stored-integer-defaults-on-linux-arm64)
    support an explicit zero-argument initializer, including for [shared MainActor
    instances](Progress.md#shared-mainactor-class-instances-on-linux-arm64).
-   Follow VisorNotificationHandler through String and optional storage and restricted
-   setters. Cover nonescaping
-   closures before storing escaping callbacks. All 28 classes in the
+   [Stored strings and
+   setter visibility](Progress.md#stored-class-strings-and-restricted-setters)
+   cover the text fields of VisorNotificationHandler. Next check the
+   lifetime of an optional callback through a reentrant invocation,
+   then its notification record and observed writes. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add
    suspended calls in VisorAgentServer

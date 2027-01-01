@@ -638,3 +638,119 @@ private let isolatedCounter = """
     let plain = source.replacingOccurrences(of: "@MainActor ", with: "")
     #expect(throws: CompilerDiagnostic.self) { try compiler.compile(plain, to: target) }
 }
+
+@Test func privateClassSetters() throws {
+    let source = """
+        public final class Meter {
+            public private(set) var value = 1
+            public var visible = 2
+            public private(set) var last = 3
+            public init() {}
+            public func set(_ other: Meter, _ n: Int) {
+                last = value
+                self.value = n
+                other.value = n
+            }
+        }
+        """
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Meter.swift", source: source))
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 123)
+    #expect(try api.swiftDeclarations().contains("@_hasStorage final public var `value`: Swift.Int { get }"))
+    let symbols = try session.definitions().flatMap { $0 }
+    #expect(symbols.contains("$s5Cells5MeterC5valueSivg"))
+    #expect(!symbols.contains("$s5Cells5MeterC5valueSivs"))
+    #expect(!symbols.contains("$s5Cells5MeterC4lastSivM"))
+    #expect(symbols.contains("$s5Cells5MeterC7visibleSivs"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for changed in [json.replacingOccurrences(of: "\"version\":123", with: "\"version\":120"),
+                    json.replacingOccurrences(of: "[\"value\",\"last\"]", with: "[\"value\",\"value\"]"),
+                    json.replacingOccurrences(of: "[\"value\",\"last\"]", with: "[\"missing\"]")] {
+        try #require(changed != json)
+        let bad = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try bad.swiftDeclarations() }
+    }
+    let client = Compiler(module: NativeModule("Access", dependencies: [api], runtime: true))
+    let outside = "public func update(_ m: Meter) -> Int { m.value = 8; return m.value }"
+    for imported in [false, true] {
+        let code = (imported ? "import Cells" : source) + "\n" + outside
+        let driver = imported ? client : compiler
+        do {
+            _ = try driver.compile(code, to: target)
+            Issue.record("accepted an external private setter call")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.message.contains("private"), "\(error)")
+        }
+        _ = try driver.compile(code.replacingOccurrences(of: "m.value", with: "m.visible"), to: target)
+    }
+    let isolated = "@MainActor " + source + "\npublic func read(_ m: Meter) -> Int { m.value }"
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(isolated, to: target) }
+}
+
+@Test func storedClassText() throws {
+    let text = """
+        public final class Note {
+            public private(set) var token: String?
+            public var topic = ""
+            public var key: String?
+            public init() {}
+            public func reset() { topic = ""; token = nil }
+            public func refresh(_ other: Note) { token = other.key; topic = other.topic }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Note.swift", source: text))
+    let target = Target.arm64(.linux)
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 124)
+    let declarations = try api.swiftDeclarations()
+    #expect(declarations.contains("@_hasStorage final public var `token`: Swift.String? { get }"))
+    let symbols = try session.definitions().flatMap { $0 }
+    #expect(symbols.contains("$s5Cells4NoteC5tokenSSSgvg"))
+    #expect(!symbols.contains("$s5Cells4NoteC5tokenSSSgvs"))
+    #expect(symbols.contains("$s5Cells4NoteC5topicSSvs"))
+    let client = Compiler(module: NativeModule("Access", dependencies: [api], runtime: true))
+    let source = "import Cells\npublic func apply(_ n: Note) -> Int { n.key = n.token; return 1 }"
+    _ = try client.compile(source, to: target)
+    #expect(throws: CompilerDiagnostic.self) {
+        try client.compile(source.replacingOccurrences(of: "n.key =", with: "n.token ="), to: target)
+    }
+    for field in ["let key: String?", "var key: String", "var key = \"text\"", "var key: Int = \"\"",
+                  "var key: String? = 0", "var key: String??", "var key: String = 0"] {
+        let bad = "public final class Note { public " + field + "; public init() {} }"
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: target) }
+    }
+}
+
+@Test func classStringParameters() throws {
+    let text = """
+        public final class Store {
+            public var name = ""
+            public init() {}
+            public func write(_ first: String, _ second: String, _ third: String, _ fourth: String) {
+                name = fourth
+            }
+        }
+        """
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Store.swift", source: text))
+    let target = Target.arm64(.linux)
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 126)
+    _ = try api.swiftDeclarations()
+    for params in ["_ fourth: String, _ fifth: String", "_ n: Int, _ fourth: String"] {
+        let spill = text.replacingOccurrences(of: "_ fourth: String", with: params)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(spill, to: target) }
+    }
+}

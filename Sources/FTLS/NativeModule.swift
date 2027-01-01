@@ -62,8 +62,16 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     if type == "Int" { return .nativeInt }
                     return nil
                 }
-                var inputs = parameters.compactMap(lane)
-                guard inputs.count == parameters.count,
+                var inputs: [Scalar] = []
+                for parameter in parameters {
+                    if parameter == "String", classOwner != nil {
+                        inputs += [.u64, .u64]
+                    } else if let value = lane(parameter) {
+                        inputs.append(value)
+                    } else { return nil }
+                }
+                // Self is in x20. Do not split a String across x7 and the stack.
+                guard inputs.count <= 8,
                       let output = result == "Void" && classOwner != nil ? Scalar.void : lane(result) else { return nil }
                 if let classOwner {
                     guard classes[classOwner] != nil, throwing == nil else { return nil }
@@ -244,12 +252,15 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                                classes: [RootClass]?) -> Int {
         if protocols?.contains(where: { $0.asyncMethods != nil }) == true { return 130 }
         if protocols?.contains(where: { $0.errorMethods != nil }) == true { return 128 }
+        if exports.contains(where: { $0.classOwner != nil && $0.parameters.contains("String") }) { return 126 }
         if unions?.contains(where: { $0.stringError != nil }) == true ||
             protocols?.contains(where: { decl in
                 decl.requirements.contains { req in
                     req.result.hasPrefix("any ") || req.parameters.contains { $0.type.hasSuffix("?]") }
                 }
             }) == true { return 125 }
+        if classes?.contains(where: { $0.fields.contains(where: \.isText) }) == true { return 124 }
+        if classes?.contains(where: { $0.privateSetters != nil }) == true { return 123 }
         if protocols?.contains(where: { $0.stringMethods != nil }) == true { return 122 }
         if records?.contains(where: { record in
             record.members?.contains { member in
@@ -497,7 +508,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
             for item in rootClasses {
                 guard owners.insert(item.name).inserted,
-                      item.fields.allSatisfy({ $0.type == "Int" || classes.contains($0.type) }),
+                      item.fields.allSatisfy({ $0.isText || $0.type == "Int" || classes.contains($0.type) }),
                       SwiftSymbol.rootClass(module: name, item) != nil else {
                     throw file.error(0, "invalid final class '\(item.name)'")
                 }
@@ -830,14 +841,19 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         for item in rootClasses ?? [] {
             if item.mainActor == true { text += "@_Concurrency.MainActor " }
             let storage = item.fields
-            let types = storage.map { $0.type == "Int" ? "Swift.Int" : "`\($0.type)`" }
+            let types = storage.map { $0.type == "Int" || $0.isText ? "Swift.\($0.type)" : "`\($0.type)`" }
             text += "final public class `\(item.name)` {\n"
             for name in item.staticInstances ?? [] {
                 text += "  public static let `\(name)`: `\(item.name)`\n"
             }
             for (i, field) in storage.enumerated() {
                 let binding = field.mutable ? "var" : "let"
-                text += "  final public \(binding) `\(field.name)`: \(types[i])\n"
+                // A get-only declaration alone describes a computed property.
+                // Stock clients need the slot when addressing later fields.
+                let restricted = item.privateSetters?.contains(field.name) == true
+                let storage = restricted ? "@_hasStorage " : ""
+                let access = restricted ? " { get }" : ""
+                text += "  \(storage)final public \(binding) `\(field.name)`: \(types[i])\(access)\n"
             }
             let params = item.parameters.enumerated().map { i, param in
                 let label = param.label == "_" ? "_" : "`\(param.label)`"

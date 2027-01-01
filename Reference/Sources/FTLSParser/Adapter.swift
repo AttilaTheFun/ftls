@@ -68,6 +68,7 @@ private struct Adapter: ~Copyable {
         }
         let members = Array(decl.memberBlock.members)
         var fields: [RootClass.Field] = [], offsets: [Int] = [], instances: [String] = []
+        var restricted: [String] = []
         for member in members {
             guard let storage = member.decl.as(VariableDeclSyntax.self) else { break }
             if let modifier = storage.modifiers.first(where: { $0.name.text == "static" }) {
@@ -89,19 +90,37 @@ private struct Adapter: ~Copyable {
                   ["let", "var"].contains(storage.bindingSpecifier.text) else {
                 throw error(member, "expected a public stored property")
             }
-            let annotation = binding.typeAnnotation?.type.as(IdentifierTypeSyntax.self)?.name
-            var tokens = ["public", storage.bindingSpecifier.text, field.text]
+            let syntax = binding.typeAnnotation?.type
+            let optional = syntax?.as(OptionalTypeSyntax.self)
+            let annotation = (optional?.wrappedType ?? syntax)?.as(IdentifierTypeSyntax.self)?.name
+            var tokens = ["public"]
+            if storage.modifiers.contains(where: { $0.name.text == "private" }) {
+                guard storage.bindingSpecifier.text == "var" else { throw error(member, "expected var after private(set)") }
+                tokens += ["private", "(", "set", ")"]
+                restricted.append(field.text)
+            }
+            tokens += [storage.bindingSpecifier.text, field.text]
             if let annotation { tokens += [":", annotation.text] }
             var initial: RootClass.Initial?
-            if let value = binding.initializer?.value {
-                guard let literal = RootClass.Initial.decimal(value.trimmedDescription) else {
-                    throw error(value, "expected a signed decimal Int default")
+            if let optional {
+                guard annotation?.text == "String", binding.initializer == nil else {
+                    throw error(optional, "expected String? with implicit nil")
                 }
-                initial = literal
+                tokens.append("?")
+                initial = .absentText
+            } else if let value = binding.initializer?.value {
+                if value.trimmedDescription == "\"\"" {
+                    initial = .emptyText
+                } else if let literal = RootClass.Initial.decimal(value.trimmedDescription) {
+                    initial = literal
+                } else {
+                    throw error(value, "expected a signed decimal Int default or empty String")
+                }
                 tokens.append("=")
                 tokens += value.tokens(viewMode: .sourceAccurate).map(\.text)
             }
-            guard let type = annotation?.text ?? initial?.type, RootClass.accepts(type),
+            let annotated = optional == nil ? annotation?.text : "String?"
+            guard let type = annotated ?? initial?.type, RootClass.accepts(type),
                   initial == nil || initial?.type == type,
                   storage.tokens(viewMode: .sourceAccurate).map(\.text) == tokens else {
                 throw error(member, "expected a public stored property")
@@ -142,7 +161,7 @@ private struct Adapter: ~Copyable {
         guard initDecl.tokens(viewMode: .sourceAccurate).map(\.text) == header,
               let item = RootClass(name: decl.name.text, fields: fields, arguments: args,
                                    assignments: assignments, mainActor: mainActor,
-                                   staticInstances: instances) else {
+                                   staticInstances: instances, privateSetters: restricted) else {
             throw error(initDecl, "expected one matching initializer parameter per stored field")
         }
         var destroyed = false

@@ -787,13 +787,23 @@ struct ValueIndex: Sendable {
                 var fields = [String: ClassEntry.Field]()
                 for (field, symbol) in zip(storage, symbols.fields) {
                     let lane: Scalar = field.type == "Int" ? .nativeInt : word
+                    var read = Signature(parameters: [word], result: lane, context: .instance)
+                    var write = Signature(parameters: [lane, word], result: .void, context: .instance)
+                    if field.isText {
+                        let optional = field.type == "String?"
+                        read = Signature(parameters: [word], result: optional ? .bool : .u64,
+                                         moreResults: optional ? [.u64, .u64] : [.u64],
+                                         swiftString: !optional, context: .instance, nullableResult: optional)
+                        // The method convention puts self first, then skips
+                        // the internal presence lane of Optional<String>.
+                        write = Signature(parameters: optional ? [word, .bool, .u64, .u64] : [word, .u64, .u64],
+                                          result: .void, context: .method, nullableTags: optional ? 2 : 0)
+                    }
                     let getter = imports.count
-                    imports.append(.init(payload: symbol.property + "g",
-                                         Signature(parameters: [word], result: lane, context: .instance)))
+                    imports.append(.init(payload: symbol.property + "g", read))
                     let setter = field.mutable ? imports.count : nil
                     if setter != nil {
-                        imports.append(.init(payload: symbol.property + "s",
-                                             Signature(parameters: [lane, word], result: .void, context: .instance)))
+                        imports.append(.init(payload: symbol.property + "s", write))
                     }
                     fields[field.name] = .init(type: field.type, getter: getter, setter: setter)
                 }

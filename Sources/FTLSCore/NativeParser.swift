@@ -404,6 +404,7 @@ struct Parser: ~Copyable {
         guard token.text == "{" else { throw error("unsupported class header at '\(token.text)'") }
         try require("{")
         var fields: [RootClass.Field] = [], fieldTypes: [Int] = [], instances: [String] = []
+        var restricted: [String] = []
         while true {
             guard try take("public") else { throw error("expected public class member, found '\(token.text)'") }
             if token.text == "init" { break }
@@ -422,25 +423,43 @@ struct Parser: ~Copyable {
                 continue
             }
             guard fields.count < 8 else { throw error("expected at most eight stored class fields") }
+            let privateSetter = try take("private")
+            if privateSetter {
+                try require("(")
+                try require("set")
+                try require(")")
+            }
             let mutable = try take("var")
+            if privateSetter && !mutable { throw error("expected var after private(set)") }
             if !mutable { try require("let") }
             let name = try className()
+            if privateSetter { restricted.append(name.text) }
             guard !fields.contains(where: { $0.name == name.text }) else {
                 throw tree.file.error(name.offset, "duplicate class field '\(name.text)'")
             }
             let annotation = try take(":") ? try className() : nil
             var initial: RootClass.Initial?
-            if try take("=") {
-                let start = token.offset
-                let negative = try take("-")
-                guard token.kind == .integer, !negative || token.offset == start + 1,
-                      let literal = RootClass.Initial.decimal((negative ? "-" : "") + token.text) else {
-                    throw tree.file.error(start, "expected a signed decimal Int default for '\(name.text)'")
+            if annotation?.text == "String", try take("?") {
+                initial = .absentText
+            } else if try take("=") {
+                if token.kind == .string, token.text == "\"\"" {
+                    initial = .emptyText
+                } else {
+                    let start = token.offset
+                    let negative = try take("-")
+                    guard token.kind == .integer, !negative || token.offset == start + 1,
+                          let literal = RootClass.Initial.decimal((negative ? "-" : "") + token.text) else {
+                        throw tree.file.error(start, "expected a signed decimal Int default or empty String for '\(name.text)'")
+                    }
+                    initial = literal
                 }
-                initial = literal
                 try advance()
             }
-            guard let type = annotation?.text ?? initial?.type, initial == nil || initial?.type == type,
+            if let annotation, annotation.text == "String", initial == nil {
+                throw tree.file.error(annotation.offset, "stored String requires an empty literal or implicit optional nil")
+            }
+            let annotated = initial == .absentText ? "String?" : annotation?.text
+            guard let type = annotated ?? initial?.type, initial == nil || initial?.type == type,
                   !["?", "!", "{"].contains(token.text) else {
                 throw error("unsupported stored class property '\(name.text)' at '\(token.text)'")
             }
@@ -479,7 +498,7 @@ struct Parser: ~Copyable {
         try require("}")
         guard let item = RootClass(name: owner.text, fields: fields, arguments: args,
                                    assignments: assignments, mainActor: mainActor,
-                                   staticInstances: instances) else {
+                                   staticInstances: instances, privateSetters: restricted) else {
             throw tree.file.error(start, "initializer must assign one matching parameter per stored field")
         }
         try separator()
