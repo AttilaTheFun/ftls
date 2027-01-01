@@ -58,6 +58,13 @@ for name in modules {
                        "modules/\(name).swiftmodule", "-emit-object", "-module-name", name]
             + sources.map { dir + $0 } + ["-o", "modules/\(name).o"])
 }
+// Index the actual module visible to this one-import client. Retain the
+// whole public graph even though only two declarations have ABI recipes.
+try fm.createDirectory(atPath: "graphs", withIntermediateDirectories: false)
+try run(["swift-symbolgraph-extract", "-target", target, "-sdk", sdk + "/WASI.sdk",
+         "-resource-dir", lib + "/swift_static", "-Xcc", "-D_WASI_EMULATED_SIGNAL",
+         "-module-cache-path", work + "/cache", "-I", work + "/modules",
+         "-module-name", modules[0], "-minimum-access-level", "public", "-output-dir", "graphs"])
 try run(["clang", "--target=" + target, "-std=c23", "-Oz", "-nostdlib", "-ffunction-sections",
          "-fdata-sections", "-c", root + "/Runtime.c", "-o", "Runtime.o"])
 let objects = modules.map { "modules/" + $0 + ".o" }

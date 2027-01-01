@@ -7827,8 +7827,11 @@ and both correctness drivers passed. The Worker results stayed at
 The [native profile trial](Tools/SDKProfile/README.md) compiles an
 ordinary Swift function that constructs a Quaternion and rotates a
 Vector3. FTLS resolves the two calls from a pinned index and the
-provider's real Wasm exports. It emits direct imports and checks the
-client's binding list, scratch range and exact image before installation.
+provider's real Wasm exports. The index counts the full public overload
+set for each supported name in the imported module's symbol graph.
+FTLS rejects uncertain or competing overloads at the call. It emits
+direct imports and checks the client's binding list, scratch range
+and exact image before installation.
 The library operates in memory. Stock Swift builds the SDK and independent
 controls offline. The pinned layouts cover only these trivial values.
 
@@ -7840,8 +7843,8 @@ left that client available. A separate non-unit quaternion input used
 
 The four-library base had no host imports and a 32 MiB memory maximum.
 Its tested build occupied 13,748,745 bytes raw and 4,009,871 with GNU
-gzip level 6. The trial index used 991 and 497 bytes respectively.
+gzip level 6. The trial index used 1,605 and 608 bytes respectively.
 These figures exclude the host and compiler. This experiment adds no
 complete application, package grant or production Worker support.
 
-Seven focused profile tests passed. Full repository checks pending.
+Ten focused profile tests passed. Full repository checks pending.

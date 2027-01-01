@@ -12,10 +12,24 @@ struct SDKProfileIndex: Codable, Equatable, Sendable {
         let label, type: String
     }
     struct Declaration: Codable, Equatable, Sendable {
-        let name, symbol, convention: String
+        let name, symbol, convention, id: String
         let receiver: String?
         let parameters: [Argument]
         let result: String
+    }
+
+    /// Every public overload is counted by the offline producer, including
+    /// declarations for which we have no lowering. An unknown label set
+    /// cannot exclude a candidate (for example, an omitted default).
+    struct Overload: Codable, Equatable, Sendable {
+        let id: String
+        let labels: [String]?
+    }
+    struct Family: Codable, Equatable, Sendable {
+        let name: String
+        let receiver: String?
+        let count: Int
+        let members: [Overload]
     }
 
     let target, language, abi, module, baseSHA256: String
@@ -24,6 +38,7 @@ struct SDKProfileIndex: Codable, Equatable, Sendable {
     let dataStart, dataBytes: Int
     let layouts: [Layout]
     let declarations: [Declaration]
+    let families: [Family]
 }
 
 /// The host supplies the trusted pin, SHA-256 implementation, canonical
@@ -83,7 +98,7 @@ struct SDKProfile {
             throw Failure.range("data")
         }
         guard !idx.module.isEmpty, idx.module.utf8.allSatisfy({ $0 < 128 }),
-              idx.declarations.count <= 256, idx.layouts.count <= 128 else {
+              idx.declarations.count <= 256, idx.layouts.count <= 128, idx.families.count <= 256 else {
             throw Failure.invalid("index")
         }
         var layouts: [String: Index.Layout] = [:]

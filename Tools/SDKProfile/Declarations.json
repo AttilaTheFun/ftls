@@ -45,6 +45,7 @@
         }
       ],
       "result": "Quaternion",
+      "id": "s:14ShakerGeometry10QuaternionV4axis7radiansACs5SIMD3VySfG_Sftcfc",
       "symbol": "$s14ShakerGeometry10QuaternionV4axis7radiansACs5SIMD3VySfG_SftcfC"
     },
     {
@@ -58,6 +59,7 @@
       ],
       "receiver": "Quaternion",
       "result": "Vector3",
+      "id": "s:14ShakerGeometry10QuaternionV6rotateys5SIMD3VySfGAGF",
       "symbol": "$s14ShakerGeometry10QuaternionV6rotateys5SIMD3VySfGAGF"
     }
   ]

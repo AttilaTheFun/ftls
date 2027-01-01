@@ -80,6 +80,11 @@ extension SDKProfile {
         var calls: [Call] = []
         var cursor = index.dataStart
         func expression(_ id: NodeID) throws -> Value {
+            switch tree[id].kind {
+            case .tryExpr: throw error(id, "unsupported 'try' in SDK expression")
+            case .optionalChain: throw error(id, "unsupported optional chaining in SDK expression")
+            default: break
+            }
             let spelling = tree.text(id)
             var args = tree.children(id)
             if tree[id].kind == .reference, args.isEmpty, let value = parameters[spelling] { return value }
@@ -114,6 +119,17 @@ extension SDKProfile {
             guard matches.count == 1, let target = matches.first else {
                 throw error(id, "no unique SDK declaration for '\(name)'")
             }
+            // Exact parameter types are insufficient if the SDK has
+            // another callable overload outside this lowering subset.
+            let families = index.families.filter { $0.name == name && $0.receiver == receiver?.type }
+            let labels = arguments.map(\.label)
+            guard families.count == 1, let family = families.first,
+                  family.count == family.members.count,
+                  family.members.allSatisfy({ $0.labels != nil && !$0.id.isEmpty }),
+                  Set(family.members.map(\.id)).count == family.count,
+                  family.members.filter({ $0.labels == labels }).map(\.id) == [target.id] else {
+                throw error(id, "incomplete or ambiguous SDK overload set for '\(name)'")
+            }
             let result = try layout(target.result, at: id)
             guard !target.symbol.isEmpty, target.symbol.utf8.allSatisfy({ $0 >= 33 && $0 < 127 }),
                   target.convention == "indirect-f32-unused-context-error",
@@ -132,8 +148,9 @@ extension SDKProfile {
             return Value(type: target.result, lanes: lanes)
         }
 
-        guard tree.children(fn.body).count == 1, var body = tree.children(fn.body).first else {
-            throw error(fn.body, "expected a single returned SDK expression")
+        let statements = tree.children(fn.body)
+        guard statements.count == 1, var body = statements.first else {
+            throw error(statements.first ?? fn.body, "expected a single returned SDK expression")
         }
         if tree[body].kind == .exit, tree.children(body).count == 1, let first = tree.children(body).first {
             body = first

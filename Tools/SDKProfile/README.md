@@ -28,6 +28,23 @@ The host pins this convention and the layouts. Wasm signatures alone
 cannot prove them. Other conventions, missing symbols and unsupported
 source forms produce diagnostics. There is no general Swift ABI importer.
 
+### Overload completeness
+
+The producer uses swift-symbolgraph-extract on the one imported module.
+For each supported name and receiver, the pinned index records the full
+public overload count, the precise Swift identifiers and the argument
+labels, including overloads without a lowering. The current graph lists
+three Quaternion initializers and one rotate method. Only init(axis:radians:)
+and rotate(_:) have ABI recipes.
+
+FTLS checks that every counted member has a distinct identifier and a
+known label list. Exactly one member may match the call's labels, and
+its identifier must agree with the recipe selected by parameter types.
+A missing family, partial list, competing same-label overload, default
+argument, variadic or unknown label list causes a diagnostic at the call.
+FTLS does not rank overloads. This trial covers top-level types in the
+pinned module. Additional imports and application extensions are refused.
+
 The offline producer reads the base's memory and table declarations to
 choose the scratch range. It writes a sorted-key JSON index. The pin is
 SHA-256 over five concatenated UTF-8 strings, each preceded by its unsigned

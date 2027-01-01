@@ -54,17 +54,23 @@ private func module() -> [UInt8] {
 
 private func fixture(convention: String = "indirect-f32-unused-context-error",
                      symbol: String = "rotate", offset: Int = 4, bytes: Int = 64,
-                     table: Int = 7, data: Int = start, duplicate: Bool = false) -> Index {
+                     table: Int = 7, data: Int = start, duplicate: Bool = false,
+                     methods: [Index.Overload] = [.init(id: "move", labels: ["_"])],
+                     methodCount: Int = 1) -> Index {
     let pair = Index.Layout(name: "Pair", size: 8, stride: 8, alignment: 4, offsets: [0, offset])
     let rotor = Index.Layout(name: "Rotor", size: 8, stride: 8, alignment: 4, offsets: [0, 4])
     return Index(target: target, language: "6", abi: abi, module: "Sample", baseSHA256: baseKey,
         memory: "storage", table: "callbacks", pages: 2, maximumPages: 4, tableStart: table,
         dataStart: data, dataBytes: bytes, layouts: duplicate ? [pair, rotor, rotor] : [pair, rotor], declarations: [
-            .init(name: "Rotor", symbol: "create", convention: convention, receiver: nil,
+            .init(name: "Rotor", symbol: "create", convention: convention, id: "init", receiver: nil,
                   parameters: [.init(label: "axis", type: "Pair"), .init(label: "factor", type: "Float")],
                   result: "Rotor"),
-            .init(name: "move", symbol: symbol, convention: convention, receiver: "Rotor",
+            .init(name: "move", symbol: symbol, convention: convention, id: "move", receiver: "Rotor",
                   parameters: [.init(label: "_", type: "Pair")], result: "Pair"),
+        ], families: [
+            .init(name: "Rotor", receiver: nil, count: 2, members: [
+                .init(id: "init", labels: ["axis", "factor"]), .init(id: "other", labels: ["from"])]),
+            .init(name: "move", receiver: "Rotor", count: methodCount, members: methods),
         ])
 }
 
@@ -186,6 +192,71 @@ private func profile(_ index: Index = fixture(), release: Profile.Pin = pin) thr
     #expect(throws: SDKBaseExports.Problem.imports) { try SDKBaseExports(Array(bytes.prefix(8)) + [2, 1, 1]) }
     #expect(throws: SDKBaseExports.Problem.malformed) {
         try SDKBaseExports(Array(bytes.prefix(8)) + [1, 255, 255, 255, 255, 127])
+    }
+}
+
+@Test func sdkProfileRejectsUnsupportedFunctionFormsAtSource() throws {
+    let p = try profile()
+    let cases: [(String, String, Int)] = [
+        ("a: Pair", "a: inout Pair", 2),
+        ("a: Pair", "a: consuming Pair", 2),
+        ("a: Pair", "a: borrowing Pair", 2),
+        ("b: Pair", "b: Pair...", 2),
+        ("s: Float", "s: Float = 1", 2),
+        ("_ a:", "axis a:", 2),
+        ("apply(", "apply<T>(", 2),
+        (") -> Pair", ") rethrows -> Pair", 2),
+        ("public func", "@inlinable public func", 2),
+        ("public func", "@_cdecl(\"apply\") public func", 2),
+        ("Rotor(", "let unused = b\n    Rotor(", 3),
+        ("Rotor(", "try Rotor(", 3),
+        ("Rotor(", "await Rotor(", 3),
+        (".move", "?.move", 3),
+    ]
+    for (from, to, line) in cases {
+        do {
+            _ = try p.compile(file(source.replacing(from, with: to)))
+            Issue.record("accepted \(to)")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.file == "Use.swift")
+            #expect(error.line == line, "\(to)")
+            #expect(error.column > 0)
+        }
+    }
+}
+
+@Test func sdkProfileShadowsSDKNames() throws {
+    let p = try profile()
+    let shadow = source.replacing("_ b:", with: "_ Rotor:").replacing(".move(b)", with: ".move(Rotor)")
+    do {
+        _ = try p.compile(file(shadow))
+        Issue.record("parameter was resolved as a constructor")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.line == 3)
+        #expect(error.message.contains("Rotor"))
+    }
+    let same = source.replacing("_ b:", with: "_ apply:").replacing(".move(b)", with: ".move(apply)")
+    #expect(try p.compile(file(same)).client == p.compile(file()).client)
+}
+
+@Test func sdkProfileRequiresCompleteUnambiguousOverloads() throws {
+    let listed = Index.Overload(id: "move", labels: ["_"])
+    let other = Index.Overload(id: "other", labels: ["_"])
+    let optional = Index.Overload(id: "defaults", labels: nil)
+    for index in [
+        fixture(methodCount: 2), // producer saw a second overload but omitted it
+        fixture(methods: [other]), // the lowerable declaration isn't in the graph
+        fixture(methods: [listed, other], methodCount: 2),
+        fixture(methods: [listed, optional], methodCount: 2),
+        fixture(methods: [listed, listed], methodCount: 2),
+    ] {
+        do {
+            _ = try profile(index).compile(file())
+            Issue.record("accepted an unproven overload")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.message.contains("overload set for 'move'"))
+            #expect(error.line == 3)
+        }
     }
 }
 #endif

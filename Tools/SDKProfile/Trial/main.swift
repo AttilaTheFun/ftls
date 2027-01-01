@@ -13,6 +13,55 @@ struct Declarations: Decodable {
 }
 enum Failure: Error { case usage, hash, base, pin, expectedDiagnostic, activation }
 
+// Public symbol graph from the pinned one-module import. For this
+// profile only top-level nominal initializers and methods are eligible.
+struct Graph: Decodable {
+    struct Module: Decodable { let name: String }
+    struct Symbol: Decodable {
+        struct ID: Decodable { let precise: String }
+        struct Fragment: Decodable { let kind, spelling: String }
+        let identifier: ID
+        let pathComponents: [String]
+        let declarationFragments: [Fragment]?
+
+        var labels: [String]? {
+            guard let fragments = declarationFragments else { return nil }
+            let text = fragments.map(\.spelling).joined()
+            guard !text.contains("="), !text.contains("...") else { return nil }
+            let labels = fragments.filter { $0.kind == "externalParam" }.map(\.spelling)
+            let suffix = "(" + labels.map { $0 + ":" }.joined() + ")"
+            guard pathComponents.last?.hasSuffix(suffix) == true else { return nil }
+            return labels
+        }
+    }
+
+    let module: Module
+    let symbols: [Symbol]
+
+    func families(_ d: Declarations) throws -> [Index.Family] {
+        guard module.name == d.module else { throw Failure.base }
+        var result: [Index.Family] = []
+        for declaration in d.declarations {
+            let name = declaration.name, receiver = declaration.receiver
+            if result.contains(where: { $0.name == name && $0.receiver == receiver }) { continue }
+            let owner = receiver ?? name
+            let member = receiver == nil ? "init" : name
+            let all = symbols.filter { symbol in
+                let path = symbol.pathComponents
+                if receiver == nil, path.count == 1, path[0].hasPrefix(name + "(") {
+                    return true // A global overload can compete with construction.
+                }
+                return path.count == 2 && path[0] == owner &&
+                    (path[1] == member || path[1].hasPrefix(member + "("))
+            }
+            let entries = all.map { Index.Overload(id: $0.identifier.precise, labels: $0.labels) }
+            result.append(.init(name: name, receiver: receiver, count: all.count,
+                                members: entries.sorted { $0.id < $1.id }))
+        }
+        return result
+    }
+}
+
 func read(_ path: String) throws -> [UInt8] { Array(try Data(contentsOf: URL(fileURLWithPath: path))) }
 
 func write(_ bytes: [UInt8], _ path: String) throws {
@@ -60,11 +109,13 @@ func prepare(_ directory: String, _ bytes: [UInt8]) throws -> Index {
     let d = try JSONDecoder().decode(Declarations.self, from: Data(source))
     try validateBase(bytes)
     let base = try SDKBaseExports(bytes)
+    let graph = try JSONDecoder().decode(Graph.self, from: Data(read("graphs/\(d.module).symbols.json")))
     let page = 65536
     let index = Index(target: d.target, language: d.language, abi: d.abi, module: d.module,
         baseSHA256: try sha256(bytes), memory: base.memoryName, table: base.tableName,
         pages: base.pages, maximumPages: base.maximumPages, tableStart: base.tableStart,
-        dataStart: base.pages * page, dataBytes: page, layouts: d.layouts, declarations: d.declarations)
+        dataStart: base.pages * page, dataBytes: page, layouts: d.layouts, declarations: d.declarations,
+        families: try graph.families(d))
     try write(encode(index), "profile.json")
     return index
 }
