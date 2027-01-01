@@ -1442,6 +1442,11 @@ extension Index {
                 for id in tree.enumerations {
                     let name = tree.text(id)
                     guard !namespaces.contains(name) else { continue }
+                    if let pair = values?.pairEnums[name] {
+                        byteEnums.append(EnumDescriptor(name: name, cases: tree.children(id).map(tree.text),
+                                                        source: tree.file.name, pair: pair))
+                        continue
+                    }
                     if let fields = tree.constantNamespaces[name] {
                         let storage = try constants(fields, in: tree, module: module, trees: trees)
                         byteEnums.append(EnumDescriptor(name: name, cases: [], source: tree.file.name, constants: storage))

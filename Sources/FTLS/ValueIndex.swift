@@ -199,6 +199,7 @@ struct ValueIndex: Sendable {
     private(set) var integerInitializers: [String: Int] = [:]
     private(set) var wordRecords: [String: WordRecord] = [:]
     private(set) var describedRecords: [String: DescribedPOD] = [:]
+    private(set) var pairEnums: [String: EnumDescriptor.PairCase] = [:]
     private(set) var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
@@ -422,6 +423,28 @@ struct ValueIndex: Sendable {
                             continue
                         }
                     }
+                    if tree.text(base) == "Hashable", runtime, target == .arm64(.linux),
+                       let module, !module.enumBodies, tree.children(inheritance).count == 1 {
+                        let name = tree.text(inheritance)
+                        if isIdentifier(name), !tree.publicNominals.contains(name), !tree.privateNominals.contains(name),
+                           let id = tree.enumerations.first(where: { tree.text($0) == name }),
+                           tree.children(id).count == 2, tree.equatableEnums.contains(id),
+                           !trees.contains(where: { source in
+                               source.functions.contains(where: { $0.owner == name }) ||
+                               source.staticProperties.contains(where: { $0.owner == name })
+                           }) {
+                            let cases = Array(tree.children(id))
+                            if let i = cases.firstIndex(where: { !tree.children($0).isEmpty }),
+                               tree.children(cases[1-i]).isEmpty, tree.associatedLabels[cases[i]] == nil,
+                               tree.children(cases[i]).count == 1, let value = tree.children(cases[i]).first,
+                               let pair = wordRecords[tree.text(value)], pair.stringPair, pair.hashable,
+                               let type = SwiftSymbol.recordContext(module: module.name, name: pair.name),
+                               SwiftSymbol.enumContext(module: module.name, name: name) != nil {
+                                pairEnums[name] = .init(index: i, type: String(type.dropFirst(2)))
+                                continue
+                            }
+                        }
+                    }
                     if tree.text(base) == "CustomStringConvertible" {
                         let name = tree.text(inheritance)
                         if wordRecords[name]?.customDescription == true { continue }
@@ -536,7 +559,7 @@ struct ValueIndex: Sendable {
             try indexClassEntries(trees, module)
             for tree in trees {
                 for inheritance in tree.inheritances where errorEnums.contains(tree.text(inheritance)) ||
-                    describedRecords[tree.text(inheritance)] != nil {
+                    describedRecords[tree.text(inheritance)] != nil || pairEnums[tree.text(inheritance)] != nil {
                     for base in tree.children(inheritance) {
                         let name = tree.text(base)
                         guard protocols[name] == nil, resolve(name, file: tree.file.name) == nil,

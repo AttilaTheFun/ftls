@@ -41,6 +41,73 @@ public func takeStringEnum(_ destination: UnsafeMutableRawPointer, _ source: Uns
     return destination
 }
 
+// One payload, an ordinary record of two nonoptional Strings. Its first
+// object word carries all tags. The other words are undefined in empty
+// cases, including after destructive injection and optional projection.
+@_silgen_name("ftls1_pairEnum_destroy")
+public func destroyPairEnum(_ value: UnsafeMutableRawPointer, _ type: Any.Type) {
+    if containsStringPayload(value) {
+        value.assumingMemoryBound(to: String.self).deinitialize(count: 2)
+    }
+}
+
+@_silgen_name("ftls1_pairEnum_copy")
+public func copyPairEnum(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                         _ type: Any.Type) -> UnsafeMutableRawPointer {
+    if containsStringPayload(source) {
+        destination.assumingMemoryBound(to: String.self)
+            .initialize(from: source.assumingMemoryBound(to: String.self), count: 2)
+    } else {
+        destination.copyMemory(from: source, byteCount: 2 * MemoryLayout<String>.stride)
+    }
+    return destination
+}
+
+@_silgen_name("ftls1_pairEnum_assign")
+public func assignPairEnum(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                           _ type: Any.Type) -> UnsafeMutableRawPointer {
+    if destination == source { return destination }
+    destroyPairEnum(destination, type)
+    return copyPairEnum(destination, source, type)
+}
+
+@_silgen_name("ftls1_pairEnum_takeAssign")
+public func takePairEnum(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                         _ type: Any.Type) -> UnsafeMutableRawPointer {
+    if destination != source {
+        destroyPairEnum(destination, type)
+        destination.copyMemory(from: source, byteCount: 2 * MemoryLayout<String>.stride)
+    }
+    return destination
+}
+
+@_silgen_name("ftls1_pairEnum_equal")
+public func equalPairEnum(_ lhs: UnsafeRawPointer, _ rhs: UnsafeRawPointer) -> Bool {
+    let a = containsStringPayload(lhs), b = containsStringPayload(rhs)
+    guard a && b else { return a == b }
+    let l = lhs.assumingMemoryBound(to: String.self), r = rhs.assumingMemoryBound(to: String.self)
+    return l[0] == r[0] && l[1] == r[1]
+}
+
+@_silgen_name("ftls1_pairEnum_hash")
+public func hashPairEnum(_ hasher: inout Hasher, _ value: UnsafeRawPointer, _ index: Int) {
+    guard containsStringPayload(value) else {
+        hasher.combine(1 - index)
+        return
+    }
+    hasher.combine(index)
+    let strings = value.assumingMemoryBound(to: String.self)
+    hasher.combine(strings[0])
+    hasher.combine(strings[1])
+}
+
+@_silgen_name("ftls1_pairEnum_hashValue")
+public func hashValuePairEnum(_ value: UnsafeRawPointer, _ index: Int) -> Int {
+    var hasher = Hasher()
+    hashPairEnum(&hasher, value, index)
+    return hasher.finalize()
+}
+
 // The ARM64 ELF multi-payload layout stores a Swift value at byte zero
 // and a discriminant at byte 16. Only read the active payload. In
 // particular neither padding nor an empty case owns a reference.
