@@ -1221,6 +1221,73 @@ extension ELFMetadata {
         globals.quads(start, end - start)
     }
 
+    /// Swift async entry for a single throwing witness call. Context x22
+    /// starts with the parent and resume address. The remaining words hold
+    /// borrowed inputs, generic context, indirect Self and the owned argument.
+    mutating func asyncDefault(_ symbol: String, plan: Callable.AsyncForward, input: Int, slot: Int,
+                               text: inout Bytes, strings: inout Bytes) {
+        let start = text.count
+        let generic = 2 + input, receiver = generic + 2, argument = receiver + 1
+        func word(_ reg: Int, _ base: Int, _ index: Int) -> Int {
+            (index << 10) | (base << 5) | reg
+        }
+        func pair(_ reg: Int, _ base: Int, _ index: Int) -> Int {
+            (index << 15) | ((reg + 1) << 10) | (base << 5) | reg
+        }
+        // The caller borrows all inputs across suspension. Swift async
+        // callees pop their own naturally aligned argument area.
+        for i in 0..<(input + 2) {
+            if i >= 8 { text.words(0xf9400000 | word(i, 31, i - 8)) }
+            text.words(0xf9000000 | word(i, 22, 2 + i))
+        }
+        text.words(0xf9000000 | word(20, 22, receiver))
+        if input > 6 { text.words(0x910043ff) } // add sp, sp, #16
+        // Nonisolated async functions run on the generic executor. Keep the
+        // current task, including cancellation, priority and task-local values.
+        text.words(0x10000080, 0xaa1f03e1, 0xaa1f03e2) // adr x0, .+16 / zero executor
+        tailCall("swift_task_switch", text: &text, strings: &strings)
+
+        text.words(0xa9be7bfd, 0x910003fd) // save fp and lr, reserve two more words
+        for i in 0..<input { text.words(0xf9400000 | word(i, 22, 2 + i)) }
+        textRelocations.quads(text.count, ((localCount + 1 + slot) << 32) | 283, 0)
+        text.words(0x94000000, 0xa9000000 | pair(0, 22, argument)) // helper returns an owned String
+        text.words(0xf9400000 | word(1, 22, generic + 1), 0xf9400000 | word(2, 1, plan.slot))
+        // An async witness is a relative function pointer and context size.
+        text.words(0xb9800043, 0x8b030043, 0xf9000be3, 0xb9400440) // save entry, load size in w0
+        classCall("swift_task_alloc", at: text.count, strings: &strings)
+        text.words(0x94000000)
+        let resume = text.count
+        text.words(0, 0xa9002416, 0xaa1603ea, 0xaa0003f6) // stp x22, x9, [x0] / parent x10 / child x22
+        text.words(0xf9400be8, 0xa8c27bfd) // restore entry x8, fp and lr
+        let prefix = plan.prefixWords
+        if prefix == 6 {
+            text.words(0xd10043ff, 0xa9400000 | pair(11, 10, generic), 0xa90033eb) // spill metadata and witness
+        } else { text.words(0xa9400000 | pair(prefix + 2, 10, generic)) }
+        text.words(0xf9400000 | word(20, 10, receiver))
+        for i in stride(from: 0, to: prefix, by: 2) { text.words(0xa9400000 | pair(i, 10, 2 + i)) }
+        text.words(0xa9400000 | pair(prefix, 10, argument), 0xd61f0100) // br x8
+
+        // adr x9, resume. The witness resumes with its own context in x22,
+        // success in x0:x1 or the owned error in x20. Forward both unchanged.
+        var adr = UInt32(0x10000009 | ((text.count - resume) << 3)).littleEndian
+        withUnsafeBytes(of: &adr) { text.data.replaceSubrange(resume..<(resume + 4), with: $0) }
+        text.words(0xa9bd7bfd, 0x910003fd, 0xa90107e0, 0xf90013f4) // save fp, lr, result, error
+        text.words(0xaa1603e0, 0xf9400016) // child x0, parent x22
+        classCall("swift_task_dealloc", at: text.count, strings: &strings)
+        text.words(0x94000000, 0xf9400000 | word(0, 22, argument + 1))
+        classCall("swift_bridgeObjectRelease", at: text.count, strings: &strings)
+        text.words(0x94000000, 0xf94006c2, 0xf94013f4, 0xa94107e0, 0xa8c37bfd, 0xd61f0040)
+
+        let entry = firstGlobal + globals.count / 24
+        recordMethod(symbol, start, text.count, strings: &strings)
+        let section = Section.metadata
+        parts[section.rawValue].data.align(8)
+        globals.words(strings.string(symbol + "Tu"), (section.index << 16) | 0x311)
+        globals.quads(parts[section.rawValue].data.count, 8)
+        parts[section.rawValue].pointer(to: entry)
+        parts[section.rawValue].data.words(((argument + 3) & ~1) * 8)
+    }
+
     // Private functions take one lane per scalar. Swift gives us the
     // receiver by address in x20. Materialize the integer and floating
     // argument banks independently, spilling excess words to the frame.

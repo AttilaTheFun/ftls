@@ -590,7 +590,7 @@ public enum SwiftSymbol {
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
                        parameters: [String], result: String, instance: Bool = false, recordOwner: String? = nil,
                        protocolOwner: String? = nil, classes: [String: String] = [:], throwing: Bool = false,
-                       classOwner: String? = nil) -> String? {
+                       classOwner: String? = nil, asynchronous: Bool = false) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
               labels.allSatisfy(isIdentifier) else { return nil }
@@ -649,6 +649,7 @@ public enum SwiftSymbol {
                 encoder.tokens.append(.literal("t"))
             }
         } else { encoder.tokens.append(.literal("y")) }
+        if asynchronous { encoder.tokens.append(.literal("Ya")) }
         return text + encoder.render() + (throwing ? "K" : "") + (owner == nil || instance ? "F" : "FZ")
     }
 

@@ -408,13 +408,20 @@ extension ValueChecker {
                 self.scopes[self.scopes.count - 1][name] = Place(value: value, mutable: false)
                 return try self.require(expression, compact ? .optional(.string) : .string)
             }
-        case .collection(let item, let keyed) where method == "map":
+        case .collection(let item, let keyed) where method == "map" || (method == "first" && keyed && item == "String"):
             let i = zero(.scalar(.nativeInt))
             cellCall(keyed ? .countMap : .countList, source)
             let count = scalar(.nativeInt)
-            let output = allocate(.array(.string))
-            arrayCall(.string, .make, arraySeed(.string), count)
-            pop(output)
+            let type: ValueType = item == "String" ? .string : .record(item)
+            let pair = ValueType.tuple([TupleElement(label: "key", type: .string), TupleElement(label: "value", type: type)])
+            let output: Value
+            if method == "first" {
+                output = zero(.optional(pair))
+            } else {
+                output = allocate(.array(.string))
+                arrayCall(.string, .make, arraySeed(.string), count)
+                pop(output)
+            }
             // Snapshot the keys once in Dictionary iteration order.
             // source stays alive and immutable across the transformation.
             let keys: Value?
@@ -431,9 +438,7 @@ extension ValueChecker {
                 let key = try arrayItem(.string, at: id)
                 let value = try readCell(source, item: item, keyed: true, key: key, at: id)
                 body.code += [.get(value.first), .not, .branch, .unreachable, .end]
-                let type: ValueType = item == "String" ? .string : .record(item)
-                input = allocate(.tuple([TupleElement(label: "key", type: .string),
-                                         TupleElement(label: "value", type: type)]))
+                input = allocate(pair)
                 // Both projections borrow from per-element temporaries.
                 copy(key, to: input.first)
                 copy(Value(type: type, first: value.first + 1, count: value.count - 1),
@@ -442,10 +447,20 @@ extension ValueChecker {
                 input = try readCell(source, item: item, keyed: false, key: i, at: id)
             }
             scopes[scopes.count - 1][name] = Place(value: input, mutable: false)
-            let text = try require(expression, .string)
-            arrayCall(.string, .set, output, i, text)
-            pop(output)
+            if method == "first" {
+                let predicate = try require(expression, .bool)
+                body.code += [.get(predicate.first), .branch, .literal(.bool, 1), .set(output.first)]
+                // Retain both projections before the per-element owners
+                // are released. A match exits after the same cleanup as a miss.
+                initializeResult(Value(type: pair, first: output.first + 1, count: input.count), from: input)
+                body.code.append(.end)
+            } else {
+                let text = try require(expression, .string)
+                arrayCall(.string, .set, output, i, text)
+                pop(output)
+            }
             _ = endOperands(mark, preserving: .void)
+            if method == "first" { body.code += [.get(output.first), .branch, .breakLoop, .end] }
             body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
                           .set(i.first), .repeatLoop]
             if let keys { manage(keys, copy: false) }

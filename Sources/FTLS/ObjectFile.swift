@@ -73,9 +73,9 @@ struct ObjectFile {
             let decl = index.declarations[slot]
             let body = bodies[slot]
             let start = table.text.count
-            // Other primaries reference the public getter. Only swift_once
-            // calls the hidden builder that computes the stored value.
-            let builder = decl.recordMember?.storedLiteral == true ||
+            // Other primaries reference the public entry. Only the async
+            // entry or swift_once callback calls its synchronous helper.
+            let builder = decl.function.isAsync || decl.recordMember?.storedLiteral == true ||
                 (decl.enumEntry != nil && decl.function.kind == .typeGetter)
             let name = builder ? decl.symbol + "_ftls" : decl.symbol
             let symbol = table.strings.string(platform == .macOS ? "_" + name : name)
@@ -163,11 +163,11 @@ struct ObjectFile {
                     }
                 }
             }
-            // An extension can borrow a table-backed record even when the
-            // defining file owns every nominal type in the module.
+            // An extension can borrow a table-backed record or emit an
+            // async descriptor without defining its own nominal type.
             let needsRecordTable = definitions.contains { slot in
                 let decl = index.declarations[slot]
-                return (decl.enumEntry != nil && decl.function.kind == .typeGetter) ||
+                return decl.function.isAsync || (decl.enumEntry != nil && decl.function.kind == .typeGetter) ||
                     decl.recordMember?.wrapsReceiver == true || decl.recordMember?.typeMember == true ||
                     (decl.projection != nil && index.values?.wordRecords[decl.function.owner]?.usesTable == true)
             }
@@ -227,6 +227,11 @@ struct ObjectFile {
             }
             for slot in definitions {
                 let decl = index.declarations[slot]
+                if decl.function.isAsync, let plan = index.values?.functions[slot].asyncForward {
+                    metadata.asyncDefault(decl.symbol, plan: plan, input: decl.signature.parameters.count,
+                                          slot: slot - definitions.lowerBound, text: &table.text, strings: &table.strings)
+                    continue
+                }
                 if let entry = decl.namespaceFactory, let type = index.values?.wordRecords[entry.type] {
                     metadata.namespaceFactory(type, name: entry.symbol, slot: slot - definitions.lowerBound,
                                               text: &table.text, strings: &table.strings)

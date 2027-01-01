@@ -2974,6 +2974,13 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 self.answers = answers
             }
         }
+        public func selectedValue(_ map: [String: String], _ label: String) -> String {
+            map.first { $0.key.lowercased() == label }?.value ?? ""
+        }
+        public func selectedKey(_ map: [String: String], _ value: String) -> String {
+            let hit = map.first(where: { pair in pair.value == value })
+            return hit?.key ?? ""
+        }
         public func dictionaryText(_ label: String) -> String {
             var names: [String: String] = ["one": label]
             names["two"] = "b"
@@ -3857,6 +3864,17 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Protocols.swift", """
+        public protocol Relay: Sendable {
+            func send(_ operation: String, path: String, body: String, token: String) async throws -> String
+            func send(_ operation: String, path: String, body: String, metadata: [String: String]) async throws -> String
+        }
+        public extension Relay {
+            func send(_ operation: String, path: String, body: String, metadata: [String: String]) async throws -> String {
+                let key = metadata["key"] ?? ""
+                let token = "token:" + key.lowercased()
+                return try await send(operation, path: path, body: body, token: token)
+            }
+        }
         public protocol Inspection: Sendable {
             func message(of issue: Error) -> String?
             func number(of issue: any Error) -> Int?
@@ -4019,6 +4037,58 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Escape the entry attribute so SwiftPM sees only the benchmark driver as the entry point.
     try write("Dispatch.swift", """
         import WireABI
+        enum RelayState { @TaskLocal static var attempt = 0 }
+        final class RelayFault: Error {}
+        actor RelayTarget: Relay {
+            let fault = RelayFault()
+            private var blocked: CheckedContinuation<Void, Never>?
+            private var waiting: CheckedContinuation<Void, Never>?
+            func waitForCall() async {
+                if blocked == nil { await withCheckedContinuation { waiting = $0 } }
+            }
+            func resume() {
+                blocked?.resume()
+                blocked = nil
+            }
+            func send(_ operation: String, path: String, body: String, token: String) async throws -> String {
+                let i = RelayState.attempt
+                preconditionIsolated()
+                await withCheckedContinuation {
+                    blocked = $0
+                    waiting?.resume()
+                    waiting = nil
+                }
+                preconditionIsolated()
+                precondition(RelayState.attempt == i && operation == String(i) && body == path)
+                precondition(token == "token:" + path.lowercased())
+                if i == 1 { throw fault }
+                try Task.checkCancellation()
+                return token
+            }
+        }
+        @MainActor @inline(never)
+        func transmit(_ relay: any Relay, _ text: String) async throws -> String {
+            try await relay.send(String(RelayState.attempt), path: text, body: text, metadata: ["key": text])
+        }
+        @MainActor func checkRelay() async throws {
+            let target = RelayTarget()
+            let text = String(repeating: "🍏É", count: 45)
+            for i in 1...3 {
+                let task = Task { @MainActor in
+                    try await RelayState.$attempt.withValue(i) { try await transmit(target, text) }
+                }
+                await target.waitForCall()
+                if i == 2 { task.cancel() }
+                await target.resume()
+                do {
+                    let result = try await task.value
+                    precondition(i == 3 && result == "token:" + text.lowercased())
+                } catch let error as RelayFault {
+                    precondition(i == 1 && error === target.fault)
+                } catch is CancellationError { precondition(i == 2) }
+                MainActor.preconditionIsolated()
+            }
+        }
         struct Inspector: Inspection {}
         struct OtherInspector: Inspection {
             func number(of source: any Error) -> Int? { -7 }
@@ -4168,6 +4238,7 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 precondition(visitor.capacity() == 42 && plus.enabled())
                 precondition(!visitor.reconnects && plus.weight == 12)
                 checkInspection(Inspector())
+                try await checkRelay()
                 let text = String(repeating: "é", count: 150)
                 try await exerciseLoader(LoaderImpl(), text)
                 try await exerciseLoader(LoaderImpl(), "")
@@ -4239,6 +4310,12 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         alternate.volume?.count = 4
         precondition(alternate.volume?.count == 4 && mount.volume?.count == 3)
         precondition(dictionaryText(long) == long + "b!")
+        let options = ["Fast": long, "FAST": long + "!", long: long, "other": ""]
+        precondition(selectedValue([:], "fast") == "")
+        precondition(selectedValue(options, "miss") == "")
+        precondition(selectedValue(options, "fast") == options.first { $0.key.lowercased() == "fast" }?.value)
+        precondition(selectedKey(options, long) == options.first { $0.value == long }?.key)
+        precondition(selectedKey(options, "") == "other")
         let defaults = Directory(name: long, channels: [])
         precondition(defaults.names.isEmpty && defaults.answers == nil)
         let directoryValue = Directory(name: long, channels: [.priority, .normal], names: [long:"first"], answers: ["q": long])

@@ -1388,7 +1388,7 @@ extension ValueChecker {
     }
 
     private func throwingResult(_ result: Value, at id: NodeID) throws -> Value {
-        guard trying, info.function.isThrowing, !info.initializer else { throw error(id, "throwing function requires try") }
+        guard trying, info.synchronousThrows else { throw error(id, "throwing function requires try") }
         let failure = allocate(.scalar(.nativeUInt))
         pop(failure)
         pop(result)

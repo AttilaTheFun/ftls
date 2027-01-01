@@ -180,7 +180,7 @@ extension ValueChecker {
             return try arrayExpr(id, expected)
         case .conditional: return try conditionalExpr(id, expected)
         case .selection: return try selectionExpr(id, expected)
-        case .tryExpr where info.function.isThrowing:
+        case .tryExpr where info.function.isThrowing && !info.function.isAsync:
             guard !info.initializer else { throw error(id, "only the first String decode may throw in an enum initializer") }
             guard name.isEmpty, localName == nil, !inDefault, let inner = tree.children(id).first else {
                 throw error(id, "unsupported try expression")

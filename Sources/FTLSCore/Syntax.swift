@@ -76,6 +76,7 @@ public struct Function: Sendable {
     public let owner: String
     public let isPublic: Bool
     public let isThrowing: Bool
+    public let isAsync: Bool
     public let mainActorOffset: Int?
     public let kind: Kind
     public let name: String
@@ -88,9 +89,10 @@ public struct Function: Sendable {
 
     public init(name: String, offset: Int, parameters: [NodeID], result: String, body: NodeID,
                 owner: String = "", kind: Kind = .free, endOffset: Int = 0, isPublic: Bool = false,
-                isThrowing: Bool = false, mainActorOffset: Int? = nil) {
+                isThrowing: Bool = false, isAsync: Bool = false, mainActorOffset: Int? = nil) {
         self.mainActorOffset = mainActorOffset
         self.isThrowing = isThrowing
+        self.isAsync = isAsync
         self.isPublic = isPublic
         self.endOffset = endOffset
         self.owner = owner
@@ -214,6 +216,8 @@ public struct ProtocolDecl: Equatable, Codable, Sendable {
     /// Requirement ordinals with a synchronous implementation accepting
     /// a borrowed Swift.Error existential.
     public var errorMethods: [Int]?
+    /// Indices of nonisolated, async throwing extension implementations.
+    public var asyncMethods: [Int]?
 
     public var hasCallbacks: Bool {
         requirements.contains { $0.callbackProperty != nil || $0.parameters.contains { $0.callback != nil } }

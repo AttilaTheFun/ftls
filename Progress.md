@@ -6210,3 +6210,60 @@ Changing the library increment to 3 preserved 2. A tap produced 5, an
 invalid edit kept the old button active through 8, and restoring the
 original rule produced 9. This checks resolved source graphs. The
 Worker still needs a host to select a product from Package.swift.
+
+### VisorHTTPService defaults
+
+The Linux ARM64 VisorHeadless link at Visor `a382febf` moved only
+`VisorHTTPService.swift`. FTLS now supplied 160 implementations
+(including one synthesized) and four descriptor-only files out of
+348. VisorServices had 18 of 20 files. The remaining primary inputs
+were VisorHost and VisorNotificationHandler. Stock Swift still
+emitted all nine binary modules and linked the executable.
+
+All seven selected stock definitions appeared in the FTLS object
+and the mixed executable. The stock OfflineHTTPService object
+referenced the four defaults and the async function descriptor.
+The defaults parse the first HTTP marker in an error, select a
+header in dictionary iteration order and forward the bearer token
+through a protocol witness. The reset default does nothing.
+
+Interface 130 covers a nonisolated async throwing protocol default
+that returns the String result of a single awaited overload.
+Synchronous preparation may precede the call. Separate stock callers
+checked success, thrown error identity, cancellation and override
+dispatch across suspension. The comparison used test witnesses
+without making network requests. Other suspension shapes and
+general actor lowering remain open.
+
+All 1,428 Swift inputs and 189 linked application object digests
+were verified. Each build ran 83 tests, passed 83, skipped 12 and
+failed zero. Names, 34 argument rows and [skip reasons](#containerbox-in-visorheadless)
+matched. The first read matched on 12 of 18 fixtures. The original
+comparison stopped at `calls`. Checking all 18 individually found a
+second difference at `inspector-container`. On initial reads, `chat`,
+`inspector`, `model-refused` and `turn` also differed. The differences
+were transcript loading, the arrival of an approval prompt and the
+transition from Send to Stop as the turn began.
+
+The initial settled check required an approval label. That label
+can also appear before the inspector and refusal sheets open.
+A second check of the same binaries required the original message
+and 1,500 calls in the long transcript, approval in chat, the About
+sheet on both inspectors and the refusal note in the model sheet.
+Each state produced two consecutive identical full responses and
+matched across binaries. All six turn stages matched in both orders.
+Six stock launches per fixture reproduced both original responses for
+`calls` and `turn`.
+In a separate quiet slot, the first full response matched on all six
+affected fixtures. One fresh stock and one fresh mixed process ran per
+fixture, alternating which launched first. No retry or settling was used.
+The earlier mixed first reads for `chat` and `inspector-container` have
+no exact same-fixture stock match in these controls. The quiet check
+does not resolve those two differences.
+Neither executable had a writable and executable load segment.
+
+SwiftPM passed 305 compiler, ten inventory and 70 differential tests.
+Both parsers matched 164 of 164 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed. A separate stock and mixed rebuild produced
+the same two executable hashes and the same per-test results.

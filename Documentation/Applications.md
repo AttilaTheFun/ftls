@@ -382,7 +382,7 @@ do
     case "$path" in
         */NotificationTarget.swift|*/VisorDictationDownload.swift|*/VisorDictationReadiness.swift|\
         */VisorDictationRefused.swift|*/VisorDictationResult.swift|*/VisorDictationService.swift|\
-        */VisorLaunchSettings.swift|*/VisorMicrophone.swift|*/VisorNetworkService.swift|\
+        */VisorHTTPService.swift|*/VisorLaunchSettings.swift|*/VisorMicrophone.swift|*/VisorNetworkService.swift|\
         */VisorNotificationID.swift|*/VisorNotificationService.swift|\
         */VisorSSHHop.swift|*/VisorSSHService.swift|*/VisorSettingsService.swift|*/VisorSocketService.swift|*/VisorTextCleanup.swift|*/VisorWidgetService.swift)
             set -- "$@" "$path" ;;
@@ -400,7 +400,7 @@ stock actions and the FTLS textual interface. Check all three action
 arguments against the original `SwiftCompile` action. The FTLS driver
 accepts either mode for the supported native subset. A standalone
 invocation without `-swift-version` continues to emit a Swift 6 header.
-FTLS emits one object for eight value files and nine protocol files.
+FTLS emits one object for eight value files and ten protocol files.
 For `VisorLaunchSettings`, compare the key list and prefix with a stock
 build. Check that `values(in:prefix:)` filters unknown keys, skips empty
 values and accepts the unprefixed names when the caller passes `""`.
@@ -432,8 +432,13 @@ synthesized equality and conformance definitions against the stock
 executable, then trace the stock caller's relocation to the enum
 metadata in the FTLS object. Count that file separately from files
 which supply only descriptors.
+The tenth, `VisorHTTPService`, supplies four defaults. Trace the
+stock OfflineHTTPService relocations to all four methods and the
+async function descriptor. Check both the entry point and its
+descriptor in the linked binary. Exercise suspension and cancellation
+with a separate witness that can hold and resume the request.
 The registered Swift frontend sees
-all 20 files. Its code generation action selects the remaining three with
+all 20 files. Its code generation action selects the remaining two with
 `-primary-file`. A separate action writes
 the complete binary Swift module, which rules_swift exposes via
 `swift_import`. All types keep their VisorServices module name. A client
@@ -455,7 +460,7 @@ its own. A refusal fails the build.
 
 ### Async witness forwarding
 
-The first candidate at Visor `a382febf` is a main-actor function forwarding
+The remaining callback case at `a382febf` is a main-actor function forwarding
 two escaping callbacks to an async throwing requirement. The stock
 reference uses the unchanged VisorMicrophone protocol. Compare reference
 counts with the same forwarding source compiled by stock Swift. Check

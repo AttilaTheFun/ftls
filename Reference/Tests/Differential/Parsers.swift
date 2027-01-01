@@ -2008,6 +2008,42 @@ func applicationSources() throws {
     }
 }
 
+@Test func asyncProtocolStringDefault() throws {
+    let source = """
+        public protocol Relay: Sendable {
+            func send(_ operation: String, path: String, body: String, token: String) async throws -> String
+            func send(_ operation: String, path: String, body: String, metadata: [String: String]) async throws -> String
+        }
+        public extension Relay {
+            func send(_ operation: String, path: String, body: String, metadata: [String: String]) async throws -> String {
+                let key = metadata["key"] ?? ""
+                let token = "token:" + key.lowercased()
+                return try await send(operation, path: path, body: body, token: token)
+            }
+        }
+        """
+    let file = SourceFile(name: "Relay.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let a = try native.parse(file), b = try reference.parse(file)
+    #expect(snapshot(a) == snapshot(b))
+    #expect(a.protocols == b.protocols)
+    #expect(a.functions.first?.isAsync == true)
+    #expect(b.functions.first?.isAsync == true)
+    let config = Configuration(typeChecking: .compatible)
+    let module = NativeModule("RelayABI", runtime: true)
+    let left = Compiler(configuration: config, parser: native, module: module)
+    let right = Compiler(configuration: config, parser: reference, module: module)
+    let target = Target.arm64(.linux)
+    let object = try left.compile(source, to: target)
+    let oracle = try right.compile(source, to: target)
+    #expect(object == oracle)
+    for effect in ["async", "throws", "async throws(Failure)"] {
+        let invalid = source.replacingOccurrences(of: "async throws", with: effect)
+        #expect(throws: CompilerDiagnostic.self) { try left.compile(invalid, to: target) }
+        #expect(throws: CompilerDiagnostic.self) { try right.compile(invalid, to: target) }
+    }
+}
+
 @Test func protocolErrorDefaults() throws {
     let source = #"""
         public protocol Inspection {
@@ -2086,6 +2122,26 @@ func applicationSources() throws {
         #expect(throws: CompilerDiagnostic.self) { try native.parse(bad) }
         #expect(throws: CompilerDiagnostic.self) { try reference.parse(bad) }
     }
+}
+
+@Test func firstStringDictionaryEntry() throws {
+    let source = """
+        public func selectedValue(_ map: [String: String], _ label: String) -> String {
+            map.first { $0.key.lowercased() == label }?.value ?? ""
+        }
+        public func selectedKey(_ map: [String: String], _ value: String) -> String {
+            let hit = map.first(where: { pair in pair.value == value })
+            return hit?.key ?? ""
+        }
+        """
+    let file = SourceFile(name: "Select.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    #expect(try snapshot(native.parse(file)) == snapshot(reference.parse(file)))
+    let config = Configuration(typeChecking: .compatible)
+    let module = NativeModule("SelectABI", runtime: true)
+    let left = try Compiler(configuration: config, parser: native, module: module).compile(source, to: .arm64(.linux))
+    let right = try Compiler(configuration: config, parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(left == right)
 }
 
 @Test func namespaceDictionaryFilter() throws {

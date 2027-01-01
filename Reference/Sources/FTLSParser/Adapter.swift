@@ -734,6 +734,14 @@ private struct Adapter: ~Copyable {
         else if fn.modifiers.contains(where: { $0.name.text == "static" }) { kind = .typeMethod }
         else if fn.modifiers.contains(where: { $0.name.text == "mutating" }) { kind = .mutatingMethod }
         else { kind = .method }
+        let visible = publicDefault || fn.modifiers.contains { $0.name.text == "public" }
+        let asynchronous = fn.signature.effectSpecifiers?.asyncSpecifier != nil
+        if asynchronous {
+            guard visible, kind == .method, mainActorOffset == nil,
+                  fn.signature.effectSpecifiers?.throwsClause?.trimmedDescription == "throws" else {
+                throw error(fn, "expected a public async throwing protocol method")
+            }
+        }
         let parameters = try parameters(fn.signature.parameterClause, binary: binary)
         let result = fn.signature.returnClause.map { spelling($0.type) } ?? "Void"
         if binary || result.contains("<") || result.hasSuffix("?") || result.contains(".") || result.first == "(" { tree.needsValues = true }
@@ -741,8 +749,8 @@ private struct Adapter: ~Copyable {
         tree.functions.append(Function(name: fn.name.text, offset: fn.name.offset,
             parameters: parameters, result: result, body: code, owner: owner, kind: kind,
             endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset,
-            isPublic: publicDefault || fn.modifiers.contains { $0.name.text == "public" },
-            isThrowing: try throwing(fn.signature), mainActorOffset: mainActorOffset))
+            isPublic: visible, isThrowing: try asynchronous || throwing(fn.signature),
+            isAsync: asynchronous, mainActorOffset: mainActorOffset))
     }
 
     mutating func block(_ block: CodeBlockSyntax) throws -> NodeID {
@@ -1218,6 +1226,10 @@ private struct Adapter: ~Copyable {
         defer { expressionDepth -= 1 }
         if let attempt = e.as(TryExprSyntax.self), attempt.questionOrExclamationMark?.text != "!" {
             tree.needsValues = true
+            if attempt.questionOrExclamationMark == nil, let awaited = attempt.expression.as(AwaitExprSyntax.self) {
+                let call = try expr(awaited.expression)
+                return tree.append(.tryExpr, at: base + e.offset, text: "await", children: [call])
+            }
             let value = try expr(attempt.expression)
             return tree.append(.tryExpr, at: base + e.offset, text: attempt.questionOrExclamationMark?.text ?? "", children: [value])
         }
