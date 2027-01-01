@@ -25,7 +25,7 @@ extension SDKProfile {
         let end: Int
     }
 
-    func resolve(_ file: SourceFile) throws -> Program {
+    func clientFunction(_ file: SourceFile) throws -> (FileTree, Function) {
         guard file.source.utf8.count <= 65536 else { throw file.error(0, "SDK client is too large") }
         let tree = try NativeParser().parse(file)
         guard tree.moduleImports.count == 1, tree.moduleImports.map(tree.text) == [index.module],
@@ -42,6 +42,11 @@ extension SDKProfile {
             throw file.error(0, "expected import \(index.module) and one public synchronous function")
         }
 
+        return (tree, fn)
+    }
+
+    func resolve(_ file: SourceFile) throws -> Program {
+        let (tree, fn) = try clientFunction(file)
         func error(_ node: NodeID, _ message: String) -> CompilerDiagnostic {
             file.error(Int(tree[node].offset), message)
         }

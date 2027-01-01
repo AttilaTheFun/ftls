@@ -12,6 +12,7 @@ struct SDKBaseExports {
 
     let pages, maximumPages, tableStart: Int
     let functions: [String: Signature]
+    let globals: [String: Int]
     let names: Set<String>
     let memoryName, tableName: String
 
@@ -21,7 +22,8 @@ struct SDKBaseExports {
         var signatures: [Signature] = [], definitions: [Int] = []
         var memory: (Int, Int)?, table: Int?
         var memoryExport: String?, tableExport: String?
-        var exports: [String: Signature] = [:], names = Set<String>(), seen = Set<UInt8>()
+        var exports: [String: Signature] = [:], globals: [String: Int] = [:]
+        var names = Set<String>(), seen = Set<UInt8>()
         while !input.rest.isEmpty {
             let tag = try input.byte()
             let size = try input.number()
@@ -66,7 +68,7 @@ struct SDKBaseExports {
                     case 2:
                         guard index == 0, memoryExport == nil else { throw Problem.memory }
                         memoryExport = name
-                    case 3: break
+                    case 3: globals[name] = index
                     default: throw Problem.export(name)
                     }
                 }
@@ -83,6 +85,7 @@ struct SDKBaseExports {
         maximumPages = memory.1
         tableStart = table
         functions = exports
+        self.globals = globals
         self.names = names
     }
 

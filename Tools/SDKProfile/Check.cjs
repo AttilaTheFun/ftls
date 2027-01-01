@@ -92,7 +92,7 @@ const {Worker} = require("node:worker_threads")
 const assert = require("node:assert/strict")
 const digest = b => require("node:crypto").createHash("sha256").update(b).digest("hex")
 
-async function nodeTest(files) {
+async function nodeTest(files, exercise) {
     const script = "const {parentPort,workerData}=require('node:worker_threads');(" +
         exercise.toString() + ")(workerData).then(v=>{parentPort.postMessage(v);(" + loop.toString() + ")()})"
     const worker = new Worker(script, {eval: true, workerData: files})
@@ -110,7 +110,7 @@ async function nodeTest(files) {
     })
 }
 
-async function browserTest(files) {
+async function browserTest(files, exercise) {
     const browser = await require("playwright-core").chromium.launch({executablePath: process.env.CHROMIUM})
     try {
         const page = await browser.newPage()
@@ -147,8 +147,11 @@ async function browserTest(files) {
 }
 
 async function main() {
-    const names = ["build.wasm", "profile.json", "Retained.wasm", ...["Initial", "Edited", "Raw"].flatMap(
+    const owned = !!JSON.parse(fs.readFileSync("profile.json")).owned
+    const clients = owned ? ["Walnut", "Oak"] : ["Initial", "Edited", "Raw"]
+    const names = ["build.wasm", "profile.json", "Retained.wasm", ...clients.flatMap(
         n => [n + ".wasm", n + ".stock.wasm", n + ".bindings"])]
+    if (owned) names.push("counted.wasm")
     const files = Object.fromEntries(names.map(n => [n, fs.readFileSync(n)]))
     const profile = JSON.parse(files["profile.json"])
     assert.equal(digest(files["build.wasm"]), profile.baseSHA256)
@@ -160,15 +163,17 @@ async function main() {
         return [Buffer.from([field.length]), field]
     })
     assert.equal(digest(Buffer.concat(frame)), process.argv[2])
-    for (const name of ["Initial", "Edited", "Raw"]) {
+    for (const name of clients) {
         const bindings = JSON.parse(files[name + ".bindings"])
         assert.equal(bindings.profile, process.argv[2])
         assert.equal(bindings.digest, digest(files[name + ".wasm"]))
     }
-    assert.deepEqual(files["Edited.wasm"], files["Retained.wasm"])
-    const node = await nodeTest(files)
-    const web = await browserTest(files)
+    assert.deepEqual(files[clients[1] + ".wasm"], files["Retained.wasm"])
+    const check = owned ? require("./Static.cjs") : exercise
+    const node = await nodeTest(files, check)
+    const web = await browserTest(files, check)
     assert.deepEqual(web, node)
-    console.log("Node and Chromium matched", node.Initial.length * 3, "component bit patterns and cancelled the loop")
+    if (owned) console.log("Node and Chromium matched stock materials, once counts, lifetimes and cancellation")
+    else console.log("Node and Chromium matched", node.Initial.length * 3, "component bit patterns and cancelled the loop")
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

@@ -7818,7 +7818,8 @@ The experiment is internal and native only. No Worker integration,
 SDK grants, template results or application defaults changed.
 
 Fourteen focused tests passed. SwiftPM passed 439 compiler tests,
-11 inventory checks and 90 differential tests. Both Bazel suites
+11 inventory checks and 89 differential tests. The optional
+`applicationSources` test skipped because no corpus was set. Both Bazel suites
 and both correctness drivers passed. The Worker results stayed at
 4 of 12 template products and 0 of 11 Examples.
 
@@ -7848,6 +7849,32 @@ These figures exclude the host and compiler. This experiment adds no
 complete application, package grant or production Worker support.
 
 All ten profile tests passed within the 449 SwiftPM compiler tests.
-The 11 inventory checks, 90 differential tests, both Bazel suites and
-both correctness drivers passed. Worker coverage stayed at 4 of 12
+The 11 inventory checks, 89 differential tests, both Bazel suites and
+both correctness drivers passed. The optional `applicationSources` test
+skipped because no corpus was set. Worker coverage stayed at 4 of 12
 template products and 0 of 11 Examples.
+
+### Read a Swift static through its SDK addressor
+
+The [native static trial](Tools/SDKProfile/README.md#read-an-owned-value-from-a-swift-static)
+returns an owned Material from each of two ordinary Swift functions.
+The SDK supplies the addressor and typed copy, take and destroy operations.
+Two reads in one instance produced one initialization. Fresh instances
+initialized independently. Node and Chromium matched the stock callers
+on UTF-8 names, empty layers and nine sampled Float bit patterns.
+Both engines trapped an overwrite and invalid disposal. An edit to
+`Material.flax` named the missing Furniture import and kept the oak client.
+
+The four-library base, including generated value operations and the
+observer, occupied 13,750,471 bytes raw and 4,013,372 with GNU gzip
+level 6. The index used 1,227 and 519 bytes respectively. The walnut
+and oak clients used 314 and 311 bytes. The separate test build that
+counts initializer calls is excluded. Only one client uses each instance.
+Layer edits and live allocation accounting are still outstanding.
+
+All 452 compiler tests, including 13 profile tests, passed. Both Bazel
+suites, both correctness drivers and 11 inventory checks passed. Of 90
+differential tests, 89 passed and one skipped because no corpus was set.
+A separate run of `applicationSources` matched both parsers on all seven
+SDK client files, including the two edits that fail name resolution.
+Worker coverage stayed at 4 of 12 template products and 0 of 11 Examples.
