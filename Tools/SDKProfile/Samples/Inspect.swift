@@ -18,14 +18,52 @@ private func word(_ m: borrowing Material, _ i: Int32) -> UInt32 {
         }
     default:
         let bytes = m.name.utf8
-        return UInt32(bytes[bytes.index(bytes.startIndex, offsetBy: Int(i - 11))])
+        let index = Int(i - 11)
+        if index < bytes.count {
+            return UInt32(bytes[bytes.index(bytes.startIndex, offsetBy: index)])
+        }
+        var offset = index - bytes.count
+        for layer in m.layers {
+            let name = layer.finish.rawValue.utf8
+            if offset == 0 { return UInt32(name.count) }
+            if offset <= name.count {
+                return UInt32(name[name.index(name.startIndex, offsetBy: offset - 1)])
+            }
+            if offset == name.count + 1 { return layer.amount.bitPattern }
+            offset -= name.count + 2
+        }
+        preconditionFailure()
     }
 }
 
+private func seed(_ long: Int32) -> Material {
+    var value = Material.walnut
+    if long != 0 { value.name = String(repeating: "oak🍂", count: 8) }
+    return value
+}
+
 #if STOCK
+#if COAT
+@_cdecl("control")
+public func control(_ long: Int32, _ depth: Int32, _ first: Float, _ second: Float, _ i: Int32) -> UInt32 {
+    let original = seed(long)
+    if depth == 0 { return word(original, i) }
+    let one = coat(original, first)
+    return depth == 1 ? word(one, i) : word(coat(one, second), i)
+}
+#elseif LITERAL
+@_cdecl("control")
+public func control(_ i: Int32) -> UInt32 { word(coat(), i) }
+#else
 @_cdecl("control")
 public func control(_ i: Int32) -> UInt32 { word(palette(), i) }
+#endif
 #else
+@_cdecl("prepareInput")
+public func prepareInput(_ address: UnsafeMutableRawPointer, _ long: Int32) {
+    address.initializeMemory(as: Material.self, repeating: seed(long), count: 1)
+}
+
 @_cdecl("inspect")
 public func inspect(_ address: UnsafeRawPointer, _ i: Int32) -> UInt32 {
     word(address.assumingMemoryBound(to: Material.self).pointee, i)

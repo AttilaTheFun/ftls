@@ -10,6 +10,9 @@ extension SDKProfile {
         var functions: [Binding]
         var data, table: Range<Int>
         var bytes: [UInt8]
+        /// If present the trusted caller initializes this slot with a typed
+        /// copy before entry and remains responsible for its destruction.
+        var borrowedInput: Int?
     }
 
     struct Binding: Equatable, Sendable {
@@ -29,6 +32,7 @@ extension SDKProfile {
             guard supplied.memory == client.memory else { throw Failure.mismatch("memory binding") }
             guard supplied.functions == client.functions else { throw Failure.mismatch("function bindings") }
             guard supplied.entry == client.entry else { throw Failure.mismatch("entry point") }
+            guard supplied.borrowedInput == client.borrowedInput else { throw Failure.mismatch("input slot") }
             guard reserved.lowerBound >= 0, reserved.lowerBound <= reservation.lowerBound,
                   reserved.upperBound >= reservation.upperBound, supplied.data == client.data else {
                 throw Failure.range("data")
@@ -42,8 +46,7 @@ extension SDKProfile {
 
     func compile(_ file: SourceFile) throws -> Candidate {
         if let owned = index.owned {
-            let (name, bindings) = try resolveStatic(file, owned)
-            return staticImage(name, owned, bindings)
+            return staticImage(try resolveStatic(file, owned), owned)
         }
         let program = try resolve(file)
         var slots: [String: Int] = [:], bindings: [Binding] = []
@@ -75,8 +78,12 @@ extension SDKProfile {
                      outputs: program.outputs.count, body: body)
     }
 
-    private func staticImage(_ name: String, _ value: Index.Owned, _ bindings: [Binding]) -> Candidate {
-        let temporary = index.dataStart, result = temporary + value.stride
+    private func staticImage(_ call: OwnedCall, _ value: Index.Owned) -> Candidate {
+        let temporary = index.dataStart, receiver = temporary + value.stride
+        let result = call.amount == nil ? receiver : receiver + value.stride
+        let input = call.borrowsInput ? result + value.stride : nil
+        let copy: UInt8 = call.borrowsInput ? 0 : 1
+        let take = copy + 1, destroy = copy + 2
         // The host installs one client per instance. Prevent reentry while
         // constructing or disposing, and never overwrite a live result.
         func begin(expected: UInt8) -> WasmBuffer {
@@ -87,22 +94,43 @@ extension SDKProfile {
         }
         var body = begin(expected: 0)
         body.staticAddress(temporary)
-        body.bytes += [0x41, 0, 0x41, 0, 0x10, 0, 0x10, 1] // copy(temp, addressor(0, 0))
-        body.staticAddress(result)
+        if let input { body.staticAddress(input) }
+        else { body.bytes += [0x41, 0, 0x41, 0, 0x10, 0] }
+        body.bytes += [0x10, copy]
+        body.staticAddress(receiver)
         body.staticAddress(temporary)
-        body.bytes += [0x10, 2, 0x41, 2, 0x24, 0] // take(result, temp), now live
+        body.bytes += [0x10, take]
+        var inputs = 0
+        if let amount = call.amount, let method = value.method {
+            body.staticAddress(result)
+            body.byte(0x41)
+            body.signed(Int64(method.tag))
+            switch amount {
+            case .input:
+                inputs = 1
+                body.bytes += [0x20, 0, 0xbe] // i32 bits to Float
+            case .literal(let bits):
+                body.byte(0x43)
+                withUnsafeBytes(of: bits.littleEndian) { body.bytes += $0 }
+            }
+            body.staticAddress(receiver) // guaranteed swiftself
+            body.bytes += [0x41, 0, 0x10, copy + 3] // unused error lane, method
+            body.staticAddress(receiver)
+            body.bytes += [0x10, destroy]
+        }
+        body.bytes += [0x41, 2, 0x24, 0] // result now live
         body.staticAddress(result)
         body.byte(0x0b)
 
         var dispose = begin(expected: 2)
         dispose.staticAddress(result)
-        dispose.bytes += [0x10, 3, 0x41, 0, 0x24, 0, 0x0b] // destroy(result), empty
-        return image(entry: name, end: result + value.stride, bindings: bindings,
-                     inputs: 0, outputs: 1, body: body, dispose: dispose.bytes)
+        dispose.bytes += [0x10, destroy, 0x41, 0, 0x24, 0, 0x0b] // destroy(result), empty
+        return image(entry: call.name, end: (input ?? result) + value.stride, bindings: call.bindings,
+                     inputs: inputs, outputs: 1, body: body, dispose: dispose.bytes, borrowedInput: input)
     }
 
     private func image(entry: String, end: Int, bindings: [Binding], inputs: Int, outputs: Int,
-               body: borrowing WasmBuffer, dispose: [UInt8]? = nil) -> Candidate {
+               body: borrowing WasmBuffer, dispose: [UInt8]? = nil, borrowedInput: Int? = nil) -> Candidate {
         var image = WasmBuffer(), types = WasmBuffer(), imports = WasmBuffer()
         var functions = WasmBuffer(), exports = WasmBuffer(), code = WasmBuffer()
         image.bytes = [0, 97, 115, 109, 1, 0, 0, 0]
@@ -153,7 +181,7 @@ extension SDKProfile {
         image.section(10, code)
         let client = Client(profile: identity, entry: entry, memory: index.memory,
                             functions: bindings, data: index.dataStart..<end,
-                            table: index.tableStart..<index.tableStart, bytes: image.bytes)
+                            table: index.tableStart..<index.tableStart, bytes: image.bytes, borrowedInput: borrowedInput)
         return Candidate(client: client, reservation: index.dataStart..<(index.dataStart + index.dataBytes))
     }
 }

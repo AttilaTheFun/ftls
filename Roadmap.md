@@ -51,10 +51,11 @@ features visible in diagnostics and retain the working guest on a failed edit.
    profile](Tools/SDKProfile/README.md) imports two geometry calls into
    a native FTLS trial. A [static value profile](Tools/SDKProfile/README.md#read-an-owned-value-from-a-swift-static)
    calls the provider's addressor and copies the result with typed Swift
-   operations. Next, append finishes to a copy, check the original and
-   both destruction orders, then prove the live allocation count returns
-   to baseline after 1,000 rounds with a deliberate leak as a control.
-   Defer scene builders until those checks pass. Keep the standalone
+   operations. The [owned method trial](Tools/SDKProfile/README.md#applying-a-finish-to-a-copy)
+   preserves the original across two layer edits and checks both destruction
+   orders and allocation balance. Next, establish how a scene builder
+   transfers values through closures before admitting those calls.
+   Keep the standalone
    [leaf comparison](Tools/SDKLeaves/README.md) separate until the
    profile can replace it. The app entry still needs ScenePlayer.
    After Shaker's 0.76 draft, select

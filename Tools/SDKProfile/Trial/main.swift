@@ -49,6 +49,27 @@ struct Graph: Decodable {
         let types = symbols.filter { $0.pathComponents == [value.type] }
         guard module.name == d.module, types.count == 1, types[0].identifier.precise == value.id,
               types[0].kind.identifier == "swift.struct" else { throw Failure.base }
+        if let m = value.method {
+            let all = symbols.filter {
+                $0.pathComponents.count == 2 && $0.pathComponents[0] == value.type &&
+                ($0.pathComponents[1] == m.name || $0.pathComponents[1].hasPrefix(m.name + "("))
+            }
+            let nested = [value.type, m.enumName]
+            let cases = symbols.filter { $0.pathComponents == nested + [m.caseName] }
+            let enums = symbols.filter { $0.pathComponents == nested }
+            guard all.count == 1, all[0].kind.identifier == "swift.method",
+                  all[0].identifier.precise == m.id, all[0].labels == ["_", m.label],
+                  let fragments = all[0].declarationFragments,
+                  fragments.filter({ $0.kind == "typeIdentifier" }).map(\.preciseIdentifier)
+                    == [value.id, m.enumID, "s:Sf", value.id],
+                  fragments.map(\.spelling).joined() ==
+                    "func \(m.name)(_ finish: \(value.type).\(m.enumName), \(m.label): Float) -> \(value.type)",
+                  enums.count == 1, enums[0].kind.identifier == "swift.enum",
+                  enums[0].identifier.precise == m.enumID,
+                  cases.count == 1, cases[0].identifier.precise == m.caseID,
+                  cases[0].declarationFragments?.map(\.spelling).joined() == "case \(m.caseName)"
+            else { throw Failure.base }
+        }
         for property in value.properties {
             let graph: Graph
             if property.module == module.name {
@@ -156,6 +177,7 @@ struct Report: Encodable {
     let profile, digest, entry, memory: String
     let functions: [String]
     let start, end, tableStart: Int
+    let borrowedInput: Int?
 }
 
 func compare(_ profile: SDKProfile, _ directory: String) throws {
@@ -164,7 +186,9 @@ func compare(_ profile: SDKProfile, _ directory: String) throws {
     var previous: SDKProfile.Client?
     let owned = index.owned != nil
     let rejected = owned ? "Flax" : "Broken"
-    for name in owned ? ["Walnut", "Oak", rejected] : ["Initial", "Edited", rejected, "Raw"] {
+    let clients = owned ? ["Walnut", "Oak", rejected, "Layer", "EditedLayer", "Coat"]
+                        : ["Initial", "Edited", rejected, "Raw"]
+    for name in clients {
         let file = name + ".swift"
         let source = try String(contentsOfFile: directory + "/Samples/" + file, encoding: .utf8)
         let saved = previous
@@ -176,7 +200,8 @@ func compare(_ profile: SDKProfile, _ directory: String) throws {
             guard previous?.bytes != c.bytes else { throw Failure.activation }
             let report = Report(profile: c.profile, digest: try sha256(c.bytes), entry: c.entry,
                 memory: c.memory, functions: c.functions.map(\.symbol),
-                start: c.data.lowerBound, end: c.data.upperBound, tableStart: c.table.lowerBound)
+                start: c.data.lowerBound, end: c.data.upperBound, tableStart: c.table.lowerBound,
+                borrowedInput: c.borrowedInput)
             try write(c.bytes, name + ".wasm")
             try write(encode(report), name + ".bindings")
             print(name, c.bytes.count, report.digest)

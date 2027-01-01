@@ -83,8 +83,9 @@ struct SDKProfile {
         guard try encode(idx) == encoded else { throw Failure.invalid("canonical index") }
         guard pin.target == idx.target, idx.target == "wasm32-unknown-wasip1" else { throw Failure.mismatch("target") }
         guard pin.language == idx.language, idx.language == "6" else { throw Failure.mismatch("language mode") }
-        guard pin.abi == idx.abi,
-              idx.abi == (idx.owned == nil ? "swift-wasm-f32-v1" : "swift-wasm-static-v1")
+        let abi = idx.owned == nil ? "swift-wasm-f32-v1"
+            : (idx.owned?.method == nil ? "swift-wasm-static-v1" : "swift-wasm-owned-v2")
+        guard pin.abi == idx.abi, idx.abi == abi
         else { throw Failure.mismatch("ABI version") }
         guard idx.baseSHA256 == pin.baseSHA256 else { throw Failure.mismatch("index base SHA-256") }
         try validateBase(bytes)

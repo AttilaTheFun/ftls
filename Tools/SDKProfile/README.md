@@ -115,11 +115,11 @@ properties. The producer checks the public graph for a unique declaration,
 the precise property and result type IDs and a plain `static let`.
 The Furniture extension graph supplies the diagnostic for
 [Flax.swift](Samples/Flax.swift). Importing ShakerMaterials alone cannot
-make Furniture's property visible. The trial rejects additional imports,
-parameters, other expressions and unrecognized access conventions.
+make Furniture's property visible. The trial rejects additional imports and
+unrecognized access conventions.
 
 Build.swift generates three typed Swift operations from this recipe.
-Copy initializes the first slot from the borrow, take moves that value
+For a static read, copy initializes the first slot. Take moves that value
 into the second slot, and destroy ends the second slot's lifetime.
 Only the second slot is live on return. Both slots use the pinned stride
 and alignment. The exported entry returns its result address to a trusted
@@ -161,6 +161,41 @@ pin=$(./trial prepare-static "$tools")
 node "$tools/Check.cjs" "$pin"
 ```
 
-This checks ownership transitions for a single returned static value.
-It does not measure live allocations, test a heap-backed name or exercise
-mutation of the layers. Those require separate controls.
+### Applying a finish to a copy
+
+The `swift-wasm-owned-v2` profile adds one reviewed instance method.
+[Layer.swift](Samples/Layer.swift) uses the walnut expression from
+Console.swift. [EditedLayer.swift](Samples/EditedLayer.swift) changes
+the amount from 0.53 to 0.81. [Coat.swift](Samples/Coat.swift) accepts
+a Material and a Float. Only the indexed case, method and argument
+label are available. The producer requires a single matching method
+name in the pinned graph and checks the method, enum, case and type
+identities. The case tag and call convention come from review of the
+stock caller for this build. A new SDK requires a fresh review.
+
+The host initializes the optional fourth slot with a typed copy before
+each call and destroys it afterwards. This address is part of the
+validated client. The client cannot pick an input pointer at runtime.
+A Float input crosses the entry as i32 bits. The client copies the
+borrowed value into slot one, moves it into slot two and calls the SDK
+with an indirect result in slot three, a case tag, an f32 amount, the
+guaranteed receiver and an unused error lane. It destroys slot two
+before returning. Only slot three is owned by the client on return.
+
+The test keeps an original and copies with one and two layers. It
+destroys a copy first, then reverses the order and reads the survivor
+in each case. The same checks run with a long UTF-8 name. Both engines
+compare the name bytes, ordered finish bytes, amount bits and all nine
+sampled components with separately compiled stock calls.
+
+[Allocations.c](Allocations.c) instruments a separate build of the same
+Swift objects. [Audit.cjs](Audit.cjs) checks direct calls, table entries
+and exports in the final image with llvm-objdump and Node 22. The ledger
+tracks live libc blocks and tags the blocks returned by swift_allocObject
+and swift_bufferAllocate. It traps on unknown frees, duplicate live
+addresses, overflow or removal of a warm-up block. A held long name must
+add exactly one block and one tagged object. Releasing it must restore
+both counts. Each of 1,000 rounds must also restore both counts. This
+test covers the pinned fixture's allocation paths. It cannot establish
+ARC correctness for unrelated SDK code, runtime caches or shared clients.
+The ledger and initializer counter stay out of the pinned image.

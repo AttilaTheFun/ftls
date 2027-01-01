@@ -7870,7 +7870,7 @@ observer, occupied 13,750,471 bytes raw and 4,013,372 with GNU gzip
 level 6. The index used 1,227 and 519 bytes respectively. The walnut
 and oak clients used 314 and 311 bytes. The separate test build that
 counts initializer calls is excluded. Only one client uses each instance.
-Layer edits and live allocation accounting are still outstanding.
+Layer edits and live allocation accounting follow below.
 
 All 452 compiler tests, including 13 profile tests, passed. Both Bazel
 suites, both correctness drivers and 11 inventory checks passed. Of 90
@@ -7878,3 +7878,28 @@ differential tests, 89 passed and one skipped because no corpus was set.
 A separate run of `applicationSources` matched both parsers on all seven
 SDK client files, including the two edits that fail name resolution.
 Worker coverage stayed at 4 of 12 template products and 0 of 11 Examples.
+
+### Apply a finish without changing the original
+
+The [owned method trial](Tools/SDKProfile/README.md#applying-a-finish-to-a-copy)
+compiles the walnut expression from Console.swift, an edited literal and
+a function that takes a Material and a Float. Their clients occupy 416,
+416 and 360 bytes. The four-library provider including typed operations
+and test observers occupies 13,751,695 bytes raw and 4,013,879 with gzip
+level 6. Its index occupies 1,637 and 647 bytes. The separate allocation
+and initializer test images are excluded.
+
+Node and Chromium matched the stock zero-, one- and two-layer results
+with both destruction orders and a heap-backed name. Each engine tracked
+2,500 new blocks in 1,000 rounds. Every round returned to 14 live blocks
+and zero tagged Swift objects after warm-up. Deliberately retaining a
+String raised each count by one and releasing it restored both. An
+independent check rejected eight altered symbol graphs, including an
+extra overload. One client still owns each instance. The native trial
+does not support scene builders, closures or Worker SDK imports.
+
+All 454 compiler tests and 11 inventory checks passed. Both Bazel
+suites and both correctness drivers passed. Of 90 differential tests,
+89 passed and one skipped because no corpus was supplied. A separate
+run of `applicationSources` matched all ten SDK client files across
+both parsers. The Chromium and WasmKit regression checks passed.

@@ -148,10 +148,10 @@ async function browserTest(files, exercise) {
 
 async function main() {
     const owned = !!JSON.parse(fs.readFileSync("profile.json")).owned
-    const clients = owned ? ["Walnut", "Oak"] : ["Initial", "Edited", "Raw"]
+    const clients = owned ? ["Walnut", "Oak", "Layer", "EditedLayer", "Coat"] : ["Initial", "Edited", "Raw"]
     const names = ["build.wasm", "profile.json", "Retained.wasm", ...clients.flatMap(
         n => [n + ".wasm", n + ".stock.wasm", n + ".bindings"])]
-    if (owned) names.push("counted.wasm")
+    if (owned) names.push("counted.wasm", "ledger.wasm")
     const files = Object.fromEntries(names.map(n => [n, fs.readFileSync(n)]))
     const profile = JSON.parse(files["profile.json"])
     assert.equal(digest(files["build.wasm"]), profile.baseSHA256)
@@ -169,11 +169,13 @@ async function main() {
         assert.equal(bindings.digest, digest(files[name + ".wasm"]))
     }
     assert.deepEqual(files[clients[1] + ".wasm"], files["Retained.wasm"])
+    if (owned) require("./Audit.cjs")(files["ledger.wasm"])
     const check = owned ? require("./Static.cjs") : exercise
     const node = await nodeTest(files, check)
     const web = await browserTest(files, check)
     assert.deepEqual(web, node)
-    if (owned) console.log("Node and Chromium matched stock materials, once counts, lifetimes and cancellation")
+    if (owned) console.log("Node and Chromium matched stock materials, once counts, lifetimes and cancellation",
+        "1000 rounds, baseline blocks/objects and new blocks/objects", node.counts)
     else console.log("Node and Chromium matched", node.Initial.length * 3, "component bit patterns and cancelled the loop")
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

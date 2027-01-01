@@ -86,8 +86,9 @@ guard !names.isEmpty else { stop("no SDK definitions") }
 let common = ["-Xclang-linker", "-resource-dir=" + lib + "/clang", "-Xclang-linker", "-mexec-model=reactor"]
 let options = ["-lwasi-emulated-signal", "--strip-all", "--no-export-dynamic", "--fatal-warnings",
                "--max-memory=33554432", "--wrap=getenv", "--export=seal", "--export=refusal"]
-func link(_ inputs: [String], _ flags: [String], _ name: String) throws {
-    let args = (options + flags).flatMap { ["-Xlinker", $0] }
+func link(_ inputs: [String], _ flags: [String], _ name: String, keepNames: Bool = false) throws {
+    let strip = options.map { keepNames && $0 == "--strip-all" ? "--strip-debug" : $0 }
+    let args = (strip + flags).flatMap { ["-Xlinker", $0] }
     try run(compile + common + args + ["Runtime.o"] + inputs + ["-o", name])
 }
 let exports = ["--export-memory", "--export-table", "--growable-table", "--export=malloc", "--export=free"]
@@ -135,15 +136,28 @@ if owned {
     let observer = root + "/Samples/Inspect.swift"
     try run(compile + ["-emit-object", "-module-name", "ValueOperations", "Operations.swift", observer,
                        "-o", "Operations.o"])
-    let flags = exports + (operations + ["valueInfo", "inspect"]).map { "--export=" + $0 }
+    let flags = exports + (operations + ["valueInfo", "inspect", "prepareInput"]).map { "--export=" + $0 }
     try link(objects + ["Operations.o"], flags, "build.wasm")
     try run(["clang", "--target=" + target, "-std=c23", "-Oz", "-nostdlib",
              "-c", root + "/Once.c", "-o", "Once.o"])
     try link(objects + ["Operations.o", "Once.o"], flags + ["--wrap=swift_once", "--export=watch",
              "--export=observed", "--export=initialized"], "counted.wasm")
-    for name in ["Walnut", "Oak"] {
+
+    // Keep the symbol names only on the test image for the final call audit.
+    try run(["clang", "--target=" + target, "-std=c23", "-Oz", "-nostdlib", "-fno-builtin",
+             "-c", root + "/Allocations.c", "-o", "Allocations.o"])
+    let hooks = ["malloc", "free", "calloc", "realloc", "aligned_alloc", "posix_memalign",
+                 "__libc_malloc", "__libc_free", "__libc_calloc", "swift_allocObject", "swift_bufferAllocate"]
+    let counters = ["liveBlocks", "liveObjects", "allocatedBlocks", "allocatedObjects", "markBaseline"]
+    let ledger = flags.filter { $0 != "--export=malloc" && $0 != "--export=free" }
+        + hooks.flatMap { ["--wrap=" + $0, "--export=__wrap_" + $0] }
+        + counters.map { "--export=" + $0 }
+    try link(objects + ["Operations.o", "Allocations.o"], ledger, "ledger.wasm", keepNames: true)
+    for name in ["Walnut", "Oak", "Layer", "EditedLayer", "Coat"] {
         let object = name + ".o"
-        try run(compile + ["-D", "STOCK", "-emit-object", "-module-name", "Oracle",
+        let selection = name == "Coat" ? ["-D", "COAT"] :
+            name.hasSuffix("Layer") ? ["-D", "LITERAL"] : []
+        try run(compile + selection + ["-D", "STOCK", "-emit-object", "-module-name", "Oracle",
             root + "/Samples/\(name).swift", observer, "-o", object])
         try link([object] + objects.prefix(2), ["--export=control"], name + ".stock.wasm")
     }
