@@ -709,9 +709,23 @@ struct Scoreboard: View {
                 ]) await refuse(compiler.describeProduct({...project,...change}));
                 const unsupported = manifest.replace("products:", "platforms: compute(), products:");
                 const message = await refuse(compiler.describeProduct({...project, manifest:unsupported}));
-                check(message.includes("Package.swift:3:") && message.includes("platforms"), message);
+                check(message.includes("Package.swift:3:") && message.includes("expected '['"), message);
                 check((await refuse(compiler.describeProduct({...project, manifest:""}))).includes("Package.swift:1:1"));
                 tap(await module(project, selection, files), 8n, 9n);
+                const targets = "platforms: [.macOS(.v14), .iOS(.v17)], products:";
+                const app = {...project, manifest:manifest.replace("products:", targets)};
+                const chosen = await describe(app);
+                check(!selection.platforms && chosen.platforms.length === 2);
+                check(chosen.platforms[0].name === "macos" && chosen.platforms[0].version === "14.0");
+                check(chosen.platforms[1].name === "ios" && chosen.platforms[1].version === "17.0");
+                const changed = {...app, manifest:app.manifest.replace(".v17", ".v18")};
+                for (const [description, stale] of [[app,selection],[project,chosen],[changed,chosen]]) {
+                    const issue = await refuse(compiler.compileProduct(description, stale, files));
+                    check(issue.includes("platform metadata changed"), issue);
+                }
+                const {wasm:plain} = await compiler.compileProduct(project, selection, files);
+                const {wasm:minimum} = await compiler.compileProduct(app, chosen, files);
+                check(plain.length === minimum.length && plain.every((value,i) => minimum[i] === value));
 
                 // Same root, order and paths. Only the direct edge changes.
                 const inputs = [

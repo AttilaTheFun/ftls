@@ -18,6 +18,11 @@ struct Description: Decodable {
         let product_memberships: [String]?
     }
     let name: String
+    struct Platform: Decodable {
+        let name: String
+        let version: String
+    }
+    let platforms: [Platform]
     let products: [Product]
     let targets: [Target]
 }
@@ -34,6 +39,8 @@ let inventory = ["Sources", "Tests"].flatMap { folder -> [String] in
 }
 let parsed = try WasmPackageSession.Manifest(.init(name: "Package.swift", source: source), paths: inventory)
 precondition(parsed.name == stock.name)
+precondition(parsed.platforms.map(\.name.rawValue) == stock.platforms.map(\.name))
+precondition(parsed.platforms.map(\.version) == stock.platforms.map(\.version))
 precondition(parsed.products.map(\.name) == stock.products.map(\.name))
 for (product, expected) in zip(parsed.products, stock.products) {
     let kind = product.kind == .library ? "library" : "executable"

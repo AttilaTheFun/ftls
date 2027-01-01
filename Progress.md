@@ -6845,3 +6845,63 @@ SwiftPM passed 341 compiler, ten inventory and 85 differential tests.
 The parsers agreed on all 173 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Read minimum Apple platform versions
+
+WasmPackageSession.Manifest keeps native deployment minimums
+in declaration order. This lets the Wasm compiler read the
+Package.swift used for an Apple build. It does not choose an SDK
+or change availability checking. The Swift selection covers the
+graph. A Swift host checks the minimums separately. The browser
+reports them with the selection and verifies them again before
+compiling. Omitted, reordered and changed minimums fail that check.
+
+Twenty lists matched SwiftPM's package descriptions. They cover
+every accepted integer version alone and a pair in both orders.
+Duplicates, empty lists, computed values and unsupported versions
+are refused at the manifest.
+
+We checked nine products in Shaker's seven unmodified template
+inventories in the browser. The SwiftUI
+App now produces a 376-byte guest in Chromium and native FTLS.
+The bytes match the independently resolved product. FTLS checks
+fixed preview syntax. Swift 6.4.2 using the Isomer modules and
+plugins from Visor `a382febf` refused the same App.swift at line
+17, column 2 because it could not resolve the Preview macro.
+The Command
+Line Tool agrees on the executable graph only. The browser used
+the snapshot selection for this description without compiling the
+CLI. Command output is a separate step. The library and combined
+project still use unsupported custom paths at lines 12 and 16.
+Design Workshop needs a package dependency and both Creative Album
+variants require multi-target products, all at line 8.
+
+### Restarting the browser compiler
+
+A page can cancel a compile by closing its Worker and starting a
+new one. We checked the preceding Worker build (`d73f0920`)
+in Chromium 157 on Linux ARM64. It loaded the page and compiler.js
+once in a fresh profile. Each trial created a compiler, checked
+Shaker's two-target Counter selection, compiled three files,
+instantiated the result and drew the first snapshot. All eleven
+guests matched the 852-byte native FTLS result.
+
+| Elapsed milliseconds | First uncached | Ten cached, median | Ten cached, worst |
+| --- | ---: | ---: | ---: |
+| Constructor to ready message | 61.1 | 54.75 | 62.2 |
+| Ready to first snapshot | 62.4 | 50.6 | 57.1 |
+| Constructor to first snapshot | 123.5 | 105.9 | 116.7 |
+
+The server used localhost, gzip and the Worker policy in the
+[embedding notes](Tools/BrowserWorker/README.md#embedding-and-cancellation).
+Only the first trial requested worker.js and ftls.wasm. Chromium
+had four CPUs in a shared 16-CPU container during a Visor test
+run. The load averages were 9.73, 9.10 and 9.40. This excludes a
+remote download and display time. Choose a deadline on the host
+device.
+
+SwiftPM passed 344 compiler, ten inventory and 85 differential
+tests. The parsers agreed on 173 selected Visor sources. Both
+Bazel tests, the persistent worker, both correctness drivers,
+both Wasm package checks and the Chromium suite passed. WasmKit
+matched Counter in both fresh and reset runs.

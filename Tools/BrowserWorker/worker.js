@@ -167,7 +167,7 @@ function productPacket(request) {
         check(typeChecking === "explicit" || typeChecking === "fast");
         if (options.fuel !== undefined) fuel = options.fuel;
         add(typeChecking);
-        header(selection, ["targets"]);
+        header(selection, ["targets","platforms"]);
         list(selection.targets, 1, 8, target => {
             record(target, ["name","dependencies","paths"]);
             add(target.name);
@@ -179,6 +179,13 @@ function productPacket(request) {
             add(file.path);
             add(file.source, true);
         });
+        if (Object.hasOwn(selection, "platforms")) {
+            list(selection.platforms, 1, 2, minimum => {
+                record(minimum, ["name","version"]);
+                add(minimum.name);
+                add(minimum.version);
+            });
+        }
     }
     const packet = new TextEncoder().encode(fields.join("\0"));
     check(packet.length <= 524288);
@@ -199,8 +206,10 @@ function readSelection(bytes) {
     }
     const version = Number(next()), identity = next(), product = next(), output = next();
     const targets = list(8, () => ({name:next(), dependencies:list(7), paths:list(64)}));
+    const result = {version, identity, product, output, targets};
+    if (i < fields.length) result.platforms = list(2, () => ({name:next(), version:next()}));
     if (version !== 1 || !targets.length || i !== fields.length) throw Error("Invalid product description");
-    return {version, identity, product, output, targets};
+    return result;
 }
 
 self.onmessage = ({data}) => {

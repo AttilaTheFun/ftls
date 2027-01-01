@@ -236,8 +236,24 @@ literals and arrays. Declare each product as a single-target
 `.library` or `.executable`. Use `.target`, `.executableTarget` or
 `.testTarget` with a name and optional array of local library names.
 Give each executable exactly one explicit product. Other declarations,
-directives, platforms, package dependencies, custom paths, resources,
-settings, macros and computed expressions are refused.
+directives, package dependencies, custom paths, resources, settings,
+macros and computed expressions are refused.
+
+An optional `platforms: [.macOS(.v14), .iOS(.v17)]` can follow
+the package name. Accept one or both platforms in either order.
+The integer version members cover macOS 11 through 15 and 26,
+and iOS 8 through 18 and 26. Strings, fractional versions and
+repeated platforms are refused. Compare `Manifest.platforms`
+separately from the Swift selection. The browser includes these
+values in `selection.platforms` when present, for example
+`[{name:"macos", version:"14.0"}, {name:"ios", version:"17.0"}]`.
+The Wasm compiler checks that the list is unchanged on compile.
+
+Apple minimums do not enable APIs or confer general availability
+support. Scalar `@available` and `#available` are refused. The
+existing SwiftUI snapshot path accepts a limited availability
+guard in View extensions. The wildcard covers Wasm, so the
+Apple-only list still takes the first arm.
 
 The manifest is limited to 64 KiB. Its grammar has four levels of
 parentheses and brackets, with no recursive expressions. Lists hold up

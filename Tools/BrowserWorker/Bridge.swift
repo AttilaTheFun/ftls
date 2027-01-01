@@ -257,6 +257,10 @@ private struct ProductFields {
                 result += [target.name, String(target.dependencies.count)] + target.dependencies
                 result += [String(target.paths.count)] + target.paths
             }
+            if !description.platforms.isEmpty {
+                result.append(String(description.platforms.count))
+                for platform in description.platforms { result += [platform.name.rawValue, platform.version] }
+            }
             return Array(result.joined(separator: "\0").utf8)
         }
         guard let mode = Configuration.TypeChecking(rawValue: try next()),
@@ -265,6 +269,15 @@ private struct ProductFields {
         var files = [SourceFile]()
         for _ in 0..<(try count(1...64)) {
             try files.append(.init(name: next(), source: next(empty: true)))
+        }
+        // The Swift Selection describes the Wasm graph only. Compare
+        // native metadata separately when the host echoes a description.
+        let stale = file.error(0, "platform metadata changed since product selection")
+        if !description.platforms.isEmpty || !fields.isEmpty {
+            guard !fields.isEmpty, try count(1...2) == description.platforms.count else { throw stale }
+            for platform in description.platforms {
+                guard try next() == platform.name.rawValue, try next() == platform.version else { throw stale }
+            }
         }
         guard fields.isEmpty else { throw ContractError.invalid }
         let settings = Configuration(typeChecking: mode, wasmFuel: fuel, wasmFuelPerCall: kind == .library)

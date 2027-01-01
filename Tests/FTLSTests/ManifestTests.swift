@@ -91,7 +91,7 @@ private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int?
         ("let package", "let name = \"Board\"\nlet package", 4),
         ("\"Board\"", "name", 5), ("\"Board\"", "\"Bo\" + \"ard\"", 5),
         ("\"Board\"", "\"Bo\\(2)\"", 5), ("\"Board\"", "\"Bo\\u{61}rd\"", 5),
-        ("products:", "platforms: [.iOS(.v18)], products:", 6),
+        ("products:", "platforms: [.iOS(.v19)], products:", 6),
         ("products:", "dependencies: [.package(path: \"../D\")], products:", 6),
         (".executable(", ".executable\n(", 7), ("[\"Game\"]", "[\"Game\", \"Base\"]", 7),
         ("\"Score\", \"Base\"", ".target(name: \"Score\", condition: .when(platforms: [.iOS]))", 11),
@@ -104,7 +104,7 @@ private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int?
     refusal(manifestText + "\nprint(package)", line: 17)
     refusal(manifestText + "\n#if os(macOS)\n#endif", line: 17)
     refusal(manifestText.replacingOccurrences(of: "products:", with: "platforms: [], products:"),
-            line: 6, "unsupported argument 'platforms'")
+            line: 6, "nonempty platforms")
 }
 
 @Test func checkEvenUnselectedDeclarations() {
@@ -149,4 +149,63 @@ private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int?
     _ = try readPackage(eight, paths: manifestPaths + names)
     let nine = eight.replacingOccurrences(of: ".testTarget(", with: extra[4] + ".testTarget(")
     refusal(nine, paths: manifestPaths + names, line: 14, "8 targets")
+}
+
+private func platforms(_ minimums: String) -> String {
+    manifestText.replacingOccurrences(of: "products:", with: "platforms: [\(minimums)], products:")
+}
+
+@Test func literalPlatformMinimums() throws {
+    let original = try readPackage()
+    #expect(original.platforms.isEmpty)
+    let reader = try readPackage(platforms(".macOS(.v14), .iOS(.v17),"))
+    #expect(reader.platforms.map(\.name) == [.macOS, .iOS])
+    #expect(reader.platforms.map(\.version) == ["14.0", "17.0"])
+    let reversed = try readPackage(platforms(".iOS(.v17), .macOS(.v14)"))
+    #expect(reversed.platforms.map(\.major) == [17, 14])
+    for (name, majors) in [("macOS", Array(11...15) + [26]), ("iOS", Array(8...18) + [26])] {
+        for major in majors {
+            let value = try readPackage(platforms(".\(name)(.v\(major))"))
+            #expect(value.platforms.map(\.major) == [major])
+            let a = try value.selection(package: "local", product: "ScoreKit", kind: .library)
+            let b = try original.selection(package: "local", product: "ScoreKit", kind: .library)
+            #expect(a == b)
+        }
+    }
+}
+
+@Test func unsupportedPlatformForms() {
+    for invalid in [
+        ".iOS(.v19)", ".macOS(.v16)", ".macOS(.v27)", ".iOS(.v27)",
+        ".iOS(.v7)", ".iOS(.v017)", ".macOS(.v10_15)", ".watchOS(.v10)", ".macCatalyst(.v16)",
+        ".custom(\"Example\", versionString: \"17.0\")", ".iOS(\"17.0\")", ".macOS(version)",
+        ".macOS(.v13)", "#if os(iOS)\n.iOS(.v17)\n#endif",
+    ] {
+        refusal(platforms(".macOS(.v14),\n" + invalid), line: 7)
+    }
+    refusal(platforms(".iOS(.v17),\n.iOS(.v18)"), line: 7, "duplicate platform")
+    refusal(platforms(".iOS(.v16)").replacingOccurrences(of: "products:", with: "platforms: [], products:"), line: 6)
+}
+
+@Test func metadataDoesNotGrantAvailability() throws {
+    let files = [
+        SourceFile(name: manifestPaths[2], source: "import Base\npublic func score(_ x: Int32) -> Int32 { twice(x) }"),
+        SourceFile(name: manifestPaths[3], source: "public func twice(_ x: Int32) -> Int32 { x * 2 }"),
+    ]
+    func build(_ text: String, _ input: [SourceFile]) throws -> [UInt8] {
+        let choice = try readPackage(text).selection(package: "local", product: "ScoreKit", kind: .library)
+        var session = try choice.makeSession(sources: input)
+        return try session.compile().bytes
+    }
+    let plain = try build(manifestText, files)
+    for text in [platforms(".iOS(.v8)"), platforms(".macOS(.v26), .iOS(.v26)")] {
+        #expect(try build(text, files) == plain)
+        for source in [
+            "@available(iOS 17, *)\npublic func twice(_ x: Int32) -> Int32 { x * 2 }",
+            "public func twice(_ x: Int32) -> Int32 { if #available(iOS 17, *) { return x * 2 }; return 0 }",
+        ] {
+            let edit = SourceFile(name: files[1].name, source: source)
+            #expect(throws: CompilerDiagnostic.self) { _ = try build(text, [files[0], edit]) }
+        }
+    }
 }
