@@ -112,9 +112,10 @@ in the front end against the original source files.
    Stock Swift still imports the FTLS interface as a binary module.
    The [eight VisorServices probes](Progress.md#remaining-visorservices-files-at-a382febf)
    led to [default getters and forwarding](Progress.md#socket-protocol-defaults).
-   [Settings methods](Progress.md#linked-visorsettingsservice) and
+   [Settings methods](Progress.md#linked-visorsettingsservice),
    [SSH error equality](Progress.md#visorsshservice-and-synthesized-error-equality)
-   bring the application to 159 implementations (one synthesized)
+   and [HTTP defaults](Progress.md#visorhttpservice-defaults)
+   bring the application to 160 implementations (one synthesized)
    plus four descriptor-only files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
    exercise one-word storage, strong fields and destruction in a
    stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)
@@ -138,7 +139,9 @@ in the front end against the original source files.
    View conformances, builders and property wrappers. Recheck the
    application link and affected stock conformers as each file moves.
 
-   Defer async witness forwarding until classes can use it. The Visor
+   The HTTP default can await one throwing String-returning witness on
+   Linux ARM64. Defer the separate MainActor callback forwarder until
+   the owning classes can use it. The Visor
    census found that 11 of 14 first async refusals depend on stock class
    owners. Preserve the [callback test plan](Documentation/Applications.md#async-witness-forwarding)
    for when those calls become reachable.

@@ -242,6 +242,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
     private static func format(exports: [Export], enums: [RawEnum]?, records: [WordRecord]?,
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
+        if protocols?.contains(where: { $0.asyncMethods != nil }) == true { return 130 }
         if protocols?.contains(where: { $0.errorMethods != nil }) == true { return 128 }
         if unions?.contains(where: { $0.stringError != nil }) == true ||
             protocols?.contains(where: { decl in
@@ -682,6 +683,19 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       SwiftSymbol.protocolContext(module: name, name: item.name) != nil else {
                     throw file.error(0, "unsupported or duplicate protocol '\(item.name)'")
                 }
+                if let methods = item.asyncMethods {
+                    guard !methods.isEmpty, !item.mainActor, item.bases == ["Sendable"],
+                          !declaresType("Sendable"), !declaresType("String") else {
+                        throw file.error(0, "invalid async protocol defaults")
+                    }
+                    for ordinal in methods {
+                        guard item.requirements.indices.contains(ordinal),
+                              let symbol = item.requirements[ordinal].asyncSymbol(module: name, owner: item.name),
+                              symbols.insert(symbol).inserted else {
+                            throw file.error(0, "invalid or duplicate async protocol default")
+                        }
+                    }
+                }
                 if let methods = item.errorMethods {
                     guard !methods.isEmpty, !declaresType("Error"), !item.bases.contains("AnyObject") else {
                         throw file.error(0, "invalid Error method list")
@@ -920,6 +934,20 @@ func isIdentifier(_ name: String) -> Bool {
 }
 
 extension ProtocolDecl.Requirement {
+    var asyncStringMethod: Bool {
+        !getter && isAsync && isThrowing && callbackProperty == nil && result == "String" &&
+            (1...4).contains(parameters.count) && parameters.allSatisfy { $0.callback == nil } &&
+            parameters.dropLast().allSatisfy { $0.type == "String" } &&
+            (parameters.last?.type == "String" || parameters.last?.type == "[String:String]")
+    }
+
+    func asyncSymbol(module: String, owner: String) -> String? {
+        guard asyncStringMethod else { return nil }
+        return SwiftSymbol.encode(module: module, enumOwner: nil, name: name, labels: parameters.map(\.label),
+                                  parameters: parameters.map(\.type), result: result, instance: true,
+                                  protocolOwner: owner, throwing: true, asynchronous: true)
+    }
+
     var errorMethod: Bool {
         !getter && !isAsync && !isThrowing && callbackProperty == nil &&
             (result == "Int?" || result == "String?") && parameters.count == 1 &&
@@ -1078,7 +1106,7 @@ private extension ProtocolDecl {
             text += "\n"
         }
         text += "}\n"
-        let ordinals = (forwardingMethods ?? []) + (errorMethods ?? [])
+        let ordinals = (forwardingMethods ?? []) + (errorMethods ?? []) + (asyncMethods ?? [])
         let methods = ordinals.map { requirements[$0] } + (stringMethods ?? [])
         if !methods.isEmpty {
             text += "extension `\(name)` {\n"
@@ -1089,6 +1117,7 @@ private extension ProtocolDecl {
                     return label + local + ": " + type(p.type)
                 }
                 text += "  " + isolation + "public func `\(req.name)`(" + parameters.joined(separator: ", ") + ")"
+                if req.isAsync { text += " async throws" }
                 if req.result != "Void" { text += " -> " + type(req.result) }
                 text += "\n"
             }
@@ -1200,6 +1229,16 @@ extension Index {
                     continue
                 }
                 if let i = protocolIndices[fn.owner] {
+                    if let plan = values?.functions[slot].asyncForward {
+                        let req = protocols[i].requirements[plan.requirement]
+                        guard let symbol = req.asyncSymbol(module: module.name, owner: fn.owner) else {
+                            throw tree.file.error(fn.offset, "unsupported async protocol default")
+                        }
+                        declarations[slot].linkName = symbol
+                        if protocols[i].asyncMethods == nil { protocols[i].asyncMethods = [] }
+                        protocols[i].asyncMethods?.append(plan.requirement)
+                        continue
+                    }
                     if let ordinal = values?.functions[slot].errorRequirement {
                         let requirement = protocols[i].requirements[ordinal]
                         guard let symbol = requirement.errorSymbol(module: module.name, owner: fn.owner) else {

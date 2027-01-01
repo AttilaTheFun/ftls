@@ -690,6 +690,7 @@ private struct Overlay {
                 "Sources/VisorNetworkService.swift",
                 "Sources/VisorNotificationID.swift",
                 "Sources/VisorNotificationService.swift",
+                "Sources/VisorHTTPService.swift",
                 "Sources/VisorSSHHop.swift",
                 "Sources/VisorSSHService.swift",
                 "Sources/VisorSettingsService.swift",
@@ -878,7 +879,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Flag(help: "Compile VisorUI session selection and String trimming alongside --mixed-cache.") var mixedUI = false
     @Flag(help: "Include three MessageCache files alongside --mixed-client.") var mixedCache = false
     @Flag(help: "Compile the pinned VisorClient subset with FTLS alongside --mixed-services.") var mixedClient = false
-    @Flag(help: "Compile thirteen VisorServices implementations and four protocol-only files alongside --whole-protocol.") var mixedServices = false
+    @Flag(help: "Compile fourteen VisorServices implementations and four protocol-only files alongside --whole-protocol.") var mixedServices = false
     @Flag(help: "Replace the full VisorProtocol Bazel rule. No extractions or stock fallback.") var wholeProtocol = false
     @Flag(help: "Also compile Visor path, status and appearance enum members.") var paths = false
     @Flag(help: "Also compile selected stateless Storybook views from Text, Layout and Shapes.") var views = false
@@ -945,7 +946,7 @@ struct ApplicationOverlay: ParsableCommand {
             if mixedServices {
                 try verifyInputs("libraries/visor_services/Sources", count: 20)
                 try overlay.mixedServices()
-                print("VisorServices uses FTLS for thirteen implementations (including one synthesized) and four protocol-only files, with 3 stock primary files.")
+                print("VisorServices uses FTLS for fourteen implementations (including one synthesized) and four protocol-only files, with 2 stock primary files.")
             }
             if mixedUI {
                 try verifyInputs("libraries/visor_ui/Sources", count: 103)

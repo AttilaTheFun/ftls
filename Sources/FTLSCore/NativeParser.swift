@@ -662,8 +662,12 @@ struct Parser: ~Copyable {
         }
         let failable = kind == .initializer ? try take("?") : false
         let parameters = try parameterList(fn, kind: kind)
-        if token.text == "async" { throw error("async functions are not yet supported") }
+        if token.text == "async", kind != .method || !isPublic || mainActorOffset != nil {
+            throw error("async functions are not yet supported")
+        }
+        let asynchronous = try take("async")
         let throwing = try take("throws")
+        if asynchronous && !throwing { throw error("expected an async throwing protocol method") }
         if throwing { tree.needsValues = true }
         let result: String
         if kind == .initializer { result = failable ? "Self?" : "Self" }
@@ -672,7 +676,7 @@ struct Parser: ~Copyable {
         tree.functions.append(Function(name: fn.text, offset: fn.offset, parameters: parameters,
                                        result: result, body: body, owner: owner, kind: kind,
                                        endOffset: blockEnd, isPublic: isPublic, isThrowing: throwing,
-                                       mainActorOffset: mainActorOffset))
+                                       isAsync: asynchronous, mainActorOffset: mainActorOffset))
     }
 
     mutating func parameterList(_ fn: Token, kind: Function.Kind) throws -> [NodeID] {
@@ -1050,7 +1054,7 @@ struct Parser: ~Copyable {
         let start = token.offset
         if try take("try") {
             tree.needsValues = true
-            let modifier = token.text == "?" && !token.leadingSpace ? "?" : ""
+            let modifier = token.text == "?" && !token.leadingSpace ? "?" : token.text == "await" ? "await" : ""
             if !modifier.isEmpty { try advance() }
             let inner = try expression(minimum)
             guard inner.height < 64 else { throw error("expression exceeds 64 levels") }

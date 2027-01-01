@@ -2166,6 +2166,77 @@ func protocolStringMethods(_ optimize: Bool) throws {
 }
 
 @Test(arguments: [false, true])
+func asyncProtocolStringDefault(_ optimize: Bool) throws {
+    let protocolSource = """
+        public protocol Relay: Sendable {
+            func send(_ operation: String, path: String, body: String, token: String) async throws -> String
+            func send(_ operation: String, path: String, body: String, metadata: [String: String]) async throws -> String
+        }
+        """
+    let implementation = """
+        public extension Relay {
+            func send(_ operation: String, path: String, body: String, metadata: [String: String]) async throws -> String {
+                let key = metadata["key"] ?? ""
+                let token = "token:" + key.lowercased()
+                return try await send(operation, path: path, body: body, token: token)
+            }
+        }
+        """
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible, optimize: optimize),
+                            module: NativeModule("RelayABI", runtime: true))
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Relay.swift", source: protocolSource))
+    session.update(SourceFile(name: "Default.swift", source: implementation))
+    _ = try session.compile(to: target)
+    let current = session.moduleInterface
+    let api = try #require(current)
+    #expect(api.version == 130)
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    let declarations = try decoded.swiftDeclarations()
+    #expect(declarations.components(separatedBy: "async throws -> Swift.String").count == 4)
+    let symbol = "$s8RelayABI0A0PAAE4send_4path4body8metadataS2S_S2SSDyS2SGtYaKF"
+    let definitions = try session.definitions()
+    #expect(definitions.flatMap { $0 } == [symbol])
+    var files = Set<String>()
+    try session.emitObjects { path, bytes in
+        files.insert(path)
+        let symbols = String(decoding: bytes, as: UTF8.self)
+        for entry in [symbol + "\0", symbol + "Tu\0", "swift_task_switch", "swift_task_alloc", "swift_task_dealloc"] {
+            #expect(symbols.contains(entry) == (path == "Default.swift"))
+        }
+    }
+    #expect(files == ["Default.swift", "Relay.swift"])
+    let json = String(decoding: data, as: UTF8.self)
+    for (from, to) in [("\"version\":130", "\"version\":128"), ("\"asyncMethods\":[1]", "\"asyncMethods\":[2]"),
+                       ("\"asyncMethods\":[1]", "\"asyncMethods\":[1,1]"), ("\"asyncMethods\":[1]", "\"asyncMethods\":[]"),
+                       ("\"mainActor\":false", "\"mainActor\":true"), ("\"isThrowing\":true", "\"isThrowing\":false")] {
+        let altered = json.replacingOccurrences(of: from, with: to)
+        #expect(altered != json)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(altered.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+    let source = protocolSource + "\n" + implementation
+    for (from, to) in [("try await", "try"), ("try await", "await"), ("try await", "try? await"),
+                       ("async throws", "async"), ("async throws", "throws"), ("async throws", "async throws(Fault)"),
+                       ("Sendable", "AnyObject"), ("public protocol", "@MainActor public protocol"),
+                       ("path: path", "path: body"), ("token: token", "metadata: metadata"), ("token: token", "other: token"),
+                       ("let token", "var token"), ("let token", "let path = body\n        let token"),
+                       ("let token", "let token = try await send(operation, path: path, body: body, token: key)\n        let t"),
+                       ("let token", "let token = self\n        let t"), ("return try await", "try await")] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(invalid != source)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+    for extra in [implementation, "public protocol String { func count() }", "public protocol Sendable { func copy() }"] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source + "\n" + extra, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler(module: NativeModule("RelayABI")).compile(source, to: target) }
+}
+
+@Test(arguments: [false, true])
 func borrowedProtocolErrorDefaults(_ optimize: Bool) throws {
     let decl = """
         public protocol Inspection: Sendable {
@@ -2605,6 +2676,39 @@ func singleStringErrorAndProtocolResults(_ optimize: Bool) throws {
     ] {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
     }
+}
+
+@Test(arguments: [false, true])
+func firstStringDictionaryEntry(_ optimize: Bool) throws {
+    let source = """
+        public func selectedValue(_ map: [String: String], _ label: String) -> String {
+            map.first { $0.key.lowercased() == label }?.value ?? ""
+        }
+        public func selectedKey(_ map: [String: String], _ value: String) -> String {
+            let hit = map.first(where: { pair in pair.value == value })
+            return hit?.key ?? ""
+        }
+        """
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible, optimize: optimize),
+                            module: NativeModule("SelectABI", runtime: true))
+    let target = Target.arm64(.linux)
+    var session = compiler.makeSession()
+    session.update(SourceFile(name: "Select.swift", source: source))
+    _ = try session.compile(to: target)
+    try session.emitObjects { _, bytes in
+        let symbols = String(decoding: bytes, as: UTF8.self)
+        #expect(symbols.contains("ftls1_payload_keys"))
+        #expect(symbols.contains("ftls1_dictionaryGet"))
+    }
+    for (from, to) in [("$0.key.lowercased() == label", "$0.key"), ("$0.key", "$0.unknown"),
+                       ("?.value", "?.label"), ("pair.value == value", "$0.value == value"),
+                       ("?.key", ".key"), ("first(where:", "first(match:")] {
+        let invalid = source.replacingOccurrences(of: from, with: to)
+        #expect(invalid != source)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: target) }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    #expect(throws: CompilerDiagnostic.self) { try Compiler(module: NativeModule("SelectABI")).compile(source, to: target) }
 }
 
 @Test func stringDictionaryInterfaceValidation() throws {

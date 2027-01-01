@@ -24,6 +24,9 @@ enum ValueType: Hashable, Sendable {
     static let splitParts = Self.record("$SplitParts")
     static let substring = Self.record("$Substring")
     static let allowedCharacters = Self.record("$AlphanumericSet")
+    // Contiguous slices of one String preserve Character boundaries.
+    // Append or concatenation would need separate storage. For example,
+    // an "e" and a combining acute accent could fuse into one Character.
     static let characterArray = Self.record("$Characters")
     static let characterSlice = Self.record("$CharacterSlice")
     static let borrowedError = Self.record("$BorrowedError")
@@ -107,6 +110,14 @@ extension ProtocolDecl {
 }
 
 struct Callable: Sendable {
+    /// The regular value checker owns the synchronous work through
+    /// 'argument'. The Swift async entry forwards the borrowed prefix.
+    struct AsyncForward: Sendable {
+        let requirement: Int
+        let slot: Int
+        let prefixWords: Int
+        let argument: NodeID
+    }
     /// Keep the protocol and method signatures out of the common case.
     final class StringExtension: Sendable {
         let decl: ProtocolDecl
@@ -127,6 +138,8 @@ struct Callable: Sendable {
     var forward: WitnessForward?
     var stringExtension: StringExtension?
     var errorRequirement: Int?
+    var asyncForward: AsyncForward?
+    var synchronousThrows: Bool { function.isThrowing && !function.isAsync && !initializer }
 
     var receiver: ValueType? {
         switch function.kind {
@@ -524,6 +537,24 @@ struct ValueIndex: Sendable {
                     throw tree.file.error(fn.offset, "custom members of a public Error enum are unsupported")
                 }
                 guard tree[fn.body].kind != .accessors else { throw tree.file.error(fn.offset, "setters are unsupported") }
+                if fn.isAsync {
+                    guard runtime, target == .arm64(.linux), let module, !module.enumBodies,
+                          let decl = protocols[fn.owner] else {
+                        throw tree.file.error(fn.offset, "async methods require a local Linux ARM64 runtime protocol")
+                    }
+                    for file in trees where file.file.name == tree.file.name || file.protocols.contains(where: { $0.name == fn.owner }) {
+                        guard protocols["Sendable"] == nil, protocols["String"] == nil,
+                              resolve("Sendable", file: file.file.name) == nil, resolve("String", file: file.file.name) == .string,
+                              !module.dependencies.contains(where: { dep in
+                                  file.moduleImports.contains { file.text($0) == dep.name } &&
+                                      (dep.declaresType("Sendable") || dep.declaresType("String"))
+                              }) else {
+                            throw tree.file.error(fn.offset, "cannot resolve shadowed Sendable or String")
+                        }
+                    }
+                    try declareAsyncForward(tree, fn, decl)
+                    continue
+                }
                 if fn.mainActorOffset != nil, !classes.isEmpty, fn.parameters.contains(where: {
                     tree.text(tree.children($0).first!) == "any Error"
                 }) { throw tree.file.error(fn.offset, "unsupported @MainActor class function") }
@@ -1117,6 +1148,76 @@ struct ValueIndex: Sendable {
                                   result: .bool, borrowedGetter: (slot, layout)))
     }
 
+    /// A single suspension after synchronous let bindings. The argument
+    /// prefix is immutable and the last argument is an owned String for the
+    /// duration of the witness call. Neither the receiver nor a suspension
+    /// may appear in the synchronous helper.
+    private mutating func declareAsyncForward(_ tree: FileTree, _ fn: Function, _ decl: ProtocolDecl) throws {
+        func failure() -> CompilerDiagnostic {
+            tree.file.error(fn.offset, "expected a nonisolated async throwing protocol default ending in a String witness call")
+        }
+        let statements = tree.children(fn.body)
+        guard fn.kind == .method, fn.isPublic, fn.isThrowing, fn.result == "String",
+              fn.mainActorOffset == nil, tree.restrictions[fn.offset] == nil, !decl.mainActor, decl.bases == ["Sendable"],
+              resolve(fn.owner, file: tree.file.name) == nil, resolve("String") == .string,
+              (1...4).contains(fn.parameters.count), let exit = statements.last, tree[exit].kind == .exit,
+              let attempt = tree.children(exit).first, tree[attempt].kind == .tryExpr, tree.text(attempt) == "await",
+              let call = tree.children(attempt).first, tree[call].kind == .call, tree.text(call) == fn.name,
+              tree.children(call).count == fn.parameters.count else { throw failure() }
+        var names: Set<String> = [fn.name, "self"]
+        var parameters: [Parameter] = [], types: [String] = []
+        for id in fn.parameters {
+            let parts = tree.children(id)
+            guard names.insert(tree.text(id)).inserted, parts.count <= 2, let first = parts.first,
+                  let type = resolve(tree.text(first)) else { throw failure() }
+            types.append(tree.text(first))
+            parameters.append(.init(label: parts.dropFirst().first.map(tree.text) ?? "_", type: type, defaultValue: nil))
+        }
+        var labels: [String] = [], arguments: [NodeID] = []
+        for id in tree.children(call) {
+            if tree[id].kind == .argument, let value = tree.children(id).first {
+                labels.append(tree.text(id))
+                arguments.append(value)
+            } else {
+                labels.append("_")
+                arguments.append(id)
+            }
+        }
+        for (id, parameter) in zip(arguments.dropLast(), fn.parameters) {
+            guard tree[id].kind == .reference, tree.text(id) == tree.text(parameter) else { throw failure() }
+        }
+        guard let last = arguments.last else { throw failure() }
+        var pending = [last]
+        for binding in statements.dropLast() {
+            guard tree[binding].kind == .constant, names.insert(tree.text(binding)).inserted else { throw failure() }
+            pending.append(binding)
+        }
+        while let id = pending.popLast() {
+            switch tree[id].kind {
+            case .tryExpr, .throwStmt, .exit, .localFunction: throw failure()
+            case .reference where tree.text(id) == "self": throw failure()
+            case .call where decl.requirements.contains(where: { $0.name == tree.text(id) }): throw failure()
+            default: pending.append(contentsOf: tree.children(id))
+            }
+        }
+        func requirement(_ labels: [String], _ types: [String]) throws -> Int {
+            let matches = decl.requirements.indices.filter { ordinal in
+                let req = decl.requirements[ordinal]
+                return req.name == fn.name && req.parameters.map(\.label) == labels
+            }
+            guard matches.count == 1, let ordinal = matches.first, decl.requirements[ordinal].asyncStringMethod,
+                  decl.requirements[ordinal].parameters.map(\.type) == types else { throw failure() }
+            return ordinal
+        }
+        let source = try requirement(parameters.map(\.label), types)
+        let target = try requirement(labels, Array(repeating: "String", count: parameters.count))
+        guard source != target, let slot = decl.witnessSlot(target) else { throw failure() }
+        let plan = Callable.AsyncForward(requirement: source, slot: slot, prefixWords: (parameters.count - 1) * 2,
+                                         argument: last)
+        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: parameters, result: .string,
+                                  asyncForward: plan))
+    }
+
     private mutating func declareErrorExtension(_ tree: FileTree, _ fn: Function, _ parameter: NodeID,
                                                _ decl: ProtocolDecl) throws {
         let parts = tree.children(parameter)
@@ -1368,12 +1469,12 @@ struct ValueIndex: Sendable {
         }
         var signature = Signature(parameters: args, result: results.first ?? .void,
                                   moreResults: Array(results.dropFirst()))
-        if info.stringExtension != nil { signature.swiftString = info.result == .string }
+        if info.stringExtension != nil || info.asyncForward != nil { signature.swiftString = info.result == .string }
         if info.errorRequirement != nil {
             signature.swiftOptional = info.result.payload == .scalar(.nativeInt)
             signature.nullableResult = info.result.payload == .string
         }
-        if info.function.isThrowing && !info.initializer {
+        if info.synchronousThrows {
             signature.swiftError = true
             signature.moreResults.append(.nativeUInt)
         }

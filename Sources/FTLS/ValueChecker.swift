@@ -368,7 +368,7 @@ final class ValueChecker {
             else { push(result) }
         }
         releaseOwners()
-        if info.function.isThrowing && !info.initializer { body.code.append(.literal(.nativeUInt, 0)) }
+        if info.synchronousThrows { body.code.append(.literal(.nativeUInt, 0)) }
         body.code.append(.exit)
     }
 
@@ -682,7 +682,7 @@ final class ValueChecker {
             case .assign:
                 try assign(first!, tree.text(id), parts.last!)
             case .throwStmt:
-                guard info.function.isThrowing, !info.initializer, localName == nil, let first else {
+                guard info.synchronousThrows, localName == nil, let first else {
                     throw error(id, "throw requires a supported throwing function")
                 }
                 let value = try require(first, .object("any Error"))
@@ -692,7 +692,7 @@ final class ValueChecker {
                 propagate(owned)
                 returned = true
             case .exit:
-                try finish(first, at: id)
+                try finish(info.asyncForward?.argument ?? first, at: id)
                 returned = true
             case .branch:
                 let mark = owners.count
