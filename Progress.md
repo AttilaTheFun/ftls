@@ -6476,3 +6476,43 @@ SwiftPM passed 317 compiler, ten inventory and 81 differential tests.
 The parsers agreed on all 167 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Linked FolderListing
+
+A four-word record can contain one String, one [String] and one
+standalone Bool. Compare just the low bit of the Bool on entry.
+The Swift sibling test uses both providers and checks default
+arguments independently of initializer parameter order. The tests
+exercise all three Bool positions, nonzero padding and array ownership.
+
+Following up on MessageHit, a scan of explicit nested type spellings
+in these 348 files found no other stored optional or mutable imported
+nested enum. TurnWait.work uses a type in its own module. The computed
+TurnState.work in VisorClient needs an imported optional StatusItem.Kind.
+Four UI files store AgentServerConnection.Project, an imported nested
+record. Those uses still need separate support.
+
+At Visor `a382febf` on Linux ARM64, VisorClient now has seven FTLS
+sources out of 69. VisorHeadless moved from 163 to 164 implementations
+(one synthesized) and four descriptor-only files out of 348.
+Stock Swift emitted nine binary modules and linked the executable.
+
+The stock FixtureAgentServer primary calls both the initializer and
+the weak hidden default for exists. All 18 strong definitions match
+the stock program. The mixed link has no separate FolderListing
+primary or VisorClient archive.
+
+The relink with per-action caches reproduced all 185 application
+objects and both executables byte for byte. Each interface action
+declares one module output in the Bazel action graph. All 18 first
+reads and settled screens matched, including both sign-in alerts
+and 12 named phases. All 34 parameter rows agree.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+Before the cache-only rebase, SwiftPM passed 318 compiler, ten
+inventory and 81 differential tests with all 168 original source files
+matching. Both Bazel configurations, persistent worker, both correctness
+drivers and both Wasm package checks passed. The rebase changed only
+the Bazel interface cache and added the independent sign-in check
+to the tested source tree. The linked checks above ran again on
+the rebased tree.

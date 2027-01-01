@@ -1088,7 +1088,7 @@ struct ELFMetadata {
                       let name = SwiftSymbol.recordInitializer(module: module, type: record) else {
                     throw SourceFile(name: module, source: "").error(0, "missing record initializer")
                 }
-                try stringDefaults(record, module: module, initializer: name, text: &text, strings: &strings)
+                try managedDefaults(record, module: module, initializer: name, text: &text, strings: &strings)
                 if record.hasPayload {
                     let args = record.parameters.compactMap { WordRecord.FactoryParameter(field: $0, in: record) }
                     guard args.count == record.parameters.count else {
@@ -2562,8 +2562,8 @@ extension ELFMetadata {
     // Other primaries in the same module can call a hidden generator for
     // each omitted argument. Its ordinal follows the parameter list even
     // when the stored properties are declared in a different order.
-    private mutating func stringDefaults(_ record: WordRecord, module: String, initializer: String,
-                                         text: inout Bytes, strings: inout Bytes) throws {
+    private mutating func managedDefaults(_ record: WordRecord, module: String, initializer: String,
+                                          text: inout Bytes, strings: inout Bytes) throws {
         guard let managed = record.managed else { return }
         for (position, field) in record.parameters.enumerated() {
             if let key = record.storedArguments?[field] {
@@ -2574,16 +2574,25 @@ extension ELFMetadata {
                 defaultAliases[getter, default: []].append(SwiftSymbol.initializerDefault(initializer, position: position))
                 continue
             }
-            guard managed.defaults & (1 << field) != 0, record.spelling(field) == "String" else { continue }
-            let value = record.defaultStrings?[field] ?? ""
+            guard managed.defaults & (1 << field) != 0 else { continue }
             let start = text.count
-            let offset = parts[Section.descriptors.rawValue].data.string(value)
-            address(.descriptors, offset, register: 0, text: &text)
-            loadImmediate(value.utf8.count, register: 1, text: &text)
-            // WordRecord only accepts unescaped printable ASCII defaults.
-            text.words(0x52800022) // mov w2, #1
-            tailCall("$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC",
-                     text: &text, strings: &strings)
+            switch record.spelling(field) {
+            case "Bool":
+                // The argument ordinal names the generator. The declaration
+                // order of the fields determines the bit in trueDefaults.
+                let enabled = managed.trueDefaults & (1 << field) != 0
+                text.words(enabled ? 0x52800020 : 0x52800000, 0xd65f03c0) // mov w0, #flag; ret
+            case "String":
+                let value = record.defaultStrings?[field] ?? ""
+                let offset = parts[Section.descriptors.rawValue].data.string(value)
+                address(.descriptors, offset, register: 0, text: &text)
+                loadImmediate(value.utf8.count, register: 1, text: &text)
+                // WordRecord only accepts unescaped printable ASCII defaults.
+                text.words(0x52800022) // mov w2, #1
+                tailCall("$sSS21_builtinStringLiteral17utf8CodeUnitCount7isASCIISSBp_BwBi1_tcfC",
+                         text: &text, strings: &strings)
+            default: continue
+            }
             let symbol = SwiftSymbol.initializerDefault(initializer, position: position)
             globals.words(strings.string(symbol), 0x00010222) // STB_WEAK, STT_FUNC, STV_HIDDEN
             globals.quads(start, text.count - start)
@@ -2898,7 +2907,7 @@ extension ELFMetadata {
             recordMethod(name, start, text.count, strings: &strings)
             return
         }
-        if record.extended && !record.directStringLists {
+        if record.extended && !record.directStringLists && !record.directStringListFlag {
             extendedInitializer(record, symbol: symbol, text: &text, strings: &strings)
             recordMethod(name, start, text.count, strings: &strings)
             return
@@ -2916,6 +2925,9 @@ extension ELFMetadata {
             for i in record.parameters {
                 if record.nested?.index == i {
                     text.words(0x53001c00 | (register << 5) | register) // uxtb wTag, wTag
+                } else if record.isBool(i) && !record.isOptionalBool(i) {
+                    // Swift passes only bit zero of a standalone i1.
+                    text.words(0x12000000 | (register << 5) | register)
                 }
                 if record.isString(i) {
                     text.words(0xf90003e0 | ((5 + count) << 10) | (register + 1))
@@ -3717,6 +3729,13 @@ extension ELFMetadata {
             if record.scalarFlags != nil {
                 // Only bit zero of a standalone i1 argument is defined.
                 text.words(0x12000000, 0x12000000 | (count << 5) | count)
+            } else if record.managed != nil {
+                for i in record.fields.indices where record.isBool(i) && !record.isOptionalBool(i) {
+                    let slot = record.slot(i)
+                    for register in [slot, slot + count] {
+                        text.words(0x12000000 | (register << 5) | register)
+                    }
+                }
             }
             for i in 0..<count {
                 text.words(0xf90003e0 | (i << 10) | i, 0xf90013e0 | (i << 10) | (count + i))

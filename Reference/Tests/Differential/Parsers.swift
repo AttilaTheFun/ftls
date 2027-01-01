@@ -1331,6 +1331,36 @@ func applicationSources() throws {
 
 @Test func directStringListRecord() throws {
     let source = """
+        public struct Catalog: Equatable, Sendable {
+            public var title: String
+            public var names: [String]
+            public var active: Bool
+            public init(title: String, names: [String], active: Bool = true) {
+                self.title = title
+                self.names = names
+                self.active = active
+            }
+        }
+        public struct Selection: Equatable, Sendable {
+            public let enabled: Bool
+            public let elements: [String]
+            public let name: String
+            public init(enabled: Bool = false, elements: [String] = [], name: String) {
+                self.enabled = enabled
+                self.elements = elements
+                self.name = name
+            }
+        }
+        public struct Batch: Equatable {
+            public var icons: [String]
+            public var visible: Bool
+            public var label: String
+            public init(icons: [String] = ["first", "a longer default value"], visible: Bool, label: String) {
+                self.icons = icons
+                self.visible = visible
+                self.label = label
+            }
+        }
         public struct Folder: Codable, Equatable {
             public var label: String
             public var paths: [String]

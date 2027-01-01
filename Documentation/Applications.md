@@ -581,6 +581,13 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [FolderListing build](../Progress.md#linked-folderlisting) use
+the MessageHit flags below. Check the calls from FixtureAgentServer
+in the mixed VisorClient action. Its reference to the default for
+`exists` must resolve to the same weak hidden symbol as a stock
+primary compiled in isolation. The app's strong symbol list alone
+does not cover this default.
+
 For the [MessageHit build](../Progress.md#linked-messagehit) at
 `a382febf`, apply the whole protocol and services overlay with
 `--mixed-client --mixed-cache --mixed-ui`. The cache action owns
