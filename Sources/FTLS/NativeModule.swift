@@ -1447,6 +1447,11 @@ extension Index {
                                                         source: tree.file.name, pair: pair))
                         continue
                     }
+                    if let strings = values?.stringCases[name] {
+                        byteEnums.append(EnumDescriptor(name: name, cases: tree.children(id).map(tree.text),
+                                                        source: tree.file.name, strings: strings))
+                        continue
+                    }
                     if let fields = tree.constantNamespaces[name] {
                         let storage = try constants(fields, in: tree, module: module, trees: trees)
                         byteEnums.append(EnumDescriptor(name: name, cases: [], source: tree.file.name, constants: storage))

@@ -543,6 +543,8 @@ public struct FileTree: Sendable {
     /// External name of a single associated value, by case declaration or pattern.
     /// A binding may omit its label even if the constructor requires one.
     public var associatedLabels: [NodeID: String] = [:]
+    /// Second label, when the enum case declares two associated values.
+    public var secondAssociatedLabels: [NodeID: String] = [:]
     public var stringRawValues: [NodeID: [String]] = [:]
     /// A literal constant has no visible initialization effects. Represent
     /// its value with the same getter convention as a computed property.

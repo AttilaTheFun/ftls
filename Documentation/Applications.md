@@ -581,6 +581,14 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [SubSessionRoute build](../Progress.md#linked-subsessionroute)
+use the MessageHit flags below. Check that SubSessionRoute.swift is
+in the FTLS action with no separate primary in the mixed link. Match
+all nine definitions under `$s7VisorUI15SubSessionRouteO` between the
+original primary, FTLS object and mixed executable. In the mixed
+VisorRootView object, `readelf -Wr` should show 29 references to
+four of those symbols, with no `R_AARCH64_CALL26` to them.
+
 For the [TrailingPane build](../Progress.md#linked-trailingpane)
 use the MessageHit flags below. Check that the FTLS action includes
 TrailingPane.swift and there is no separate primary for it in the

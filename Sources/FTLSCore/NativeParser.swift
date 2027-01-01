@@ -330,17 +330,22 @@ struct Parser: ~Copyable {
                 repeat {
                     let item = try name()
                     var payload: [NodeID] = []
-                    var label: String?
+                    var label: String?, second: String?
                     if try take("(") {
                         guard !hasStrings, !iterable else {
                             throw error("associated values cannot use raw types or synthesized CaseIterable")
                         }
                         label = try associatedLabel()
                         payload.append(try typeNode())
+                        if try take(",") {
+                            second = try associatedLabel()
+                            payload.append(try typeNode())
+                        }
                         try require(")")
                     }
                     let node = tree.append(.reference, at: item.offset, text: item.text, children: payload)
                     if let label { tree.associatedLabels[node] = label }
+                    if let second { tree.secondAssociatedLabels[node] = second }
                     cases.append(node)
                     if try take("=") {
                         guard hasStrings, token.kind == .string, !token.text.utf8.contains(92) else {

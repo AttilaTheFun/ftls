@@ -6967,3 +6967,39 @@ SwiftPM passed 351 compiler, ten inventory and 86 differential
 tests. The parsers agreed on 174 selected Visor sources. Both
 Bazel tests, the persistent worker, both correctness drivers,
 both Wasm package checks and the Chromium suite passed.
+
+### Linked SubSessionRoute
+
+Both parsers retain the second associated value label. On Linux
+ARM64, FTLS can emit an internal Hashable enum with 2 to 32 cases
+carrying one or two Strings each. At least one case needs a pair.
+The runtime uses the case tag to determine which fields to copy,
+destroy, compare and hash. The metadata preserves the tuple labels.
+
+The stock Swift client checks the 33-byte layout, 40-byte stride,
+nested optionals, a following sentinel byte, value copies,
+reflection, equality and hashing. A label-only edit matched a fresh
+compile. Unsupported payloads and Swift bodies using the new type
+remain outside this subset.
+
+At Visor `a382febf`, FTLS supplies five of 103 VisorUI files.
+That makes 171 implementations (one synthesized) and four
+descriptor-only files out of 348. All nine required SubSessionRoute
+definitions reach the mixed executable. VisorRootView contains
+29 relocations to the type descriptor, metadata and the Hashable
+and Equatable conformance descriptors. None is a direct call.
+Stock Swift emitted nine binary modules and performed the final link.
+
+All 34 argument rows matched. On first read 17 of 18 screens
+agreed. Only the mixed Inspector showed “Waiting for approval”
+(`3d5fc4ee` versus stock `193fc042`). The label was the only
+JSON difference. In the separate settling check both builds showed
+the label on reads one and two, then the same About sheet on
+reads three and four (`32741229`). All 18 settled screens and
+all 12 named phases matched.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 353 compiler, ten inventory and 87 differential tests.
+The parsers agreed on all 175 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.

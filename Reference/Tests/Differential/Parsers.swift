@@ -12,6 +12,7 @@ private func snapshot(_ tree: FileTree) -> [String] {
         let children = tree.children(id)
         nodes.append("\(n.kind) \(n.offset) \(tree.text(id)) \(children.count)")
         if let label = tree.associatedLabels[id] { nodes.append("associated label " + label) }
+        if let label = tree.secondAssociatedLabels[id] { nodes.append("second label " + label) }
         for child in children { visit(child) }
     }
     nodes += tree.privateNominals.sorted().map { "restricted type " + $0 }
@@ -1963,6 +1964,25 @@ func applicationSources() throws {
     let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
     let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
     #expect(a == b)
+}
+
+@Test func associatedStringLabels() throws {
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let module = NativeModule("Paths", runtime: true)
+    let source = """
+        enum Route: Hashable {
+            case first(String), second(key: String)
+            case pair(String, String), left(key: String, String)
+            case right(String, value: String), both(key: String, value: String)
+        }
+        """
+    let file = SourceFile(name: "Routes.swift", source: source)
+    let a = try native.parse(file), b = try reference.parse(file)
+    #expect(snapshot(a) == snapshot(b))
+    #expect(a.secondAssociatedLabels.values.sorted() == ["value", "value"])
+    let x = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
+    let y = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(x == y)
 }
 
 @Test func pairEnumCases() throws {
