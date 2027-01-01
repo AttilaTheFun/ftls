@@ -86,7 +86,8 @@ struct SDKProfile {
         guard pin.target == idx.target, idx.target == "wasm32-unknown-wasip1" else { throw Failure.mismatch("target") }
         guard pin.language == idx.language, idx.language == "6" else { throw Failure.mismatch("language mode") }
         let abi: String
-        if idx.generated != nil { abi = "swift-wasm-families-v1" }
+        if idx.generated != nil && idx.abi == "swift-wasm-scene-v1" { abi = idx.abi }
+        else if idx.generated != nil { abi = "swift-wasm-families-v1" }
         else if idx.callbacks != nil { abi = "swift-wasm-callback-v1" }
         else if idx.owned == nil { abi = "swift-wasm-f32-v1" }
         else { abi = idx.owned?.method == nil ? "swift-wasm-static-v1" : "swift-wasm-owned-v2" }
@@ -124,6 +125,10 @@ struct SDKProfile {
         try idx.owned?.validate(idx, exports)
         try idx.callbacks?.validate(idx, exports)
         try idx.generated?.validate(exports)
+        if abi == "swift-wasm-scene-v1" {
+            let stringABI = SDKBaseExports.Signature(parameters: [0x7f, 0x7f, 0x7f], results: [])
+            guard exports.functions["family_string"] == stringABI else { throw Failure.invalid("string adapter") }
+        }
         index = idx
         identity = try pin.fingerprint(sha256: sha256)
         base = exports

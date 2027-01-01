@@ -12,11 +12,12 @@ let sdkHash = "889b89e160f46481feb08c51e62d373bd8610fded4ea6798c514edfb9f64cb3b"
 let modules = ["ShakerGeometry", "ShakerMaterials", "ShakerScene", "Furniture"]
 let fm = FileManager.default
 let root = fm.currentDirectoryPath + "/Tools/SDKProfile"
-let families = CommandLine.arguments.last == "--families"
+let scene = CommandLine.arguments.last == "--scene"
+let families = scene || CommandLine.arguments.last == "--families"
 let callbacks = families || CommandLine.arguments.last == "--callbacks"
 let owned = CommandLine.arguments.count == 5 && (callbacks || CommandLine.arguments.last == "--static")
 guard CommandLine.arguments.count == 4 || owned else {
-    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY [--static|--callbacks|--families]")
+    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY [--static|--callbacks|--families|--scene]")
 }
 let paths = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0).standardizedFileURL.path }
 let checkout = paths[0], archive = paths[1], work = paths[2]
@@ -43,7 +44,7 @@ else { stop("requires the pinned Swift 6.4.2, wasm-ld and Isomer SDK") }
 try fm.createDirectory(atPath: work, withIntermediateDirectories: false)
 guard fm.changeCurrentDirectoryPath(work) else { stop("cannot enter output directory") }
 try run(["git", "-C", checkout, "archive", "--format=tar", "--output=\(work)/input.tar", revision]
-        + modules.map { "Sources/" + $0 })
+        + modules.map { "Sources/" + $0 } + (scene ? ["studio/App/SceneScript.swift"] : []))
 try run(["tar", "-xf", "input.tar"])
 try run(["tar", "-xzf", archive, "--no-same-owner"])
 let sdk = work + "/swift-6.4.2-RELEASE_wasm.artifactbundle/swift-6.4.2-RELEASE_wasm/wasm32-unknown-wasip1"
@@ -161,6 +162,34 @@ if owned {
             let name = module + "Bindings"
             try run(compile + ["-emit-object", "-module-name", name, name + ".swift", "-o", name + ".o"])
             provider.append(name + ".o")
+        }
+    }
+    if scene {
+        // Evaluate just the pinned Swift literal. Keep the app's exact bytes
+        // in this temporary directory for both compilers.
+        let lines = try String(contentsOfFile: "studio/App/SceneScript.swift", encoding: .utf8)
+            .components(separatedBy: "\n")
+        guard lines.count >= 22, lines[7] == "enum ScriptExample {",
+              lines[20] == "        \"\"\"" else { stop("review Studio source") }
+        let extractor = lines[7...20].joined(separator: "\n") + "\n}\nprint(ScriptExample.source, terminator: \"\")"
+        try extractor.write(toFile: "Extract.swift", atomically: true, encoding: .utf8)
+        let source = try run(["swift", "Extract.swift"], output: true)
+        let edit = source.replacingOccurrences(of: "0.42", with: "0.74")
+        guard source != edit else { stop("missing position edit") }
+        let observer = root + "/Samples/SceneProbe.swift"
+        sources.append(observer)
+        helpers += ["family_string", "sceneJSON"]
+        for (name, text) in [("Original", source), ("Moved", edit)] {
+            let file = name + ".swift"
+            try text.write(toFile: file, atomically: true, encoding: .utf8)
+            if name == "Original" {
+                let hash = try run(["sha256sum", file], output: true)
+                guard hash.hasPrefix("7c13c20518fa8b82b68c0e87af22268502b84462a9ab59883a5f3425f6fdcba4 ")
+                else { stop("unexpected Studio source") }
+            }
+            try run(compile + ["-D", "SCENE_CONTROL", "-emit-object", "-module-name", "SceneOracle",
+                file, observer, "-o", name + ".o"])
+            try link([name + ".o"] + objects, ["--export=sceneJSON", "--export=malloc"], name + ".stock.wasm")
         }
     }
     if callbacks {

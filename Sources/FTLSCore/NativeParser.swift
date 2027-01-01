@@ -1,6 +1,11 @@
 /// Streaming parser for the FTLS language subset.
 public struct NativeParser: SourceParser {
     private let command: Bool
+    private var builderClosures = false
+    @_spi(SDKClients) public init(builderClosures: Bool) {
+        self.init()
+        self.builderClosures = builderClosures
+    }
     private var textOwners = [String: Set<String>]()
 
     public init() { command = false }
@@ -43,6 +48,7 @@ public struct NativeParser: SourceParser {
         }
         return try source.withUTF8 { bytes in
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
+            parser.builderClosures = builderClosures
             try parser.parse(command: command, computedNamespacesOnly: computedNamespacesOnly,
                              commandOwners: textOwners)
             parser.tree.directives = parser.lexer.directives

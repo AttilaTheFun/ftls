@@ -8009,3 +8009,48 @@ suites and both correctness drivers passed. Of 90 differential tests,
 89 passed and one skipped because no corpus was supplied. A separate
 run of `applicationSources` matched all eleven SDK client files across
 both parsers. The Chromium and WasmKit regression checks passed.
+
+## Compile Studio's Reading room
+
+The [native profile trial](Tools/SDKProfile/README.md#compile-a-studio-starter)
+compiled the unchanged [Shaker starter](https://github.com/AttilaTheFun/shaker/blob/ddacb46de1261663fd4035785cbccd81aa079086/studio/App/SceneScript.swift#L8-L21)
+directly from the pinned archive. Node and Chromium matched all 112
+nodes and the rest of the decoded Scene against stock Swift before and
+after moving the lamp from x = 0.42 to 0.74. The SDK encoded and decoded
+each Swift value and verified equality. Six rejected edits or grant
+changes left the last client intact. Restoring the source reproduced
+identical Wasm. After warmup, 100 construct/dispose pairs returned to
+20 live blocks and zero tracked Swift objects each time.
+
+Stock Swift also rejects the unknown method, duplicated camera label
+and payload-free enum case called as a function. It accepts contextual
+`.walnut` without importing ShakerMaterials. This profile still requires
+the explicit import and grant. It handles one capture-free trailing
+builder and at most eight expressions.
+
+Studio starters reach **1/2** for scene construction. Stoneware still
+requires inputs, Physics and Destruction. Package products remain **4/12**
+and Examples **0/11**. A rendered ScenePlayer frame, retained main-actor
+callbacks, task lifetimes and a working SwiftUI app entry remain open.
+The FTLS compiler ran natively. No browser compiler, runtime imports or
+Shaker defaults changed.
+
+| Artifact | Raw bytes | gzip -6 bytes | Published gzip bytes |
+| --- | ---: | ---: | ---: |
+| Scene provider including probes | 13,871,035 | 4,034,291 | — |
+| Packaged index | 60,049 | 5,155 | — |
+| Reading room client | 2,832 | 1,228 | — |
+| Position edit client | 2,832 | 1,225 | — |
+| Shaker 0.76.1 Swift frontend | 104,382,754 | 34,740,623 | 34,740,643 |
+| Shaker 0.76.1 wasm-ld | 34,107,436 | 11,961,241 | 11,961,254 |
+| Shaker 0.76.1 standard SDK bundle | 153,473,601 | 38,265,234 | 38,265,245 |
+
+The same site archive excludes the optional scene SDK. The provider
+and index are shared costs. The table excludes the FTLS compiler and
+does not measure an end-to-end download saving.
+
+All 459 compiler tests and 11 inventory checks passed. Both Bazel
+suites and both correctness drivers passed. Of 90 differential tests,
+89 passed and one skipped because no corpus was supplied. A separate
+run of `applicationSources` matched all eleven SDK client files across
+both parsers. The Chromium and WasmKit regression checks passed.

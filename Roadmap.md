@@ -55,8 +55,11 @@ features visible in diagnostics and retain the working guest on a failed edit.
    preserves the original across two layer edits and checks both destruction
    orders and allocation balance. A [scoped callback trial](Tools/SDKProfile/README.md#scoped-sdk-callbacks)
    exercises nonescaping calls and captured values. The [SDK generator](Tools/SDKProfile/README.md#generate-sdk-families)
-   covers typed calls and reports refusals by module. Next compile Studio's
-   unchanged Reading room starter from the pinned Shaker checkout. Keep
+   covers typed calls and reports refusals by module. The [Studio trial](Tools/SDKProfile/README.md#compile-a-studio-starter)
+   compiles Reading room from pinned Shaker source and checks both full
+   trees against stock Swift. Next record the stock LivingRoom frame and
+   Isomer surface on WASI from the resolved Examples package. Review
+   stored main-actor closures before implementing retained poses. Keep
    ScenePlayer and the three full scene applications separate.
    Keep the standalone
    [leaf comparison](Tools/SDKLeaves/README.md) separate until the
