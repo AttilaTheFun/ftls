@@ -333,7 +333,6 @@ unowned files, such as a separate Editor.swift. The Worker includes
 compiling. Files belonging to an unselected target still have an owner.
 Grant text only for the selected targets.
 
-The browser Worker currently accepts one root per product.
 For the [browser Worker](Tools/BrowserWorker/README.md), give
 `FTLSCompiler` the same inputs in two calls. Use a stable copy of
 the manifest and the complete inventory at one edit.
@@ -354,12 +353,21 @@ if (selection) {
 Choose `library` for linked Wasm that exports root functions,
 `snapshot` for a SwiftUI executable or `command` for main.swift.
 The library returns a complete Wasm image. The returned selection
-repeats the four identity fields and gives `targets` in build order,
-root last. Each has `name`, direct `dependencies` and `paths`.
+repeats the four identity fields and gives `targets` in build order.
+Each has `name`, direct `dependencies` and `paths`. For multiple
+roots, `roots` lists the target names in declaration order, which
+can differ from build order. A single root defaults to the last target.
+
 Before granting any text, compare the entire selection with your
 approved graph. Supply only its paths, exactly once. The Worker
 checks the selection again. A file with changed text can still have
 the same path. The host owns the text and revision check.
+
+To defer reading files until the Worker validates the selection, pass
+a loader as the third argument to `compileProduct`. For example,
+`async paths => readApprovedFiles(paths)` must return one
+`{path, source}` per selected path. A disagreement about ordered
+roots, direct edges or membership stops the call before the loader runs.
 
 Optional compile settings are `{typeChecking: "explicit", fuel: 1000000}`.
 The other checking mode is `"fast"`. Library fuel resets on each

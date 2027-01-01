@@ -7224,3 +7224,20 @@ it at the Wasm export boundary.
 
 The focused library tests exercise shared dependencies, overlapping
 roots, name collisions, missing targets and invalidation.
+
+### Ordered library roots in the Worker
+
+The Worker checks a library's ordered roots, dependencies and target
+membership against its manifest before calling a deferred file loader.
+A single root can still be implicit. The loader receives only the selected
+paths. The host remains responsible for the source revision.
+
+In Chromium, MyApp and MyCLI compiled from the nine Shaker product
+selections. Both CreativeAlbum manifests now stop at package
+dependencies. The remaining five selections also give diagnostics.
+
+Together the library and Worker changes passed 376 compiler, eleven
+inventory and 89 differential tests. Both Bazel suites, the persistent
+worker, both correctness drivers, both Wasm package checks and the
+Chromium suite passed. WasmKit checked both screen revisions in
+fresh and reused instances.

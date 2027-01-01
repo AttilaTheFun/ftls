@@ -167,13 +167,17 @@ function productPacket(request) {
         check(typeChecking === "explicit" || typeChecking === "fast");
         if (options.fuel !== undefined) fuel = options.fuel;
         add(typeChecking);
-        header(selection, ["targets","platforms","unassignedPaths"]);
+        header(selection, ["targets","roots","platforms","unassignedPaths"]);
         list(selection.targets, 1, 8, target => {
             record(target, ["name","dependencies","paths"]);
             add(target.name);
             list(target.dependencies, 0, 7);
             list(target.paths, 1, 64);
         });
+        if (Object.hasOwn(selection, "roots")) {
+            add("roots");
+            list(selection.roots, 1, 8);
+        }
         list(files, 1, 64, file => {
             record(file, ["path","source"]);
             add(file.path);
@@ -211,6 +215,11 @@ function readSelection(bytes) {
     const version = Number(next()), identity = next(), product = next(), output = next();
     const targets = list(8, () => ({name:next(), dependencies:list(7), paths:list(64)}));
     const result = {version, identity, product, output, targets};
+    if (fields[i] === "roots") {
+        i++;
+        result.roots = list(8);
+        if (result.roots.length < 2 || output !== "library") throw Error("Invalid product root list");
+    }
     if (i < fields.length && fields[i] !== "unassigned") {
         result.platforms = list(2, () => ({name:next(), version:next()}));
     }
