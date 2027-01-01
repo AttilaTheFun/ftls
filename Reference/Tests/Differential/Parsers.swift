@@ -606,6 +606,40 @@ func rejection(_ source: String) {
     #expect(native == reference)
 }
 
+@Test func describedPODRecords() throws {
+    let file = SourceFile(name: "Segments.swift", source: """
+        struct SegmentSummary: CustomStringConvertible {
+            let active: Bool
+            let bounds: (low: Int, high: Int)
+            let length: Int
+            let gaps: Int
+            init?(words: [String], seen: [String], active: Bool, bounds: (Int, Int)) {
+                let found = Set(seen)
+                self.active = active
+                self.bounds = bounds
+                length = words.count
+                gaps = words.filter { !found.contains($0) }.count
+                guard active || gaps > 0 else { return nil }
+            }
+            var description: String {
+                let state = active ? "yes" : "no"
+                return "\\(state) \\(bounds.low) \\(bounds.high) \\(length) \\(gaps)"
+            }
+        }
+        public func segmentText(_ words: [String], _ seen: [String], _ valid: Bool) -> String {
+            guard let record = SegmentSummary(words: words, seen: seen, active: valid, bounds: (3, 9)) else { return "none" }
+            return record.description
+        }
+        """)
+    let module = NativeModule("Measurements", runtime: true)
+    let config = Configuration(typeChecking: .compatible)
+    let native = Compiler(configuration: config, module: module)
+    let reference = Compiler(configuration: config, parser: SwiftSyntaxParser(), module: module)
+    let actual = try native.compile(sources: [file], to: .arm64(.linux))
+    let expected = try reference.compile(sources: [file], to: .arm64(.linux))
+    #expect(actual.bytes == expected.bytes)
+}
+
 @Test func errorConformances() throws {
     let file = SourceFile(name: "Refusal.swift", source: """
         public struct Refusal: Error, Sendable, CustomStringConvertible {
@@ -778,6 +812,52 @@ func rejection(_ source: String) {
         }
         public func matchPosition(_ values: [String]) -> Int {
             values.dropFirst().firstIndex { $0 == "a" } ?? -1
+        }
+        private struct Coordinates {
+            let point: (x: Int, y: Int)
+            init(_ point: (Int, Int)) { self.point = point }
+        }
+        public func coordinateDifference(_ x: Int, _ y: Int) -> Int {
+            let location = Coordinates((x, y))
+            return location.point.y - location.point.x
+        }
+        func unnamedPair(_ first: String, _ second: String) -> (String, String) {
+            (first, second)
+        }
+        public func reversedPair(_ first: String, _ second: String) -> String {
+            let named: (start: String, end: String) = unnamedPair(first, second)
+            let plain: (String, String) = named
+            return named.end + plain.0
+        }
+        public func interveningCount(_ rows: [String], _ previous: [String]) -> Int {
+            let retained = Set(previous)
+            let last = rows.lastIndex { retained.contains($0) } ?? -1
+            return rows.prefix(last + 1).filter { !retained.contains($0) }.count
+        }
+        public func latestNonzero(_ values: [Int], _ n: Int) -> Int {
+            values.prefix(n).lastIndex(where: { $0 != 0 }) ?? -1
+        }
+        public func latestTail(_ values: [Int]) -> Int {
+            values.dropFirst().lastIndex { value in value < 0 } ?? -1
+        }
+        public func latestDivisor(_ values: [Int]) -> Int {
+            values.lastIndex { 88 / $0 == 11 } ?? -1
+        }
+        public func firstNonempty(_ values: [String], _ n: Int) -> String? {
+            values.prefix(n).first { !$0.isEmpty }
+        }
+        public func missingCount(_ values: [String], _ retained: [String]) -> Int {
+            let present = Set(retained)
+            return values.filter { !present.contains($0) }.count
+        }
+        public func membership(_ a: [String], _ b: [String], _ key: String) -> Int {
+            var values = Set(a)
+            let snapshot = values
+            values = Set(b)
+            if values == snapshot { return values.count }
+            if snapshot.contains(key) { return -1 }
+            if values.isEmpty { return -2 }
+            return Set(a + b).contains(key) ? -3 : -4
         }
         public func distinctString(_ values: [String]) -> Int { Set(values).count }
         public func distinctInt(_ values: [Int]) -> Int { Set(values).count }

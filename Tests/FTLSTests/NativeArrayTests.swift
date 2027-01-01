@@ -2,6 +2,42 @@ import Foundation
 import FTLS
 import Testing
 
+@Test func reverseAndBoundedPredicates() throws {
+    let source = """
+        public func interveningCount(_ rows: [String], _ previous: [String]) -> Int {
+            let retained = Set(previous)
+            let last = rows.lastIndex { retained.contains($0) } ?? -1
+            return rows.prefix(last + 1).filter { !retained.contains($0) }.count
+        }
+        public func latestNonzero(_ values: [Int], _ n: Int) -> Int {
+            values.prefix(n).lastIndex(where: { $0 != 0 }) ?? -1
+        }
+        public func latestTail(_ values: [Int]) -> Int {
+            values.dropFirst().lastIndex { value in value < 0 } ?? -1
+        }
+        public func latestDivisor(_ values: [Int]) -> Int {
+            values.lastIndex { 88 / $0 == 11 } ?? -1
+        }
+        public func firstNonempty(_ values: [String], _ n: Int) -> String? {
+            values.prefix(n).first { !$0.isEmpty }
+        }
+        """
+    for mode in [Configuration.TypeChecking.fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode), module: NativeModule("Lists", runtime: true))
+        _ = try compiler.compile(source, to: .arm64(.linux))
+        for invalid in [
+            "func f(_ a: [String]) -> Int { a.lastIndex { $0.count } ?? -1 }",
+            "func f(_ a: [Int]) -> Int { a.lastIndex { $0 == 0 } }",
+            "func f(_ a: [Int]) -> Int { a.prefix(true).filter { $0 > 0 }.count }",
+            "func f(_ a: [Int]) -> Int { a.prefix(limit: 1).filter { $0 > 0 }.count }",
+            "func f(_ a: [Int]) -> [Int] { a.prefix(1) }",
+            "func f(_ a: [Int]) -> Int { a.prefix(1).filter { $0 }.count }"
+        ] {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+        }
+    }
+}
+
 @Test func droppedArrayPredicates() throws {
     let source = """
         public func matchingPart(_ text: String, _ skip: Bool) -> Bool {
@@ -23,6 +59,47 @@ import Testing
         "func f(_ a: [Int]) -> Bool { a.dropFirst(2).contains { $0 == 0 } }"
     ] {
         #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+    }
+}
+
+@Test func localStringSets() throws {
+    let source = """
+        public func missingCount(_ values: [String], _ retained: [String]) -> Int {
+            let present = Set(retained)
+            return values.filter { !present.contains($0) }.count
+        }
+        public func membership(_ a: [String], _ b: [String], _ key: String) -> Int {
+            var values = Set(a)
+            let snapshot = values
+            values = Set(b)
+            if values == snapshot { return values.count }
+            if snapshot.contains(key) { return -1 }
+            if values.isEmpty { return -2 }
+            return Set(a + b).contains(key) ? -3 : -4
+        }
+        """
+    for mode in [Configuration.TypeChecking.fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode), module: NativeModule("Lists", runtime: true))
+        let bytes = try compiler.compile(source, to: .arm64(.linux))
+        let object = String(decoding: bytes, as: UTF8.self)
+        for operation in ["FromArray", "Copy", "Release", "Contains", "Count", "Equal"] {
+            #expect(object.contains("ftls1_string_set\(operation)\0"))
+        }
+        for invalid in [
+            "func f(_ Set: Int, _ a: [String]) -> Bool { Set(a).contains(\"x\") }",
+            "func f(_ a: [String]) -> Bool { Set(items: a).contains(\"x\") }",
+            "func f(_ a: [Int]) -> Bool { let s = Set(a); return s.contains(2) }",
+            "func f(_ a: [String]) -> Bool { Set(a).contains(2) }",
+            "func f(_ a: [String]) -> Bool { Set(a).contains(key: \"x\") }",
+            "func f(_ a: [String]) -> Bool { Set(a) == a }",
+            "func f(_ a: [String]) -> String { Set(a)[0] }",
+            "func f(_ a: [String]) -> [String] { Set(a) }",
+            "func f(_ a: [String]) -> Bool { let s = Set(a); return s.add(\"x\") }",
+            "func f() -> Bool { Set([]).isEmpty }",
+            "func Set(_ a: [String]) -> Int { 7 }\nfunc f(_ a: [String]) -> Bool { Set(a).contains(\"x\") }"
+        ] {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+        }
     }
 }
 

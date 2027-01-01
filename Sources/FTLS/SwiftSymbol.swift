@@ -371,6 +371,51 @@ public enum SwiftSymbol {
         return initializer.dropLast() + "cfA" + (position == 0 ? "" : String(position - 1)) + "_"
     }
 
+    static func integerPair(_ spelling: String, context: [String] = []) -> String? {
+        guard spelling.first == "(", spelling.last == ")" else { return nil }
+        let fields = spelling.dropFirst().dropLast().split(separator: ",", omittingEmptySubsequences: false)
+        guard fields.count == 2 else { return nil }
+        var words = Words()
+        for name in context where words.encode(name) == nil { return nil }
+        var parts: [String] = []
+        for field in fields {
+            if field == "Int" { parts.append("Si"); continue }
+            guard field.hasSuffix(":Int") else { return nil }
+            let label = String(field.dropLast(4))
+            guard isIdentifier(label), label != "_", let suffix = words.encode(label) else { return nil }
+            parts.append("Si" + suffix)
+        }
+        return parts.joined(separator: "_") + "t"
+    }
+
+    static func indirectInitializer(module: String, owner: String, labels: [String], types: [String]) -> String? {
+        var words = Words()
+        guard let parent = words.encode(module), let name = words.encode(owner) else { return nil }
+        var symbol = "$s" + parent + name + "V"
+        if labels.allSatisfy({ $0 == "_" }) { symbol += "y" }
+        else {
+            for label in labels {
+                if label == "_" { symbol += "_"; continue }
+                guard let field = words.encode(label) else { return nil }
+                symbol += field
+            }
+        }
+        // The nominal type and its Optional both enter the substitution
+        // table before the first argument. Tuples are never substituted.
+        var encoder = Types(words: words, next: words.seen.count + 2)
+        let direct = labels == ["_"] && types.first != "(Int,Int)"
+        for (i, type) in types.enumerated() {
+            if type == "(Int,Int)" {
+                guard encoder.append("Int") else { return nil }
+                encoder.tokens.append(.literal("_"))
+                guard encoder.append("Int") else { return nil }
+                encoder.tokens.append(.literal("t"))
+            } else if !encoder.append(type) { return nil }
+            if i == 0 && !direct { encoder.tokens.append(.literal("_")) }
+        }
+        return symbol + "ACSg" + encoder.render() + (direct ? "cfC" : "tcfC")
+    }
+
     static func recordInitializer(module: String, type: WordRecord) -> String? {
         var words = Words()
         guard let context = words.encode(module) else { return nil }
