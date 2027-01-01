@@ -338,11 +338,15 @@ guard in View extensions. The wildcard covers Wasm, so the
 Apple-only list still takes the first arm.
 
 The manifest is limited to 64 KiB and uses a fixed grammar. It can
-declare up to 32 products and 32 targets. Every target and every product
-must fit eight distinct modules including all roots and transitive
-dependencies, even when unselected. Source path lists allow 64 entries
-and resource copy rules allow 128 per target. Other lists hold up to
-eight entries.
+declare up to 32 products and 32 targets. A selection must fit eight
+distinct modules across all roots and transitive dependencies.
+`Manifest.products` lists the selectable products. Inspect
+`withheldTargets` and `withheldProducts` for the names and diagnostics
+of larger declarations. Asking for a withheld product returns its
+diagnostic before any source or resource reads. Missing dependencies,
+cycles, invalid ownership and duplicate names still invalidate the
+whole manifest. Source path lists allow 64 entries and resource copy
+rules allow 128 per target. Other lists hold up to eight entries.
 Names contain 1 to 128 ASCII letters, digits, underscores
 or hyphens. Use identifier components for module and folder names.
 The filename stem also allows a plus sign. Use up to 64 Swift paths including withheld files.

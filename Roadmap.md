@@ -41,8 +41,10 @@ features visible in diagnostics and retain the working guest on a failed edit.
    from manifests with up to 32 products and 32 targets. [Validate test
    dependencies on executables](Progress.md#allow-a-test-target-to-depend-on-an-executable).
    [Check geometry](Progress.md#check-sdk-geometry-in-package-snapshots)
-   through Foundation's CoreGraphics re-export. Next support package
-   dependencies resolved by the host. SDK archive linkage needs separate
+   through Foundation's CoreGraphics re-export. [Withhold oversized
+   products](Progress.md#withhold-only-oversized-products-and-targets)
+   while selecting smaller ones. Next support package dependencies
+   resolved by the host. SDK archive linkage needs separate
    verification. After host resolution and Shaker's 0.76 draft, select
    a test target independently and execute supported Swift Testing
    assertions in Wasm.
