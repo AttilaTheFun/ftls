@@ -7783,3 +7783,41 @@ differential tests. Both Bazel suites and both correctness drivers
 passed. The local Worker retained its previous results across all twelve
 template products and eleven examples. Notebook matched twelve native
 images and retained its screen after three invalid edits.
+
+### Link three prebuilt Swift functions in memory
+
+The [native trial](Tools/SDKLeaves/README.md) compiles an unchanged
+Swift client with FTLS and links three original Wasm bodies from the
+pinned CoreGraphics archive. It uses the actual Swift call signature
+inside a standalone guest. The client calls CGRect.contains(CGPoint),
+CGSizeEqualToSize and CGRect.offsetBy. Its harness exports flattened
+doubles, a Boolean result or four doubles. No host imports are needed.
+
+The offline tool uses stock Swift 6.4.2 and the published SDK to
+describe each call. It checks the object type, code and features,
+client IR, assembly and symbol graph. FTLS only accepts authenticated
+inputs from the host. It rejects code that needs relocation or unknown
+memory access. The indirect result requires a common final sequence
+of four writes, each at a distinct verified offset. Swift sret and
+used context or error lanes remain unsupported.
+
+The partial CoreGraphics index occupies 3,969 bytes raw and 1,083
+bytes with gzip level 6. The bodies occupy 249, 13 and 135 bytes.
+Each linked guest occupies 605 bytes. This excludes the compiler,
+the rest of the SDK and the Swift runtime. It provides no estimate
+of a complete application download.
+
+The stock client and the FTLS guest agreed on all 484 rows in Node,
+Chromium and WasmKit, on fresh and reused instances. Exchanging the
+two offset arguments also matched stock for all 484 rows, including
+all four binary64 output fields. The edit reused all three bodies and
+matched a fresh link. A stray brace left the prior guest intact.
+Restoring the source restored identical bytes.
+
+The experiment is internal and native only. No Worker integration,
+SDK grants, template results or application defaults changed.
+
+Fourteen focused tests passed. SwiftPM passed 439 compiler tests,
+11 inventory checks and 90 differential tests. Both Bazel suites
+and both correctness drivers passed. The Worker results stayed at
+4 of 12 template products and 0 of 11 Examples.

@@ -327,6 +327,14 @@ Only public scalar functions cross modules. Package-scoped access,
 resources, SDK binaries and macros are outside this API. Use the
 local package API for resource copies.
 
+### Native SDK linkage experiment
+
+[The private trial](Tools/SDKLeaves/README.md) links three functions
+from a pinned CoreGraphics Wasm archive into FTLS output. The stock
+compiler describes the SDK offline. The native FTLS compiler resolves
+the calls in memory. This experiment has no public package or Worker
+entry point. It does not enable any additional imports.
+
 ### SDK geometry in package snapshots
 
 The WASI package reader uses the module inventory for the supported
