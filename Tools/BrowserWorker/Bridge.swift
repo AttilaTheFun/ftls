@@ -45,6 +45,12 @@ public func compile(_ source: UnsafeMutablePointer<UInt8>, _ count: Int32,
             if batch { configuration.wasmFloatBatch = entry }
             else { plugins.append(entry) }
         }
+        if contractSize == -5 || contractSize == -6 {
+            var request = try ProductFields(bytes)
+            let result = try request.read(describe: contractSize == -5, fuel: fuel)
+            result.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
+            return 0
+        }
         if contractSize == -4 {
             let wasm = try compilePackage(bytes, fuel)
             wasm.withUnsafeBufferPointer { send($0.baseAddress!, Int32($0.count)) }
@@ -183,6 +189,88 @@ private func compilePackage(_ bytes: UnsafeBufferPointer<UInt8>, _ fuel: UInt32)
     let result = try current.session.compile()
     packageCache = current
     return result.bytes
+}
+
+// Product v1 uses one complete request. A description grants no files.
+// Compiling rechecks the current inventory against the supplied selection.
+private struct ProductFields {
+    typealias Session = WasmPackageSession
+    typealias Selection = Session.Selection
+    private var fields: ArraySlice<Substring>
+
+    init(_ bytes: UnsafeBufferPointer<UInt8>) throws {
+        guard bytes.count <= 524_288, let input = String(validating: bytes, as: UTF8.self) else {
+            throw ContractError.invalid
+        }
+        fields = input.split(separator: "\0", maxSplits: 512, omittingEmptySubsequences: false)[...]
+    }
+
+    private mutating func next(empty: Bool = false) throws -> String {
+        guard let field = fields.popFirst(), empty || !field.isEmpty, !field.utf8.contains(0) else {
+            throw ContractError.invalid
+        }
+        return String(field)
+    }
+
+    private mutating func count(_ range: ClosedRange<Int>) throws -> Int {
+        guard let n = Int(try next()), range.contains(n) else { throw ContractError.invalid }
+        return n
+    }
+
+    private mutating func list(_ range: ClosedRange<Int>) throws -> [String] {
+        var result = [String]()
+        for _ in 0..<(try count(range)) { result.append(try next()) }
+        return result
+    }
+
+    private mutating func header() throws -> (String, String, Session.Product.Kind) {
+        guard try next() == "1" else { throw ContractError.invalid }
+        let identity = try next(), name = try next()
+        switch try next() {
+        case "library": return (identity, name, .library)
+        case "snapshot": return (identity, name, .snapshotView)
+        default: throw ContractError.invalid
+        }
+    }
+
+    private mutating func expected() throws -> Selection {
+        let (identity, name, kind) = try header()
+        var targets = [Selection.Target]()
+        for _ in 0..<(try count(1...8)) {
+            try targets.append(.init(name: next(), dependencies: list(0...7), paths: list(1...64)))
+        }
+        guard let root = targets.last?.name else { throw ContractError.invalid }
+        return try Selection(product: .init(package: identity, name: name, target: root, kind: kind),
+                             targets: targets)
+    }
+
+    mutating func read(describe: Bool, fuel: UInt32) throws -> [UInt8] {
+        let (identity, name, kind) = try header()
+        let file = try SourceFile(name: "Package.swift", source: next(empty: true))
+        let description = try Session.Manifest(file, paths: list(1...64))
+        let selected = try description.selection(package: identity, product: name, kind: kind)
+        if describe {
+            guard fields.isEmpty else { throw ContractError.invalid }
+            var result = ["1", identity, name, kind == .library ? "library" : "snapshot",
+                          String(selected.targets.count)]
+            for target in selected.targets {
+                result += [target.name, String(target.dependencies.count)] + target.dependencies
+                result += [String(target.paths.count)] + target.paths
+            }
+            return Array(result.joined(separator: "\0").utf8)
+        }
+        guard let mode = Configuration.TypeChecking(rawValue: try next()),
+              mode == .explicit || mode == .fast else { throw ContractError.invalid }
+        let prior = try expected()
+        var files = [SourceFile]()
+        for _ in 0..<(try count(1...64)) {
+            try files.append(.init(name: next(), source: next(empty: true)))
+        }
+        guard fields.isEmpty else { throw ContractError.invalid }
+        let settings = Configuration(typeChecking: mode, wasmFuel: fuel, wasmFuelPerCall: kind == .library)
+        var session = try selected.makeSession(sources: files, matching: prior, configuration: settings)
+        return try session.compile().bytes
+    }
 }
 
 @_extern(wasm, module: "ftls", name: "output")
