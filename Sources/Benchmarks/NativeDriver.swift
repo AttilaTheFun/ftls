@@ -2449,8 +2449,75 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
                         path("stock/Model.o"), "-o", path("equality")])
         guard try run([path("equality")]) == "record equality" else { throw Failure("record equality ABI") }
     }
+    try verifyImportedTag(dir, driver)
     print("Packed Bool pair checks passed")
 }
+
+private func verifyImportedTag(_ dir: URL, _ driver: String) throws {
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    try """
+        public struct Ticket: Codable, Hashable, Sendable {
+            public enum Phase: String, Codable, Sendable { case opened, closed = "finished" }
+            public var title: String
+            public var phase: Phase
+            public init(title: String, phase: Phase) { self.title = title; self.phase = phase }
+        }
+        """.write(toFile: path("Values.swift"), atomically: true, encoding: .utf8)
+    try """
+        import Values
+        public struct Match: Sendable, Equatable {
+            public let group: String
+            public let key: String
+            public let phase: Ticket.Phase
+            public let label: String
+            public init(group: String, key: String, phase: Ticket.Phase, label: String) {
+                self.group = group; self.key = key; self.phase = phase; self.label = label
+            }
+        }
+        """.write(toFile: path("Matches.swift"), atomically: true, encoding: .utf8)
+    try #"""
+        import Values
+        import Matches
+        @inline(never) func equal<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
+        @inline(never) func make(_ phase: Ticket.Phase, _ label: String) -> Match {
+            Match(group: "team", key: "42", phase: phase, label: label)
+        }
+        precondition(MemoryLayout<Match>.offset(of: \.phase) == 32)
+        precondition(MemoryLayout<Match>.offset(of: \.label) == 40)
+        for i in 0..<1024 {
+            let text = String(repeating: "résumé 🦋", count: i % 19)
+            let item = make(.closed, text)
+            precondition(item.label == text && item.phase.rawValue == "finished")
+            precondition(equal(item, make(.closed, text)) && !equal(item, make(.opened, text)))
+            precondition(item == make(.closed, text) && item != make(.opened, text))
+            let field = Array(Mirror(reflecting: item).children)[2]
+            precondition(field.label == "phase" && field.value as? Ticket.Phase == .closed)
+        }
+        print("imported tag")
+        """#.write(toFile: path("Consumer.swift"), atomically: true, encoding: .utf8)
+    for name in ["Values", "Matches"] {
+        let args = ["-parse-as-library", "-swift-version", "6", "-module-name", name, "-c", path(name + ".swift")]
+        let stock = path("stock/" + name)
+        let fast = path("fast/" + name)
+        try run(["swiftc", "-I", path("stock")] + args + ["-emit-module", "-emit-module-path",
+                                                          stock + ".swiftmodule", "-o", stock + ".o"])
+        let imports = name == "Values" ? [] : ["--ftls-import", path("fast/Values.ftlsmodule")]
+        try run([driver, "--compatible", "--ftls-runtime"] + args + imports + [
+            "-emit-module-path", fast + ".ftlsmodule", "-emit-module-interface-path",
+            fast + ".swiftinterface", "-o", fast + ".o"])
+        try run(["swiftc", "-frontend", "-compile-module-from-interface", fast + ".swiftinterface",
+                 "-module-name", name, "-I", path("fast"), "-o", fast + ".swiftmodule"])
+    }
+    for (headers, values, matches) in [("stock", "fast", "fast"), ("fast", "stock", "stock"),
+                                      ("stock", "stock", "fast"), ("fast", "fast", "stock")] {
+        try linkNative(["swiftc", "-O", "-swift-version", "6", "-I", path(headers), path("Consumer.swift"),
+                        path(values + "/Values.o"), path(matches + "/Matches.o"), path("Support.o"),
+                        "-o", path("client")])
+        guard try run([path("client")]) == "imported tag" else { throw Failure("imported enum ABI") }
+    }
+    print("Imported nested enum checks passed")
+}
+
 
 // Each optional BundlePart contributes presence and three String pairs.
 // Vary the Double? count so the last lane belongs to the last String.

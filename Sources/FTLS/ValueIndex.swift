@@ -345,6 +345,9 @@ struct ValueIndex: Sendable {
                 externalTags[owner.name + "." + tag.name] = tag
             }
         }
+        // A nested enum retains the declaring module even though the
+        // use site spells only Parent.Kind. Import visibility is per file.
+        let visibleTags = Self.recordTags(trees, module: module, local: externalTags)
         // Resolve nested records to a fixed point before validating any
         // custom decoders. The source order need not follow dependencies.
         if let module, runtime, target == .arm64(.linux), !module.enumBodies {
@@ -354,7 +357,7 @@ struct ValueIndex: Sendable {
                 for tree in trees {
                     for record in tree.records where wordRecords[record.name] == nil {
                         if let type = WordRecord.candidate(record, in: tree, module: module.name, wrappers: wrappers,
-                                                           enums: externalTags, children: wordRecords) {
+                                                           enums: visibleTags[tree.file.name] ?? externalTags, children: wordRecords) {
                             wordRecords[record.name] = type
                             changed = true
                         }
@@ -754,6 +757,19 @@ struct ValueIndex: Sendable {
                     throw tree.file.error(Int(tree[node].offset), "expected a unique compatible module '\(name)'")
                 }
                 try dependency.validate()
+                // A saved importing interface is not evidence of the
+                // provider's current case order. Check the defining layout.
+                for record in dependency.wordRecords ?? [] {
+                    for tag in record.tags {
+                        guard let origin = tag.definingModule else { continue }
+                        let providers = module?.dependencies.filter { $0.name == origin } ?? []
+                        guard providers.count == 1, let provider = providers.first,
+                              provider.platform == dependency.platform, tag.matches(provider) else {
+                            throw tree.file.error(Int(tree[node].offset), "incompatible or missing enum '\(origin).\(tag.name)'")
+                        }
+                        try provider.validate()
+                    }
+                }
                 for item in dependency.exports {
                     if let origins = item.classModules,
                        !origins.allSatisfy({ classes[$0.key]?.module == $0.value }) {
@@ -778,6 +794,39 @@ struct ValueIndex: Sendable {
             sharedPlan = view.plan?.bytes
             snapshot = view.snapshot
         }
+    }
+
+    private static func recordTags(_ trees: [FileTree], module: NativeModule?,
+                                   local: [String: WordRecord.Nested]) -> [String: [String: WordRecord.Nested]] {
+        guard let module, module.dependencies.contains(where: { $0.wordRecords != nil }) else { return [:] }
+        var shadowed = Set<String>()
+        for tree in trees {
+            shadowed.formUnion(tree.records.map(\.name))
+            shadowed.formUnion(tree.rootClasses.map(\.name))
+            shadowed.formUnion(tree.protocols.map(\.name))
+            shadowed.formUnion(tree.enumerations.map(tree.text))
+            shadowed.formUnion(tree.aliases.map(tree.text))
+        }
+        var result = [String: [String: WordRecord.Nested]]()
+        for tree in trees where !tree.records.isEmpty {
+            let imports = Set(tree.moduleImports.map(tree.text))
+            let visible = module.dependencies.filter { imports.contains($0.name) }
+            var tags = local
+            for dependency in visible {
+                guard !shadowed.contains(dependency.name) else { continue }
+                for owner in dependency.wordRecords ?? [] where owner.parentName == nil && !owner.tags.isEmpty {
+                    guard !shadowed.contains(owner.name),
+                          !visible.contains(where: { $0.name != dependency.name && $0.declaresType(owner.name) })
+                    else { continue }
+                    for var tag in owner.tags where tag.importable {
+                        tag.definingModule = dependency.name
+                        tags[owner.name + "." + tag.name] = tag
+                    }
+                }
+            }
+            result[tree.file.name] = tags
+        }
+        return result
     }
 
     private mutating func indexClassEntries(_ trees: [FileTree], _ module: NativeModule) throws {
@@ -1038,6 +1087,15 @@ struct ValueIndex: Sendable {
         return .scalar(scalar, try tree.literal(value, scalar, negative: negative, target: target).1)
     }
 
+    // Only a validated stored property and its initializer may use the
+    // opaque imported tag. Keep it out of module-wide type and case lookup.
+    private func importedTag(_ name: String, owner: String, file: String) -> ValueType? {
+        guard let record = wordRecords[owner], records[owner]?.0.file.name == file,
+              let tag = record.tags.first(where: { $0.name == name }),
+              let origin = tag.definingModule else { return nil }
+        return .record("$import." + origin + "." + name)
+    }
+
     private mutating func layout(_ name: String, path: [String]) throws {
         let type = ValueType.record(name)
         guard layouts[type] == nil else { return }
@@ -1123,7 +1181,9 @@ struct ValueIndex: Sendable {
                 }
             }
             let file = tree.privateNominals.contains(record.name) ? tree.file.name : nil
-            guard let fieldType = resolve(spelling, owner: type, file: file), fieldType != .void,
+            let tag = importedTag(spelling, owner: name, file: tree.file.name)
+            if let tag { layouts[tag] = Layout(lanes: [.i32], memberwise: false, equatable: true) }
+            guard let fieldType = tag ?? resolve(spelling, owner: type, file: file), fieldType != .void,
                   !layout.fields.contains(where: { $0.name == fieldName }) else {
                 throw tree.file.error(Int(tree[id].offset), "invalid or duplicate field '\(fieldName): \(spelling)'")
             }
@@ -1511,6 +1571,9 @@ struct ValueIndex: Sendable {
             let name = tree.text(parts.first!)
             if decoder { return Parameter(label: "from", type: .string, defaultValue: nil) }
             var resolved = resolve(name, owner: owner, file: classes[name] == nil ? scope : tree.file.name)
+            if resolved == nil, fn.kind == .initializer {
+                resolved = importedTag(name, owner: fn.owner, file: tree.file.name)
+            }
             // Internal calls borrow materialized slice or character lanes.
             // The public failable initializer has a separate ABI conversion.
             if resolved == nil, runtime {

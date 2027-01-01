@@ -6443,3 +6443,36 @@ The new [sign-in check](Tools/VisorSignIn.swift) requires the exact
 alert, optionally preceded only by the known underlying chat. It
 accepted 20 archived launches and refused nine invalid inputs,
 including reversed order, a third screen and a missing alert.
+
+### Linked MessageHit
+
+A stored field can use a nested enum from a separately compiled
+record. Keep the defining module in the imported layout, symbol
+and reflection metadata. Check file visibility, name shadowing
+and the provider's case order before using a saved interface.
+The stock comparison exercises 16 client and provider combinations
+with 4,096 values each.
+
+At Visor `a382febf` on Linux ARM64, MessageHit stores
+`TranscriptEntry.Role` from VisorProtocol between String fields.
+MessageCache now has four FTLS sources out of ten. The mixed
+VisorHeadless link moved from 162 to 163 implementations (one
+synthesized) and four descriptor-only files out of 348. Stock Swift
+emitted all nine binary modules and linked the application.
+
+Both MemoryStorage and SQLiteStorage call the FTLS initializer.
+All 14 strong definitions matched the stock program. The link had
+no separate MessageHit primary or MessageCache archive. The rebuild
+matched all 186 application object hashes and both executable hashes.
+
+All 18 first screens matched in the build with temporary interface
+caches. The same executables previously had one different first
+screen. Chat showed the approval label only on stock at first.
+Both builds reached that state. The settled comparisons matched
+all 18 fixtures including 12 named phases on both runs.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 317 compiler, ten inventory and 81 differential tests.
+The parsers agreed on all 167 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.

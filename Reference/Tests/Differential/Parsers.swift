@@ -2461,3 +2461,43 @@ func applicationSources() throws {
     let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
     #expect(native == reference)
 }
+
+@Test func storedEnumFromAnotherModule() throws {
+    let provider = """
+        public struct Door: Codable, Hashable, Sendable {
+            public enum Position: String, Codable, Sendable { case open, shut = "closed" }
+            public var id: String
+            public var state: Position
+            public init(id: String, state: Position) { self.id = id; self.state = state }
+        }
+        """
+    let use = """
+        import Sensors
+        public struct Reading: Equatable, Sendable {
+            public let source: String
+            public let room: String
+            public let state: Door.Position
+            public let label: String
+            public init(source: String, room: String, state: Door.Position, label: String) {
+                self.source = source; self.room = room; self.state = state; self.label = label
+            }
+        }
+        """
+    let input = SourceFile(name: "Reading.swift", source: use)
+    #expect(try snapshot(NativeParser().parse(input)) == snapshot(SwiftSyntaxParser().parse(input)))
+    var results = [[UInt8]]()
+    for parser in [NativeParser() as any SourceParser, SwiftSyntaxParser()] {
+        let module = NativeModule("Sensors", runtime: true)
+        var session = Compiler(parser: parser, module: module).makeSession()
+        session.update(SourceFile(name: "Door.swift", source: provider))
+        _ = try session.compile(to: .arm64(.linux))
+        let interface = session.moduleInterface
+        let dependency = try #require(interface)
+        let client = NativeModule("Readings", dependencies: [dependency], runtime: true)
+        let compiler = Compiler(parser: parser, module: client)
+        results.append(try compiler.compile(use, to: .arm64(.linux)))
+        let missing = use.replacingOccurrences(of: "import Sensors", with: "")
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(missing, to: .arm64(.linux)) }
+    }
+    #expect(results.first == results.last)
+}

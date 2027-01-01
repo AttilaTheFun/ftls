@@ -581,6 +581,16 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [MessageHit build](../Progress.md#linked-messagehit) at
+`a382febf`, apply the whole protocol and services overlay with
+`--mixed-client --mixed-cache --mixed-ui`. The cache action owns
+SourceNode, SourceState, SyncState and MessageHit together.
+Verify the MessageHit initializer calls in the stock MemoryStorage
+and SQLiteStorage primary objects. Compare the FTLS definitions
+with both executables. Reject a separate MessageHit object or a
+cache archive in the mixed link. The older revisions below keep
+the three-file cache selection.
+
 For all 126 VisorProtocol files use a clean disposable checkout at
 `9087f9d6393a58445e96975a73317c3e080135f8`. The earlier VisorClient pin
 still selects 123 protocol files. The two extra flags are cumulative.

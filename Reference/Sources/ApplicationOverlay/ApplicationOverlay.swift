@@ -607,7 +607,7 @@ private struct Overlay {
             """ + "\n" + original[deps.lowerBound...]
     }
 
-    mutating func mixedCache() throws {
+    mutating func mixedCache(includeHit: Bool) throws {
         let path = "libraries/message_cache/BUILD.bazel"
         let original = try read(path)
         guard original.contains(#"module_name = "MessageCache""#),
@@ -615,15 +615,16 @@ private struct Overlay {
               original.hasSuffix("    ],\n)\n") else {
             throw ValidationError("unexpected MessageCache build rule")
         }
+        var values = ["SourceNode", "SourceState", "SyncState"]
+        if includeHit { values.append("MessageHit") }
+        let paths = values.sorted().map { "\"Sources/\($0).swift\"," }.joined(separator: "\n    ")
         changes[path] = """
             load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
 
             package(default_visibility = ["//visibility:public"])
 
             VALUES = [
-                "Sources/SourceNode.swift",
-                "Sources/SourceState.swift",
-                "Sources/SyncState.swift",
+                \(paths)
             ]
 
             ftls_mixed_library(
@@ -904,7 +905,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Option(help: "Disposable clean checkout of the pinned app revision.") var checkout: String
     @Option(help: "Path to the FTLS checkout.") var ftls: String
     @Flag(help: "Compile VisorUI session selection and String trimming alongside --mixed-cache.") var mixedUI = false
-    @Flag(help: "Include three MessageCache files alongside --mixed-client.") var mixedCache = false
+    @Flag(help: "Compile the pinned MessageCache subset alongside --mixed-client.") var mixedCache = false
     @Flag(help: "Compile the pinned VisorClient subset with FTLS alongside --whole-services or --mixed-services.") var mixedClient = false
     @Flag(help: "Compile the complete pinned Linux VisorServices target with FTLS.") var wholeServices = false
     @Flag(help: "Compile fifteen VisorServices implementations and four protocol-only files alongside --whole-protocol.") var mixedServices = false
@@ -990,8 +991,9 @@ struct ApplicationOverlay: ParsableCommand {
             }
             if mixedCache {
                 try verifyInputs("libraries/message_cache/Sources", count: 10)
-                try overlay.mixedCache()
-                print("MessageCache implementations split between FTLS (3) and official Swift (7).")
+                let cacheCount = revision == boxes ? 4 : 3
+                try overlay.mixedCache(includeHit: revision == boxes)
+                print("MessageCache implementations split between FTLS (\(cacheCount)) and official Swift (\(10 - cacheCount)).")
             }
             if mixedClient {
                 try verifyInputs("libraries/visor_client/Sources", count: 69)
