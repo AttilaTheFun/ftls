@@ -3,7 +3,7 @@ import ShakerGeometry
 
 // Test-only observer. Both the separately compiled stock caller and the
 // client host compare the same public fields without reading representation.
-private func word(_ m: borrowing Material, _ i: Int32) -> UInt32 {
+func word(_ m: borrowing Material, _ i: Int32) -> UInt32 {
     switch i {
     case 0: return UInt32(m.name.utf8.count)
     case 1: return UInt32(m.layers.count)
@@ -36,13 +36,15 @@ private func word(_ m: borrowing Material, _ i: Int32) -> UInt32 {
     }
 }
 
-private func seed(_ long: Int32) -> Material {
+func seed(_ long: Int32) -> Material {
     var value = Material.walnut
     if long != 0 { value.name = String(repeating: "oak🍂", count: 8) }
     return value
 }
 
-#if STOCK
+#if CALLBACK_CONTROL
+// The stock callback caller supplies control.
+#elseif STOCK
 #if COAT
 @_cdecl("control")
 public func control(_ long: Int32, _ depth: Int32, _ first: Float, _ second: Float, _ i: Int32) -> UInt32 {

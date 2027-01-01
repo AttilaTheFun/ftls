@@ -155,7 +155,25 @@ func encode<T: Encodable>(_ value: T) throws -> [UInt8] {
     return Array(try encoder.encode(value))
 }
 
-func prepare(_ directory: String, _ bytes: [UInt8], owned: Bool) throws -> Index {
+func callbackIndex() throws -> Index.Callbacks {
+    let graph = try JSONDecoder().decode(Graph.self, from: Data(read("graphs/CallbackProbe.symbols.json")))
+    guard graph.module.name == "CallbackProbe" else { throw Failure.base }
+    let calls = try graph.symbols.map { symbol -> Index.Callbacks.Call in
+        guard symbol.kind.identifier == "swift.func", symbol.pathComponents.count == 1,
+              let path = symbol.pathComponents.first, path.hasSuffix("(_:)"),
+              let fragments = symbol.declarationFragments,
+              fragments.filter({ $0.kind == "typeIdentifier" }).map(\.preciseIdentifier)
+                == ["s:11ShakerScene4NodeV", "s:11ShakerScene4NodeV"] else { throw Failure.base }
+        let name = String(path.dropLast(4))
+        let adapter = ["once", "zero", "twice"].contains(name) ? "probe_" + name : nil
+        return .init(name: name, id: symbol.identifier.precise,
+                     declaration: fragments.map(\.spelling).joined(), adapter: adapter)
+    }
+    return .init(module: graph.module.name, calls: calls.sorted { $0.id < $1.id },
+                 leaf: "probe_leaf", drop: "probe_drop", resultStride: 4)
+}
+
+func prepare(_ directory: String, _ bytes: [UInt8], owned: Bool, callbacks: Bool) throws -> Index {
     let source = try read(directory + (owned ? "/Static.json" : "/Declarations.json"))
     let d = try JSONDecoder().decode(Declarations.self, from: Data(source))
     guard owned == (d.owned != nil) else { throw Failure.base }
@@ -164,11 +182,11 @@ func prepare(_ directory: String, _ bytes: [UInt8], owned: Bool) throws -> Index
     let graph = try JSONDecoder().decode(Graph.self, from: Data(read("graphs/\(d.module).symbols.json")))
     try graph.checkStatics(d)
     let page = 65536
-    let index = Index(target: d.target, language: d.language, abi: d.abi, module: d.module,
+    let index = Index(target: d.target, language: d.language, abi: callbacks ? "swift-wasm-callback-v1" : d.abi, module: d.module,
         baseSHA256: try sha256(bytes), memory: base.memoryName, table: base.tableName,
         pages: base.pages, maximumPages: base.maximumPages, tableStart: base.tableStart,
         dataStart: base.pages * page, dataBytes: page, layouts: d.layouts, declarations: d.declarations,
-        families: try graph.families(d), owned: d.owned)
+        families: try graph.families(d), owned: d.owned, callbacks: callbacks ? try callbackIndex() : nil)
     try write(encode(index), "profile.json")
     return index
 }
@@ -178,6 +196,36 @@ struct Report: Encodable {
     let functions: [String]
     let start, end, tableStart: Int
     let borrowedInput: Int?
+    var tableEnd: Int?
+}
+
+func checkCallbacks(_ profile: SDKProfile) throws {
+    let index = profile.index
+    let range = index.dataStart..<(index.dataStart + index.dataBytes)
+    for (name, expected) in [("escaping", "@escaping"), ("delayed", "@autoclosure"),
+                             ("concurrent", "@Sendable"), ("suspended", "async"), ("throwing", "throws")] {
+        do {
+            _ = try profile.scopedCalls([name])
+            throw Failure.expectedDiagnostic
+        } catch SDKProfile.Failure.invalid(let reason) where reason == "\(name): \(expected)" {
+            print("refused", reason)
+        }
+    }
+    let probes = [("Zero", ["zero"]), ("Once", ["once"]), ("Twice", ["twice"]),
+                  ("Nested", ["once", "twice"]), ("Limit", Array(repeating: "once", count: 8)),
+                  ("Exhaust", Array(repeating: "twice", count: 6))]
+    for (name, chain) in probes {
+        let candidate = try profile.scopedCalls(chain)
+        let c = candidate.client
+        try candidate.validate(c, reserved: range, tableStart: index.tableStart)
+        let report = Report(profile: c.profile, digest: try sha256(c.bytes), entry: c.entry,
+            memory: c.memory, functions: c.functions.map(\.symbol),
+            start: c.data.lowerBound, end: c.data.upperBound, tableStart: c.table.lowerBound,
+            borrowedInput: c.borrowedInput, tableEnd: c.table.upperBound)
+        try write(c.bytes, name + ".wasm")
+        try write(encode(report), name + ".bindings")
+        print(name, c.bytes.count, report.digest)
+    }
 }
 
 func compare(_ profile: SDKProfile, _ directory: String) throws {
@@ -221,9 +269,10 @@ func run() throws {
     let args = CommandLine.arguments
     guard args.count == 3 || args.count == 4 else { throw Failure.usage }
     let bytes = try read("build.wasm")
-    let packaging = args[1] == "prepare" || args[1] == "prepare-static"
+    let callbacks = args[1] == "prepare-callbacks"
+    let packaging = args[1] == "prepare" || args[1] == "prepare-static" || callbacks
     guard packaging ? args.count == 3 : args.count == 4 && args[1] == "check" else { throw Failure.usage }
-    if packaging { _ = try prepare(args[2], bytes, owned: args[1] == "prepare-static") }
+    if packaging { _ = try prepare(args[2], bytes, owned: args[1] != "prepare", callbacks: callbacks) }
     let encoded = try read("profile.json")
     let index = try JSONDecoder().decode(Index.self, from: Data(encoded))
     let pin = SDKProfile.Pin(target: index.target, language: index.language, abi: index.abi,
@@ -235,6 +284,7 @@ func run() throws {
         decode: { try JSONDecoder().decode(Index.self, from: Data($0)) },
         encode: encode, validateBase: validateBase)
     try compare(profile, args[2])
+    if index.callbacks != nil { try checkCallbacks(profile) }
 }
 
 do { try run() }

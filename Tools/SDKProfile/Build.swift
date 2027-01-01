@@ -12,9 +12,10 @@ let sdkHash = "889b89e160f46481feb08c51e62d373bd8610fded4ea6798c514edfb9f64cb3b"
 let modules = ["ShakerGeometry", "ShakerMaterials", "ShakerScene", "Furniture"]
 let fm = FileManager.default
 let root = fm.currentDirectoryPath + "/Tools/SDKProfile"
-let owned = CommandLine.arguments.count == 5 && CommandLine.arguments.last == "--static"
+let callbacks = CommandLine.arguments.last == "--callbacks"
+let owned = CommandLine.arguments.count == 5 && (callbacks || CommandLine.arguments.last == "--static")
 guard CommandLine.arguments.count == 4 || owned else {
-    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY [--static]")
+    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY [--static|--callbacks]")
 }
 let paths = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0).standardizedFileURL.path }
 let checkout = paths[0], archive = paths[1], work = paths[2]
@@ -134,13 +135,41 @@ if owned {
         """
     try source.write(toFile: "Operations.swift", atomically: true, encoding: .utf8)
     let observer = root + "/Samples/Inspect.swift"
-    try run(compile + ["-emit-object", "-module-name", "ValueOperations", "Operations.swift", observer,
-                       "-o", "Operations.o"])
-    let flags = exports + (operations + ["valueInfo", "inspect", "prepareInput"]).map { "--export=" + $0 }
-    try link(objects + ["Operations.o"], flags, "build.wasm")
+    var provider = objects + ["Operations.o"]
+    var sources = ["Operations.swift", observer]
+    var helpers = ["valueInfo", "inspect", "prepareInput"]
+    if callbacks {
+        let probe = root + "/Samples/CallbackProbe.swift"
+        let adapter = root + "/Samples/CallbackAdapter.swift"
+        try run(compile + ["-emit-module", "-emit-module-path", "modules/CallbackProbe.swiftmodule",
+            "-emit-object", "-module-name", "CallbackProbe", probe, "-o", "CallbackProbe.o"])
+        try run(["swift-symbolgraph-extract", "-target", target, "-sdk", sdk + "/WASI.sdk",
+                 "-resource-dir", lib + "/swift_static", "-Xcc", "-D_WASI_EMULATED_SIGNAL",
+                 "-module-cache-path", work + "/cache", "-I", work + "/modules",
+                 "-module-name", "CallbackProbe", "-minimum-access-level", "public", "-output-dir", "graphs"])
+        let audit = compile + ["-module-name", "ValueOperations", adapter, observer]
+        try run(audit + ["-emit-silgen", "-o", "Callbacks.sil"])
+        try run(audit + ["-S", "-o", "Callbacks.s"])
+        guard try String(contentsOfFile: "Callbacks.sil", encoding: .utf8)
+                .contains("@noescape @callee_guaranteed () -> @owned Array<Node>"),
+              try String(contentsOfFile: "Callbacks.s", encoding: .utf8)
+                .contains("call_indirect\t __indirect_function_table, (i32, i32) -> ()")
+        else { stop("review callback lowering") }
+        sources.append(adapter)
+        provider.append("CallbackProbe.o")
+        helpers += ["probe_zero", "probe_once", "probe_twice", "probe_leaf", "probe_read",
+                    "probe_drop", "probe_stride"]
+        try run(compile + ["-D", "CALLBACK_CONTROL", "-emit-object", "-module-name", "CallbackOracle",
+            root + "/Samples/CallbackStock.swift", observer, "-o", "CallbackStock.o"])
+        try link(["CallbackStock.o", "CallbackProbe.o"] + objects.prefix(3),
+                 ["--export=control"], "Callbacks.stock.wasm")
+    }
+    try run(compile + ["-emit-object", "-module-name", "ValueOperations"] + sources + ["-o", "Operations.o"])
+    let flags = exports + (operations + helpers).map { "--export=" + $0 }
+    try link(provider, flags, "build.wasm")
     try run(["clang", "--target=" + target, "-std=c23", "-Oz", "-nostdlib",
              "-c", root + "/Once.c", "-o", "Once.o"])
-    try link(objects + ["Operations.o", "Once.o"], flags + ["--wrap=swift_once", "--export=watch",
+    try link(provider + ["Once.o"], flags + ["--wrap=swift_once", "--export=watch",
              "--export=observed", "--export=initialized"], "counted.wasm")
 
     // Keep the symbol names only on the test image for the final call audit.
@@ -152,7 +181,7 @@ if owned {
     let ledger = flags.filter { $0 != "--export=malloc" && $0 != "--export=free" }
         + hooks.flatMap { ["--wrap=" + $0, "--export=__wrap_" + $0] }
         + counters.map { "--export=" + $0 }
-    try link(objects + ["Operations.o", "Allocations.o"], ledger, "ledger.wasm", keepNames: true)
+    try link(provider + ["Allocations.o"], ledger, "ledger.wasm", keepNames: true)
     for name in ["Walnut", "Oak", "Layer", "EditedLayer", "Coat"] {
         let object = name + ".o"
         let selection = name == "Coat" ? ["-D", "COAT"] :
