@@ -237,7 +237,7 @@ public struct WasmPackageSession: ~Copyable {
                 let copies = resources.filter { $0.copy.target == name }
                 guard !copies.isEmpty else { continue }
                 let sources = leaf.session.packageSources
-                guard try sources.contains(where: NativeParser.beginsWithFoundation) else { continue }
+                guard try sources.contains(where: NativeParser.importsFoundation) else { continue }
                 var input = WasmEnvironment(module: name, first: 0, imports: [:], snapshot: false, command: false)
                 input.isTextProvider = true
                 var measured = Metrics()
@@ -267,7 +267,8 @@ public struct WasmPackageSession: ~Copyable {
                 saved?.entries[name] = .init(edges: [], files: sources, resources: copies,
                                               environment: input, object: object)
             }
-            root.bindCommandOwners(Set(textModules.flatMap { $0.members.map(\.owner) }), configuration)
+            let owners = Dictionary(uniqueKeysWithValues: textModules.map { ($0.target, Set($0.members.map(\.owner))) })
+            root.bindCommandOwners(owners, configuration)
             if let cached = root.object?.command {
                 importCount = cached.importCount
             } else {
@@ -366,11 +367,11 @@ public struct WasmPackageSession: ~Copyable {
         var object: WasmObject?
         var filenames = [Substring: String]()
         var screen: ValueIndex?
-        private var commandOwners: Set<String> = []
+        private var commandOwners = [String: Set<String>]()
 
         /// A different set of type names changes whether a member used in
         /// print is a scalar expression or part of a String expression.
-        func bindCommandOwners(_ owners: Set<String>, _ configuration: Configuration) {
+        func bindCommandOwners(_ owners: [String: Set<String>], _ configuration: Configuration) {
             guard owners != commandOwners else { return }
             let files = session.packageSources
             let parser = ConditionalParser(NativeParser(commandTextOwners: owners), os: "WASI", architecture: "wasm32",

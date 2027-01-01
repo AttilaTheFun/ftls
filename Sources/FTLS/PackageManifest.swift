@@ -32,6 +32,9 @@ extension WasmPackageSession {
         /// All Swift files outside every declared target, including exclusions.
         /// Sorted for display. A host never grants their contents to a product.
         public let unassignedPaths: [String]
+        /// Non-Swift names outside every copy rule, in UTF-8 order.
+        /// Never read these files on behalf of a product.
+        public let unclaimedPaths: [String]
 
         public init(_ source: SourceFile, paths: [String]) throws {
             try self.init(source, paths: paths, withheldPaths: [], inventory: nil)
@@ -55,13 +58,14 @@ extension WasmPackageSession {
             guard !paths.isEmpty, paths.count <= 64 - withheldPaths.count else {
                 throw source.error(0, "expected 1 to 64 source paths")
             }
-            guard (inventory?.count ?? 0) <= 128 else {
-                throw source.error(0, "expected at most 128 resource files")
+            if let inventory, inventory.count > 1024 {
+                throw source.error(0, CopyInventory.excess(inventory))
             }
             var reader = ManifestReader(file: source, bytes: Array(source.source.utf8),
                                         withheld: withheldPaths, resources: inventory)
-            let (name, platforms, items, unassigned) = try reader.read(paths: paths + withheldPaths)
+            let (name, platforms, items, unassigned, unclaimed) = try reader.read(paths: paths + withheldPaths)
             unassignedPaths = unassigned
+            unclaimedPaths = unclaimed
             self.name = name
             self.platforms = platforms
             products = items
@@ -116,7 +120,7 @@ private struct ManifestReader {
     let resources: [String]?
     var cursor = 0
 
-    mutating func read(paths: [String]) throws -> (String, [Platform], [Item], [String]) {
+    mutating func read(paths: [String]) throws -> (String, [Platform], [Item], [String], [String]) {
         guard let lineEnd = bytes.firstIndex(of: 10),
               bytes[..<lineEnd].dropLast(lineEnd > 0 && bytes[lineEnd - 1] == 13 ? 1 : 0)
                 .elementsEqual("// swift-tools-version: 6.2".utf8) else {
@@ -173,8 +177,8 @@ private struct ManifestReader {
         try require(")")
         skip()
         guard cursor == bytes.count else { throw file.error(cursor, "unexpected text after Package declaration") }
-        let (graph, unused) = try assigned(modules, paths)
-        return (package, platforms, try resolve(modules, exports, graph), unused)
+        let (graph, unused, unclaimed) = try assigned(modules, paths)
+        return (package, platforms, try resolve(modules, exports, graph), unused, unclaimed)
     }
 
     mutating func platform() throws -> Platform {
@@ -376,7 +380,7 @@ private struct ManifestReader {
 
     /// Always resolve against the full, validated inventory. Each target
     /// has its own include and exclude sets. Disjoint owners may nest.
-    private func assigned(_ modules: [Module], _ paths: [String]) throws -> ([String: Module], [String]) {
+    private func assigned(_ modules: [Module], _ paths: [String]) throws -> ([String: Module], [String], [String]) {
         var graph = [String: Module]()
         var keys = Set<String>()
         for module in modules {
@@ -399,11 +403,17 @@ private struct ManifestReader {
                              "invalid or aliased inventory path '\(path)' for targets [\(names)]")
         }
         var copies = CopyInventory(paths: resources ?? [])
+        var listed = Set<[UInt8]>()
         for path in copies.paths {
-            do { _ = try inventory.register(path, resource: true) }
-            catch {
-                let name = String(decoding: path.utf8.prefix(1024), as: UTF8.self)
-                throw file.error(0, "invalid or aliased resource inventory path '\(name)'")
+            // Require only well-formed relative names in the inventory.
+            // Bundle spelling and alias checks apply exclusively to copies.
+            let bytes = path.utf8
+            guard !bytes.isEmpty, bytes.count <= 1024, !bytes.contains(0),
+                  !path.hasSuffix(".swift"),
+                  bytes.split(separator: 47, omittingEmptySubsequences: false).allSatisfy({
+                      !$0.isEmpty && !$0.elementsEqual(".".utf8) && !$0.elementsEqual("..".utf8)
+                  }), listed.insert(Array(bytes)).inserted else {
+                throw file.error(0, "expected distinct project-relative non-Swift file names")
             }
         }
         var claimed = [String: String]()
@@ -433,6 +443,8 @@ private struct ManifestReader {
             module.copies = try copies.assign(module.copyRoots, in: root, target: module.name,
                                               swift: paths, failure: failure)
             for copy in module.copies {
+                do { _ = try inventory.register(copy.path, resource: true) }
+                catch { throw failure(copy.path, "is an invalid or aliased resource path") }
                 for entry in module.exclude where under(copy.path, root == "." ? entry : root + "/" + entry) {
                     throw failure(copy.path, "is both copied and excluded")
                 }
@@ -455,10 +467,9 @@ private struct ManifestReader {
             catch let error as CompilerDiagnostic { throw failure(root, error.message) }
             graph[module.name] = module
         }
-        if let extra = copies.paths.first(where: { copies.owners[$0] == nil }) {
-            throw file.error(0, "resource '\(extra)' has no copy rule")
-        }
-        return (graph, paths.filter { claimed[$0] == nil }.sorted())
+        let unclaimed = copies.paths.filter { !copies.owners.keys.contains(Array($0.utf8)) }
+            .sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+        return (graph, paths.filter { claimed[$0] == nil }.sorted(), unclaimed)
     }
 
     func resolve(_ modules: [Module], _ exports: [Export], _ graph: [String: Module]) throws -> [Item] {

@@ -163,7 +163,7 @@ function productPacket(request) {
     if (Object.hasOwn(project, "withheldPaths") || Object.hasOwn(project, "resourcePaths")) {
         add("inventory");
         list(Object.hasOwn(project, "withheldPaths") ? project.withheldPaths : [], 0, 1);
-        list(Object.hasOwn(project, "resourcePaths") ? project.resourcePaths : [], 0, 128);
+        list(Object.hasOwn(project, "resourcePaths") ? project.resourcePaths : [], 0, 1024);
     }
     let fuel = 1000000;
     if (!describe) {
@@ -172,7 +172,7 @@ function productPacket(request) {
         check(typeChecking === "explicit" || typeChecking === "fast");
         if (options.fuel !== undefined) fuel = options.fuel;
         add(typeChecking);
-        header(selection, ["targets","roots","platforms","unassignedPaths","resources"]);
+        header(selection, ["targets","roots","platforms","unassignedPaths","unclaimedPaths","resources"]);
         list(selection.targets, 1, 8, target => {
             record(target, ["name","dependencies","paths"]);
             add(target.name);
@@ -198,6 +198,10 @@ function productPacket(request) {
         if (Object.hasOwn(selection, "unassignedPaths")) {
             add("unassigned");
             list(selection.unassignedPaths, 1, 64);
+        }
+        if (Object.hasOwn(selection, "unclaimedPaths")) {
+            add("unclaimed");
+            list(selection.unclaimedPaths, 1, 1024);
         }
     }
     const packet = new TextEncoder().encode(fields.join("\0"));
@@ -293,13 +297,18 @@ function readSelection(bytes) {
         result.roots = list(8);
         if (result.roots.length < 2 || output !== "library") throw Error("Invalid product root list");
     }
-    if (i < fields.length && fields[i] !== "unassigned" && fields[i] !== "copies") {
+    if (i < fields.length && !["unassigned","unclaimed","copies"].includes(fields[i])) {
         result.platforms = list(2, () => ({name:next(), version:next()}));
     }
     if (fields[i] === "unassigned") {
         i++;
         result.unassignedPaths = list(64);
         if (!result.unassignedPaths.length) throw Error("Empty unassigned path list");
+    }
+    if (fields[i] === "unclaimed") {
+        i++;
+        result.unclaimedPaths = list(1024);
+        if (!result.unclaimedPaths.length) throw Error("Empty unclaimed path list");
     }
     if (fields[i] === "copies") {
         i++;

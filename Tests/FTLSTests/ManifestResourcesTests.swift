@@ -70,7 +70,7 @@ private func read(_ text: String = package, _ resources: [String] = inventory, p
         let edited = package.replacingOccurrences(of: #"[.copy("Resources/Palette")]"#, with: clause)
         #expect(throws: CompilerDiagnostic.self) { try read(edited) }
     }
-    #expect(throws: CompilerDiagnostic.self) { try read(package, inventory + ["Unclaimed.png"]) }
+    #expect(try read(package, inventory + ["Unclaimed.png"]).unclaimedPaths == ["Unclaimed.png"])
     #expect(throws: CompilerDiagnostic.self) { try read(package, Array(inventory.dropLast())) }
     #expect(throws: CompilerDiagnostic.self) { try read(package, paths: inputs + ["Editor.swift"]) }
     #expect(throws: CompilerDiagnostic.self) { try read(package, withheld: ["Other.swift"]) }
@@ -112,5 +112,33 @@ private func read(_ text: String = package, _ resources: [String] = inventory, p
     for path in ["", ".", "..", "/x", "a//b", "a/./b", "a/../b", "a\u{0}", "Word.swift", "a/"] {
         let text = package.replacingOccurrences(of: "Resources/Palette", with: path)
         #expect(throws: CompilerDiagnostic.self) { try read(text) }
+    }
+}
+
+@Test func inventoryIsNotABundle() throws {
+    let extras = ["README.md", "LICENSE", ".gitignore", ".DS_Store", "Misc/Note:1", "Misc/A", "Misc/a",
+                  "Files/en.lproj/Other", "Café", "Cafe\u{301}"]
+    let order = extras.sorted { $0.utf8.lexicographicallyPrecedes($1.utf8) }
+    let local = try read(package, inventory + extras.reversed())
+    #expect(local.unclaimedPaths.map { Array($0.utf8) } == order.map { Array($0.utf8) })
+    #expect(try local.products[0].resources == read().products[0].resources)
+    #expect(try local.products[1].resources == read().products[1].resources)
+    for hidden in [".gitkeep", "Tints/.DS_Store"] {
+        let path = "Resources/Palette/" + hidden
+        do {
+            _ = try read(package, inventory + extras + [path])
+            Issue.record("silently dropped \(path)")
+        } catch let error as CompilerDiagnostic { #expect(error.message.contains(path)) }
+    }
+    let full = inventory + (inventory.count..<1024).map { ".build/\($0)" }
+    #expect(try read(package, full).unclaimedPaths.count == 1019)
+    do {
+        _ = try read(package, full + ["README.md"])
+        Issue.record("accepted 1,025 file names")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.message.contains("1025"))
+        #expect(error.message.contains("1024"))
+        #expect(error.message.contains(".build"))
+        #expect(error.message.contains("1019"))
     }
 }

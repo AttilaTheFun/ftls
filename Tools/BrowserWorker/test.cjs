@@ -820,6 +820,29 @@ struct Scoreboard: View {
                     check(limit.includes("128") && loaded === 0);
                     const hello = {target:"Rules",path,data:"SGVsbG8="};
                     const valid = {files,resources:[hello]};
+                    const misc = [".gitignore", "README", "README:1", "readme", "fr.lproj/Text", "é", "e\u0301"];
+                    const more = {...copied, resourcePaths:[...misc,path]};
+                    const all = await describe(more);
+                    check(all.unclaimedPaths.join() === [".gitignore","README","README:1","e\u0301",
+                        "fr.lproj/Text","readme","é"].join());
+                    const alias = structuredClone(all);
+                    alias.unclaimedPaths[3] = "é";
+                    await refuse(compiler.compileProduct(more,alias,grant));
+                    await refuse(compiler.compileProduct(more,plan,grant));
+                    check(!loaded);
+                    const names = Array.from({length:1023}, (_,i) => ".build/"+i);
+                    const inventoryProject = {...copied, resourcePaths:[path,...names]};
+                    const every = await describe(inventoryProject);
+                    check(every.unclaimedPaths.length === names.length);
+                    const withCopies = await compiler.compileProduct(inventoryProject,every,(swift,assets) => {
+                        check(swift.length === files.length && assets.length === 1 && assets[0].path === path);
+                        return valid;
+                    });
+                    check(withCopies.wasm && withCopies.resources.length === 1,withCopies.diagnostic);
+                    const excessive = await refuse(compiler.describeProduct({...inventoryProject,resourcePaths:[...inventoryProject.resourcePaths,"README"]}));
+                    check(excessive.includes("1025") && excessive.includes(".build") && excessive.includes("1023"));
+                    const hidden = path.replace("Message.txt",".DS_Store");
+                    check((await refuse(compiler.describeProduct({...more,resourcePaths:[path,hidden]}))).includes(hidden));
                     const result = await compiler.compileProduct(copied, plan, (sources, copies) => {
                         loaded++;
                         check(sources.join() === files.map(file => file.path).join());
@@ -1047,9 +1070,9 @@ struct Scoreboard: View {
                         '        return value\n    }\n}'}
                 ];
                 let active;
-                async function updateLabel(data, source = 'print(Title.label)') {
+                async function updateLabel(data, source = 'print(Title.label)', inputs = filesFor(source)) {
                     const candidate = await compiler.compileProduct(labels, labelSelection, {
-                        files:filesFor(source), resources:[{target:"Rules", path, data}]
+                        files:inputs, resources:[{target:"Rules", path, data}]
                     });
                     if (candidate.diagnostic) {
                         check(!candidate.wasm && !candidate.resources);
@@ -1083,6 +1106,17 @@ struct Scoreboard: View {
                 verifyLabel("VHdv","Two");
                 check(!await updateLabel("/w=="));
                 verifyLabel("/w==","Empty");
+                const local = filesFor("print(Title.label)");
+                local[1].source = "// Resource provider\nimport Swift\n" + local[1].source;
+                check(!await updateLabel("T25l",undefined,local));
+                verifyLabel("T25l","One");
+                local[0].source = "enum Title { static var label: Int { 7 } }\nprint(Title.label)";
+                check(!await updateLabel("T25l",undefined,local));
+                verifyLabel("T25l","7");
+                local[0].source = "import Rules\n" + local[0].source;
+                const conflict = await updateLabel("VHdv",undefined,local);
+                check(conflict.includes("Rules") && conflict.includes("Title"));
+                verifyLabel("T25l","7");
             } finally { compiler.close(); }
         }, project);
         console.log("Product descriptions, direct edges, linked library, snapshot edits and recovery passed.");

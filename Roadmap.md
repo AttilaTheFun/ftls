@@ -35,14 +35,16 @@ features visible in diagnostics and retain the working guest on a failed edit.
    [Compare copied products](Progress.md#check-copied-files-across-hosts)
    across hosts. [Check bundled text](Progress.md#check-computed-bundle-text)
    in a library. [Import the values](Progress.md#import-immutable-text-into-a-command)
-   in a command. Next separate a folder's inventory from its declared
-   copies before connecting the host.
+   in a command. [Report unclaimed files](Progress.md#separate-the-inventory-from-copied-files)
+   apart from the selected copies. Next make the checked String available
+   to a SwiftUI snapshot through a direct library import.
    Retire `TextChecker` once library code can pass String and optional
    values through ordinary calls. Resolve `Bundle.module.url` and
    `String(contentsOf:encoding:)` as imported functions over the
    immutable copies and compile them through the same path as other
-   calls. Until then, report unsupported getters at their source
-   location. Keep the current evaluator limited to its checked subset.
+   calls. [Locate unsupported getters](Progress.md#locate-unsupported-bundle-getters)
+   at the expression that stopped the checker. Keep the current
+   evaluator limited to its checked subset.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.
