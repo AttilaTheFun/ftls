@@ -101,6 +101,7 @@ public struct WasmPackageSession: ~Copyable {
     private let configuration: Configuration
     private var toolchain: ToolchainDigests?
     private var offered: DependencyCache?
+    var origins: [String: PackageOrigin] = [:]
 
     mutating func offer(_ cache: DependencyCache?, for digests: ToolchainDigests) {
         toolchain = digests
@@ -315,6 +316,7 @@ public struct WasmPackageSession: ~Copyable {
             let first = definitions.count + importCount
             var input = WasmEnvironment(module: name, first: first, imports: imports,
                                         snapshot: product.kind == .snapshotView, command: root && product.kind == .command)
+            input.origin = origins[name]
             if root { input.textModules = textModules }
             if root && product.kind == .snapshotView {
                 let (values, metrics) = try target.snapshot(input, configuration)
@@ -486,6 +488,7 @@ struct WasmEnvironment: Equatable, Sendable {
     let snapshot: Bool
     let command: Bool
     var isTextProvider = false
+    var origin: PackageOrigin?
     var textModules: [BundleTextModule] = []
 
     func resolve(_ trees: [FileTree], _ index: Index) throws -> ([WasmExport], [Int]) {
