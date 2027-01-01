@@ -534,6 +534,7 @@ public struct FileTree: Sendable {
     @_spi(PackageCommands) public enum CommandOutput: Sendable {
         case readLine(Int), input, otherwise, endRead, lineBreak
         case literal(NodeID)
+        case textProperty(NodeID)
         case integer(Int)
     }
     @_spi(PackageCommands) public internal(set) var commandOutput: [CommandOutput] = []

@@ -24,7 +24,7 @@ struct WasmCommand {
                 switch piece {
                 case .readLine: read = true
                 case .integer, .lineBreak: write = true
-                case .otherwise, .endRead, .literal, .input: break
+                case .otherwise, .endRead, .literal, .input, .textProperty: break
                 }
             }
         }
@@ -55,17 +55,38 @@ struct WasmCommand {
         }
 
         var remaining = Self.textLimit
+        let imported = Set(entry.moduleImports.map(entry.text))
+        let textModules = environment.textModules.filter { imported.contains($0.target) }
         let prefix = trees.prefix { $0.file.name != entry.file.name }.reduce(0) { $0 + $1.functions.count }
         var pending = 32, first = 32, copies = 0
         var pieces = [Range<Int>?]()
         for output in entry.commandOutput {
             // Keep neighboring literals together, including the newline.
-            if case .literal(let id) = output {
+            switch output {
+            case .textProperty(let id):
+                let offset = Int(entry[id].offset)
+                guard let base = entry.children(id).first else {
+                    throw entry.file.error(offset, "expected a text namespace")
+                }
+                let owner = entry.text(base), name = entry.text(id)
+                let matches = textModules.filter { $0.members.contains { $0.owner == owner } }
+                guard matches.count == 1, index.values?.overloads[owner] == nil,
+                      !imported.contains(owner),
+                      !imported.contains(where: { environment.imports[$0]?.contains { $0.name == owner } == true }),
+                      let member = matches[0].members.first(where: { $0.owner == owner && $0.name == name }) else {
+                    throw entry.file.error(offset, "expected one directly imported text property '\(owner).\(name)'")
+                }
+                guard member.bytes.count < remaining else { throw Self.limit(entry, offset) }
+                remaining -= member.bytes.count
+                text += member.bytes
+                continue
+            case .literal(let id):
                 let bytes = try entry.stringLiteralValue(id).utf8
                 guard bytes.count < remaining else { throw Self.limit(entry, Int(entry[id].offset)) }
                 remaining -= bytes.count
                 text += bytes
                 continue
+            default: break
             }
             if case .lineBreak = output {
                 guard remaining > 0 else { throw Self.limit(entry, 0) }
@@ -78,7 +99,7 @@ struct WasmCommand {
                 pending = end
             }
             switch output {
-            case .literal: break
+            case .literal, .textProperty: break
             case .lineBreak:
                 outputs.append(.line(pieces, fixed: end - first, copies: copies))
                 pieces = []

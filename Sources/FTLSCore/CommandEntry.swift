@@ -59,11 +59,17 @@ extension Parser {
               arguments.count == 1, let value = arguments.first, tree[value].kind != .argument else {
             throw tree.file.error(start, "expected print of one unlabeled Int or String")
         }
+        func importedText(_ id: NodeID, in tree: FileTree, owners: Set<String>) -> Bool {
+            guard tree[id].kind == .member, let base = tree.children(id).first,
+                  tree[base].kind == .reference, tree.text(base) != binding else { return false }
+            return owners.contains(tree.text(base))
+        }
         var pending = [value]
         var string = false
         while let id = pending.popLast() {
             let kind = tree[id].kind
-            if kind == .string || (kind == .reference && tree.text(id) == binding) {
+            if kind == .string || (kind == .reference && tree.text(id) == binding) ||
+                importedText(id, in: tree, owners: commandTextOwners) {
                 string = true
             } else if kind == .call && tree.text(id) == binding {
                 throw tree.file.error(Int(tree[id].offset), "cannot call a bound String")
@@ -76,6 +82,8 @@ extension Parser {
                 switch tree[id].kind {
                 case .string:
                     tree.commandOutput.append(.literal(id))
+                case .member where importedText(id, in: tree, owners: commandTextOwners):
+                    tree.commandOutput.append(.textProperty(id))
                 case .reference where tree.text(id) == binding:
                     tree.commandOutput.append(.input)
                 case .binary where tree.text(id) == "+":

@@ -2,8 +2,8 @@
 
 /// Checked text constants for a single immutable copy of one package
 /// target. Nothing in this representation is a host address or a URL.
-struct BundleTextModule: Sendable {
-    struct Member: Sendable {
+struct BundleTextModule: Sendable, Equatable {
+    struct Member: Sendable, Equatable {
         let owner: String
         let name: String
         let bytes: [UInt8]

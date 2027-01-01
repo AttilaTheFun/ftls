@@ -7313,3 +7313,46 @@ package checks passed. The SwiftPM and Bazel package transcripts
 were identical. Chromium passed the Worker checks. WasmKit agreed
 on the snapshot bytes in fresh and reset instances. Command imports,
 preview use and a standalone library export remain to be implemented.
+
+### Import immutable text into a command
+
+A package command can print a public static String from a directly
+imported library with copied resources. A library with no dependencies
+can provide checked immutable text. It contributes data to the image
+without allocating a function slot. The resource bytes take part in
+reuse checks. Edits to the source and the bundle activate together.
+
+Missing imports, shadowed names and oversized images are refused.
+A failed edit leaves the earlier image and its copies active. The
+snapshot consumer and a standalone String export remain separate work.
+
+In a private test the original Notebook package from Shaker's Toolkit
+template built MyCLI with its ProjectLibrary dependency. Six versions
+of Message.txt included invalid UTF-8, Unicode, an embedded zero,
+empty content and a restoration. Each ran with a name and with EOF
+in both explicit and fast modes. The private browser trial used the
+unchanged manifest, source and resource grants captured by Shaker's
+Swift folder code. It ran the terminal prompt in Chromium, changed only
+the message from Hello to Ciao and checked both responses. The host
+simulated the final revision check outside the editor.
+
+All 24 outputs agreed with Linux SwiftPM in Chromium, Node and WasmKit.
+The browser Worker produced twelve byte-identical command images
+compared with native FTLS. The isolated Shaker host retained a pending
+input prompt through an invalid source edit, cancellation and stale
+activation. The combined app and standalone library still stop at
+Greeting.swift line 3 with an enum diagnostic.
+
+In a separate package, two directly imported libraries each supplied
+Files/Tag.txt and a third exported an integer function. Chromium, Node
+and WasmKit matched SwiftPM on 20 outputs each. SwiftPM and the Worker
+both refused a missing import and an ambiguous name. Editing one copy
+reused the other two libraries. An unchanged rebuild reused all three.
+Fresh, incremental and browser images matched byte for byte. Renaming
+a namespace before fixing the caller preserved the previous image
+until both sides agreed.
+
+SwiftPM passed 393 compiler, eleven inventory and 89 differential
+tests. Both Bazel suites, the persistent worker, both correctness
+drivers and the Wasm package checks passed. Chromium and WasmKit
+also passed the independent snapshot checks.
