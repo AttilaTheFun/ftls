@@ -125,12 +125,99 @@ function encodePackage(project, checking) {
     return encode(fields);
 }
 
+// Product v1. Keep unknown fields and unsupported SwiftPM inputs visible
+// to the caller. Swift revalidates the graph, paths and byte budgets.
+function productPacket(request) {
+    const fields = [];
+    let length = 0;
+    function check(value) {
+        if (!value) throw Error("Invalid local Swift product request");
+    }
+    function record(object, names) {
+        check(object && Object.getPrototypeOf(object) === Object.prototype &&
+              Object.keys(object).every(name => names.includes(name)));
+    }
+    function add(value, empty = false) {
+        check(typeof value === "string" && (empty || value.length) &&
+              (length += value.length + 1) <= 524289 && !value.includes("\0") && value.isWellFormed());
+        fields.push(value);
+    }
+    function list(values, min, max, write = add) {
+        check(Array.isArray(values) && values.length >= min && values.length <= max);
+        check(Object.keys(values).length === values.length);
+        add(String(values.length));
+        for (const value of values) write(value);
+    }
+    const keys = ["version", "identity", "product", "output"];
+    function header(value, extra) {
+        record(value, [...keys, ...extra]);
+        check(value.version === 1 && (value.output === "library" || value.output === "snapshot"));
+        add("1"); add(value.identity); add(value.product); add(value.output);
+    }
+    const {project, describe, selection, files, options} = request;
+    check(typeof describe === "boolean");
+    record(request, describe ? ["project","describe"] : ["project","describe","selection","files","options"]);
+    header(project, ["manifest","paths"]);
+    add(project.manifest, true);
+    list(project.paths, 1, 64);
+    let fuel = 1000000;
+    if (!describe) {
+        record(options, ["typeChecking","fuel"]);
+        const {typeChecking = "explicit"} = options;
+        check(typeChecking === "explicit" || typeChecking === "fast");
+        if (options.fuel !== undefined) fuel = options.fuel;
+        add(typeChecking);
+        header(selection, ["targets"]);
+        list(selection.targets, 1, 8, target => {
+            record(target, ["name","dependencies","paths"]);
+            add(target.name);
+            list(target.dependencies, 0, 7);
+            list(target.paths, 1, 64);
+        });
+        list(files, 1, 64, file => {
+            record(file, ["path","source"]);
+            add(file.path);
+            add(file.source, true);
+        });
+    }
+    const packet = new TextEncoder().encode(fields.join("\0"));
+    check(packet.length <= 524288);
+    return {packet, fuel, mode:describe ? -5 : -6};
+}
+
+function readSelection(bytes) {
+    const fields = new TextDecoder("utf-8", {fatal:true}).decode(bytes).split("\0");
+    let i = 0;
+    function next() {
+        if (!fields[i]) throw Error("Incomplete product description");
+        return fields[i++];
+    }
+    function list(max, read = next) {
+        const n = Number(next());
+        if (!Number.isInteger(n) || n < 0 || n > max) throw Error("Invalid product description");
+        return Array.from({length:n}, () => read());
+    }
+    const version = Number(next()), identity = next(), product = next(), output = next();
+    const targets = list(8, () => ({name:next(), dependencies:list(7), paths:list(64)}));
+    if (version !== 1 || !targets.length || i !== fields.length) throw Error("Invalid product description");
+    return {version, identity, product, output, targets};
+}
+
 self.onmessage = ({data}) => {
     const {id, source, project, packageOptions, entry, modifiers, floatBatch = false, fuelPerCall = false,
            liveView = false, sharedView = false, fuel: sourceFuel} = typeof data === "string" ? {source: data} : data;
     let fuel = sourceFuel === undefined ? 1000000 : sourceFuel;
-    let packet;
-    if (project !== undefined || packageOptions !== undefined) {
+    let packet, mode = -4;
+    if (Object.hasOwn(data, "productRequest")) {
+        try {
+            if (Object.keys(data).some(key => key !== "id" && key !== "productRequest"))
+                throw Error("Expected a standalone product request");
+            ({packet, mode, fuel} = productPacket(data.productRequest));
+        } catch (error) {
+            self.postMessage({id, diagnostic:error.message});
+            return;
+        }
+    } else if (project !== undefined || packageOptions !== undefined) {
         try {
             if (source !== undefined || sharedView || liveView || floatBatch || fuelPerCall ||
                 entry != null || modifiers != null || sourceFuel !== undefined)
@@ -194,9 +281,10 @@ self.onmessage = ({data}) => {
         bytes(ptr, length).set(input);
         bytes(ptr, length).set(signature, input.length);
         output = undefined;
-        const status = runtime.ftls_compile(ptr, input.length, packet ? -4 : sharedView === 3 ? -3 : sharedView ? -2 : liveView ? -1 : signature.length, fuel);
+        const status = runtime.ftls_compile(ptr, input.length, packet ? mode : sharedView === 3 ? -3 : sharedView ? -2 : liveView ? -1 : signature.length, fuel);
         if (!output) throw Error("compiler returned no result");
         if (status) self.postMessage({id, diagnostic:new TextDecoder().decode(output)});
+        else if (mode === -5) self.postMessage({id, selection:readSelection(output)});
         else self.postMessage({id, wasm:output}, [output.buffer]);
     } catch (error) { self.postMessage({fatal:String(error)}); }
 };

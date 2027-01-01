@@ -625,6 +625,117 @@ struct Scoreboard: View {
             } finally { compiler.close(); }
         }, project);
         console.log("Resolved Swift package, linked snapshot, rule edits and recovery passed.");
+        await page.evaluate(async graph => {
+            const {FTLSCompiler} = await import("/compiler.js");
+            const compiler = new FTLSCompiler();
+            function check(ok, why = "invalid selected product") { if (!ok) throw Error(why); }
+            async function refuse(result) {
+                const {diagnostic, wasm, selection} = await result;
+                check(diagnostic && !wasm && !selection, "unsupported product accepted");
+                return diagnostic;
+            }
+            async function describe(project) {
+                const {selection, diagnostic} = await compiler.describeProduct(project);
+                check(selection, diagnostic);
+                return selection;
+            }
+            async function module(project, selection, files) {
+                const {wasm, diagnostic} = await compiler.compileProduct(project, selection, files);
+                check(wasm, diagnostic);
+                const mod = await WebAssembly.compile(wasm);
+                check(!WebAssembly.Module.imports(mod).length);
+                return new WebAssembly.Instance(mod).exports;
+            }
+            const header = "// swift-tools-version: 6.2\nimport PackageDescription\n";
+            const manifest = header + [
+                'let package = Package(name: "Board", products: [',
+                '   .executable(name: "Points", targets: ["ScoreApp"])',
+                '], targets: [',
+                '   .target(name: "Rules"),',
+                '   .executableTarget(name: "ScoreApp", dependencies: ["Rules"]),',
+                '   .testTarget(name: "Specs", dependencies: ["Rules"]),',
+                '])',
+            ].join("\n");
+            const files = graph.modules.flatMap(m => m.sources);
+            const paths = ["Tests/Specs/Test.swift", ...files.map(f => f.path)];
+            const project = {version:1, identity:"local", product:"Points", output:"snapshot", manifest, paths};
+            try {
+                const pending = compiler.describeProduct(project);
+                project.paths = [];
+                const {selection, diagnostic} = await pending;
+                check(selection, diagnostic);
+                project.paths = paths;
+                check(selection.identity === "local" && selection.product === "Points");
+                check(selection.output === "snapshot" && selection.version === 1);
+                check(selection.targets.map(t => t.name).join() === "Rules,ScoreApp");
+                check(selection.targets[1].dependencies.join() === "Rules");
+                check(selection.targets.flatMap(t => t.paths).join() === paths.slice(1).join());
+
+                const rule = files[0], original = rule.source;
+                function tap(guest, before, after) {
+                    const memory = new DataView(guest.memory.buffer);
+                    memory.setBigInt64(8192, before, true);
+                    check(guest.ftls_plan3() > 16 && guest.ftls_action3_0() === 1);
+                    check(memory.getBigInt64(8448, true) === after);
+                }
+                const first = await module(project, selection, files.slice().reverse());
+                tap(first, 0n, 1n); tap(first, 1n, 2n);
+                rule.source = original.replace("+ 1","+ 3");
+                const next = await module(project, selection, files);
+                tap(next, 2n, 5n);
+                rule.source += " }";
+                const issue = await refuse(compiler.compileProduct(project, selection, files));
+                check(issue.includes(rule.path), issue);
+                tap(next, 5n, 8n);
+                rule.source = original;
+
+                for (const change of [{identity:"other"}, {output:"library"}, {product:"Lost"}, {version:2}])
+                    await refuse(compiler.compileProduct(project, {...selection,...change}, files));
+                const moved = structuredClone(selection);
+                moved.targets[1].paths.push(moved.targets[0].paths.pop());
+                moved.targets[0].paths.push(moved.targets[1].paths.shift());
+                await refuse(compiler.compileProduct(project, moved, files));
+                for (const bad of [
+                    files.slice(1), [...files, files[0]], [...files, {path:paths[0],source:""}],
+                    [{...rule, source:"x".repeat(131073)}, ...files.slice(1)],
+                    [{...rule, source:"\0"}, ...files.slice(1)], [{...rule, source:"\ud800"}, ...files.slice(1)],
+                ]) await refuse(compiler.compileProduct(project, selection, bad));
+                for (const options of [{typeChecking:"compatible"}, {fuel:-1}, {unknown:true}])
+                    await refuse(compiler.compileProduct(project, selection, files, options));
+                for (const change of [
+                    {paths:paths.slice(1)}, {paths:[...paths, paths[1]]}, {paths:Array(65).fill(paths[0])},
+                    {manifest:manifest.padEnd(65537)}, {manifest:"x".repeat(524289)}, {files},
+                    {output:"command"}, {identity:""}, {manifest:manifest + "\n#if os(macOS)\n#endif"},
+                ]) await refuse(compiler.describeProduct({...project,...change}));
+                const unsupported = manifest.replace("products:", "platforms: compute(), products:");
+                const message = await refuse(compiler.describeProduct({...project, manifest:unsupported}));
+                check(message.includes("Package.swift:3:") && message.includes("platforms"), message);
+                check((await refuse(compiler.describeProduct({...project, manifest:""}))).includes("Package.swift:1:1"));
+                tap(await module(project, selection, files), 8n, 9n);
+
+                // Same root, order and paths. Only the direct edge changes.
+                const inputs = [
+                    {path:"Sources/Base/F.swift", source:"public func base(_ n: Int32) -> Int32 { n + 2 }"},
+                    {path:"Sources/Rules/F.swift", source:"import Base\npublic func scale(_ n: Int32) -> Int32 { base(n) * 3 }"},
+                    {path:"Sources/Run/F.swift", source:"import Rules\npublic func result(_ n: Int32) -> Int32 { scale(n) - 1 }"},
+                ];
+                const library = {...project, output:"library", paths:inputs.map(f => f.path),
+                    manifest:header + 'let package = Package(name:"Board", products:[' +
+                        '.library(name:"Points", targets:["Run"])], targets:[' +
+                        '.target(name:"Base"),.target(name:"Rules", dependencies:["Base"]),' +
+                        '.target(name:"Run", dependencies:["Rules"])])'};
+                const indirect = await describe(library);
+                const direct = {...library, manifest:library.manifest.replace('["Rules"]','["Rules","Base"]')};
+                const both = await describe(direct);
+                check(both.targets[2].dependencies.join() === "Rules,Base");
+                const stale = await refuse(compiler.compileProduct(direct, indirect, inputs));
+                check(stale.includes("selections disagree"), stale);
+                const lib = await module(library, indirect, inputs);
+                check(Object.keys(lib).join() === "result" && lib.result(4) === 17 && lib.result(-2) === -1);
+                check((await module(direct, both, inputs)).result(8) === 29);
+            } finally { compiler.close(); }
+        }, project);
+        console.log("Product descriptions, direct edges, linked library, snapshot edits and recovery passed.");
         assert.deepEqual(shared, [{name:"ready", type:2, value:0}, {name:"score", type:1, value:9}]);
         console.log("Shared view, typed slots, checked migration and failed edits passed.");
         await page.evaluate(async () => {

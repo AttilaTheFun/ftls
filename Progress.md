@@ -6766,3 +6766,50 @@ SwiftPM passed 339 compiler, ten inventory and 84 differential tests.
 The parsers agreed on all 172 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Select and compile a local package in a Worker
+
+The browser can ask the FTLS Wasm reactor to describe a local
+Swift product before sending any source text besides Package.swift.
+The second call checks the supplied graph against a new description
+and accepts exactly the selected files. Each request is a fresh
+session. The selection records direct edges even where two different
+graphs have the same order. A library exposes root functions. A
+supported SwiftUI executable produces a snapshot guest.
+
+Startup loaded compiler.js, worker.js and the local ftls.wasm.
+The JS host provides messages, clocks, random bytes, console output
+and empty arguments and environment to the reactor. It denies files
+and gives the reactor no network, storage or page imports. A browser
+Worker can use fetch itself. The trusted host only fetches the
+compiler at startup. Manifest reading, compilation and linking use
+the supplied bytes. No project code runs in the Worker.
+
+Chromium compiled Counter from Shaker's Scoreboard selection
+(three of five files in two targets). Both original and edited
+guests matched native FTLS byte for byte. The state moved from 2
+to 7 and 22, then to 45 after a dependency edit and 136 after
+restoring it. A broken edit left the working guest in place.
+WasmKit matched six draws and three actions including each
+64 KiB memory image in fresh and reset runs.
+
+The host alone decides when to activate a candidate. A separate
+Chromium check disabled networking after initialization. With
+the README revision check, an overdue file grant, an overtaken
+successful compile, malformed source and a closed compiler all
+left the latest good module runnable.
+
+The three files loaded in the check (compiler.js, worker.js and
+ftls.wasm) grew from 11,488,375 bytes to 11,503,610, up 15,235.
+With each file compressed separately by gzip -9n the total grew
+from 3,448,833 to 3,456,712 bytes, up 7,879. The reactor itself
+is 11,481,707 bytes, up 10,895. Both stages used the same Swift
+6.4.2 WASI SDK and Check.swift --stage at -Osize. These are
+opt-in compiler assets. Shaker's page and default stay unchanged.
+
+SwiftPM passed 339 compiler, ten inventory and 84 differential
+tests. Both parsers agreed on 172 selected Visor sources. Both
+Bazel tests, the persistent worker, both package checks and the
+staged Chromium suite passed. The native compiler and test source
+hashes outside Tools/BrowserWorker matched the parent, where both
+native correctness drivers passed.

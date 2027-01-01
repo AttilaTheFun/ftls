@@ -20,7 +20,8 @@ export class FTLSCompiler {
             const pending = this.#waiting.get(data.id);
             if (!pending) return;
             this.#waiting.delete(data.id);
-            pending.resolve(data.wasm ? {wasm: data.wasm} : {diagnostic: data.diagnostic});
+            if (data.selection) pending.resolve({selection: data.selection});
+            else pending.resolve(data.wasm ? {wasm: data.wasm} : {diagnostic: data.diagnostic});
         };
     }
 
@@ -38,6 +39,14 @@ export class FTLSCompiler {
 
     compilePackage(project, options = {}) {
         return this.#request({project, packageOptions:options});
+    }
+
+    describeProduct(project) {
+        return this.#request({productRequest:{describe:true, project}});
+    }
+
+    compileProduct(project, selection, files, options = {}) {
+        return this.#request({productRequest:{describe:false, project, selection, files, options}});
     }
 
     #request(payload) {

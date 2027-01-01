@@ -247,6 +247,76 @@ Put Swift files under Sources/Module or Tests/TestModule. The filename
 stem also allows a plus sign. Use up to 64 paths in the entire inventory.
 The selected files still have the 128 KiB source budget above.
 
+For the [browser Worker](Tools/BrowserWorker/README.md), give
+`FTLSCompiler` the same inputs in two calls. Use a stable copy of
+the manifest and the complete inventory at one edit.
+
+```js
+const project = {
+    version: 1, identity: "demo", product: "ScoreKit", output: "library",
+    manifest: manifestText, paths: allSwiftPaths
+}
+const {selection, diagnostic} = await compiler.describeProduct(project)
+if (selection) {
+    const files = await grant(selection) // [{path, source}, …]
+    const result = await compiler.compileProduct(project, selection, files)
+    // result.wasm or result.diagnostic
+}
+```
+
+Choose `library` for linked Wasm that exports root functions, or
+`snapshot` for a supported SwiftUI executable. A library here does
+not produce a Swift module or an archive. The returned selection
+repeats the four identity fields and gives `targets` in build order,
+root last. Each has `name`, direct `dependencies` and `paths`.
+Before granting any text, compare the entire selection with your
+approved graph. Supply only its paths, exactly once. The Worker
+checks the selection again. A file with changed text can still have
+the same path. The host owns the text and revision check.
+
+Optional compile settings are `{typeChecking: "explicit", fuel: 1000000}`.
+The other checking mode is `"fast"`. Library fuel resets on each
+call. The UTF-8 request limit is 512 KiB including separators and
+the repeated selection. The smaller manifest and source budgets
+still apply. The resolved `compilePackage` API remains available.
+
+A compiler returns candidates. The host keeps the active guest and
+state, and must reject stale replies. This example prepares a module
+for a later handover. Supply an independent grant function for each
+edit and invalidate pending edits on project close or access changes.
+
+```js
+let revision = 0
+let active
+async function rebuild(project, grant) {
+    const edit = ++revision
+    try {
+        const {selection, diagnostic} = await compiler.describeProduct(project)
+        if (edit !== revision) return
+        if (!selection) return {diagnostic}
+        // Compare with the host graph before supplying any text.
+        const files = await grant(selection, edit)
+        if (edit !== revision) return
+        const result = await compiler.compileProduct(project, selection, files)
+        if (edit !== revision) return
+        if (!result.wasm) return {diagnostic: result.diagnostic}
+        const guest = await WebAssembly.compile(result.wasm)
+        if (WebAssembly.Module.imports(guest).length) throw Error("Unexpected import")
+        if (edit === revision) active = guest
+    } catch (error) {
+        if (edit === revision) throw error
+    }
+}
+```
+
+An edit that fails or is overtaken leaves the last good module
+intact. Validate a new instance and migrate state before publishing
+it. Closing the compiler rejects outstanding requests. The dedicated
+Worker loads the bundled reactor once. Its Wasm imports give the
+compiler no access to files, storage, network or the page. The host
+script uses the browser's fetch API at startup. Treat that script
+as trusted application code. No project code runs during compilation.
+
 For an already trusted graph with dynamic membership, construct a session
 directly as below.
 
