@@ -42,8 +42,8 @@ extension WasmPackageSession {
         }
 
         /// Supply the host's package identity separately from the display
-        /// name. An executable can be attempted as a SwiftUI preview. Its
-        /// source and entry point are still checked by the compiler.
+        /// name. Choose a command or SwiftUI preview for an executable.
+        /// Its source and entry point are still checked by the compiler.
         public func selection(package: String, product: String, kind: Product.Kind) throws -> Selection {
             guard let item = products.first(where: { $0.name == product }),
                   let root = item.targets.last,

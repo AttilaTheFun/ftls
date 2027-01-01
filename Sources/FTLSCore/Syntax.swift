@@ -499,6 +499,11 @@ public struct FileTree: Sendable {
     }
 
     public var functions: [Function] = []
+    @_spi(PackageCommands) public enum CommandOutput: Sendable {
+        case literal(NodeID)
+        case integer(Int)
+    }
+    @_spi(PackageCommands) public internal(set) var commandOutput: [CommandOutput] = []
     public var readWriteProperties: [Function] = []
     public var records: [Record] = []
     /// Static stored properties require once-only initialization. Their

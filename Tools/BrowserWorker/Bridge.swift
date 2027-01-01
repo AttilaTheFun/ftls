@@ -229,6 +229,7 @@ private struct ProductFields {
         switch try next() {
         case "library": return (identity, name, .library)
         case "snapshot": return (identity, name, .snapshotView)
+        case "command": return (identity, name, .command)
         default: throw ContractError.invalid
         }
     }
@@ -251,8 +252,13 @@ private struct ProductFields {
         let selected = try description.selection(package: identity, product: name, kind: kind)
         if describe {
             guard fields.isEmpty else { throw ContractError.invalid }
-            var result = ["1", identity, name, kind == .library ? "library" : "snapshot",
-                          String(selected.targets.count)]
+            let output: String
+            switch kind {
+            case .library: output = "library"
+            case .snapshotView: output = "snapshot"
+            case .command: output = "command"
+            }
+            var result = ["1", identity, name, output, String(selected.targets.count)]
             for target in selected.targets {
                 result += [target.name, String(target.dependencies.count)] + target.dependencies
                 result += [String(target.paths.count)] + target.paths

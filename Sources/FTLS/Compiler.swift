@@ -668,20 +668,36 @@ public struct CompilationSession: ~Copyable {
         return Artifact(bytes: bytes, metrics: metrics)
     }
 
-    /// A package target has its own lookup and checking context. Encode only
-    /// the bodies here, after binding imports to positions in the final image.
-    mutating func compileWasmTarget(_ environment: WasmEnvironment, reuseBodies: Bool) throws -> WasmObject {
+    /// Determine the command's imports before assigning library slots.
+    /// The body compiler consumes these same trees and parse counts.
+    struct ParsedTarget {
+        let trees: [FileTree]
+        let metrics: Metrics
+    }
+
+    mutating func parseWasmTarget() throws -> ParsedTarget {
         var metrics = Metrics()
         let trees = try parseFiles(&metrics)
+        return ParsedTarget(trees: trees, metrics: metrics)
+    }
+
+    /// A package target has its own lookup and checking context. Encode only
+    /// the bodies here, after binding imports to positions in the final image.
+    mutating func compileWasmTarget(_ environment: WasmEnvironment, reuseBodies: Bool,
+                                    prepared: ParsedTarget?) throws -> WasmObject {
+        let parsed = try prepared ?? parseWasmTarget()
+        var metrics = parsed.metrics
+        let trees = parsed.trees
         let start = ContinuousClock.now
         let index = try Index(trees, target: .wasm, checking: compiler.configuration.typeChecking,
                               wasmImports: environment.imports)
         let (exports, calls) = try environment.resolve(trees, index)
+        let command = environment.command ? try WasmCommand(trees, index, environment) : nil
         metrics.functions = index.declarations.count
         metrics.indexingNS = elapsed(start)
         if !reuseBodies { valueCache = nil }
         let artifact = try assembleValues(trees, index, index.values!, metrics, wasmCalls: calls)
-        return WasmObject(definitions: index.declarations, exports: exports, artifact: artifact)
+        return WasmObject(definitions: index.declarations, exports: exports, artifact: artifact, command: command)
     }
 
     private mutating func assembleValues(_ trees: [FileTree], _ index: Index, _ values: ValueIndex,

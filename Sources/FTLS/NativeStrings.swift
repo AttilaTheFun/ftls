@@ -109,12 +109,13 @@ extension ImportedFunction {
     }
 }
 
-extension ValueChecker {
-    /// Swift's little-endian 64-bit inline String layout on Linux and macOS.
-    /// Bytes 0...14 are UTF-8, followed by flags and the count. Never form
-    /// a large or bridged String by synthesizing a pointer.
-    func inlineString(_ id: NodeID) throws -> Value {
-        let spelling = tree.text(id).unicodeScalars
+extension FileTree {
+    /// Decode Swift escapes before selecting a storage layout.
+    func stringLiteralValue(_ id: NodeID) throws -> String {
+        func error(_ id: NodeID, _ message: String) -> CompilerDiagnostic {
+            file.error(Int(self[id].offset), message)
+        }
+        let spelling = self.text(id).unicodeScalars
         guard spelling.first == "\"", spelling.last == "\"" else { throw error(id, "expected a quoted String") }
         var remaining = spelling.dropFirst().dropLast()
         var text = ""
@@ -136,10 +137,19 @@ extension ValueChecker {
                     if part == "}" { break }
                 }
             }
-            guard let value = Self.scalarLiteral(escape + "\"") else { throw error(id, "invalid String escape") }
+            guard let value = ValueChecker.scalarLiteral(escape + "\"") else { throw error(id, "invalid String escape") }
             text.unicodeScalars.append(value)
         }
-        return try stringValue(text, at: id)
+        return text
+    }
+}
+
+extension ValueChecker {
+    /// Swift's little-endian 64-bit inline String layout on Linux and macOS.
+    /// Bytes 0...14 are UTF-8, followed by flags and the count. Never form
+    /// a large or bridged String by synthesizing a pointer.
+    func inlineString(_ id: NodeID) throws -> Value {
+        try stringValue(tree.stringLiteralValue(id), at: id)
     }
 
     /// Split only at scalar boundaries. The first chunk is always inline.

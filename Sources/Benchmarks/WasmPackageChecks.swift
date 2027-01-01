@@ -81,6 +81,7 @@ func verifyWasmPackage(_ root: URL, _ temp: URL) throws {
     }
     print("Wasm package imports, edits and restoration matched stock Swift")
     try verifyPackageView(dir)
+    try verifyCommandOutput(dir)
 }
 
 /// Exercise the guest as an FTV3 host. State crosses a successful rebuild
