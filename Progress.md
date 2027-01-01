@@ -6602,3 +6602,34 @@ SwiftPM passed 319 compiler, ten inventory and 81 differential tests.
 The parsers agreed on all 169 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Linked PlacedMessage
+
+A stored property can hold a required imported record whose layout
+fits the validated field table. The initializer, getter, copies,
+destruction and equality use the defining module. The FTLS interface
+records that origin in version 141. The import must be visible in
+the declaring file. Missing, ambiguous, shadowed and mismatched
+providers fail, as does general access to the imported record's
+members through this path.
+
+The native driver compares a 64-byte imported record in an 88-byte
+outer value across Swift and FTLS providers. It checks ownership,
+offsets, equality, reflection and double optionals over 256 iterations.
+
+At Visor `a382febf` the MessageCache action now includes five of
+ten files. FTLS supplies 166 implementations (one synthesized) and
+four descriptor-only files out of 348. The stock MessageCache
+primary references the descriptor of PlacedMessage. All 12 checked
+definitions are present in the FTLS object and in both executables.
+The link has no separate PlacedMessage primary or cache archive.
+Stock Swift emitted nine binary modules and performed the final link.
+
+Both builds agreed on 34 argument rows, all 18 first screen reads,
+all 18 settled screens and the 12 named phases.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 320 compiler, ten inventory and 82 differential tests.
+The parsers agreed on all 170 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.

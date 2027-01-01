@@ -755,6 +755,32 @@ struct WordRecord: Codable, Equatable, Sendable {
         var spareOffset: Int?
         var flagSpare: Bool { table?.dropFirst(2).first == 18 }
         var directLists: Bool?
+        var definingModule: String?
+
+        // A field table is consumed by generated copy and destruction
+        // routines. Verify its bounds before any private lane is used.
+        var importedFields: [Int]? {
+            guard definingModule != nil, required == true, shape == 0,
+                  directLists == nil, spareOffset == nil, floatingLanes == [],
+                  (33...2048).contains(size), (1...240).contains(lanes),
+                  let table, (3...129).contains(table.count),
+                  table[0] == table.count - 2, table[1] == size else { return nil }
+            var offset = 0, words = 0, codes = [Int]()
+            for entry in table.dropFirst(2) {
+                let code = Int(entry & 255)
+                if code != 1 { offset = (offset + 7) & ~7 }
+                guard Int(entry >> 8) == offset else { return nil }
+                switch code {
+                case 0, 7: offset += 8; words += 1
+                case 1: offset += 1; words += 1
+                case 4: offset += 16; words += 2
+                case 5: offset += 16; words += 3
+                default: return nil
+                }
+                codes.append(code)
+            }
+            return codes.first == 4 && offset == size && words == lanes ? codes : nil
+        }
         var direct: Bool { shape == 0 && table == nil }
         var inputWords: Int { lanes + (required == true ? 0 : 1) }
         var needsStoredInitialization: Bool {
@@ -895,6 +921,16 @@ struct WordRecord: Codable, Equatable, Sendable {
               (realMask ?? 0).nonzeroBitCount <= 8 else { return nil }
         return Embedded(index: index, type: name, shape: shape, size: size, lanes: internalWords)
     }
+    // Imported children must fit the same indirect ABI as a local
+    // required child. Preserve the provider's exact layout and metadata.
+    func importedEmbedding(from module: String, at index: Int) -> Embedded? {
+        guard parentName == nil, hasCoders, equatable, embedded == nil, stringFields == nil,
+              wrapper == nil, !hasPayload, !tags.contains(where: { $0.definingModule != nil }),
+              var child = embedding(at: index, required: true) else { return nil }
+        child.definingModule = module
+        return child.importedFields == nil ? nil : child
+    }
+
     func isEmbedded(_ i: Int) -> Bool { embeddedField(i) != nil }
     var list: List?
     var additionalLists: [List]?
@@ -1339,6 +1375,13 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         for child in children {
             let i = child.index
+            if let origin = child.definingModule {
+                guard isIdentifier(origin), !["_", "Swift", "Foundation", module].contains(origin),
+                      child.importedFields != nil, isIdentifier(child.type), child.type != "_",
+                      parentName == nil, !hasCoders, equatable, !hashable, mutable == 0, indirect,
+                      parameters.contains(i), children.count == 1, tags.isEmpty, stringFields == nil,
+                      list == nil, wrapper == nil, projections == nil, members == nil else { return false }
+            }
             if child.direct {
                 guard (1...3).contains(child.lanes), child.size == 8 * child.lanes + 1,
                       (parameters.contains(i) || usesTable), simpleMembers else { return false }
@@ -1420,9 +1463,11 @@ struct WordRecord: Codable, Equatable, Sendable {
                   fields.indices.allSatisfy({ spelling($0) == "Bool" }),
                   members?.allSatisfy({ $0.form == .staticBoolPair }) != false else { return false }
         } else if extended && !directPair && !directTagList && !directStringLists && !directStringListFlag {
-            // A nonoptional String or an Array supplies 4096 spare values.
+            // A required imported child starts with a nonoptional String.
+            // Its object word supplies the same 4096 spares as a direct field.
+            let importedSpare = embedded?.definingModule != nil && embedded?.importedFields?.first == 4
             guard indirect, strings != 0,
-                  lists.contains(where: { $0.nullable != true }) || strings & ~nullableStrings != 0 ||
+                  importedSpare || lists.contains(where: { $0.nullable != true }) || strings & ~nullableStrings != 0 ||
                     (hasPayload && isNullableString(0)) || nullableSpareField != nil,
                   nullableStrings & ~strings == 0,
                   fields.indices.allSatisfy({ i in
@@ -1618,7 +1663,8 @@ struct WordRecord: Codable, Equatable, Sendable {
     }
 
     static func candidate(_ record: Record, in tree: FileTree, module: String, wrappers: Set<String>,
-                          enums: [String: Nested], children: [String: Self] = [:]) -> Self? {
+                          enums: [String: Nested], children: [String: Self] = [:],
+                          imported: [String: (String, WordRecord)] = [:]) -> Self? {
         let name = record.name
         guard tree.publicNominals.contains(name), (1...127).contains(record.fields.count),
               let inheritance = tree.inheritances.first(where: { tree.text($0) == name }) else { return nil }
@@ -1813,6 +1859,12 @@ struct WordRecord: Codable, Equatable, Sendable {
                     break
                 }
                 if !spelling.hasSuffix("?"), !wrappers.contains(type), let field = children[type]?.embedding(at: i, required: true) {
+                    if embedded == nil { embedded = field } else { otherChildren.append(field) }
+                    break
+                }
+                if let (origin, item) = imported[spelling], !wrappers.contains(type), children[type] == nil {
+                    guard !bases.contains("Sendable") || item.sendable,
+                          let field = item.importedEmbedding(from: origin, at: i) else { return nil }
                     if embedded == nil { embedded = field } else { otherChildren.append(field) }
                     break
                 }
@@ -2033,7 +2085,10 @@ struct WordRecord: Codable, Equatable, Sendable {
         }
         func type(_ i: Int) -> String {
             if let group = group(i) { return quoted(group.type) }
-            if let embedded = embeddedField(i) { return embedded.type.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".") + (embedded.required == true ? "" : "?") }
+            if let embedded = embeddedField(i) {
+                let prefix = embedded.definingModule.map { quoted($0) + "." } ?? ""
+                return prefix + embedded.type.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".") + (embedded.required == true ? "" : "?")
+            }
             if let wrapper, wrapper.index == i { return quoted(wrapper.type) + (isNullableString(i) ? "?" : "") }
             if let list = arrayField(i) {
                 let item = list.element == "String" ? "Swift.String" : list.element.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")

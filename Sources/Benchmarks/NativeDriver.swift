@@ -2563,6 +2563,7 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
         guard try run([path("equality")]) == "record equality" else { throw Failure("record equality ABI") }
     }
     try verifyImportedTag(dir, driver)
+    try verifyImportedRecord(dir, driver)
     print("Packed Bool pair checks passed")
 }
 
@@ -2608,13 +2609,88 @@ private func verifyImportedTag(_ dir: URL, _ driver: String) throws {
         }
         print("imported tag")
         """#.write(toFile: path("Consumer.swift"), atomically: true, encoding: .utf8)
-    for name in ["Values", "Matches"] {
+    try verifyImportedPair(dir, driver, provider: "Values", consumer: "Matches", client: "Consumer.swift",
+                           expected: "imported tag")
+    print("Imported nested enum checks passed")
+}
+
+private func verifyImportedRecord(_ dir: URL, _ driver: String) throws {
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    try """
+        public struct Ticket: Codable, Hashable, Sendable {
+            public enum Phase: String, Codable, Sendable { case opened, closed }
+            public var key: String
+            public var phase: Phase
+            public var title: String
+            public var tags: [String]
+            public var note: String?
+            public init(key: String, phase: Phase, title: String, tags: [String], note: String?) {
+                self.key = key
+                self.phase = phase
+                self.title = title
+                self.tags = tags
+                self.note = note
+            }
+        }
+        """.write(toFile: path("Tickets.swift"), atomically: true, encoding: .utf8)
+    try """
+        import Tickets
+        public struct Row: Equatable, Sendable {
+            public let item: Ticket
+            public let index: Int
+            public let origin: String?
+            public init(item: Ticket, index: Int, origin: String? = nil) {
+                self.item = item
+                self.index = index
+                self.origin = origin
+            }
+        }
+        """.write(toFile: path("Rows.swift"), atomically: true, encoding: .utf8)
+    try #"""
+        import Tickets
+        import Rows
+
+        @inline(never) func identity<T>(_ x: T) -> T { x }
+        @inline(never) func equal<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
+        precondition(MemoryLayout<Ticket>.size == 64)
+        precondition(MemoryLayout<Row>.size == 88 && MemoryLayout<Row??>.size == 88)
+        precondition(MemoryLayout<Row>.offset(of: \.index) == 64)
+        precondition(MemoryLayout<Row>.offset(of: \.origin) == 72)
+        let large = String(repeating: "résumé", count: 9)
+        for i in 0..<256 {
+            var first = Ticket(key: large, phase: .opened, title: "name", tags: [large], note: i % 2 == 0 ? large : nil)
+            let row = Row(item: first, index: i)
+            let explicit = Row(item: first, index: i, origin: nil)
+            precondition(row.item == first && row == explicit && equal(row, explicit))
+            first.tags[0] += "!"
+            precondition(row.item.tags == [large] && row != Row(item: first, index: i))
+            first.tags[0] = large
+            first.phase = .closed
+            precondition(!equal(row, Row(item: first, index: i)))
+            let tagged = Row(item: row.item, index: i, origin: large)
+            let list: [Row??] = [nil, .some(nil), .some(.some(row)), .some(.some(tagged))]
+            let other = identity(list)
+            precondition(other[0] == nil && other[1] == .some(nil) && other[2] == .some(.some(row)))
+            precondition(other[3] == .some(.some(tagged)) && tagged != row)
+            precondition(Mirror(reflecting: row).children.first?.value as? Ticket == row.item)
+        }
+        print("imported records")
+        """#.write(toFile: path("RowClient.swift"), atomically: true, encoding: .utf8)
+    try verifyImportedPair(dir, driver, provider: "Tickets", consumer: "Rows", client: "RowClient.swift",
+                           expected: "imported records")
+    print("Imported record checks passed")
+}
+
+private func verifyImportedPair(_ dir: URL, _ driver: String, provider: String, consumer: String,
+                                client: String, expected: String) throws {
+    func path(_ file: String) -> String { dir.appendingPathComponent(file).path }
+    for name in [provider, consumer] {
         let args = ["-parse-as-library", "-swift-version", "6", "-module-name", name, "-c", path(name + ".swift")]
         let stock = path("stock/" + name)
         let fast = path("fast/" + name)
         try run(["swiftc", "-I", path("stock")] + args + ["-emit-module", "-emit-module-path",
                                                           stock + ".swiftmodule", "-o", stock + ".o"])
-        let imports = name == "Values" ? [] : ["--ftls-import", path("fast/Values.ftlsmodule")]
+        let imports = name == provider ? [] : ["--ftls-import", path("fast/" + provider + ".ftlsmodule")]
         try run([driver, "--compatible", "--ftls-runtime"] + args + imports + [
             "-emit-module-path", fast + ".ftlsmodule", "-emit-module-interface-path",
             fast + ".swiftinterface", "-o", fast + ".o"])
@@ -2623,12 +2699,11 @@ private func verifyImportedTag(_ dir: URL, _ driver: String) throws {
     }
     for (headers, values, matches) in [("stock", "fast", "fast"), ("fast", "stock", "stock"),
                                       ("stock", "stock", "fast"), ("fast", "fast", "stock")] {
-        try linkNative(["swiftc", "-O", "-swift-version", "6", "-I", path(headers), path("Consumer.swift"),
-                        path(values + "/Values.o"), path(matches + "/Matches.o"), path("Support.o"),
+        try linkNative(["swiftc", "-O", "-swift-version", "6", "-I", path(headers), path(client),
+                        path(values + "/" + provider + ".o"), path(matches + "/" + consumer + ".o"), path("Support.o"),
                         "-o", path("client")])
-        guard try run([path("client")]) == "imported tag" else { throw Failure("imported enum ABI") }
+        guard try run([path("client")]) == expected else { throw Failure("imported pair ABI") }
     }
-    print("Imported nested enum checks passed")
 }
 
 

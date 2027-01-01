@@ -581,6 +581,13 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [PlacedMessage build](../Progress.md#linked-placedmessage)
+use the MessageHit flags below. The cache action now includes
+PlacedMessage as its fifth source. Check its nominal descriptor
+reference in MessageCache.swift.o and compare the definitions with
+both executables. Check that the mixed link excludes a separate
+PlacedMessage primary and a cache archive.
+
 For the [AgentServerError build](../Progress.md#linked-agentservererror)
 use the MessageHit flags below. Inspect the metadata and conformance
 references from AgentServerConnection and AccountAuthenticator.

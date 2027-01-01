@@ -384,6 +384,14 @@ public enum SwiftSymbol {
             if let child = type.embeddedField(i) {
                 if child.required == true {
                     if encoder.positions[child.type] != nil { return encoder.append(child.type) }
+                    if let origin = child.definingModule {
+                        guard let provider = encoder.words.encode(origin),
+                              let name = encoder.words.encode(child.type) else { return false }
+                        encoder.tokens.append(.literal(provider + name + "V"))
+                        encoder.positions[child.type] = encoder.next + 2
+                        encoder.next += 3
+                        return true
+                    }
                     let local = child.type.hasPrefix(type.name + ".")
                     let leaf = local ? String(child.type.dropFirst(type.name.count + 1)) : child.type
                     guard let name = encoder.words.encode(leaf) else { return false }
@@ -618,7 +626,7 @@ public enum SwiftSymbol {
         guard let member = words.encode(field) else { return nil }
         symbol += member
         if let origin {
-            guard enumeration, let identifier = words.encode(origin) else { return nil }
+            guard let identifier = words.encode(origin) else { return nil }
             symbol += identifier
         } else {
             symbol += "AA"

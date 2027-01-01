@@ -4100,3 +4100,97 @@ func firstStringDictionaryEntry(_ optimize: Bool) throws {
     let recovered = try session.compile(to: target)
     #expect(recovered.bytes == baseline.bytes)
 }
+
+@Test func importedRequiredRecordInterface() throws {
+    let definition = """
+        public struct Ticket: Codable, Hashable, Sendable {
+            public enum Phase: String, Codable, Sendable { case opened, closed }
+            public var key: String
+            public var phase: Phase
+            public var title: String
+            public var tags: [String]
+            public var note: String?
+            public init(key: String, phase: Phase, title: String, tags: [String], note: String?) {
+                self.key = key
+                self.phase = phase
+                self.title = title
+                self.tags = tags
+                self.note = note
+            }
+        }
+        """
+    let source = """
+        import Tickets
+        public struct Row: Equatable, Sendable {
+            public let item: Ticket
+            public let index: Int
+            public let origin: String?
+            public init(item: Ticket, index: Int, origin: String? = nil) {
+                self.item = item
+                self.index = index
+                self.origin = origin
+            }
+        }
+        """
+    func emit(_ name: String, _ sources: [String], _ imports: [ModuleInterface] = []) throws -> ModuleInterface {
+        let module = NativeModule(name, dependencies: imports, runtime: true)
+        var session = Compiler(module: module).makeSession()
+        for (i, text) in sources.enumerated() {
+            session.update(SourceFile(name: "Unit\(i).swift", source: text))
+        }
+        _ = try session.compile(to: .arm64(.linux))
+        let api = session.moduleInterface
+        return try #require(api)
+    }
+    let tickets = try emit("Tickets", [definition])
+    let rows = try emit("Rows", [source], [tickets])
+    let data = try JSONEncoder().encode(rows)
+    let api = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    #expect(api == rows)
+    #expect(api.version == 141)
+    let header = try api.swiftDeclarations()
+    #expect(header.contains("import Tickets\n"))
+    #expect(header.contains("public let `item`: `Tickets`.`Ticket`"))
+    #expect(header.contains("Swift.String? = nil"))
+    let client = "import Rows\npublic func client() -> Int { 1 }"
+    _ = try emit("Client", [client], [api, tickets])
+    #expect(throws: CompilerDiagnostic.self) { try emit("Client", [client], [api]) }
+    let changed = definition.replacingOccurrences(of: "note: String?", with: "note: String")
+    let altered = try emit("Tickets", [changed])
+    #expect(throws: CompilerDiagnostic.self) { try emit("Client", [client], [api, altered]) }
+    let other = try emit("Another", [definition])
+    let hidden = source.replacingOccurrences(of: "import Tickets", with: "")
+    #expect(throws: CompilerDiagnostic.self) { try emit("Rows", [hidden, "import Tickets"], [tickets]) }
+    #expect(throws: CompilerDiagnostic.self) { try emit("Rows", ["import Another\n" + source], [tickets, other]) }
+    #expect(throws: CompilerDiagnostic.self) { try emit("Rows", [source, "typealias Ticket = Int"], [tickets]) }
+    for wrong in [
+        source.replacingOccurrences(of: "let item", with: "var item"),
+        source.replacingOccurrences(of: "item: Ticket", with: "item: Ticket?"),
+        source.replacingOccurrences(of: "index: Int", with: "index: Ticket"),
+        source + "\npublic func unwrap(_ r: Row) -> Ticket { r.item }",
+        source + "\npublic func leak(_ r: Row) -> String { r.item.title }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try emit("Rows", [wrong], [tickets]) }
+    }
+    // An imported child can drive copy, destroy and equality code.
+    // Validate offsets and lane counts before even printing its header.
+    let encoded = String(decoding: data, as: UTF8.self)
+    for (field, bad) in [
+        (#""definingModule":"Tickets""#, #""definingModule":"Rows""#),
+        (#""definingModule":"Tickets""#, #""definingModule":"Swift""#),
+        (#""version":141"#, #""version":140"#),
+        (#""required":true"#, #""required":false"#),
+        (#""lanes":9"#, #""lanes":8"#),
+        (#""floatingLanes":[]"#, #""floatingLanes":[0]"#),
+        (#""size":64"#, #""size":63"#),
+        ("[5,64,4,4097,6148,10247,12293]", "[5,64,4,4097,6148,10247]"),
+        ("[5,64,4,4097,6148", "[5,64,4,4097,4100"),
+        ("[5,64,4,4097,6148", "[5,64,4,4097,6154"),
+        ("[5,64,4,4097,6148", "[5,64,4,4097,4294967295"),
+    ] {
+        let text = encoded.replacingOccurrences(of: field, with: bad)
+        try #require(text != encoded)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(text.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+}

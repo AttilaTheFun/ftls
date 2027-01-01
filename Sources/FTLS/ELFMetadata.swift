@@ -3222,8 +3222,8 @@ extension ELFMetadata {
                 ref = parts[refs].data.string(String(type.dropFirst(2)))
             } else if let child = record.embeddedField(i) {
                 guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
-                                                            type: child.type),
-                      let type = SwiftSymbol.recordContext(module: module, name: child.type) else {
+                                                            type: child.type, origin: child.definingModule),
+                      let type = SwiftSymbol.recordContext(module: child.definingModule ?? module, name: child.type) else {
                     throw SourceFile(name: module, source: "").error(0, "unsupported optional record symbol")
                 }
                 let suffix = child.required == true ? "" : "Sg"
@@ -3505,7 +3505,7 @@ extension ELFMetadata {
                 parts[ro].pointer(to: Section.metadata.symbol, offset: slot)
                 parts[ro].data.words(0)
             } else if let name = group?.type ?? child?.type,
-                      let type = SwiftSymbol.recordContext(module: module, name: name) {
+                      let type = SwiftSymbol.recordContext(module: child?.definingModule ?? module, name: name) {
                 let required = group != nil || child?.required == true
                 parts[ro].data.words(flags | (required ? 0x60 : 0x61), start, cursor)
                 // A split object may be linked independently of the defining
