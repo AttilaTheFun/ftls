@@ -2017,6 +2017,27 @@ func applicationSources() throws {
     #expect(a == b)
 }
 
+@Test func storedGeometryConstants() throws {
+    let source = """
+        import Foundation
+        enum Dimensions {
+            static let glyph: CGFloat = 16
+            static let gap: CGFloat = 8
+            static let inset: CGFloat = 12.375
+            static let width: Double = 430.5
+        }
+        """
+    let file = SourceFile(name: "Dimensions.swift", source: source)
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let left = try native.parse(file)
+    let right = try reference.parse(file)
+    #expect(snapshot(left) == snapshot(right))
+    let module = NativeModule("LayoutKit", runtime: true)
+    let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
+    let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
+    #expect(a == b)
+}
+
 @Test func storedBooleanRecordConstants() throws {
     let source = """
         public struct Options: Equatable, Sendable {

@@ -1311,7 +1311,73 @@ private extension ProtocolDecl {
     }
 }
 
+extension FileTree {
+    /// Collect the literal value without treating a CGFloat as a Double
+    /// in general expressions. Only the native ABI knows its representation.
+    mutating func collectNamespaceConstants() throws {
+        for id in enumerations where children(id).isEmpty {
+            let owner = text(id)
+            guard !owner.contains("."), !publicNominals.contains(owner), !privateNominals.contains(owner),
+                  !inheritances.contains(where: { text($0) == owner }) else { continue }
+            var fields = staticProperties.filter { $0.owner == owner }
+            let members = functions.filter { $0.owner == owner }
+            guard fields.contains(where: { $0.type == "CGFloat" || $0.type == "Double" }) ||
+                members.contains(where: { storedGetterOffsets.contains($0.offset) &&
+                    ($0.result == "CGFloat" || $0.result == "Double") }) else { continue }
+            guard members.allSatisfy({ $0.kind == .typeGetter && storedGetterOffsets.contains($0.offset)
+                && children($0.body).count == 1 }) else {
+                throw file.error(Int(self[id].offset), "expected an enum with only stored scalar constants")
+            }
+            for fn in members {
+                fields.append(.init(owner: owner, name: fn.name, isPublic: fn.isPublic, type: fn.result,
+                                    offset: fn.offset, value: children(fn.body).first!))
+            }
+            guard !fields.isEmpty, fields.allSatisfy({
+                !$0.isPublic && restrictions[$0.offset] == nil &&
+                    ($0.type == "Double" || $0.type == "CGFloat") &&
+                    (self[$0.value].kind == .integer || self[$0.value].kind == .floating)
+            }) else {
+                throw file.error(Int(self[id].offset), "expected internal Double or CGFloat literal constants")
+            }
+            constantNamespaces[owner] = fields.sorted { $0.offset < $1.offset }
+            functions.removeAll { $0.owner == owner }
+            staticProperties.removeAll { $0.owner == owner }
+        }
+    }
+}
+
 extension Index {
+    private func constants(_ fields: [FileTree.StaticProperty], in tree: FileTree,
+                           module: NativeModule, trees: [FileTree]) throws -> [EnumDescriptor.Constant] {
+        let imports = Set(tree.moduleImports.map(tree.text))
+        var used = Set<String>()
+        return try fields.map { field in
+            guard target == .arm64(.linux), module.runtime, !module.enumBodies,
+                  !trees.contains(where: { $0.functions.contains(where: { $0.owner == field.owner }) }),
+                  let type = field.type, isIdentifier(field.name), field.name != "_",
+                  used.insert(field.name).inserted,
+                  let stem = SwiftSymbol.namespaceConstant(module: module.name, owner: field.owner,
+                                                           property: field.name, type: type) else {
+                throw tree.file.error(field.offset, "unsupported or duplicate namespace constant '\(field.name)'")
+            }
+            let localType = trees.contains { source in
+                source.records.contains { $0.name == type } || source.enumerations.contains { source.text($0) == type } ||
+                source.aliases.contains { source.text($0) == type } || source.rootClasses.contains { $0.name == type } ||
+                source.protocols.contains { $0.name == type }
+            }
+            guard !localType, !module.dependencies.contains(where: { imports.contains($0.name) && $0.declaresType(type) }),
+                  type == "Double" || tree.importsFoundation || imports.contains("SwiftUI") else {
+                throw tree.file.error(field.offset, "expected an unshadowed imported '\(type)'")
+            }
+            let literal = tree.text(field.value)
+            guard literal.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
+                  let value = Double(literal), value.isFinite, value <= 9_007_199_254_740_991 else {
+                throw tree.file.error(Int(tree[field.value].offset), "expected a bounded decimal constant")
+            }
+            return EnumDescriptor.Constant(stem: stem, bits: value.bitPattern)
+        }
+    }
+
     mutating func publish(_ module: NativeModule, trees: [FileTree]) throws {
         guard case .arm64(let platform) = target else {
             throw SourceFile(name: module.name, source: "").error(0, "native modules require ARM64")
@@ -1376,6 +1442,11 @@ extension Index {
                 for id in tree.enumerations {
                     let name = tree.text(id)
                     guard !namespaces.contains(name) else { continue }
+                    if let fields = tree.constantNamespaces[name] {
+                        let storage = try constants(fields, in: tree, module: module, trees: trees)
+                        byteEnums.append(EnumDescriptor(name: name, cases: [], source: tree.file.name, constants: storage))
+                        continue
+                    }
                     let cases = tree.children(id)
                     let nested = values?.isNestedFieldType(name) == true
                     let visible = tree.publicNominals.contains(name) && (nested || !name.contains("."))

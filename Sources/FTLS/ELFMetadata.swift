@@ -2,6 +2,10 @@ import FTLSCore
 
 /// Cases are in declaration order. An empty list denotes a namespace.
 struct EnumDescriptor: Sendable {
+    struct Constant: Sendable {
+        let stem: String
+        let bits: UInt64
+    }
     let name: String
     let cases: [String]
     var rawValues: [String]?
@@ -13,6 +17,7 @@ struct EnumDescriptor: Sendable {
     var customCases = false
     var customDecoder = false
     var constructors: [String] = []
+    var constants: [Constant] = []
 }
 
 #if !arch(wasm32)
@@ -77,6 +82,7 @@ struct ELFMetadata {
     // Local function slot to ELF symbol. Only the once callback calls
     // the literal builder directly. Regular callers share its storage.
     private(set) var storedGetters: [Int: Int] = [:]
+    private var alignedConstants = false
     private var defaultAliases: [String: [String]] = [:]
     // Coding tables precede the once-initializing addressors in this object.
     private(set) var pendingFallbacks: [String: [Int]] = [:]
@@ -1162,7 +1168,7 @@ struct ELFMetadata {
             let value = parts[rw].data.count + 16
             let accessor = first + globals.count / 24
             // STV_HIDDEN for internal types, STV_PROTECTED for public namespaces.
-            let visibility = count == 0 || type.exported ? 0x300 : 0x200
+            let visibility = (count == 0 && type.constants.isEmpty) || type.exported ? 0x300 : 0x200
             globals.words(strings.string(prefix + "Ma"), 0x00010012 | visibility)
             globals.quads(text.count, 16)
             globals.words(strings.string(prefix + "Mn"), (Section.descriptors.index << 16) | visibility | 0x11)
@@ -1190,6 +1196,10 @@ struct ELFMetadata {
             parts[ro].pointer(to: Section.fields.symbol, offset: fieldOffset)
             let payloads = type.union?.payloadCount ?? 0
             parts[ro].data.words(payloads, count - payloads)
+
+            // The descriptor offset was reserved above. Finish its entire
+            // record before placing any data for its stored properties.
+            for field in type.constants { emit(field, text: &text, strings: &strings) }
 
             parts[rw].data.quads(0)
             if let table = unionTable ?? tables[count] {
@@ -1267,15 +1277,38 @@ struct ELFMetadata {
         }
     }
 
+    private mutating func emit(_ field: EnumDescriptor.Constant, text: inout Bytes, strings: inout Bytes) {
+        let ro = Section.descriptors.rawValue
+        alignedConstants = true
+        parts[ro].data.align(8)
+        let offset = parts[ro].data.count
+        // Both accessors refer to the same immutable, naturally aligned slot.
+        globals.words(strings.string(field.stem + "pZ"), (Section.descriptors.index << 16) | 0x211)
+        globals.quads(offset, 8)
+        parts[ro].data.quads(Int(truncatingIfNeeded: field.bits))
+        globals.words(strings.string(field.stem + "pZMV"), (Section.descriptors.index << 16) | 0x211)
+        globals.quads(parts[ro].data.count, 4)
+        parts[ro].data.words(0)
+        globals.words(strings.string(field.stem + "au"), 0x00010212)
+        globals.quads(text.count, 12)
+        address(.descriptors, offset, register: 0, text: &text)
+        text.words(0xd65f03c0)
+        globals.words(strings.string(field.stem + "gZ"), 0x00010212)
+        globals.quads(text.count, 16)
+        address(.descriptors, offset, register: 0, text: &text)
+        text.words(0xfd400000, 0xd65f03c0) // ldr d0, [x0] then ret
+    }
+
     /// Lay out the extra sections before the section-name table.
     func layout(at start: Int, names: inout Bytes, data: inout Bytes, headers: inout Bytes) {
         guard !parts.isEmpty else { return }
         for section in Section.allCases.prefix(parts.count) {
             let part = parts[section.rawValue]
-            data.zeroes((-(start + data.count)) & (section.alignment - 1))
+            let alignment = section == .descriptors && alignedConstants ? 8 : section.alignment
+            data.zeroes((-(start + data.count)) & (alignment - 1))
             let flags = section == .metadata || section == .caches ? 3 : 2
             headers.section(names.string(section.name), 1, start + data.count, part.data.count,
-                            flags: flags, alignment: section.alignment)
+                            flags: flags, alignment: alignment)
             data.append(part.data)
             data.zeroes((-(start + data.count)) & 7)
             headers.section(names.string(".rela" + section.name), 4, start + data.count, part.relocations.count,

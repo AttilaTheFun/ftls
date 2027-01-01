@@ -528,6 +528,8 @@ public struct FileTree: Sendable {
     public var keyedDefaultsByOwner: [String: [String: KeyedDefault]] = [:]
     public var singleStringCoders: Set<String> = []
     public var staticProperties: [StaticProperty] = []
+    /// Internal caseless enums containing only literal scalar constants.
+    public var constantNamespaces: [String: [StaticProperty]] = [:]
     public var aliases: [NodeID] = []
     public var operators: [NodeID] = []
     public var enumerations: [NodeID] = []

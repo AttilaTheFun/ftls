@@ -578,7 +578,7 @@ private struct Overlay {
             """
     }
 
-    mutating func mixedUI() throws {
+    mutating func mixedUI(includeGeometry: Bool) throws {
         let path = "libraries/visor_ui/BUILD.bazel"
         let original = try read(path)
         guard original.contains(#"module_name = "VisorUI""#),
@@ -586,12 +586,15 @@ private struct Overlay {
               original.hasSuffix("    }),\n)\n") else {
             throw ValidationError("unexpected VisorUI build rule")
         }
+        var values = ["SessionSelection", "String+Trimmed"]
+        if includeGeometry { values.append("OutlineMetrics") }
+        let paths = values.sorted().map { "\"Sources/\($0).swift\"" }.joined(separator: ", ")
         changes[path] = """
             load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
 
             package(default_visibility = ["//visibility:public"])
 
-            VALUES = ["Sources/SessionSelection.swift", "Sources/String+Trimmed.swift"]
+            VALUES = [\(paths)]
 
             ftls_mixed_library(
                 name = "visor_ui",
@@ -907,7 +910,7 @@ struct ApplicationOverlay: ParsableCommand {
     @Argument(help: "storybook or visor.") var application: Application
     @Option(help: "Disposable clean checkout of the pinned app revision.") var checkout: String
     @Option(help: "Path to the FTLS checkout.") var ftls: String
-    @Flag(help: "Compile VisorUI session selection and String trimming alongside --mixed-cache.") var mixedUI = false
+    @Flag(help: "Compile VisorUI helpers and supported layout constants alongside --mixed-cache.") var mixedUI = false
     @Flag(help: "Compile the pinned MessageCache subset alongside --mixed-client.") var mixedCache = false
     @Flag(help: "Compile the pinned VisorClient subset with FTLS alongside --whole-services or --mixed-services.") var mixedClient = false
     @Flag(help: "Compile the complete pinned Linux VisorServices target with FTLS.") var wholeServices = false
@@ -989,8 +992,9 @@ struct ApplicationOverlay: ParsableCommand {
             }
             if mixedUI {
                 try verifyInputs("libraries/visor_ui/Sources", count: 103)
-                try overlay.mixedUI()
-                print("VisorUI implementations split between FTLS (2) and official Swift (101).")
+                let uiCount = revision == boxes ? 3 : 2
+                try overlay.mixedUI(includeGeometry: revision == boxes)
+                print("VisorUI implementations split between FTLS (\(uiCount)) and official Swift (\(103 - uiCount)).")
             }
             if mixedCache {
                 try verifyInputs("libraries/message_cache/Sources", count: 10)

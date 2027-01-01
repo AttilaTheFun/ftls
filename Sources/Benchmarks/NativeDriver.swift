@@ -354,6 +354,63 @@ func verifySwiftSymbols(_ temp: URL, _ driver: String) throws {
 }
 
 #if os(Linux)
+private func verifyNamespaceConstants(_ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("LayoutKit")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    try """
+        import Foundation
+        enum Dimensions {
+            static let glyph: CGFloat = 16
+            static let gap: CGFloat = 8
+            static let inset: CGFloat = 12.375
+            static let wide: Double = 430.5
+        }
+        enum Spacing { static let value: Double = 17 }
+        """.write(toFile: path("Dimensions.swift"), atomically: true, encoding: .utf8)
+    // Keep the raw ABI probe independent of the module import. The addressor
+    // returns Builtin.RawPointer in SIL, which cannot be spelled in Swift.
+    try """
+        import Foundation
+        @_silgen_name("$s9LayoutKit10DimensionsO5glyph10Foundation7CGFloatVvau")
+        func glyphAddress() -> UnsafePointer<CGFloat>
+        @_silgen_name("$s9LayoutKit10DimensionsO5glyph10Foundation7CGFloatVvgZ")
+        func glyphValue() -> CGFloat
+        let pointer = glyphAddress()
+        precondition(Int(bitPattern: pointer) & 7 == 0 && pointer == glyphAddress())
+        precondition(pointer.pointee == glyphValue() && glyphValue() == 16)
+        print("ok")
+        """.write(toFile: path("Storage.swift"), atomically: true, encoding: .utf8)
+    try """
+        import Foundation
+        @testable import LayoutKit
+        @inline(never) func name<T>(_ type: T.Type) -> String { String(reflecting: type) }
+        precondition(Dimensions.inset == 12.375 && Dimensions.wide == 430.5)
+        print(name(Dimensions.self), name(Spacing.self), Dimensions.glyph, Dimensions.gap, Spacing.value)
+        """.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+    for opt in ["-Onone", "-O"] {
+        let provider = [opt, "-swift-version", "6", "-parse-as-library", "-c",
+                        "-module-name", "LayoutKit", path("Dimensions.swift")]
+        try run(["swiftc", "-enable-testing"] + provider +
+                ["-o", path("stock.o"), "-emit-module-path", path("LayoutKit.swiftmodule")])
+        try run([driver, "--compatible", "--ftls-runtime"] + provider +
+                ["-o", path("ftls.o"), "-emit-module-path", path("LayoutKit.ftlsmodule")])
+        try run(["swiftc", opt, "-swift-version", "6", "-I", dir.path, "-c", path("main.swift"),
+                 "-o", path("Client.o")])
+        try run(["swiftc", opt, "-swift-version", "6", "-c", path("Storage.swift"),
+                 "-o", path("Storage.o")])
+        for implementation in ["stock", "ftls"] {
+            try linkNative(["swiftc", path("Storage.o"), path(implementation + ".o"), "-o", path("storage")])
+            guard try run([path("storage")]) == "ok" else { throw Failure("invalid constant addressor") }
+            try linkNative(["swiftc", path("Client.o"), path(implementation + ".o"), "-o", path("check")])
+            guard try run([path("check")]) == "LayoutKit.Dimensions LayoutKit.Spacing 16.0 8.0 17.0" else {
+                throw Failure("incorrect internal namespace storage or metadata")
+            }
+        }
+    }
+    print("Internal geometry constant and reflection checks passed")
+}
+
 private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String) throws {
     let dir = temp.appendingPathComponent("PayloadABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -607,6 +664,7 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
 
 func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     #if os(Linux)
+    try verifyNamespaceConstants(temp, driver)
     try verifyPayloadConversion(root, temp, driver)
     #endif
     let dir = temp.appendingPathComponent("StringABI")

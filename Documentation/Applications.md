@@ -581,6 +581,15 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [OutlineMetrics build](../Progress.md#linked-outlinemetrics)
+use the MessageHit flags below. Find OutlineMetrics.swift in the
+VisorUI FTLS action and exclude a separate primary in the mixed
+link. Count the addressor calls in ArchivedRow and VisorRootView.
+In each final executable, use `nm` to find both `CGFloatVvpZ` symbols
+under OutlineMetrics and `objdump -s` to read eight bytes at each
+address. Expect `0000000000002040` for gap and `0000000000003040`
+for glyph in the little-endian read-only data section.
+
 For the [ThreadChange build](../Progress.md#linked-threadchange)
 use the MessageHit flags below. Check that ThreadChange.swift occurs
 in the VisorClient action and has no separate primary in the mixed

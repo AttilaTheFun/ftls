@@ -6813,3 +6813,35 @@ Bazel tests, the persistent worker, both package checks and the
 staged Chromium suite passed. The native compiler and test source
 hashes outside Tools/BrowserWorker matched the parent, where both
 native correctness drivers passed.
+
+### Linked OutlineMetrics
+
+The Linux ARM64 backend can emit an internal caseless enum
+whose only members are internal static Double or CGFloat constants.
+It accepts bounded nonnegative decimal literals. It checks the
+type name against local and imported declarations and requires a
+Foundation or SwiftUI import for CGFloat. Storage, addressors,
+getters and type metadata retain the declared Swift types.
+
+The native driver compares aligned, stable storage addresses and
+getter results. A stock Swift client also reads integer and fractional
+values and reflects the declaring types. Both providers passed at
+-Onone and -O.
+
+At Visor `a382febf`, FTLS supplies three of 103 VisorUI files.
+That makes 169 implementations (one synthesized) and four
+descriptor-only files out of 348. ArchivedRow and VisorRootView
+each call the glyph addressor twice and the gap addressor once.
+All eleven required definitions reach the mixed executable. In
+both final binaries the constants in read-only storage have the
+same binary64 bits for 16 and 8. Stock Swift emitted nine binary
+modules and performed the final link.
+
+All 34 argument rows, all 18 first reads, all 18 settled screens
+and the 12 named phases matched.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 341 compiler, ten inventory and 85 differential tests.
+The parsers agreed on all 173 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.

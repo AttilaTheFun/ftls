@@ -328,6 +328,7 @@ public struct CompilationSession: ~Copyable {
                     tree.lowerLiteralByteArrays()
                     tree.lowerTagConstants()
                     tree.lowerIntegerRecords()
+                    try tree.collectNamespaceConstants()
                 }
                 parsed[name] = tree
                 trees.append(tree)
