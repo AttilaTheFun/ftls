@@ -1,9 +1,25 @@
 /// Streaming parser for the FTLS language subset.
 public struct NativeParser: SourceParser {
     private let command: Bool
+    private var textOwners = Set<String>()
 
     public init() { command = false }
     @_spi(PackageCommands) public init(command: Bool) { self.command = command }
+    @_spi(PackageCommands) public init(commandTextOwners: Set<String>) {
+        command = true
+        textOwners = commandTextOwners
+    }
+
+    /// Decide which grammar to use for a resource-bearing leaf. The full
+    /// declaration parser still checks every import, statement and getter.
+    @_spi(PackageResources) public static func beginsWithFoundation(_ file: SourceFile) throws -> Bool {
+        var source = file.source
+        return try source.withUTF8 { bytes in
+            var lexer = Lexer(file: file, bytes: bytes)
+            guard try lexer.next().text == "import" else { return false }
+            return try lexer.next().text == "Foundation"
+        }
+    }
 
     public func parse(_ file: SourceFile) throws -> FileTree {
         try parse(file, computedNamespacesOnly: false)
@@ -22,6 +38,7 @@ public struct NativeParser: SourceParser {
         }
         return try source.withUTF8 { bytes in
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
+            parser.commandTextOwners = textOwners
             try parser.parse(command: command, computedNamespacesOnly: computedNamespacesOnly)
             parser.tree.directives = parser.lexer.directives
             return parser.tree
@@ -37,6 +54,7 @@ struct Expression {
 struct Parser: ~Copyable {
     var lexer: Lexer
     var tree: FileTree
+    var commandTextOwners = Set<String>()
     var token = Token()
     var nesting = 0
     var blockEnd = 0

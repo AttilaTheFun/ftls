@@ -1030,6 +1030,59 @@ struct Scoreboard: View {
                     instance._start();
                     check(new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(result)) === "Name?\n"+expected+"\n");
                 }
+
+                // Imported text has the same Swift type as a literal. Keep the
+                // resource and the runnable program in one host-owned result.
+                const path = "Sources/Rules/Labels/Title.txt";
+                const labels = {...tool, resourcePaths:[path], manifest:manifest.replace(
+                    '.target(name: "Rules")', '.target(name: "Rules", resources: [.copy("Labels")])')};
+                const labelSelection = await describe(labels);
+                const filesFor = source => [
+                    {path:report[0].path, source:"import Rules\n" + source},
+                    {path:report[1].path, source:
+                        'import Foundation\npublic enum Title {\n' +
+                        '    public static var label: String {\n' +
+                        '        guard let url = Bundle.module.url(forResource: "Title", withExtension: "txt", subdirectory: "Labels"),\n' +
+                        '              let value = try? String(contentsOf: url, encoding: .utf8) else { return "Empty" }\n' +
+                        '        return value\n    }\n}'}
+                ];
+                let active;
+                async function updateLabel(data, source = 'print(Title.label)') {
+                    const candidate = await compiler.compileProduct(labels, labelSelection, {
+                        files:filesFor(source), resources:[{target:"Rules", path, data}]
+                    });
+                    if (candidate.diagnostic) {
+                        check(!candidate.wasm && !candidate.resources);
+                        return candidate.diagnostic;
+                    }
+                    const next = await WebAssembly.compile(candidate.wasm);
+                    check(candidate.resources.length === 1 && candidate.resources[0].data === data);
+                    active = {next, files:candidate.resources};
+                }
+                function verifyLabel(data, value) {
+                    check(active.files[0].data === data);
+                    const output = [];
+                    function emit(fd,p,n,out) {
+                        check(fd === 1 && n === 1);
+                        const view = new DataView(memory.buffer);
+                        const start = view.getUint32(p,true), size = view.getUint32(p+4,true);
+                        output.push(...new Uint8Array(memory.buffer,start,size));
+                        view.setUint32(out,size,true);
+                        return 0;
+                    }
+                    const {memory,_start} = new WebAssembly.Instance(active.next,
+                        {wasi_snapshot_preview1:{fd_write:emit}}).exports;
+                    _start();
+                    check(new TextDecoder("utf-8",{fatal:true}).decode(Uint8Array.from(output)) === value+"\n");
+                }
+                check(!await updateLabel("T25l"));
+                verifyLabel("T25l","One");
+                check((await updateLabel("VHdv","print(Title.missing)")).includes("main.swift"));
+                verifyLabel("T25l","One");
+                check(!await updateLabel("VHdv"));
+                verifyLabel("VHdv","Two");
+                check(!await updateLabel("/w=="));
+                verifyLabel("/w==","Empty");
             } finally { compiler.close(); }
         }, project);
         console.log("Product descriptions, direct edges, linked library, snapshot edits and recovery passed.");

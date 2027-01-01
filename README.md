@@ -387,8 +387,13 @@ copies are visible. A missing file gives nil. Invalid UTF-8 makes the
 read fail, so `try?` yields nil. The Swift code chooses its own fallback.
 The checker refuses ambiguous paths and byte order marks. It checks
 the remaining 65,504-byte image text budget before decoding and
-reports `exceeds the image data budget` for a larger read. This step
-still refuses to link these getters.
+reports `exceeds the image data budget` for a larger read. A command
+may use `import Reading` and `print(Chapter.heading)` if Reading is
+a direct dependency with no dependencies of its own, imports
+Foundation and supplies the checked static String property in a public
+enum. The linker embeds the selected bytes in the command. The host
+must publish the resulting image and its resources together. Snapshot
+views and standalone library products cannot use these getters yet.
 
 ### Browser package selection
 

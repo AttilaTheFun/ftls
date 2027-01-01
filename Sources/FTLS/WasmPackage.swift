@@ -1,4 +1,4 @@
-@_spi(PackageViews) @_spi(PackageCommands) import FTLSCore
+@_spi(PackageViews) @_spi(PackageCommands) @_spi(PackageResources) import FTLSCore
 
 /// Compile one product of an already resolved Swift package. The host supplies
 /// target membership and file contents. No manifest or filesystem is accessed.
@@ -224,8 +224,50 @@ public struct WasmPackageSession: ~Copyable {
         var chunks: [[UInt8]] = []
         var entry: CompilationSession.ParsedTarget?
         var importCount = 0
+        var textModules = [BundleTextModule]()
+        var textMetrics = [String: Metrics]()
         if product.kind == .command {
             let root = targets[product.target]!
+            // Type-check immutable providers before parsing print operands.
+            // They export data only, so occupy no Wasm function slots.
+            var available = WasmCommand.textLimit
+            for name in root.dependencies where selectedSizes != nil {
+                try Task.checkCancellation()
+                guard let leaf = targets[name], leaf.dependencies.isEmpty else { continue }
+                let copies = resources.filter { $0.copy.target == name }
+                guard !copies.isEmpty else { continue }
+                let sources = leaf.session.packageSources
+                guard try sources.contains(where: NativeParser.beginsWithFoundation) else { continue }
+                var input = WasmEnvironment(module: name, first: 0, imports: [:], snapshot: false, command: false)
+                input.isTextProvider = true
+                var measured = Metrics()
+                if let cached = previous?.entries[name],
+                   cached.matches([], sources, input, copies), cached.object.text != nil {
+                    leaf.object = cached.object
+                    leaf.environment = input
+                    hits.append(name)
+                }
+                if leaf.environment != input || leaf.object?.text == nil {
+                    let module = try bundleText(in: name, available: available)
+                    measured.filesParsed = sources.count
+                    measured.functions = module.members.count
+                    leaf.object = WasmObject(definitions: [], exports: [],
+                        artifact: Artifact(bytes: [], metrics: measured), command: nil, text: module)
+                    leaf.environment = input
+                } else if let text = leaf.object?.text {
+                    measured.functions = text.members.count
+                    measured.declarationsReused = text.members.count
+                }
+                guard let object = leaf.object, let text = object.text, text.byteCount <= available else {
+                    throw Self.error("imported text exceeds the image data budget")
+                }
+                available -= text.byteCount
+                textModules.append(text)
+                textMetrics[name] = measured
+                saved?.entries[name] = .init(edges: [], files: sources, resources: copies,
+                                              environment: input, object: object)
+            }
+            root.bindCommandOwners(Set(textModules.flatMap { $0.members.map(\.owner) }), configuration)
             if let cached = root.object?.command {
                 importCount = cached.importCount
             } else {
@@ -237,13 +279,23 @@ public struct WasmPackageSession: ~Copyable {
         for name in order {
             try Task.checkCancellation()
             let target = targets[name]!
+            if let metrics = textMetrics[name] {
+                modules.append(Module(name: name, exports: [], metrics: metrics))
+                continue
+            }
             var imports = WasmImports()
-            for child in target.dependencies { imports[child] = targets[child]!.object!.exports }
+            for child in target.dependencies {
+                if targets[child]!.object!.text != nil && name != product.target {
+                    throw Self.error("only the command can import resource text from '\(child)'")
+                }
+                imports[child] = targets[child]!.object!.exports
+            }
             let root = product.roots.contains(name)
             // WASI imports precede all definitions including the dependencies.
             let first = definitions.count + importCount
-            let input = WasmEnvironment(module: name, first: first, imports: imports,
+            var input = WasmEnvironment(module: name, first: first, imports: imports,
                                         snapshot: product.kind == .snapshotView, command: root && product.kind == .command)
+            if input.command { input.textModules = textModules }
             if root && product.kind == .snapshotView {
                 let (values, metrics) = try target.snapshot(input, configuration)
                 guard let plan = values.snapshot else { throw Self.error("missing snapshot plan") }
@@ -314,6 +366,21 @@ public struct WasmPackageSession: ~Copyable {
         var object: WasmObject?
         var filenames = [Substring: String]()
         var screen: ValueIndex?
+        private var commandOwners: Set<String> = []
+
+        /// A different set of type names changes whether a member used in
+        /// print is a scalar expression or part of a String expression.
+        func bindCommandOwners(_ owners: Set<String>, _ configuration: Configuration) {
+            guard owners != commandOwners else { return }
+            let files = session.packageSources
+            let parser = ConditionalParser(NativeParser(commandTextOwners: owners), os: "WASI", architecture: "wasm32",
+                                           modules: Set(dependencies), defines: ["SWIFT_PACKAGE"])
+            session = Compiler(configuration: configuration, parser: parser).makeSession()
+            for file in files { session.update(file) }
+            commandOwners = owners
+            object = nil
+            environment = nil
+        }
 
         init(_ target: Target, _ configuration: Configuration, command: Bool) throws {
             dependencies = target.dependencies
@@ -388,6 +455,7 @@ struct WasmObject: Sendable {
     let exports: [WasmExport]
     let artifact: Artifact
     let command: WasmCommand?
+    var text: BundleTextModule? = nil
 }
 
 struct WasmEnvironment: Equatable, Sendable {
@@ -396,6 +464,8 @@ struct WasmEnvironment: Equatable, Sendable {
     let imports: WasmImports
     let snapshot: Bool
     let command: Bool
+    var isTextProvider = false
+    var textModules: [BundleTextModule] = []
 
     func resolve(_ trees: [FileTree], _ index: Index) throws -> ([WasmExport], [Int]) {
         guard let source = trees.first?.file else {
