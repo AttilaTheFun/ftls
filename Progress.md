@@ -7903,3 +7903,50 @@ suites and both correctness drivers passed. Of 90 differential tests,
 89 passed and one skipped because no corpus was supplied. A separate
 run of `applicationSources` matched all ten SDK client files across
 both parsers. The Chromium and WasmKit regression checks passed.
+
+### Call a client closure from a stock SDK
+
+The [scoped callback trial](Tools/SDKProfile/README.md#scoped-sdk-callbacks)
+starts at typed calls and captures an owned Material. FTLS emits the
+callback bodies, context lifetime checks and table bindings. The test
+SDK supplies a typed leaf operation and the adapter. Its symbol graph
+admits three of eight declarations and refuses one each for escaping,
+autoclosure, Sendable, async and throwing parameters.
+
+Node and Chromium matched a stock Swift caller across 1,000 rounds
+each of zero, one, two, nested and eight-deep calls. Every round returned
+to the warm allocation counts. The zero-call control created 500 tagged
+objects with alternating short and heap names. The twice-call control
+created 3,500. Outer callbacks worked inside inner calls. Expired tickets,
+mismatched slots and excessive invocation count or depth trapped.
+
+| Artifact | Raw bytes | gzip -6 bytes | Published gzip bytes |
+| --- | ---: | ---: | ---: |
+| Trial provider including adapters and observers | 13,754,123 | 4,012,826 | — |
+| Trial index | 3,026 | 980 | — |
+| Zero or one call client | 555 | 378 | — |
+| Two calls client | 556 | 381 | — |
+| Nested client | 782 | 420 | — |
+| Shaker 0.76.1 Swift frontend | 104,382,754 | 34,740,623 | 34,740,643 |
+| Shaker 0.76.1 wasm-ld | 34,107,436 | 11,961,241 | 11,961,254 |
+| Shaker 0.76.1 standard SDK bundle | 153,473,601 | 38,265,234 | 38,265,245 |
+
+The comparison uses the [0.76.1 site archive](https://github.com/AttilaTheFun/shaker/releases/tag/v0.76.1)
+with SHA-256 `f44d7ed845ae6cdd8b95359f727571f072c8609ea5f0954623add923738b696f`.
+The middle column uses GNU gzip with `-n -6` on each raw artifact.
+The site ships the standard toolchain separately from its FTLS paths.
+It omits the optional local scene SDK. The trial excludes a browser
+compiler, host, stock caller and instrumented twins. These rows cannot
+establish a total download saving.
+
+| Shaker ddacb46d | Running | Remaining boundary |
+| --- | ---: | --- |
+| Package template products | 4/12 | Library exports and editor projects |
+| Examples | 0/11 | Three need ScenePlayer and rendering |
+| Studio scene starters | 0/2 | Reading room needs Swift expression and SceneBuilder lowering. Stoneware adds inputs, Physics and Destruction. |
+
+All 456 compiler tests and 11 inventory checks passed. Both Bazel
+suites and both correctness drivers passed. Of 90 differential tests,
+89 passed and one skipped because no corpus was supplied. A separate
+run of `applicationSources` matched all ten SDK client files across
+both parsers. The Chromium and WasmKit regression checks passed.

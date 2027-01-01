@@ -94,7 +94,8 @@ const digest = b => require("node:crypto").createHash("sha256").update(b).digest
 
 async function nodeTest(files, exercise) {
     const script = "const {parentPort,workerData}=require('node:worker_threads');(" +
-        exercise.toString() + ")(workerData).then(v=>{parentPort.postMessage(v);(" + loop.toString() + ")()})"
+        exercise.toString() + ")(workerData,v=>{parentPort.postMessage(v);(" + loop.toString() +
+        ")()}).then(v=>{parentPort.postMessage(v);(" + loop.toString() + ")()})"
     const worker = new Worker(script, {eval: true, workerData: files})
     return new Promise((resolve, reject) => {
         const watchdog = setTimeout(() => { worker.terminate(); reject(Error("timeout")) }, 15000)
@@ -142,7 +143,8 @@ async function browserTest(files, exercise) {
                 URL.revokeObjectURL(url)
             }
         }, {names: Object.keys(files), body: "onmessage=e=>(" + exercise.toString() +
-            ")(e.data).then(v=>{postMessage(v);(" + loop.toString() + ")()}).catch(e=>{throw e})"})
+            ")(e.data,v=>{postMessage(v);(" + loop.toString() +
+            ")()}).then(v=>{postMessage(v);(" + loop.toString() + ")()}).catch(e=>{throw e})"})
     } finally { await browser.close() }
 }
 
@@ -174,6 +176,22 @@ async function main() {
     const node = await nodeTest(files, check)
     const web = await browserTest(files, check)
     assert.deepEqual(web, node)
+    if (profile.callbacks) {
+        const probes = ["Zero", "Once", "Twice", "Nested", "Limit", "Exhaust"]
+        const bundle = {"build.wasm": files["build.wasm"], "profile.json": files["profile.json"],
+            "ledger.wasm": files["ledger.wasm"], "Callbacks.stock.wasm": fs.readFileSync("Callbacks.stock.wasm")}
+        for (const name of probes) {
+            const plan = fs.readFileSync(name + ".bindings"), code = fs.readFileSync(name + ".wasm")
+            assert.equal(JSON.parse(plan).profile, process.argv[2])
+            assert.equal(JSON.parse(plan).digest, digest(code))
+            bundle[name + ".bindings"] = plan
+            bundle[name + ".wasm"] = code
+        }
+        const callbacks = require("./Callbacks.cjs")
+        const counts = await nodeTest(bundle, callbacks)
+        assert.deepEqual(await browserTest(bundle, callbacks), counts)
+        console.log("Scoped callbacks matched stock in Node and Chromium, 1000 rounds", JSON.stringify(counts))
+    }
     if (owned) console.log("Node and Chromium matched stock materials, once counts, lifetimes and cancellation",
         "1000 rounds, baseline blocks/objects and new blocks/objects", node.counts)
     else console.log("Node and Chromium matched", node.Initial.length * 3, "component bit patterns and cancelled the loop")

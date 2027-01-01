@@ -53,8 +53,11 @@ features visible in diagnostics and retain the working guest on a failed edit.
    calls the provider's addressor and copies the result with typed Swift
    operations. The [owned method trial](Tools/SDKProfile/README.md#applying-a-finish-to-a-copy)
    preserves the original across two layer edits and checks both destruction
-   orders and allocation balance. Next, establish how a scene builder
-   transfers values through closures before admitting those calls.
+   orders and allocation balance. A [scoped callback trial](Tools/SDKProfile/README.md#scoped-sdk-callbacks)
+   exercises nonescaping calls and captured values. Generate a reproducible
+   index with coverage by module and refusal reason. Then compile Studio's
+   unchanged Reading room starter from the pinned Shaker checkout. Keep
+   ScenePlayer and the three full scene applications separate.
    Keep the standalone
    [leaf comparison](Tools/SDKLeaves/README.md) separate until the
    profile can replace it. The app entry still needs ScenePlayer.

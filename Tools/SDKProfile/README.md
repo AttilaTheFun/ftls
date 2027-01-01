@@ -199,3 +199,59 @@ both counts. Each of 1,000 rounds must also restore both counts. This
 test covers the pinned fixture's allocation paths. It cannot establish
 ARC correctness for unrelated SDK code, runtime caches or shared clients.
 The ledger and initializer counter stay out of the pinned image.
+
+## Scoped SDK callbacks
+
+Use the static trial commands above, substituting `--callbacks` for
+`--static` and `prepare-callbacks` for `prepare-static`. The optional
+profile includes a [test SDK](Samples/CallbackProbe.swift) and a
+[Swift adapter](Samples/CallbackAdapter.swift). The pinned compiler
+produces the graph, SIL and Wasm assembly. The FTLS driver starts at a
+typed chain of calls. It does not parse SceneBuilder source yet.
+
+### What can call back
+
+The graph contains eight public functions in CallbackProbe. Three
+have exactly one synchronous nonescaping `() -> [Node]` parameter.
+The other five each receive one named refusal for `@escaping`,
+`@autoclosure`, `@Sendable`, `async` or `throws`. Use the complete
+declaration. The abbreviated parameter fragments omit the first two
+attributes with Swift 6.4.2. Check both Node identities and reject a
+second declaration under the same name. The trial validates the stock
+noescape SIL and the indirect Wasm call signature. These checks cover
+this test module only.
+
+The once probe forwards the closure to the real Node initializer.
+The other two invoke it zero or two times. A test leaf converts its
+captured Material into one node. The adapter supplies the native Swift
+closure and fresh uninitialized array storage for each invocation.
+It calls the client indirectly with an output pointer and an i32
+ticket, then moves the owned array out. A separate stock caller uses
+ordinary Swift closures.
+
+### Installation and lifetime
+
+Validate the complete client against the pinned profile and current
+reservation. Grow the fresh provider table by the exact number of
+callbacks. Verify every added slot is null. The client imports this
+table and installs a single active element segment at its old end.
+No client initializer runs. Do not reuse instances across edits.
+
+Each call pushes an aligned frame containing a unique ticket, a
+callback ordinal and a typed copy of its input. A nested call copies
+from its enclosing frame. A callback borrows its capture only while
+its frame is active. Check the depth encoded in the ticket, the full
+ticket and the ordinal before reading the value. Any active frame can
+be addressed. Clear the ticket before destroying the copy and popping
+the frame. The caller owns the original input and must dispose the
+client's returned array once. The limits are eight nested frames,
+256 bytes per frame and 64 callbacks per entry. A ticket never wraps.
+
+[The test host](Callbacks.cjs) checks early and late delivery, reentry
+into an outer frame, expired and mismatched tickets, reuse of a stack
+address, depth and invocation limits, and allocation balance. Compare
+the ordered results and material bytes against stock before publication.
+At an idle boundary publish only the latest validated revision and clear
+retired table slots. On a trap or cancellation discard the entire isolated
+instance and all references. There is no guest unwinding guarantee. Both
+test hosts terminate a worker in a loop reached with a live capture.

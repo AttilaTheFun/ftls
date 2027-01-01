@@ -129,19 +129,27 @@ extension SDKProfile {
                      inputs: inputs, outputs: 1, body: body, dispose: dispose.bytes, borrowedInput: input)
     }
 
-    private func image(entry: String, end: Int, bindings: [Binding], inputs: Int, outputs: Int,
-               body: borrowing WasmBuffer, dispose: [UInt8]? = nil, borrowedInput: Int? = nil) -> Candidate {
+    func image(entry: String, end: Int, bindings: [Binding], inputs: Int, outputs: Int,
+               body: borrowing WasmBuffer, dispose: [UInt8]? = nil, borrowedInput: Int? = nil,
+               callbacks: [[UInt8]] = []) -> Candidate {
         var image = WasmBuffer(), types = WasmBuffer(), imports = WasmBuffer()
         var functions = WasmBuffer(), exports = WasmBuffer(), code = WasmBuffer()
         image.bytes = [0, 97, 115, 109, 1, 0, 0, 0]
-        let count = dispose == nil ? 1 : 2
+        let visible = dispose == nil ? 1 : 2
+        let count = visible + callbacks.count
         types.unsigned(bindings.count + count)
-        imports.unsigned(bindings.count + 1)
+        imports.unsigned(bindings.count + (callbacks.isEmpty ? 1 : 2))
         imports.profileName("env")
         imports.profileName(index.memory)
         imports.bytes += [2, 1] // Memory with an explicit maximum.
         imports.unsigned(index.pages)
         imports.unsigned(index.maximumPages)
+        if !callbacks.isEmpty {
+            imports.profileName("env")
+            imports.profileName(index.table)
+            imports.bytes += [1, 0x70, 0] // funcref table, already grown by the host.
+            imports.unsigned(index.tableStart + callbacks.count)
+        }
         for (slot, binding) in bindings.enumerated() {
             types.byte(0x60)
             types.unsigned(binding.signature.parameters.count)
@@ -154,7 +162,7 @@ extension SDKProfile {
             imports.unsigned(slot)
         }
         functions.unsigned(count)
-        exports.unsigned(count)
+        exports.unsigned(visible)
         code.unsigned(count)
         func define(_ name: String, _ slot: Int, _ parameters: Int, _ results: Int, _ body: borrowing WasmBuffer) {
             types.byte(0x60)
@@ -170,18 +178,39 @@ extension SDKProfile {
         }
         define(entry, bindings.count, inputs, outputs, body)
         if let dispose { define("ftls.dispose", bindings.count + 1, 0, 0, WasmBuffer(bytes: dispose)) }
+        var elements = WasmBuffer()
+        if !callbacks.isEmpty {
+            elements.bytes = [1, 0] // One active segment in the shared table.
+            elements.staticAddress(index.tableStart)
+            elements.byte(0x0b)
+            elements.unsigned(callbacks.count)
+            for (i, bytes) in callbacks.enumerated() {
+                let slot = bindings.count + visible + i
+                types.bytes += [0x60, 2, 0x7f, 0x7f, 0]
+                functions.unsigned(slot)
+                elements.unsigned(slot)
+                code.chunk(WasmBuffer(bytes: bytes))
+            }
+        }
         image.section(1, types)
         image.section(2, imports)
         image.section(3, functions)
         if dispose != nil {
-            // One private mutable i32, initially empty.
-            image.bytes += [6, 6, 1, 0x7f, 1, 0x41, 0, 0x0b]
+            // Private i32 globals initialized to zero. Callback clients also
+            // keep depth, generation and remaining invocations here.
+            var globals = WasmBuffer()
+            let n = callbacks.isEmpty ? 1 : 4
+            globals.unsigned(n)
+            for _ in 0..<n { globals.bytes += [0x7f, 1, 0x41, 0, 0x0b] }
+            image.section(6, globals)
         }
         image.section(7, exports)
+        if !callbacks.isEmpty { image.section(9, elements) }
         image.section(10, code)
         let client = Client(profile: identity, entry: entry, memory: index.memory,
                             functions: bindings, data: index.dataStart..<end,
-                            table: index.tableStart..<index.tableStart, bytes: image.bytes, borrowedInput: borrowedInput)
+                            table: index.tableStart..<(index.tableStart + callbacks.count),
+                            bytes: image.bytes, borrowedInput: borrowedInput)
         return Candidate(client: client, reservation: index.dataStart..<(index.dataStart + index.dataBytes))
     }
 }
