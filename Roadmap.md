@@ -54,8 +54,8 @@ features visible in diagnostics and retain the working guest on a failed edit.
    operations. The [owned method trial](Tools/SDKProfile/README.md#applying-a-finish-to-a-copy)
    preserves the original across two layer edits and checks both destruction
    orders and allocation balance. A [scoped callback trial](Tools/SDKProfile/README.md#scoped-sdk-callbacks)
-   exercises nonescaping calls and captured values. Generate a reproducible
-   index with coverage by module and refusal reason. Then compile Studio's
+   exercises nonescaping calls and captured values. The [SDK generator](Tools/SDKProfile/README.md#generate-sdk-families)
+   covers typed calls and reports refusals by module. Next compile Studio's
    unchanged Reading room starter from the pinned Shaker checkout. Keep
    ScenePlayer and the three full scene applications separate.
    Keep the standalone

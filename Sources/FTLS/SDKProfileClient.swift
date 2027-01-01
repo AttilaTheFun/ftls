@@ -242,4 +242,41 @@ private extension WasmBuffer {
         }
     }
 }
+
+extension SDKProfile {
+    /// Typed consumer of the generated index, before source-level overload
+    /// resolution. A physical binding alone does not grant an extension.
+    func generatedProperty(owner: String, name: String, imports: Set<String>) throws -> Candidate {
+        guard let sdk = index.generated else { throw Failure.invalid("missing families") }
+        let entries = sdk.entries.filter { $0.owner == owner && $0.name == name &&
+            $0.kind == "swift.type.property" && imports.contains($0.module) }
+        guard entries.count == 1, let entry = entries.first, entry.parameters.isEmpty,
+              entry.receiver == nil, let tag = sdk.values.firstIndex(where: { $0.name == entry.result }),
+              let layout = sdk.values[tag].layout, layout.stride <= index.dataBytes else {
+            throw Failure.invalid("\(owner).\(name)")
+        }
+        let functions = try [entry.symbol, "family_value"].map { symbol in
+            guard let signature = base.functions[symbol] else { throw Failure.invalid(symbol) }
+            return Binding(symbol: symbol, signature: signature)
+        }
+        // No arguments. The adapter receives a nonnull unused slot pointer,
+        // zero presence mask, null callback and zero ticket.
+        let out = index.dataStart
+        var body = WasmBuffer(bytes: [0, 0x23, 0, 0x04, 0x40, 0, 0x0b, 0x41, 1, 0x24, 0])
+        body.staticAddress(out)
+        body.staticAddress(out)
+        body.bytes += [0x41, 0, 0x41, 0, 0x41, 0, 0x10, 0, 0x41, 2, 0x24, 0]
+        body.staticAddress(out)
+        body.byte(0x0b)
+
+        var dispose = WasmBuffer(bytes: [0, 0x23, 0, 0x41, 2, 0x47, 0x04, 0x40, 0, 0x0b, 0x41, 1, 0x24, 0])
+        dispose.staticAddress(tag)
+        dispose.bytes += [0x41, 5] // typed destroy
+        dispose.staticAddress(out)
+        dispose.staticAddress(out)
+        dispose.bytes += [0x10, 1, 0x1a, 0x41, 0, 0x24, 0, 0x0b]
+        return image(entry: "read", end: out + layout.stride, bindings: functions, inputs: 0, outputs: 1,
+                     body: body, dispose: dispose.bytes)
+    }
+}
 #endif

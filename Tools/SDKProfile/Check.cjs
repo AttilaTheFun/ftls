@@ -154,6 +154,14 @@ async function main() {
     const names = ["build.wasm", "profile.json", "Retained.wasm", ...clients.flatMap(
         n => [n + ".wasm", n + ".stock.wasm", n + ".bindings"])]
     if (owned) names.push("counted.wasm", "ledger.wasm")
+    const generated = !!JSON.parse(fs.readFileSync("profile.json")).generated
+    if (generated) {
+        for (const name of ["NativeOak", "ImportedSpruce"]) {
+            names.push(name + ".wasm", name + ".bindings")
+            clients.push(name)
+        }
+        names.push("ImportedSpruce.stock.wasm")
+    }
     const files = Object.fromEntries(names.map(n => [n, fs.readFileSync(n)]))
     const profile = JSON.parse(files["profile.json"])
     assert.equal(digest(files["build.wasm"]), profile.baseSHA256)
@@ -176,6 +184,7 @@ async function main() {
     const node = await nodeTest(files, check)
     const web = await browserTest(files, check)
     assert.deepEqual(web, node)
+    if (generated) console.log("Generated SDK properties and typed calls matched stock", node.Generated)
     if (profile.callbacks) {
         const probes = ["Zero", "Once", "Twice", "Nested", "Limit", "Exhaust"]
         const bundle = {"build.wasm": files["build.wasm"], "profile.json": files["profile.json"],

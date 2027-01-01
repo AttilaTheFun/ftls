@@ -258,5 +258,72 @@ module.exports = async function staticValues(files) {
         results[name] = expected
     }
     require(!same(results.Layer, results.EditedLayer) && same(results.Layer, results.Coat[0][1]), "literal edit")
+    if (profile.generated) {
+        const {values, entries} = profile.generated
+        const tag = type => values.findIndex(v => v.name === type)
+        const pick = (owner, name) => {
+            const matches = entries.filter(e => e.owner === owner && e.name === name)
+            require(matches.length === 1, owner + "." + name)
+            return matches[0].symbol
+        }
+        for (const [name, reference] of [["NativeOak", "Oak"], ["ImportedSpruce", "ImportedSpruce"]]) {
+            const expected = vector((await instantiate(reference + ".stock.wasm")).control)
+            const b = await instantiate("build.wasm")
+            const plan = json(name + ".bindings"), ptr = b.malloc(2 * profile.dataBytes)
+            require(ptr && ptr <= profile.dataStart && ptr + profile.dataBytes >= profile.dataStart, "allocation")
+            require(plan.functions[0] === pick("Material", name === "NativeOak" ? "oak" : "spruce") &&
+                plan.functions[1] === "family_value" && plan.start === profile.dataStart &&
+                plan.end === plan.start + type.stride, "property")
+            const env = Object.create(null)
+            for (const key of [plan.memory, ...plan.functions]) env[key] = b[key]
+            const {instance} = await WebAssembly.instantiate(files[name + ".wasm"], {env})
+            for (let i = 0; i < 2; i++) {
+                const out = instance.exports.read()
+                require(out === plan.start && same(vector(j => b.inspect(out, j)), expected), name)
+                instance.exports["ftls.dispose"]()
+            }
+        }
+        // Compare the generated enum and method adapters against the same
+        // independent stock caller as the direct Swift ABI client.
+        const b = await instantiate("ledger.wasm")
+        const mem = b.__wrap_malloc(8192)
+        require(mem && mem % 16 === 0, "test allocation")
+        const value = (name, op, dst, src = dst) => b.family_value(tag(name), op, dst, src)
+        for (const v of values) {
+            require(same([0,1,2].map(op => value(v.name, op, mem)),
+                [v.layout.size, v.layout.stride, v.layout.alignment]), v.name)
+        }
+        const args = words => new Uint32Array(b.memory.buffer, mem, 12).set(words)
+        const src = mem + 64, finish = mem + 256, number = mem + 320, out = mem + 512
+        const copy = mem + 1024, moved = mem + 1536, chair = mem + 2048, node = mem + 3072
+        const shape = entries.find(e => e.receiver === "Chair" && e.name === "positioned")
+        function run() {
+            b[pick("Material", "walnut")](src, mem, 0, 0, 0)
+            b[pick("Material.Finish", "varnish")](finish, mem, 0, 0, 0)
+            new DataView(b.memory.buffer).setFloat32(number, 0.53, true)
+            args([src, finish, number])
+            b[pick("Material", "applying")](out, mem, 3, 0, 0)
+            value("Material", 3, copy, out)
+            value("Material", 4, moved, copy)
+            value("Material", 5, out)
+            require(same(layers(j => b.inspect(moved, j), 1), results.Layer), "generated method")
+            args([0, moved])
+            b[pick("Chair", "init")](chair, mem, 2, 0, 0) // omit timber
+            value("Material", 5, moved)
+            new Float32Array(b.memory.buffer, number, 4).set([0.5, -1, 2, 0])
+            args([chair, number])
+            b[shape.symbol](node, mem, 1, 0, 0)
+            value("Chair", 5, chair)
+            value("Node", 5, node)
+            value("Material.Finish", 5, finish)
+            value("Material", 5, src)
+        }
+        run()
+        b.markBaseline()
+        const live = [b.liveBlocks(), b.liveObjects()]
+        run()
+        require(same([b.liveBlocks(), b.liveObjects()], live) && !b.refusal(), "generated allocation")
+        results.Generated = [values.length, entries.length]
+    }
     return results
 }

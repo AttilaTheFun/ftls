@@ -7950,3 +7950,62 @@ suites and both correctness drivers passed. Of 90 differential tests,
 89 passed and one skipped because no corpus was supplied. A separate
 run of `applicationSources` matched all ten SDK client files across
 both parsers. The Chromium and WasmKit regression checks passed.
+
+### Generate typed adapters from the pinned SDK
+
+The [generator](Tools/SDKProfile/README.md#generate-sdk-families) admitted
+77 of 363 direct public declarations across the four source modules.
+These yield 193 typed bindings over 27 value types. Each direct declaration
+has one outcome. The 173 synthesized projections are outside the denominator.
+
+| Module | Direct | Admitted | Refused | Synthesized | Adapter object bytes | gzip -6 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Furniture | 28 | 9 | 19 | 95 | 5,494 | 1,939 |
+| ShakerGeometry | 94 | 12 | 82 | 8 | 5,683 | 1,999 |
+| ShakerMaterials | 50 | 24 | 26 | 13 | 22,827 | 5,795 |
+| ShakerScene | 191 | 32 | 159 | 57 | 126,582 | 29,131 |
+| Shared value operations | — | — | — | — | 7,959 | 3,149 |
+
+| First refusal | Furniture | ShakerGeometry | ShakerMaterials | ShakerScene |
+| --- | ---: | ---: | ---: | ---: |
+| Declaration kind | 18 | 52 | 20 | 94 |
+| Owner type | 1 | 9 | 1 | 12 |
+| throws | 0 | 20 | 3 | 30 |
+| mutating | 0 | 1 | 0 | 4 |
+| @escaping | 0 | 0 | 0 | 1 |
+| Constructor form | 0 | 0 | 2 | 1 |
+| Builder control flow | 0 | 0 | 0 | 4 |
+| Parameter shape | 0 | 0 | 0 | 3 |
+| Parameter type | 0 | 0 | 0 | 6 |
+| Property form | 0 | 0 | 0 | 2 |
+| Result type | 0 | 0 | 0 | 2 |
+
+Stock Swift resolved 14 distinct SDK declarations for the unchanged
+[Reading room source](https://github.com/AttilaTheFun/shaker/blob/ddacb46de1261663fd4035785cbccd81aa079086/studio/App/SceneScript.swift#L8-L21).
+Furniture contributes Chair and FloorLamp initializers and Material.spruce.
+ShakerScene contributes four initializers, two enum cases, three Model
+methods and two builder calls. SIL selects the generic buildExpression.
+All 14 have bindings. Source lowering and executing this starter remain
+open. The matrix is unchanged at 4/12 package products, 0/11 Examples
+and 0/2 Studio starters.
+
+| Artifact | Raw bytes | gzip -6 bytes | Published gzip bytes |
+| --- | ---: | ---: | ---: |
+| Generated provider including probes | 13,870,033 | 4,034,658 | — |
+| Packaged index | 60,052 | 5,153 | — |
+| Oak client | 206 | 174 | — |
+| Imported spruce client | 205 | 172 | — |
+| Shaker 0.76.1 Swift frontend | 104,382,754 | 34,740,623 | 34,740,643 |
+| Shaker 0.76.1 wasm-ld | 34,107,436 | 11,961,241 | 11,961,254 |
+| Shaker 0.76.1 standard SDK bundle | 153,473,601 | 38,265,234 | 38,265,245 |
+
+The shipping comparison uses the same site archive and exclusions as
+the callback trial. Per-module sizes are relocatable Wasm objects before
+linking. They share code after linking and cannot be summed to estimate
+download size. The provider grew by 21,832 compressed bytes.
+
+All 457 compiler tests and 11 inventory checks passed. Both Bazel
+suites and both correctness drivers passed. Of 90 differential tests,
+89 passed and one skipped because no corpus was supplied. A separate
+run of `applicationSources` matched all eleven SDK client files across
+both parsers. The Chromium and WasmKit regression checks passed.

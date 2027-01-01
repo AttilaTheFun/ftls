@@ -7,9 +7,9 @@ extension SDKProfileIndex {
             let name, id, declaration: String
             let adapter: String?
 
+            var effect: String?
             var refusal: String? {
-                for effect in ["@escaping", "@autoclosure", "@Sendable", "async", "throws"]
-                    where declaration.contains(effect) { return effect }
+                if let effect { return effect }
                 return declaration == "func \(name)(_ body: () -> [Node]) -> [Node]" ? nil : "closure type"
             }
         }

@@ -255,3 +255,64 @@ At an idle boundary publish only the latest validated revision and clear
 retired table slots. On a trap or cancellation discard the entire isolated
 instance and all references. There is no guest unwinding guarantee. Both
 test hosts terminate a worker in a loop reached with a live capture.
+
+## Generate SDK families
+
+Run the same commands as for the static profile with `--families`
+and `prepare-families`. The 64 MiB provider limit still applies.
+Generation uses the four pinned source modules and their complete
+public symbol graphs, including extension graphs. The stock compiler
+and linker are offline SDK build tools. Neither runs in FTLS.
+
+[Generate/main.swift](Generate/main.swift) sorts the public declarations
+and Model conformances before checking [Graph.sha256](Generate/Graph.sha256).
+The digest covers refused declarations and synthesized projections too.
+On a mismatch stop before generating Swift. Review the changed inventory,
+including all overloads and default arguments, before changing the pin.
+Each run tests this gate by adding an overload, changing a default and
+introducing an effect. The compiler also checks the provider and full
+packaged index against a separate host pin before binding any adapter.
+
+The reviewed unit is a calling convention for a set of value types.
+Families cover synchronous initializers, static lets, enum cases, concrete
+methods, Model extension calls and a subset of SceneBuilder. Specialize
+Model calls for concrete conformers from the graph. Limit buildBlock to
+zero through eight arrays. The stock compiler supplies enum tags, default
+expressions, witness calls and the Swift closure representation.
+Unsupported declarations appear in `coverage.tsv`. The first applicable
+refusal wins. Effect and ownership modifiers come from keyword and
+attribute fragments. An identifier such as `asyncLoad` has no effect.
+
+### Calling convention
+
+Each generated call takes five i32 lanes. Supply an uninitialized result
+address, an aligned vector of borrowed input addresses, a parameter
+presence mask, an optional callback table index and its ticket. Slot zero
+holds the receiver for methods. Other slots follow declaration order,
+including gaps for omitted arguments. Bit zero represents the first
+explicit parameter. A set bit on a supported optional input supplies a
+nonoptional value for Swift promotion. An unset bit only selects a
+declared default. Explicit nil inputs remain unsupported. Invalid masks
+trap. For a supplied SceneBuilder callback use the scoped protocol above.
+Clients must establish the correct types, bounds, alignment, lifetime and
+visibility before emitting a call. Raw exports are for the trusted linker.
+
+`family_value` takes a type index, an operation and two addresses.
+Operations 0 through 2 query size, stride and alignment. The packager
+reads them from the sealed provider. Operations 3 through 5 initialize
+a copy, move a value and destroy a value. Keep the addresses disjoint for
+copy and move. The generated typed Swift switch handles owned storage.
+
+`families.json` is the intermediate binding list. The final `profile.json`
+also includes measured layouts, earlier probe recipes and the provider
+digest. `coverage.txt` gives direct declaration counts by module, counting
+extensions in the declaring module. One declaration can produce several
+adapters. Synthesized methods on conforming types are listed separately
+and excluded from the direct count.
+
+The native trial emits two property clients and refuses an unimported
+Furniture extension. Node and Chromium compare the clients and a generated
+finish application against stock Swift. They also exercise the default
+timber argument of Chair, a Model extension call, layout queries and typed
+copy, take and destroy. This establishes selected adapter behavior.
+Admission alone does not imply Swift source resolution or test execution.
