@@ -49,8 +49,12 @@ features visible in diagnostics and retain the working guest on a failed edit.
    digest fixture. Verify stale responses and state preservation
    with Shaker before exposing a Worker API. The first [prelinked
    profile](Tools/SDKProfile/README.md) imports two geometry calls into
-   a native FTLS trial. Extend the profile to owned values and static
-   accessors before attempting scene builders. Keep the standalone
+   a native FTLS trial. A [static value profile](Tools/SDKProfile/README.md#read-an-owned-value-from-a-swift-static)
+   calls the provider's addressor and copies the result with typed Swift
+   operations. Next, append finishes to a copy, check the original and
+   both destruction orders, then prove the live allocation count returns
+   to baseline after 1,000 rounds with a deliberate leak as a control.
+   Defer scene builders until those checks pass. Keep the standalone
    [leaf comparison](Tools/SDKLeaves/README.md) separate until the
    profile can replace it. The app entry still needs ScenePlayer.
    After Shaker's 0.76 draft, select

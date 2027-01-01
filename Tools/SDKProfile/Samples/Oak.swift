@@ -1,0 +1,2 @@
+import ShakerMaterials
+public func palette() -> Material { Material.oak }

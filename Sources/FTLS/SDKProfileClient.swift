@@ -41,6 +41,10 @@ extension SDKProfile {
     }
 
     func compile(_ file: SourceFile) throws -> Candidate {
+        if let owned = index.owned {
+            let (name, bindings) = try resolveStatic(file, owned)
+            return staticImage(name, owned, bindings)
+        }
         let program = try resolve(file)
         var slots: [String: Int] = [:], bindings: [Binding] = []
         for call in program.calls where slots[call.symbol] == nil {
@@ -49,40 +53,8 @@ extension SDKProfile {
             bindings.append(Binding(symbol: call.symbol, signature: signature))
         }
 
-        var image = WasmBuffer(), types = WasmBuffer(), imports = WasmBuffer()
-        var functions = WasmBuffer(), exports = WasmBuffer(), code = WasmBuffer()
-        image.bytes = [0, 97, 115, 109, 1, 0, 0, 0]
-        types.unsigned(bindings.count + 1)
-        imports.unsigned(bindings.count + 1)
-        imports.profileName("env")
-        imports.profileName(index.memory)
-        imports.bytes += [2, 1] // Memory with an explicit maximum.
-        imports.unsigned(index.pages)
-        imports.unsigned(index.maximumPages)
-        for (slot, binding) in bindings.enumerated() {
-            types.byte(0x60)
-            types.unsigned(binding.signature.parameters.count)
-            types.bytes += binding.signature.parameters
-            types.byte(0)
-            imports.profileName("env")
-            imports.profileName(binding.symbol)
-            imports.byte(0)
-            imports.unsigned(slot)
-        }
-
         // At the host boundary send raw i32 bits to avoid JS conversions
         // of a NaN payload. The Swift SDK receives the actual f32 lanes.
-        types.byte(0x60)
-        types.unsigned(program.inputs)
-        types.bytes += repeatElement(0x7f, count: program.inputs)
-        types.unsigned(program.outputs.count)
-        types.bytes += repeatElement(0x7f, count: program.outputs.count)
-        functions.byte(1)
-        functions.unsigned(bindings.count)
-        exports.byte(1)
-        exports.profileName(program.name)
-        exports.byte(0)
-        exports.unsigned(bindings.count)
         var body = WasmBuffer()
         body.byte(0)
         for call in program.calls {
@@ -99,21 +71,99 @@ extension SDKProfile {
             body.byte(0xbc)
         }
         body.byte(0x0b)
-        code.byte(1)
-        code.chunk(body)
+        return image(entry: program.name, end: program.end, bindings: bindings, inputs: program.inputs,
+                     outputs: program.outputs.count, body: body)
+    }
+
+    private func staticImage(_ name: String, _ value: Index.Owned, _ bindings: [Binding]) -> Candidate {
+        let temporary = index.dataStart, result = temporary + value.stride
+        // The host installs one client per instance. Prevent reentry while
+        // constructing or disposing, and never overwrite a live result.
+        func begin(expected: UInt8) -> WasmBuffer {
+            var body = WasmBuffer()
+            body.bytes = [0, 0x23, 0, 0x41, expected, 0x47, 0x04, 0x40, 0, 0x0b,
+                          0x41, 1, 0x24, 0] // require old state, then busy
+            return body
+        }
+        var body = begin(expected: 0)
+        body.staticAddress(temporary)
+        body.bytes += [0x41, 0, 0x41, 0, 0x10, 0, 0x10, 1] // copy(temp, addressor(0, 0))
+        body.staticAddress(result)
+        body.staticAddress(temporary)
+        body.bytes += [0x10, 2, 0x41, 2, 0x24, 0] // take(result, temp), now live
+        body.staticAddress(result)
+        body.byte(0x0b)
+
+        var dispose = begin(expected: 2)
+        dispose.staticAddress(result)
+        dispose.bytes += [0x10, 3, 0x41, 0, 0x24, 0, 0x0b] // destroy(result), empty
+        return image(entry: name, end: result + value.stride, bindings: bindings,
+                     inputs: 0, outputs: 1, body: body, dispose: dispose.bytes)
+    }
+
+    private func image(entry: String, end: Int, bindings: [Binding], inputs: Int, outputs: Int,
+               body: borrowing WasmBuffer, dispose: [UInt8]? = nil) -> Candidate {
+        var image = WasmBuffer(), types = WasmBuffer(), imports = WasmBuffer()
+        var functions = WasmBuffer(), exports = WasmBuffer(), code = WasmBuffer()
+        image.bytes = [0, 97, 115, 109, 1, 0, 0, 0]
+        let count = dispose == nil ? 1 : 2
+        types.unsigned(bindings.count + count)
+        imports.unsigned(bindings.count + 1)
+        imports.profileName("env")
+        imports.profileName(index.memory)
+        imports.bytes += [2, 1] // Memory with an explicit maximum.
+        imports.unsigned(index.pages)
+        imports.unsigned(index.maximumPages)
+        for (slot, binding) in bindings.enumerated() {
+            types.byte(0x60)
+            types.unsigned(binding.signature.parameters.count)
+            types.bytes += binding.signature.parameters
+            types.unsigned(binding.signature.results.count)
+            types.bytes += binding.signature.results
+            imports.profileName("env")
+            imports.profileName(binding.symbol)
+            imports.byte(0)
+            imports.unsigned(slot)
+        }
+        functions.unsigned(count)
+        exports.unsigned(count)
+        code.unsigned(count)
+        func define(_ name: String, _ slot: Int, _ parameters: Int, _ results: Int, _ body: borrowing WasmBuffer) {
+            types.byte(0x60)
+            types.unsigned(parameters)
+            types.bytes += repeatElement(0x7f, count: parameters)
+            types.unsigned(results)
+            types.bytes += repeatElement(0x7f, count: results)
+            functions.unsigned(slot)
+            exports.profileName(name)
+            exports.byte(0)
+            exports.unsigned(slot)
+            code.chunk(body)
+        }
+        define(entry, bindings.count, inputs, outputs, body)
+        if let dispose { define("ftls.dispose", bindings.count + 1, 0, 0, WasmBuffer(bytes: dispose)) }
         image.section(1, types)
         image.section(2, imports)
         image.section(3, functions)
+        if dispose != nil {
+            // One private mutable i32, initially empty.
+            image.bytes += [6, 6, 1, 0x7f, 1, 0x41, 0, 0x0b]
+        }
         image.section(7, exports)
         image.section(10, code)
-        let client = Client(profile: identity, entry: program.name, memory: index.memory,
-                            functions: bindings, data: index.dataStart..<program.end,
+        let client = Client(profile: identity, entry: entry, memory: index.memory,
+                            functions: bindings, data: index.dataStart..<end,
                             table: index.tableStart..<index.tableStart, bytes: image.bytes)
         return Candidate(client: client, reservation: index.dataStart..<(index.dataStart + index.dataBytes))
     }
 }
 
 private extension WasmBuffer {
+    mutating func staticAddress(_ address: Int) {
+        byte(0x41)
+        signed(Int64(address))
+    }
+
     mutating func profileName(_ name: String) {
         unsigned(name.utf8.count)
         bytes += name.utf8

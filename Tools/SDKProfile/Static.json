@@ -1,0 +1,42 @@
+{
+  "target": "wasm32-unknown-wasip1",
+  "language": "6",
+  "abi": "swift-wasm-static-v1",
+  "module": "ShakerMaterials",
+  "layouts": [],
+  "declarations": [],
+  "owned": {
+    "type": "Material",
+    "id": "s:15ShakerMaterials8MaterialV",
+    "metadata": "$s15ShakerMaterials8MaterialVN",
+    "descriptor": "$s15ShakerMaterials8MaterialVMn",
+    "size": 80,
+    "stride": 80,
+    "alignment": 16,
+    "copy": "profile_copy_Material",
+    "take": "profile_take_Material",
+    "destroy": "profile_destroy_Material",
+    "convention": "static-let-borrowed-address-typed-owned-copy",
+    "properties": [
+      {
+        "module": "ShakerMaterials",
+        "name": "walnut",
+        "id": "s:15ShakerMaterials8MaterialV6walnutACvpZ",
+        "accessor": "$s15ShakerMaterials8MaterialV6walnutACvau",
+        "storage": "$s15ShakerMaterials8MaterialV6walnutACvpZ"
+      },
+      {
+        "module": "ShakerMaterials",
+        "name": "oak",
+        "id": "s:15ShakerMaterials8MaterialV3oakACvpZ",
+        "accessor": "$s15ShakerMaterials8MaterialV3oakACvau",
+        "storage": "$s15ShakerMaterials8MaterialV3oakACvpZ"
+      },
+      {
+        "module": "Furniture",
+        "name": "flax",
+        "id": "s:15ShakerMaterials8MaterialV9FurnitureE4flaxACvpZ"
+      }
+    ]
+  }
+}

@@ -10,6 +10,7 @@ struct Declarations: Decodable {
     let target, language, abi, module: String
     let layouts: [Index.Layout]
     let declarations: [Index.Declaration]
+    let owned: Index.Owned?
 }
 enum Failure: Error { case usage, hash, base, pin, expectedDiagnostic, activation }
 
@@ -19,7 +20,12 @@ struct Graph: Decodable {
     struct Module: Decodable { let name: String }
     struct Symbol: Decodable {
         struct ID: Decodable { let precise: String }
-        struct Fragment: Decodable { let kind, spelling: String }
+        struct Fragment: Decodable {
+            let kind, spelling: String
+            let preciseIdentifier: String?
+        }
+        struct Kind: Decodable { let identifier: String }
+        let kind: Kind
         let identifier: ID
         let pathComponents: [String]
         let declarationFragments: [Fragment]?
@@ -37,6 +43,30 @@ struct Graph: Decodable {
 
     let module: Module
     let symbols: [Symbol]
+
+    func checkStatics(_ d: Declarations) throws {
+        guard let value = d.owned else { return }
+        let types = symbols.filter { $0.pathComponents == [value.type] }
+        guard module.name == d.module, types.count == 1, types[0].identifier.precise == value.id,
+              types[0].kind.identifier == "swift.struct" else { throw Failure.base }
+        for property in value.properties {
+            let graph: Graph
+            if property.module == module.name {
+                graph = self
+            } else {
+                let path = "graphs/\(property.module)@\(module.name).symbols.json"
+                graph = try JSONDecoder().decode(Graph.self, from: Data(read(path)))
+                guard !symbols.contains(where: { $0.pathComponents == [value.type, property.name] })
+                else { throw Failure.base }
+            }
+            let matches = graph.symbols.filter { $0.pathComponents == [value.type, property.name] }
+            guard graph.module.name == property.module, matches.count == 1,
+                  matches[0].identifier.precise == property.id, matches[0].kind.identifier == "swift.type.property",
+                  let parts = matches[0].declarationFragments,
+                  parts.map(\.spelling).joined() == "static let \(property.name): \(value.type)",
+                  parts.last?.preciseIdentifier == value.id else { throw Failure.base }
+        }
+    }
 
     func families(_ d: Declarations) throws -> [Index.Family] {
         guard module.name == d.module else { throw Failure.base }
@@ -104,18 +134,20 @@ func encode<T: Encodable>(_ value: T) throws -> [UInt8] {
     return Array(try encoder.encode(value))
 }
 
-func prepare(_ directory: String, _ bytes: [UInt8]) throws -> Index {
-    let source = try read(directory + "/Declarations.json")
+func prepare(_ directory: String, _ bytes: [UInt8], owned: Bool) throws -> Index {
+    let source = try read(directory + (owned ? "/Static.json" : "/Declarations.json"))
     let d = try JSONDecoder().decode(Declarations.self, from: Data(source))
+    guard owned == (d.owned != nil) else { throw Failure.base }
     try validateBase(bytes)
     let base = try SDKBaseExports(bytes)
     let graph = try JSONDecoder().decode(Graph.self, from: Data(read("graphs/\(d.module).symbols.json")))
+    try graph.checkStatics(d)
     let page = 65536
     let index = Index(target: d.target, language: d.language, abi: d.abi, module: d.module,
         baseSHA256: try sha256(bytes), memory: base.memoryName, table: base.tableName,
         pages: base.pages, maximumPages: base.maximumPages, tableStart: base.tableStart,
         dataStart: base.pages * page, dataBytes: page, layouts: d.layouts, declarations: d.declarations,
-        families: try graph.families(d))
+        families: try graph.families(d), owned: d.owned)
     try write(encode(index), "profile.json")
     return index
 }
@@ -130,13 +162,15 @@ func compare(_ profile: SDKProfile, _ directory: String) throws {
     let index = profile.index
     let range = index.dataStart..<(index.dataStart + index.dataBytes)
     var previous: SDKProfile.Client?
-    for name in ["Initial", "Edited", "Broken", "Raw"] {
+    let owned = index.owned != nil
+    let rejected = owned ? "Flax" : "Broken"
+    for name in owned ? ["Walnut", "Oak", rejected] : ["Initial", "Edited", rejected, "Raw"] {
         let file = name + ".swift"
         let source = try String(contentsOfFile: directory + "/Samples/" + file, encoding: .utf8)
         let saved = previous
         do {
             let candidate = try profile.compile(SourceFile(name: file, source: source))
-            if name == "Broken" { throw Failure.expectedDiagnostic }
+            if name == rejected { throw Failure.expectedDiagnostic }
             let c = candidate.client
             try candidate.validate(c, reserved: range, tableStart: index.tableStart)
             guard previous?.bytes != c.bytes else { throw Failure.activation }
@@ -147,8 +181,9 @@ func compare(_ profile: SDKProfile, _ directory: String) throws {
             try write(encode(report), name + ".bindings")
             print(name, c.bytes.count, report.digest)
             previous = c
-        } catch let diagnostic as CompilerDiagnostic where name == "Broken" {
-            guard let saved, saved == previous, diagnostic.message.contains("absent") else {
+        } catch let diagnostic as CompilerDiagnostic where name == rejected {
+            guard let saved, saved == previous,
+                  diagnostic.message.contains(owned ? "import Furniture" : "absent") else {
                 throw Failure.activation
             }
             print(diagnostic)
@@ -161,9 +196,9 @@ func run() throws {
     let args = CommandLine.arguments
     guard args.count == 3 || args.count == 4 else { throw Failure.usage }
     let bytes = try read("build.wasm")
-    let packaging = args[1] == "prepare"
+    let packaging = args[1] == "prepare" || args[1] == "prepare-static"
     guard packaging ? args.count == 3 : args.count == 4 && args[1] == "check" else { throw Failure.usage }
-    if packaging { _ = try prepare(args[2], bytes) }
+    if packaging { _ = try prepare(args[2], bytes, owned: args[1] == "prepare-static") }
     let encoded = try read("profile.json")
     let index = try JSONDecoder().decode(Index.self, from: Data(encoded))
     let pin = SDKProfile.Pin(target: index.target, language: index.language, abi: index.abi,

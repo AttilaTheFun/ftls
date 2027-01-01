@@ -1,5 +1,5 @@
 #if !os(WASI)
-/// A release describes one reviewed, trivial-value ABI. No signature or
+/// A release describes one reviewed ABI. No signature or
 /// calling convention is inferred from spelling a Swift name.
 struct SDKProfileIndex: Codable, Equatable, Sendable {
     struct Layout: Codable, Equatable, Sendable {
@@ -39,6 +39,7 @@ struct SDKProfileIndex: Codable, Equatable, Sendable {
     let layouts: [Layout]
     let declarations: [Declaration]
     let families: [Family]
+    var owned: Owned?
 }
 
 /// The host supplies the trusted pin, SHA-256 implementation, canonical
@@ -82,7 +83,9 @@ struct SDKProfile {
         guard try encode(idx) == encoded else { throw Failure.invalid("canonical index") }
         guard pin.target == idx.target, idx.target == "wasm32-unknown-wasip1" else { throw Failure.mismatch("target") }
         guard pin.language == idx.language, idx.language == "6" else { throw Failure.mismatch("language mode") }
-        guard pin.abi == idx.abi, idx.abi == "swift-wasm-f32-v1" else { throw Failure.mismatch("ABI version") }
+        guard pin.abi == idx.abi,
+              idx.abi == (idx.owned == nil ? "swift-wasm-f32-v1" : "swift-wasm-static-v1")
+        else { throw Failure.mismatch("ABI version") }
         guard idx.baseSHA256 == pin.baseSHA256 else { throw Failure.mismatch("index base SHA-256") }
         try validateBase(bytes)
         let exports = try SDKBaseExports(bytes)
@@ -112,6 +115,7 @@ struct SDKProfile {
         for item in idx.declarations {
             guard symbols.insert(item.symbol).inserted else { throw Failure.duplicate(item.symbol) }
         }
+        try idx.owned?.validate(idx, exports)
         index = idx
         identity = try pin.fingerprint(sha256: sha256)
         base = exports

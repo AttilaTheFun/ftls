@@ -100,3 +100,67 @@ infinities, subnormals and multiple NaN representations. The real
 inputs use 340, 341 and 208 client bytes on the tested build. These
 exclude the base, index, compiler and host. The comparison establishes
 no overall download saving or application coverage increase.
+
+## Read an owned value from a Swift static
+
+The second profile compiles [Walnut.swift](Samples/Walnut.swift) and
+[Oak.swift](Samples/Oak.swift). Each returns a `Material` containing a
+Swift String and an Array. The client calls the SDK's addressor with
+two unused i32 lanes and receives an immutable borrow. The SDK owns
+the once token, storage, metadata, descriptor and witnesses. The client
+never imports the storage or computes offsets into the Swift value.
+
+[Static.json](Static.json) describes one reviewed type and its static
+properties. The producer checks the public graph for a unique declaration,
+the precise property and result type IDs and a plain `static let`.
+The Furniture extension graph supplies the diagnostic for
+[Flax.swift](Samples/Flax.swift). Importing ShakerMaterials alone cannot
+make Furniture's property visible. The trial rejects additional imports,
+parameters, other expressions and unrecognized access conventions.
+
+Build.swift generates three typed Swift operations from this recipe.
+Copy initializes the first slot from the borrow, take moves that value
+into the second slot, and destroy ends the second slot's lifetime.
+Only the second slot is live on return. Both slots use the pinned stride
+and alignment. The exported entry returns its result address to a trusted
+host for synchronous observation. The host must call `ftls.dispose()`
+exactly once before another read. An instance-local state flag rejects
+reentry, a second read before disposal and disposal without a live value.
+On a trap or cancellation discard the instance. Keep one client per
+instance and never carry result addresses across reloads.
+
+### Checking initialization
+
+In Node and Chromium the same client runs against the pinned base and
+an independently linked test copy. [Once.c](Once.c) wraps `swift_once`
+in that copy only. The wrapper forwards the original token to the real
+runtime, counts entries into the initialization callback, and forwards
+the original context. The callback adds one slot to the test table.
+Two reads must use one token, callback, storage address and metadata
+identity with exactly one initialization. A fresh instance starts with
+zero observed initializations. The test also checks the typed operations'
+arguments and order, and compares UTF-8 names, empty layer counts and
+nine sampled Surface components bit for bit with separately compiled
+stock Swift. The observation code is included in the base size.
+
+Use the prerequisites and working directory from the Linux instructions
+above. The SwiftPM test build supplies the native libraries.
+
+```bash
+set -euo pipefail
+tools="$PWD/Tools/SDKProfile"
+swift test -j 4 --filter sdkStatic
+host=$(swift build --show-bin-path)
+work=$(mktemp -d)
+swift "$tools/Build.swift" "$SHAKER" "$SDK_ARCHIVE" "$work/fixture" --static
+cd "$work/fixture"
+swiftc -swift-version 6 -j1 -use-ld=lld -I "$host" -L "$host" \
+  -lFTLS -lFTLSCore "$tools/Trial/main.swift" -o trial
+pin=$(./trial prepare-static "$tools")
+./trial check "$tools" "$pin"
+node "$tools/Check.cjs" "$pin"
+```
+
+This checks ownership transitions for a single returned static value.
+It does not measure live allocations, test a heap-backed name or exercise
+mutation of the layers. Those require separate controls.

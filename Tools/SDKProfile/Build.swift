@@ -12,8 +12,9 @@ let sdkHash = "889b89e160f46481feb08c51e62d373bd8610fded4ea6798c514edfb9f64cb3b"
 let modules = ["ShakerGeometry", "ShakerMaterials", "ShakerScene", "Furniture"]
 let fm = FileManager.default
 let root = fm.currentDirectoryPath + "/Tools/SDKProfile"
-guard CommandLine.arguments.count == 4 else {
-    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY")
+let owned = CommandLine.arguments.count == 5 && CommandLine.arguments.last == "--static"
+guard CommandLine.arguments.count == 4 || owned else {
+    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY [--static]")
 }
 let paths = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0).standardizedFileURL.path }
 let checkout = paths[0], archive = paths[1], work = paths[2]
@@ -61,10 +62,12 @@ for name in modules {
 // Index the actual module visible to this one-import client. Retain the
 // whole public graph even though only two declarations have ABI recipes.
 try fm.createDirectory(atPath: "graphs", withIntermediateDirectories: false)
-try run(["swift-symbolgraph-extract", "-target", target, "-sdk", sdk + "/WASI.sdk",
-         "-resource-dir", lib + "/swift_static", "-Xcc", "-D_WASI_EMULATED_SIGNAL",
-         "-module-cache-path", work + "/cache", "-I", work + "/modules",
-         "-module-name", modules[0], "-minimum-access-level", "public", "-output-dir", "graphs"])
+for name in owned ? ["ShakerMaterials", "Furniture"] : [modules[0]] {
+    try run(["swift-symbolgraph-extract", "-target", target, "-sdk", sdk + "/WASI.sdk",
+             "-resource-dir", lib + "/swift_static", "-Xcc", "-D_WASI_EMULATED_SIGNAL",
+             "-module-cache-path", work + "/cache", "-I", work + "/modules",
+             "-module-name", name, "-minimum-access-level", "public", "-output-dir", "graphs"])
+}
 try run(["clang", "--target=" + target, "-std=c23", "-Oz", "-nostdlib", "-ffunction-sections",
          "-fdata-sections", "-c", root + "/Runtime.c", "-o", "Runtime.o"])
 let objects = modules.map { "modules/" + $0 + ".o" }
@@ -87,15 +90,73 @@ func link(_ inputs: [String], _ flags: [String], _ name: String) throws {
     let args = (options + flags).flatMap { ["-Xlinker", $0] }
     try run(compile + common + args + ["Runtime.o"] + inputs + ["-o", name])
 }
-try link(objects, ["--export-memory", "--export-table", "--growable-table", "--export=malloc", "--export=free"]
-         + names.sorted().map { "--export=" + $0 }, "build.wasm")
-for name in ["Initial", "Edited", "Raw"] {
-    // A single compile-and-link command uses a random temporary object
-    // path, which changes Swift's 16-byte module hash.
-    let object = name + ".o"
-    let defines = name == "Raw" ? ["-D", "RAW"] : []
-    let files = [root + "/Samples/\(name).swift", root + "/Samples/Oracle.swift"]
-    try run(compile + defines + ["-emit-object", "-module-name", "Oracle"] + files + ["-o", object])
-    try link([object, objects[0]], ["--export=control"], name + ".stock.wasm")
+let exports = ["--export-memory", "--export-table", "--growable-table", "--export=malloc", "--export=free"]
+    + names.sorted().map { "--export=" + $0 }
+if owned {
+    // Only this reviewed local document supplies identifiers for generation.
+    struct Recipe: Decodable {
+        struct Value: Decodable { let type, copy, take, destroy: String }
+        let module: String
+        let owned: Value
+    }
+    let recipe = try JSONDecoder().decode(Recipe.self, from: Data(contentsOf: URL(fileURLWithPath: root + "/Static.json")))
+    let value = recipe.owned
+    let operations = [value.copy, value.take, value.destroy]
+    for name in operations + [recipe.module, value.type] {
+        guard name.wholeMatch(of: #/[A-Za-z_][A-Za-z_0-9]*/#) != nil else { stop("invalid identifier") }
+    }
+    let source = """
+        import \(recipe.module)
+        private typealias T = \(recipe.module).\(value.type)
+
+        @_cdecl("\(value.copy)")
+        public func initializeCopy(_ dst: UnsafeMutableRawPointer, _ src: UnsafeRawPointer) {
+            dst.initializeMemory(as: T.self, repeating: src.assumingMemoryBound(to: T.self).pointee, count: 1)
+        }
+        @_cdecl("\(value.take)")
+        public func initializeTake(_ dst: UnsafeMutableRawPointer, _ src: UnsafeMutableRawPointer) {
+            dst.moveInitializeMemory(as: T.self, from: src.assumingMemoryBound(to: T.self), count: 1)
+        }
+        @_cdecl("\(value.destroy)")
+        public func destroy(_ address: UnsafeMutableRawPointer) {
+            address.assumingMemoryBound(to: T.self).deinitialize(count: 1)
+        }
+        @_cdecl("valueInfo")
+        public func valueInfo(_ i: Int32) -> Int {
+            switch i {
+            case 0: return MemoryLayout<T>.size
+            case 1: return MemoryLayout<T>.stride
+            case 2: return MemoryLayout<T>.alignment
+            default: return unsafeBitCast(T.self, to: Int.self)
+            }
+        }
+        """
+    try source.write(toFile: "Operations.swift", atomically: true, encoding: .utf8)
+    let observer = root + "/Samples/Inspect.swift"
+    try run(compile + ["-emit-object", "-module-name", "ValueOperations", "Operations.swift", observer,
+                       "-o", "Operations.o"])
+    let flags = exports + (operations + ["valueInfo", "inspect"]).map { "--export=" + $0 }
+    try link(objects + ["Operations.o"], flags, "build.wasm")
+    try run(["clang", "--target=" + target, "-std=c23", "-Oz", "-nostdlib",
+             "-c", root + "/Once.c", "-o", "Once.o"])
+    try link(objects + ["Operations.o", "Once.o"], flags + ["--wrap=swift_once", "--export=watch",
+             "--export=observed", "--export=initialized"], "counted.wasm")
+    for name in ["Walnut", "Oak"] {
+        let object = name + ".o"
+        try run(compile + ["-D", "STOCK", "-emit-object", "-module-name", "Oracle",
+            root + "/Samples/\(name).swift", observer, "-o", object])
+        try link([object] + objects.prefix(2), ["--export=control"], name + ".stock.wasm")
+    }
+} else {
+    try link(objects, exports, "build.wasm")
+    for name in ["Initial", "Edited", "Raw"] {
+        // A single compile-and-link command uses a random temporary object
+        // path, which changes Swift's 16-byte module hash.
+        let object = name + ".o"
+        let defines = name == "Raw" ? ["-D", "RAW"] : []
+        let files = [root + "/Samples/\(name).swift", root + "/Samples/Oracle.swift"]
+        try run(compile + defines + ["-emit-object", "-module-name", "Oracle"] + files + ["-o", object])
+        try link([object, objects[0]], ["--export=control"], name + ".stock.wasm")
+    }
 }
 try run(["sha256sum", "build.wasm"])
