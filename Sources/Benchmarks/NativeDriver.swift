@@ -411,6 +411,116 @@ private func verifyNamespaceConstants(_ temp: URL, _ driver: String) throws {
     print("Internal geometry constant and reflection checks passed")
 }
 
+private func verifyPairEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("Pairs")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
+    try """
+        public struct Selection: Hashable {
+            public var device: String
+            public var id: String
+        }
+        """.write(toFile: path("Row.swift"), atomically: true, encoding: .utf8)
+    try """
+        enum Choice: Hashable { case empty, some(Selection) }
+        enum Reverse: Hashable { case some(Selection), empty }
+        public func matches(_ a: String, _ b: String, _ c: String, _ d: String) -> Bool {
+            let left: Choice = Choice.some(Selection(device: a, id: b))
+            let right: Choice = Choice.some(Selection(device: c, id: d))
+            return left != .empty && right == left
+        }
+        """.write(toFile: path("Choices.swift"), atomically: true, encoding: .utf8)
+    try #"""
+        @testable import Pairs
+        @inline(never) func expected(_ tag: Int, _ payload: Selection?) -> Int {
+            var h = Hasher()
+            h.combine(tag)
+            if let row = payload {
+                h.combine(row.device)
+                h.combine(row.id)
+            }
+            return h.finalize()
+        }
+        @inline(never) func verify<T: Hashable>(_ values: [T], _ tags: [Int], _ rows: [Selection?]) {
+            precondition(MemoryLayout<T>.size == 32 && MemoryLayout<T>.alignment == 8)
+            precondition(MemoryLayout<T??>.size == 32)
+            precondition(_typeByName(_mangledTypeName(T.self)!) == T.self)
+            let boxes = values.map { $0 as Any }
+            var copies = values
+            for i in values.indices {
+                let a = boxes[i] as! T
+                let erased = boxes[i] as! any Hashable
+                let hash = expected(tags[i], rows[i])
+                var h = Hasher()
+                a.hash(into: &h)
+                precondition(h.finalize() == hash && erased.hashValue == hash)
+                let children = Mirror(reflecting: a).children
+                if let row = rows[i] {
+                    precondition(children.count == 1 && children.first?.label == "some")
+                    precondition(children.first?.value as? Selection == row)
+                } else { precondition(children.isEmpty) }
+                for j in values.indices {
+                    let b = copies[j]
+                    precondition((a == b) == (rows[i] == rows[j]))
+                    let nested: [T??] = [nil, .some(nil), .some(.some(a)), .some(.some(b))]
+                    precondition(nested[0] == nil && nested[1] != nil && nested[1]! == nil)
+                    precondition(nested[2]!! == a && nested[3]!! == b)
+                    copies[j] = a
+                    precondition(copies[j] == a)
+                    copies[j] = b
+                }
+            }
+            precondition(Set(values).count == Set(rows).count && values == copies)
+        }
+        let texts = ["", "Café", "Cafe\u{301}", "tea", String(repeating: "salt", count: 300), "💫"]
+        let rows: [Selection?] = [nil] + texts.flatMap { x in texts.map { Selection(device: x, id: $0) } }
+        let choices = rows.map { $0.map(Choice.some) ?? .empty }
+        let reversed = rows.map { $0.map(Reverse.some) ?? .empty }
+        let tags = rows.map { $0 == nil ? 0 : 1 }
+        verify(choices, tags, rows)
+        verify(reversed, tags.map { 1 - $0 }, rows)
+        for i in choices.indices {
+            precondition(choices[i].hashValue == expected(tags[i], rows[i]))
+            precondition(reversed[i].hashValue == expected(1 - tags[i], rows[i]))
+            for j in choices.indices {
+                let equal = rows[i] == rows[j]
+                precondition((choices[i] == choices[j]) == equal && (reversed[i] == reversed[j]) == equal)
+                if let a = rows[i], let b = rows[j] {
+                    precondition(matches(a.device, a.id, b.device, b.id) == equal)
+                }
+            }
+        }
+        print("ok")
+        """#.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
+    let runtime = root.appendingPathComponent("Sources/FTLSRuntime")
+    let files = try FileManager.default.contentsOfDirectory(at: runtime, includingPropertiesForKeys: nil)
+        .filter { $0.pathExtension == "swift" }.map(\.path).sorted()
+    try run(["swiftc", "-parse-as-library", "-module-name", "FTLSRuntime", "-whole-module-optimization",
+             "-c", "-o", path("Runtime.o")] + files)
+    let sources = [path("Choices.swift"), path("Row.swift")]
+    let objects = [path("Choices.o"), path("Row.o")]
+    let map = Dictionary(uniqueKeysWithValues: zip(sources, objects.map { ["object": $0] }))
+    try JSONEncoder().encode(map).write(to: URL(fileURLWithPath: path("map.json")))
+    let flags = ["-parse-as-library", "-module-name", "Pairs", "-c"]
+    let compile = [driver, "--compatible", "--ftls-runtime"] + flags
+    try run(compile + sources + ["-o", path("Whole.o"), "-emit-module-interface-path", path("Pairs.swiftinterface")])
+    let interface = try String(contentsOfFile: path("Pairs.swiftinterface"), encoding: .utf8)
+    guard !interface.contains("Choice"), !interface.contains("Reverse") else {
+        throw Failure("internal payload enum leaked into the public interface")
+    }
+    try run(compile + ["-output-file-map", path("map.json")] + sources)
+    for mode in ["-Onone", "-O"] {
+        try run(["swiftc", mode, "-enable-testing", "-whole-module-optimization"] + flags + sources +
+                ["-o", path("Stock.o"), "-emit-module-path", path("Pairs.swiftmodule")])
+        try run(["swiftc", mode, "-I", dir.path, "-c", path("main.swift"), "-o", path("Client.o")])
+        for inputs in [[path("Stock.o")], [path("Whole.o"), path("Runtime.o")], objects + [path("Runtime.o")]] {
+            try linkNative(["swiftc", path("Client.o"), "-o", path("client")] + inputs)
+            guard try run([path("client")]) == "ok" else { throw Failure("pair enum check failed") }
+        }
+    }
+    print("Internal Hashable payload enum witnesses, layout and reflection passed")
+}
+
 private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String) throws {
     let dir = temp.appendingPathComponent("PayloadABI")
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -665,6 +775,7 @@ private func verifyPayloadConversion(_ root: URL, _ temp: URL, _ driver: String)
 func verifyNativeStrings(_ root: URL, _ temp: URL, _ driver: String) throws {
     #if os(Linux)
     try verifyNamespaceConstants(temp, driver)
+    try verifyPairEnums(root, temp, driver)
     try verifyPayloadConversion(root, temp, driver)
     #endif
     let dir = temp.appendingPathComponent("StringABI")

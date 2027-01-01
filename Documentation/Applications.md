@@ -581,6 +581,15 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [TrailingPane build](../Progress.md#linked-trailingpane)
+use the MessageHit flags below. Check that the FTLS action includes
+TrailingPane.swift and there is no separate primary for it in the
+mixed link. Use `nm` to compare all nine definitions under
+`$s7VisorUI12TrailingPaneO` in the stock primary, FTLS object and
+mixed executable. Use `objdump -r` on EnvironmentValues+TrailingPane
+and VisorRootView to check for references to the type descriptor,
+metadata and Equatable conformance descriptor.
+
 For the [OutlineMetrics build](../Progress.md#linked-outlinemetrics)
 use the MessageHit flags below. Find OutlineMetrics.swift in the
 VisorUI FTLS action and exclude a separate primary in the mixed

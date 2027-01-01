@@ -237,6 +237,68 @@ func rejectsInvalidExports(_ source: String) {
     }
 }
 
+@Test func internalPairEnum() throws {
+    let compiler = Compiler(module: NativeModule("Pairs", runtime: true))
+    var session = compiler.makeSession()
+    func choice(_ cases: String) -> SourceFile {
+        SourceFile(name: "Choice.swift", source: "enum Choice: Hashable { case \(cases) }")
+    }
+    let row = SourceFile(name: "Fields.swift", source: """
+        public struct Fields: Hashable { public var name: String; public var value: String }
+        """)
+    let original = choice("empty, some(Fields)")
+    session.update(original)
+    session.update(row)
+    let first = try session.compile(to: .arm64(.linux)).bytes
+    let symbols = String(decoding: first, as: UTF8.self)
+    for suffix in ["SHAAMc", "SQAAMc", "Ma", "Mn", "N", "4hash4intoys6HasherVz_tF"] {
+        #expect(symbols.contains("$s5Pairs6ChoiceO" + suffix))
+    }
+    #expect(try session.moduleInterface?.swiftDeclarations().contains("Choice") == false)
+    let reversed = choice("some(Fields), empty")
+    session.update(reversed)
+    let second = try session.compile(to: .arm64(.linux)).bytes
+    #expect(second != first)
+    #expect(try compiler.compile(sources: [reversed, row], to: .arm64(.linux)).bytes == second)
+    session.update(choice("some(label: Fields), empty"))
+    #expect(throws: CompilerDiagnostic.self) { try session.compile(to: .arm64(.linux)) }
+    session.update(original)
+    #expect(try session.compile(to: .arm64(.linux)).bytes == first)
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(sources: [original, row], to: .arm64(.macOS)) }
+    #expect(throws: CompilerDiagnostic.self) {
+        try Compiler(module: NativeModule("Pairs")).compile(sources: [original, row], to: .arm64(.linux))
+    }
+}
+
+@Test func refusedPairEnums() throws {
+    let compiler = Compiler(module: NativeModule("Pairs", runtime: true))
+    let fields = "public struct Fields: Hashable { public var name: String; public var value: String }\n"
+    let valid = "enum Choice: Hashable { case empty, some(Fields) }"
+    for source in [
+        "public " + valid, "private " + valid, "fileprivate " + valid, "indirect " + valid,
+        "@MainActor " + valid,
+        "enum Choice: Hashable { case one, two, some(Fields) }",
+        "enum Choice: Hashable { case one(Fields), two(Fields) }",
+        "enum Choice: Hashable { case empty, some(value: Fields) }",
+        "enum Choice: Hashable { case empty, some(Fields, Fields) }",
+        "enum Choice: Hashable { case empty, some(Fields?) }",
+        "enum Choice: Hashable, Sendable { case empty, some(Fields) }",
+        "enum Choice: Hashable { case empty, some(Fields); func ok() -> Bool { true } }",
+        valid + "\nextension Choice { static func ok() -> Bool { false } }",
+        valid + "\ntypealias Hashable = Int",
+        valid + "\nprotocol Hashable {}",
+        valid + "\npublic func leak(_ x: Choice) -> Choice { x }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self, Comment(rawValue: source)) {
+            try compiler.compile(fields + source, to: .arm64(.linux))
+        }
+    }
+    for fieldType in [fields.replacingOccurrences(of: "Hashable", with: "Equatable"),
+                      fields.replacingOccurrences(of: "value: String", with: "value: Int")] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(fieldType + valid, to: .arm64(.linux)) }
+    }
+}
+
 @Test func internalNamespaceConstants() throws {
     let compiler = Compiler(module: NativeModule("LayoutKit", runtime: true))
     let source = """

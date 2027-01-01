@@ -18,6 +18,11 @@ struct EnumDescriptor: Sendable {
     var customDecoder = false
     var constructors: [String] = []
     var constants: [Constant] = []
+    struct PairCase: Sendable {
+        let index: Int
+        let type: String
+    }
+    var pair: PairCase?
 }
 
 #if !arch(wasm32)
@@ -141,16 +146,23 @@ struct ELFMetadata {
         return start
     }
 
-    private mutating func stringEnumWitnesses(emptyCount: Int, getTag: Int, storeTag: Int,
+    private mutating func stringEnumWitnesses(emptyCount: Int, pair: Bool = false, getTag: Int, storeTag: Int,
                                               text: inout Bytes, strings: inout Bytes) -> Int {
+        let bufferCopy = text.count
+        if pair {
+            // The pair cannot fit in Swift's inline three-word buffer.
+            retainValueBuffer(text: &text, strings: &strings)
+        }
         let take = text.count
+        if pair { text.words(0xa9410c22, 0xa9010c02) }
         text.words(0xa9400c22, 0xa9000c02, 0xd65f03c0) // ldp / stp the two String words
         let destroy = text.count
-        tailCall("ftls1_stringEnum_destroy", text: &text, strings: &strings)
+        let runtime = pair ? "ftls1_pairEnum_" : "ftls1_stringEnum_"
+        tailCall(runtime + "destroy", text: &text, strings: &strings)
         var entries: [Int] = []
         for op in ["copy", "assign", "takeAssign"] {
             entries.append(text.count)
-            tailCall("ftls1_stringEnum_" + op, text: &text, strings: &strings)
+            tailCall(runtime + op, text: &text, strings: &strings)
         }
         // Swift reserves object words 0..<4096. Empty cases occupy the
         // first emptyCount. The remaining extra inhabitants are numbered
@@ -177,11 +189,12 @@ struct ELFMetadata {
 
         let rw = Section.metadata.rawValue
         let offset = parts[rw].data.count
-        for address in [entries[0], destroy, entries[0], entries[1], take, entries[2], get, store] {
+        for address in [pair ? bufferCopy : entries[0], destroy, entries[0], entries[1], take, entries[2], get, store] {
             parts[rw].pointer(to: localCount, offset: address, absolute: true)
         }
-        parts[rw].data.quads(16, 16)
-        parts[rw].data.words(0x2210007, 4096 - emptyCount)
+        let size = pair ? 32 : 16
+        parts[rw].data.quads(size, size)
+        parts[rw].data.words(pair ? 0x2230007 : 0x2210007, 4096 - emptyCount)
         for address in [tag, project, inject] {
             parts[rw].pointer(to: localCount, offset: address, absolute: true)
         }
@@ -293,6 +306,56 @@ struct ELFMetadata {
         }
         conformance("s5Error", prefix: prefix, descriptor: descriptor, requirements: requirements, strings: &strings,
                     reference: reference)
+    }
+
+    // The condition tests the spare word, but Hashable combines the case
+    // number in source order. Concrete callers pass four words per value.
+    private mutating func pairConformances(_ pair: EnumDescriptor.PairCase, prefix: String, descriptor: Int, value: Int,
+                                           text: inout Bytes, strings: inout Bytes) {
+        let equal = text.count
+        tailCall("ftls1_pairEnum_equal", text: &text, strings: &strings)
+        let equality = conformance("SQ", prefix: prefix, descriptor: descriptor, requirements: [
+            Witness("SQ2eeoiySbx_xtFZTq", function: equal)
+        ], strings: &strings)
+        let base = accessorRef(text.count)
+        address(.descriptors, equality, register: 0, text: &text)
+        address(.metadata, value, register: 1, text: &text)
+        text.words(0xaa1f03e2)
+        tailCall("swift_getWitnessTable", text: &text, strings: &strings)
+        let hash = text.count
+        text.words(0xaa1403e0)
+        loadImmediate(pair.index, register: 1, text: &text)
+        tailCall("ftls1_pairEnum_hashValue", text: &text, strings: &strings)
+        let combine = text.count
+        text.words(0xaa1403e1)
+        loadImmediate(pair.index, register: 2, text: &text)
+        tailCall("ftls1_pairEnum_hash", text: &text, strings: &strings)
+        emitHashWitnesses(prefix: prefix, descriptor: descriptor, base: base, hash: hash, combine: combine,
+                          text: &text, strings: &strings)
+
+        // Materialize temporary, borrowed values for the indirect witnesses.
+        // x0 is the hasher for hash(into:), otherwise the first value.
+        for (suffix, first, arguments, entry) in [
+            ("21__derived_enum_equalsySbAC_ACtFZ", 0, 8, equal),
+            ("9hashValueSivg", 0, 4, hash),
+            ("4hash4intoys6HasherVz_tF", 1, 4, combine),
+        ] {
+            let start = text.count
+            let frame = (arguments + 2) * 8
+            text.words(0xd10003ff | (frame << 10), 0xf90003fe | (arguments << 10))
+            for i in 0..<arguments { text.words(0xf90003e0 | (i << 10) | (first+i)) }
+            if arguments == 8 {
+                text.words(0x910003e0, 0x910083e1) // x0 = sp, x1 = sp + 32
+            } else {
+                text.words(0xf90007f4 | (arguments << 10), 0x910003f4) // save x20, self = sp
+            }
+            let delta = UInt32(truncatingIfNeeded: (entry - text.count) / 4)
+            text.u32(0x94000000 | (delta & 0x03ffffff))
+            if arguments == 4 { text.words(0xf94007f4 | (arguments << 10)) }
+            text.words(0xf94003fe | (arguments << 10), 0x910003ff | (frame << 10), 0xd65f03c0)
+            recordMethod(prefix + suffix, start, text.count, hidden: true, strings: &strings)
+        }
+        computedProperty(prefix + "9hashValueSivg", hidden: true, strings: &strings)
     }
 
     private mutating func unionEquality(_ layout: UnionLayout, module: String, prefix: String, descriptor: Int,
@@ -1148,7 +1211,10 @@ struct ELFMetadata {
             let owner = type.name
             let count = type.cases.count
             var unionTable: Int?
-            if let layout = type.union {
+            if type.pair != nil {
+                unionTable = stringEnumWitnesses(emptyCount: 1, pair: true, getTag: getTag, storeTag: getTag + 1,
+                                                 text: &text, strings: &strings)
+            } else if let layout = type.union {
                 unionTable = unionWitnesses(layout, getTag: getTag, storeTag: getTag + 1, text: &text, strings: &strings)
             } else if count != 0 && tables[count] == nil {
                 tables[count] = byteWitnesses(count: count, text: &text, code: localCount,
@@ -1194,7 +1260,7 @@ struct ELFMetadata {
             parts[ro].pointer(to: accessor)
             let fieldOffset = parts[fields].data.count
             parts[ro].pointer(to: Section.fields.symbol, offset: fieldOffset)
-            let payloads = type.union?.payloadCount ?? 0
+            let payloads = type.pair != nil ? 1 : (type.union?.payloadCount ?? 0)
             parts[ro].data.words(payloads, count - payloads)
 
             // The descriptor offset was reserved above. Finish its entire
@@ -1219,7 +1285,7 @@ struct ELFMetadata {
             parts[refs].data.zeroes(1)
             parts[fields].pointer(to: Section.typeRefs.symbol, offset: typeRef)
             parts[fields].data.words(0, (12 << 16) | (payloads < 2 ? 2 : 3), count)
-            let order = type.union?.order ?? Array(type.cases.indices)
+            let order = type.pair.map { [$0.index, 1 - $0.index] } ?? type.union?.order ?? Array(type.cases.indices)
             for (tag, index) in order.enumerated() {
                 let item = type.cases[index]
                 let kind = type.union?.kinds[index] ?? .empty
@@ -1250,7 +1316,11 @@ struct ELFMetadata {
                 }
                 let fieldName = parts[ro].data.string(item)
                 parts[fields].data.words(0)
-                if kind == .empty { parts[fields].data.words(0) }
+                if let pair = type.pair, index == pair.index {
+                    parts[refs].data.align(2)
+                    let ref = parts[refs].data.string(pair.type)
+                    parts[fields].pointer(to: Section.typeRefs.symbol, offset: ref)
+                } else if kind == .empty { parts[fields].data.words(0) }
                 else {
                     parts[refs].data.align(2)
                     let ref = parts[refs].data.count
@@ -1268,6 +1338,11 @@ struct ELFMetadata {
                 parts[fields].pointer(to: Section.descriptors.symbol, offset: fieldName)
             }
             parts[registrations].pointer(to: Section.descriptors.symbol, offset: descriptor)
+            if let pair = type.pair {
+                pairConformances(pair, prefix: prefix, descriptor: descriptor, value: value,
+                                 text: &text, strings: &strings)
+                continue
+            }
             if let layout = type.union {
                 try unionEquality(layout, module: module, prefix: prefix, descriptor: descriptor, value: value, text: &text, strings: &strings)
                 continue
@@ -3105,17 +3180,20 @@ extension ELFMetadata {
                                text: &text, strings: &strings)
     }
 
+    private mutating func retainValueBuffer(text: inout Bytes, strings: inout Bytes) {
+        // Retain the out-of-line box and return the address past its two-word header.
+        let retain = external("swift_retain", strings: &strings)
+        text.words(0xf81f0ffe, 0xf9400021, 0xf9000001, 0xaa0103e0)
+        textRelocations.quads(text.count, (retain << 32) | 283, 0)
+        text.words(0x94000000, 0x91004000, 0xf84107fe, 0xd65f03c0)
+    }
+
     private mutating func recordWitnesses(size: Int, managed: WordRecord? = nil, boolPair: Bool = false,
                                           leadingBool: Bool, spare: Int? = nil, reduced: Bool = false,
                                           getTag: Int, storeTag: Int, text: inout Bytes, strings: inout Bytes) -> Int {
         let bufferCopy = text.count
         if size > 24 {
-            // Swift stores an out-of-line value in a reference-counted box.
-            // Retain that box and return its payload, past the two-word header.
-            let retain = external("swift_retain", strings: &strings)
-            text.words(0xf81f0ffe, 0xf9400021, 0xf9000001, 0xaa0103e0)
-            textRelocations.quads(text.count, (retain << 32) | 283, 0)
-            text.words(0x94000000, 0x91004000, 0xf84107fe, 0xd65f03c0)
+            retainValueBuffer(text: &text, strings: &strings)
         }
         let copy = text.count
         for field in 0..<(size / 8) {
@@ -4002,6 +4080,12 @@ extension ELFMetadata {
         if let hashKeys { address(.descriptors, hashKeys, register: 2, text: &text) }
         else { recordShape(record, register: 2, text: &text) }
         tailCall(combineName, text: &text, strings: &strings)
+        emitHashWitnesses(prefix: prefix, descriptor: descriptor, base: base, hash: hash, combine: combine,
+                          text: &text, strings: &strings)
+    }
+
+    private mutating func emitHashWitnesses(prefix: String, descriptor: Int, base: Int, hash: Int, combine: Int,
+                                           text: inout Bytes, strings: inout Bytes) {
         let seeded = text.count
         tailCall("$sSHsE13_rawHashValue4seedS2i_tF", text: &text, strings: &strings)
         conformance("SH", prefix: prefix, descriptor: descriptor, requirements: [

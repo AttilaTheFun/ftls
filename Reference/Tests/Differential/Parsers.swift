@@ -1965,6 +1965,25 @@ func applicationSources() throws {
     #expect(a == b)
 }
 
+@Test func pairEnumCases() throws {
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let module = NativeModule("Pairs", runtime: true)
+    for cases in ["empty, some(Fields)", "some(Fields), empty"] {
+        let source = """
+            enum Choice: Hashable { case \(cases) }
+            public struct Fields: Hashable {
+                public var name: String
+                public var value: String
+            }
+            """
+        let file = SourceFile(name: "Choice.swift", source: source)
+        #expect(try snapshot(native.parse(file)) == snapshot(reference.parse(file)))
+        let a = try Compiler(parser: native, module: module).compile(source, to: .arm64(.linux))
+        let b = try Compiler(parser: reference, module: module).compile(source, to: .arm64(.linux))
+        #expect(a == b)
+    }
+}
+
 @Test func recordStringPairWithSplitFlag() throws {
     let source = """
         public struct Fields: Equatable {

@@ -6905,3 +6905,34 @@ tests. The parsers agreed on 173 selected Visor sources. Both
 Bazel tests, the persistent worker, both correctness drivers,
 both Wasm package checks and the Chromium suite passed. WasmKit
 matched Counter in both fresh and reset runs.
+
+### Linked TrailingPane
+
+On Linux ARM64, FTLS can emit an internal Hashable enum with
+one empty case and one case carrying a Hashable record of two
+Strings. It emits metadata, value witnesses, equality and hashing.
+The record still comes from stock Swift in the app.
+
+The native driver compares both case orders with stock Swift
+at -Onone and -O. It checks 32-byte layout including optionals,
+copies, erased values, reflection, equality and the hash input
+order using a separately compiled Swift client.
+
+At Visor `a382febf`, FTLS supplies four of 103 VisorUI files.
+That makes 170 implementations (one synthesized) and four
+descriptor-only files out of 348. All nine required TrailingPane
+definitions reach the mixed executable. EnvironmentValues+TrailingPane
+references the type descriptor. AgentScreen, VisorRootView and
+DefaultOnboardingView reference it, the metadata and the Equatable
+conformance descriptor. This establishes linkage. The native driver
+separately exercises the hash method.
+Stock Swift emitted nine binary modules and performed the final link.
+
+All 34 argument rows, all 18 first reads, all 18 settled screens
+and the 12 named phases matched.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 346 compiler, ten inventory and 86 differential tests.
+The parsers agreed on all 174 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.
