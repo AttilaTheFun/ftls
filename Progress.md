@@ -7847,4 +7847,7 @@ gzip level 6. The trial index used 1,605 and 608 bytes respectively.
 These figures exclude the host and compiler. This experiment adds no
 complete application, package grant or production Worker support.
 
-Ten focused profile tests passed. Full repository checks pending.
+All ten profile tests passed within the 449 SwiftPM compiler tests.
+The 11 inventory checks, 90 differential tests, both Bazel suites and
+both correctness drivers passed. Worker coverage stayed at 4 of 12
+template products and 0 of 11 Examples.
