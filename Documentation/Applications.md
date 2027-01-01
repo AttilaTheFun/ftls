@@ -579,6 +579,36 @@ the separate Swift module action. Check the linked application and
 tests separately. These audits establish source ownership and module
 inputs only.
 
+### VisorPasteboard
+
+For the [VisorPasteboard build](../Progress.md#linked-visorpasteboard)
+use the Linux ARM64 checkout at `a382febf`. Supply these flags on top
+of the stock workspace with the same configuration as the service check.
+
+```sh
+swift run --package-path Reference ApplicationOverlay visor \
+  --whole-protocol --whole-services --whole-pasteboard \
+  --mixed-client --mixed-cache --mixed-ui --checkout "$VISOR" --ftls "$PWD" --apply
+```
+
+The original Linux selection still points at the Isomer pasteboard.
+Check that the action for `libraries/visor_pasteboard_isomer/Pasteboard.swift`
+takes the graph and the sources and module outputs of Isomer and its
+single re-exported dependency. The graph must identify the same configured
+outputs as the producer actions. Neither a module alias nor an implicit
+lookup on a search path supplies this edge.
+
+Find the FTLS object on the final link line and check that no stock
+Pasteboard primary remains. Compare the seven definitions from
+`nm --defined-only` against stock and the mixed executable. They are
+the type metadata, its accessor and nominal descriptor, plus the getter,
+setter, modify coroutine and property descriptor for `Pasteboard.string`.
+Use `readelf -Wr` on the nine stock callers. ConnectForm and
+SignInCodeSheet call the getter. ArchivedList, ComputerSettingsForm,
+ConnectionCodeSection, DeviceKeySection, ProjectSettingsView,
+SessionInspector and VisorRootView call the setter. These checks identify
+linked code. The headless test does not exercise a system clipboard.
+
 ### MessageCache and VisorUI
 
 For the [SubSessionRoute build](../Progress.md#linked-subsessionroute)

@@ -20,6 +20,106 @@ def _stock_interface(dep):
         fail("%s must emit a public .swiftinterface for FTLS (enable swift.emit_swiftinterface and swift.enable_library_evolution)" % dep.label)
     return interface
 
+# Projection of the selected rules_swift producer, not a filesystem search.
+# Keep the configured target until the consumer actually selects an edge.
+# In particular, a facade can have a private direct dependency.
+_Producer = provider(fields = ["label", "configuration", "actions", "children"])
+
+def _producer_impl(target, ctx):
+    if SwiftInfo not in target:
+        return []
+    children = [d[_Producer] for d in getattr(ctx.rule.attr, "deps", []) if _Producer in d]
+    return [_Producer(
+        label = target.label,
+        configuration = ctx.bin_dir.path,
+        actions = [action for action in target.actions if action.mnemonic == "SwiftCompile"],
+        children = children,
+    )]
+
+_producer = aspect(implementation = _producer_impl, attr_aspects = ["deps"])
+
+def _value(args, flag, producer):
+    values = [args[i + 1] for i in range(len(args) - 1) if args[i] == flag]
+    if len(values) != 1:
+        fail("%s needs one %s for a stock module projection" % (producer.label, flag))
+    return values[0]
+
+def _project(producer):
+    if len(producer.actions) != 1:
+        fail("%s must have one rules_swift SwiftCompile action" % producer.label)
+    action = producer.actions[0]
+    args = action.argv
+    module = _value(args, "-module-name", producer)
+    path = _value(args, "-emit-module-path", producer)
+    modules = [f for f in action.outputs.to_list() if f.path == path]
+    if len(modules) != 1 or modules[0].basename != module + ".swiftmodule":
+        fail("missing output module for %s" % producer.label)
+    source_names = [a for a in args if a.endswith(".swift")]
+    selected = {a: True for a in source_names}
+    inputs = []
+    for arg in args:
+        if arg.startswith("-module-alias"):
+            fail("unsupported module alias for %s" % producer.label)
+        if arg.startswith("-swift-module-file="):
+            fields = arg.split("=")
+            if len(fields) != 3 or fields[2].split("/")[-1] != fields[1] + ".swiftmodule":
+                fail("unsupported explicit module input for %s" % producer.label)
+            inputs.append(fields[2])
+            selected[fields[2]] = True
+    declared = {f.path: f for f in action.inputs.to_list() if f.path in selected}
+    if not source_names or len(declared) != len(selected):
+        fail("%s must declare its source files and explicit module inputs" % producer.label)
+    return struct(
+        description = struct(
+            name = module,
+            output = path,
+            configuration = producer.configuration,
+            target = _value(args, "-target", producer),
+            swiftVersion = int(_value(args, "-swift-version", producer)),
+            sources = source_names,
+            moduleInputs = inputs,
+        ),
+        files = [declared[s] for s in source_names] + modules,
+    )
+
+def _stock_graph(ctx, args, metadata, triple):
+    if not ctx.attr.source_deps:
+        return []
+    if not ctx.attr.runtime or ctx.attr.enum_bodies or ctx.attr.view_bodies or ctx.attr.mixed_imports:
+        fail("stock module projection needs a native runtime library")
+    producers = []
+    inputs = []
+    for dep in ctx.attr.source_deps:
+        root = dep[_Producer]
+        selected = _project(root)
+        producers.append(selected)
+        inputs.append(selected.description.output)
+        if ctx.attr.follow_reexport:
+            if len(root.children) != 1:
+                fail("a one-hop re-export requires a single direct Swift dependency")
+            child = _project(root.children[0])
+            if child.description.output not in selected.description.moduleInputs:
+                fail("re-exported module must be an explicit input of the facade")
+            producers.append(child)
+    consumer = struct(
+        name = ctx.attr.module_name,
+        output = metadata.path,
+        configuration = ctx.bin_dir.path,
+        target = triple,
+        swiftVersion = int(ctx.attr.swift_version),
+        sources = [f.path for f in ctx.files.srcs],
+        moduleInputs = inputs,
+    )
+    graph = ctx.actions.declare_file(ctx.label.name + "/stock-inputs.json")
+    ctx.actions.write(graph, json.encode(struct(
+        consumer = consumer,
+        producers = [p.description for p in producers],
+    )))
+    files = [f for p in producers for f in p.files]
+    args.add("--ftls-stock-graph", graph)
+    args.add_all(files, before_each = "--ftls-stock-input")
+    return [graph] + files
+
 def _compile_impl(ctx):
     toolchain = ctx.toolchains[_TYPE]
     module = ctx.attr.module_name
@@ -58,11 +158,12 @@ def _compile_impl(ctx):
     interfaces = ctx.files.imports + [_stock_interface(dep) for dep in ctx.attr.stock_deps]
     args.add_all(interfaces, before_each = "--ftls-import")
     args.add_all(ctx.attr.mixed_imports, before_each = "--ftls-mixed-import")
+    stock = _stock_graph(ctx, args, metadata, toolchain.triple)
     args.add_all(ctx.files.srcs)
     ctx.actions.run(
         executable = toolchain.compiler,
         arguments = ["--ftls-multiline", args],
-        inputs = ctx.files.srcs + interfaces,
+        inputs = ctx.files.srcs + interfaces + stock,
         outputs = [obj, metadata, interface, manifest],
         mnemonic = "FTLSCompile",
         progress_message = "Compiling Swift module %s with FTLS" % module,
@@ -94,6 +195,8 @@ _compile = rule(
         "defines": attr.string_list(),
         "type_checking": attr.string(default = "fast", values = ["explicit", "fast", "compatible"]),
         "inference_limit": attr.int(),
+        "source_deps": attr.label_list(providers = [SwiftInfo], aspects = [_producer]),
+        "follow_reexport": attr.bool(),
         "stock_deps": attr.label_list(providers = [SwiftInfo]),
         "mixed_imports": attr.string_list(),
         "imports": attr.label_list(allow_files = [".ftlsmodule"]),
@@ -170,6 +273,8 @@ def _native_library(
         runtime = False,
         enum_bodies = False,
         stock_deps = [],
+        source_deps = [],
+        follow_reexport = False,
         type_checking = "fast",
         mixed_imports = [],
         swift_version = "6",
@@ -191,6 +296,8 @@ def _native_library(
         imports = imports,
         mixed_imports = mixed_imports,
         stock_deps = stock_deps,
+        source_deps = source_deps,
+        follow_reexport = follow_reexport,
         type_checking = type_checking,
         inference_limit = inference_limit,
         view_bodies = view_bodies,
@@ -239,12 +346,12 @@ def _native_library(
         module_name = module_name,
         swiftinterface = interface,
         swiftmodule = binary,
-        deps = deps + stock_deps + [":" + name + "_objects"] + ([Label("//:FTLSRuntime")] if runtime else []),
+        deps = deps + source_deps + stock_deps + [":" + name + "_objects"] + ([Label("//:FTLSRuntime")] if runtime else []),
         visibility = visibility if view_bodies else private,
         tags = internal_tags,
     )
 
-def ftls_native_library(name, srcs, module_name, visibility = None, tags = [], runtime = False, type_checking = "compatible", swift_version = "6"):
+def ftls_native_library(name, srcs, module_name, visibility = None, tags = [], runtime = False, type_checking = "compatible", swift_version = "6", source_deps = [], follow_reexport = False):
     """Compile the entire module with FTLS. No alternate implementation target."""
     _native_library(
         name, srcs, module_name, [], [], visibility, tags, False,
@@ -252,6 +359,8 @@ def ftls_native_library(name, srcs, module_name, visibility = None, tags = [], r
         type_checking = type_checking,
         swift_version = swift_version,
         standalone = True,
+        source_deps = source_deps,
+        follow_reexport = follow_reexport,
     )
     native.alias(name = name, actual = ":" + name + "_ftls", visibility = visibility, tags = tags)
 

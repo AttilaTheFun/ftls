@@ -17,6 +17,8 @@ struct NativeAction: ParsableCommand {
     @Option(name: .customShort("I", allowingJoined: true)) var searchPaths: [String] = []
     @Option(name: .customLong("ftls-mixed-import")) var mixedImports: [String] = []
     @Option(name: .customLong("ftls-import")) var imports: [String] = []
+    @Option(name: .customLong("ftls-stock-graph")) var stockGraph: String?
+    @Option(name: .customLong("ftls-stock-input")) var stockInputs: [String] = []
     @Option(name: .customLong("emit-module-path", withSingleDash: true)) var interface: String?
     @Option(name: .customLong("emit-module-interface-path", withSingleDash: true)) var textual: String?
     @Option(name: .customLong("ftls-declarations")) var declarations: String?
@@ -168,7 +170,8 @@ struct OutputPlan {
         }
         let paths = [object, interface, action.textual, action.declarations, action.manifest].compactMap { $0 }
             + Array(objects.values) + Array(dependencies.values)
-        let inputs = sources + interfaces + action.fileLists + [action.outputMap].compactMap { $0 }
+        let inputs = sources + interfaces + action.fileLists + action.stockInputs
+            + [action.outputMap, action.stockGraph].compactMap { $0 }
         var seen = Set(inputs.map(canonical))
         for path in paths {
             guard !path.isEmpty, path != "-", seen.insert(canonical(path)).inserted else {

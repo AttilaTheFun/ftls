@@ -51,6 +51,16 @@ import Testing
     #expect(SourceCounts(source: "").lines == 0)
 }
 
+@Test func stockProjectionDoesNotIncreaseImplementationCount() throws {
+    let source = #"""
+        {"actions":[{"mnemonic":"FTLSCompile","arguments":["-module-name","Relay",
+          "--ftls-stock-graph","plan.json","--ftls-stock-input","Facade.swift",
+          "--ftls-stock-input","Backend.swift","--ftls-stock-input","Backend.swiftmodule","Relay.swift"]}]}
+        """#
+    let graph = try JSONDecoder().decode(ActionGraph.self, from: Data(source.utf8))
+    #expect(try graph.inputs(module: "Relay", mnemonic: "FTLSCompile") == ["Relay.swift"])
+}
+
 @Test func actionInputs() throws {
     let source = """
         {"actions":[
