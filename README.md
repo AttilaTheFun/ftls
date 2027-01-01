@@ -329,6 +329,11 @@ local package API for resource copies.
 
 ### Native SDK linkage experiment
 
+[The prelinked profile trial](Tools/SDKProfile/README.md) compiles
+ordinary Swift calls to a quaternion initializer and a rotation method.
+The native compiler emits a small Wasm client that imports those
+functions and memory from a pinned base. This path is internal.
+
 [The private trial](Tools/SDKLeaves/README.md) links three functions
 from a pinned CoreGraphics Wasm archive into FTLS output. The stock
 compiler describes the SDK offline. The native FTLS compiler resolves

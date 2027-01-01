@@ -1,0 +1,64 @@
+{
+  "target": "wasm32-unknown-wasip1",
+  "language": "6",
+  "abi": "swift-wasm-f32-v1",
+  "module": "ShakerGeometry",
+  "layouts": [
+    {
+      "alignment": 16,
+      "name": "Vector3",
+      "offsets": [
+        0,
+        4,
+        8,
+        null
+      ],
+      "size": 16,
+      "stride": 16
+    },
+    {
+      "alignment": 16,
+      "name": "Quaternion",
+      "offsets": [
+        0,
+        4,
+        8,
+        null,
+        16
+      ],
+      "size": 20,
+      "stride": 32
+    }
+  ],
+  "declarations": [
+    {
+      "convention": "indirect-f32-unused-context-error",
+      "name": "Quaternion",
+      "parameters": [
+        {
+          "label": "axis",
+          "type": "Vector3"
+        },
+        {
+          "label": "radians",
+          "type": "Float"
+        }
+      ],
+      "result": "Quaternion",
+      "symbol": "$s14ShakerGeometry10QuaternionV4axis7radiansACs5SIMD3VySfG_SftcfC"
+    },
+    {
+      "convention": "indirect-f32-unused-context-error",
+      "name": "rotate",
+      "parameters": [
+        {
+          "label": "_",
+          "type": "Vector3"
+        }
+      ],
+      "receiver": "Quaternion",
+      "result": "Vector3",
+      "symbol": "$s14ShakerGeometry10QuaternionV6rotateys5SIMD3VySfGAGF"
+    }
+  ]
+}

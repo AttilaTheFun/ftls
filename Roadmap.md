@@ -47,11 +47,12 @@ features visible in diagnostics and retain the working guest on a failed edit.
    to a native host's resolution and [select commands and snapshots](Progress.md#select-executables-from-host-resolved-packages)
    from the resolved graph. Shaker independently matched the input
    digest fixture. Verify stale responses and state preservation
-   with Shaker before exposing a Worker API. A [native SDK trial](Tools/SDKLeaves/README.md)
-   links three relocation-free functions. Compare linking selected code
-   against importing a prelinked runtime before implementing relocations.
-   Count the calls, metadata, witnesses, closures, imports and relocations
-   needed for LivingRoom's scene files separately from its app entry.
+   with Shaker before exposing a Worker API. The first [prelinked
+   profile](Tools/SDKProfile/README.md) imports two geometry calls into
+   a native FTLS trial. Extend the profile to owned values and static
+   accessors before attempting scene builders. Keep the standalone
+   [leaf comparison](Tools/SDKLeaves/README.md) separate until the
+   profile can replace it. The app entry still needs ScenePlayer.
    After Shaker's 0.76 draft, select
    a test target independently and execute supported Swift Testing
    assertions in Wasm.

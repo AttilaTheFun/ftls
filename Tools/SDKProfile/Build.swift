@@ -1,0 +1,94 @@
+// Run from the FTLS root. This is an offline stock control, never a
+// compiler dependency. All input archives are local and selected by the host.
+import Foundation
+
+func stop(_ reason: String) -> Never {
+    FileHandle.standardError.write(Data((reason + "\n").utf8))
+    exit(1)
+}
+
+let revision = "ddacb46de1261663fd4035785cbccd81aa079086"
+let sdkHash = "889b89e160f46481feb08c51e62d373bd8610fded4ea6798c514edfb9f64cb3b"
+let modules = ["ShakerGeometry", "ShakerMaterials", "ShakerScene", "Furniture"]
+let fm = FileManager.default
+let root = fm.currentDirectoryPath + "/Tools/SDKProfile"
+guard CommandLine.arguments.count == 4 else {
+    stop("usage: swift Build.swift SHAKER_CHECKOUT SDK_ARCHIVE NEW_DIRECTORY")
+}
+let paths = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+let checkout = paths[0], archive = paths[1], work = paths[2]
+
+@discardableResult
+func run(_ args: [String], output: Bool = false) throws -> String {
+    let task = Process()
+    task.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    task.arguments = args
+    let pipe = Pipe()
+    if output { task.standardOutput = pipe }
+    try task.run()
+    let data = output ? pipe.fileHandleForReading.readDataToEndOfFile() : Data()
+    task.waitUntilExit()
+    guard task.terminationStatus == 0 else { stop("failed to run \(args[0])") }
+    return String(decoding: data, as: UTF8.self)
+}
+
+guard try run(["sha256sum", archive], output: true).hasPrefix(sdkHash + " "),
+      try run(["swiftc", "--version"], output: true).contains("swift-6.4.2-RELEASE"),
+      try run(["wasm-ld", "--version"], output: true).contains("fb5f84d903a3b4e7aea15cd5666598a46f56c833")
+else { stop("requires the pinned Swift 6.4.2, wasm-ld and Isomer SDK") }
+
+try fm.createDirectory(atPath: work, withIntermediateDirectories: false)
+guard fm.changeCurrentDirectoryPath(work) else { stop("cannot enter output directory") }
+try run(["git", "-C", checkout, "archive", "--format=tar", "--output=\(work)/input.tar", revision]
+        + modules.map { "Sources/" + $0 })
+try run(["tar", "-xf", "input.tar"])
+try run(["tar", "-xzf", archive, "--no-same-owner"])
+let sdk = work + "/swift-6.4.2-RELEASE_wasm.artifactbundle/swift-6.4.2-RELEASE_wasm/wasm32-unknown-wasip1"
+let lib = sdk + "/swift.xctoolchain/usr/lib"
+let target = "wasm32-unknown-wasip1"
+let compile = ["swiftc", "-j1", "-swift-version", "6", "-target", target, "-sdk", sdk + "/WASI.sdk",
+               "-resource-dir", lib + "/swift_static", "-static-stdlib", "-Xcc", "-D_WASI_EMULATED_SIGNAL",
+               "-module-cache-path", "cache", "-Osize", "-whole-module-optimization", "-I", "modules",
+               "-parse-as-library"]
+try fm.createDirectory(atPath: "modules", withIntermediateDirectories: false)
+for name in modules {
+    let dir = "Sources/\(name)/"
+    let sources = try fm.contentsOfDirectory(atPath: dir).filter { $0.hasSuffix(".swift") }.sorted()
+    try run(compile + ["-package-name", "Shaker", "-emit-module", "-emit-module-path",
+                       "modules/\(name).swiftmodule", "-emit-object", "-module-name", name]
+            + sources.map { dir + $0 } + ["-o", "modules/\(name).o"])
+}
+try run(["clang", "--target=" + target, "-std=c23", "-Oz", "-nostdlib", "-ffunction-sections",
+         "-fdata-sections", "-c", root + "/Runtime.c", "-o", "Runtime.o"])
+let objects = modules.map { "modules/" + $0 + ".o" }
+// Preserve the profile's public definitions, including exported metadata,
+// witness tables and accessors. Exclude undefined and hidden symbols.
+let listing = try run(["llvm-objdump", "-t"] + objects, output: true)
+var names = Set<String>()
+for line in listing.split(separator: "\n") {
+    let words = line.split(whereSeparator: \.isWhitespace)
+    guard words.count >= 6, words[1] == "g" || words[1] == "w",
+          words[3] == "CODE" || words[3] == "DATA", words[5] != ".hidden" else { continue }
+    guard words.count == 6 else { stop("ambiguous public symbol \(line)") }
+    names.insert(String(words[5]))
+}
+guard !names.isEmpty else { stop("no SDK definitions") }
+let common = ["-Xclang-linker", "-resource-dir=" + lib + "/clang", "-Xclang-linker", "-mexec-model=reactor"]
+let options = ["-lwasi-emulated-signal", "--strip-all", "--no-export-dynamic", "--fatal-warnings",
+               "--max-memory=33554432", "--wrap=getenv", "--export=seal", "--export=refusal"]
+func link(_ inputs: [String], _ flags: [String], _ name: String) throws {
+    let args = (options + flags).flatMap { ["-Xlinker", $0] }
+    try run(compile + common + args + ["Runtime.o"] + inputs + ["-o", name])
+}
+try link(objects, ["--export-memory", "--export-table", "--growable-table", "--export=malloc", "--export=free"]
+         + names.sorted().map { "--export=" + $0 }, "build.wasm")
+for name in ["Initial", "Edited", "Raw"] {
+    // A single compile-and-link command uses a random temporary object
+    // path, which changes Swift's 16-byte module hash.
+    let object = name + ".o"
+    let defines = name == "Raw" ? ["-D", "RAW"] : []
+    let files = [root + "/Samples/\(name).swift", root + "/Samples/Oracle.swift"]
+    try run(compile + defines + ["-emit-object", "-module-name", "Oracle"] + files + ["-o", object])
+    try link([object, objects[0]], ["--export=control"], name + ".stock.wasm")
+}
+try run(["sha256sum", "build.wasm"])

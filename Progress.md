@@ -7821,3 +7821,27 @@ Fourteen focused tests passed. SwiftPM passed 439 compiler tests,
 11 inventory checks and 90 differential tests. Both Bazel suites
 and both correctness drivers passed. The Worker results stayed at
 4 of 12 template products and 0 of 11 Examples.
+
+### Call a prelinked Swift SDK from an FTLS client
+
+The [native profile trial](Tools/SDKProfile/README.md) compiles an
+ordinary Swift function that constructs a Quaternion and rotates a
+Vector3. FTLS resolves the two calls from a pinned index and the
+provider's real Wasm exports. It emits direct imports and checks the
+client's binding list, scratch range and exact image before installation.
+The library operates in memory. Stock Swift builds the SDK and independent
+controls offline. The pinned layouts cover only these trivial values.
+
+Node and Chromium each matched stock Swift on all 1,494 component
+bit patterns over 166 rows for each of three clients. The original
+client used 340 bytes. Negating the angle used 341. A missing member
+left that client available. A separate non-unit quaternion input used
+208 bytes. Both hosts terminated an endless loop in an isolated worker.
+
+The four-library base had no host imports and a 32 MiB memory maximum.
+Its tested build occupied 13,748,745 bytes raw and 4,009,871 with GNU
+gzip level 6. The trial index used 991 and 497 bytes respectively.
+These figures exclude the host and compiler. This experiment adds no
+complete application, package grant or production Worker support.
+
+Seven focused profile tests passed. Full repository checks pending.
