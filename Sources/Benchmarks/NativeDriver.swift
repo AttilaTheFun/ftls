@@ -2964,6 +2964,52 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         public func matchPosition(_ values: [String]) -> Int {
             values.dropFirst().firstIndex { $0 == "a" } ?? -1
         }
+        private struct Coordinates {
+            let point: (x: Int, y: Int)
+            init(_ point: (Int, Int)) { self.point = point }
+        }
+        public func coordinateDifference(_ x: Int, _ y: Int) -> Int {
+            let location = Coordinates((x, y))
+            return location.point.y - location.point.x
+        }
+        func unnamedPair(_ first: String, _ second: String) -> (String, String) {
+            (first, second)
+        }
+        public func reversedPair(_ first: String, _ second: String) -> String {
+            let named: (start: String, end: String) = unnamedPair(first, second)
+            let plain: (String, String) = named
+            return named.end + plain.0
+        }
+        public func interveningCount(_ rows: [String], _ previous: [String]) -> Int {
+            let retained = Set(previous)
+            let last = rows.lastIndex { retained.contains($0) } ?? -1
+            return rows.prefix(last + 1).filter { !retained.contains($0) }.count
+        }
+        public func latestNonzero(_ values: [Int], _ n: Int) -> Int {
+            values.prefix(n).lastIndex(where: { $0 != 0 }) ?? -1
+        }
+        public func latestTail(_ values: [Int]) -> Int {
+            values.dropFirst().lastIndex { value in value < 0 } ?? -1
+        }
+        public func latestDivisor(_ values: [Int]) -> Int {
+            values.lastIndex { 88 / $0 == 11 } ?? -1
+        }
+        public func firstNonempty(_ values: [String], _ n: Int) -> String? {
+            values.prefix(n).first { !$0.isEmpty }
+        }
+        public func missingCount(_ values: [String], _ retained: [String]) -> Int {
+            let present = Set(retained)
+            return values.filter { !present.contains($0) }.count
+        }
+        public func membership(_ a: [String], _ b: [String], _ key: String) -> Int {
+            var values = Set(a)
+            let snapshot = values
+            values = Set(b)
+            if values == snapshot { return values.count }
+            if snapshot.contains(key) { return -1 }
+            if values.isEmpty { return -2 }
+            return Set(a + b).contains(key) ? -3 : -4
+        }
         public func distinctString(_ values: [String]) -> Int { Set(values).count }
         public func distinctInt(_ values: [Int]) -> Int { Set(values).count }
         public func distinctUInt8(_ values: [UInt8]) -> Int { Set(values).count }
@@ -2983,6 +3029,28 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         public func joinedPrefix(_ values: [String], _ count: Int) -> String {
             values.dropLast(count).joined(separator: "|")
+        }
+        struct SegmentSummary: CustomStringConvertible {
+            let active: Bool
+            let bounds: (low: Int, high: Int)
+            let length: Int
+            let gaps: Int
+            init?(words: [String], seen: [String], active: Bool, bounds: (Int, Int)) {
+                let found = Set(seen)
+                self.active = active
+                self.bounds = bounds
+                length = words.count
+                gaps = words.filter { !found.contains($0) }.count
+                guard active || gaps > 0 else { return nil }
+            }
+            var description: String {
+                let state = active ? "yes" : "no"
+                return "\\(state) \\(bounds.low) \\(bounds.high) \\(length) \\(gaps)"
+            }
+        }
+        public func segmentText(_ words: [String], _ seen: [String], _ valid: Bool) -> String {
+            guard let record = SegmentSummary(words: words, seen: seen, active: valid, bounds: (3, 9)) else { return "none" }
+            return record.description
         }
         public struct Refusal: Error, Sendable, CustomStringConvertible {
             public let reason: String
@@ -4964,6 +5032,28 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         precondition(distinctUInt8([255, 0, 255]) == 2 && distinctBool([true, true, false]) == 2)
         precondition(distinctInt([.min, .max, .min, 1]) == 3)
         precondition(combined(["a", "b", long], [long, "a", ""]) == 4)
+        precondition(missingCount([], []) == 0)
+        precondition(missingCount(["é", "e\u{301}", long, long, ""], ["é", ""]) == 2)
+        precondition(membership(["é", long, "é"], [long, "e\u{301}"], "") == 2)
+        precondition(membership([long], [], long) == -1)
+        precondition(membership(["a"], [], "b") == -2)
+        precondition(membership([], [long], long) == -3)
+        precondition(membership(["a"], ["b"], "c") == -4)
+        precondition(interveningCount([], []) == 0)
+        precondition(interveningCount(["a", "b"], ["x"]) == 0)
+        precondition(interveningCount(["a", "é", long, "b", "a", long], ["e\u{301}", "b"]) == 2)
+        precondition(latestNonzero([9, 0, 8], 0) == -1)
+        precondition(latestNonzero([9, 0, 8], 2) == 0)
+        precondition(latestNonzero([9, 0, 8], Int.max) == 2)
+        precondition(latestTail([-4]) == -1 && latestTail([-1, -2, 0]) == 1)
+        precondition(latestDivisor([0, 8, 9]) == 1)
+        precondition(firstNonempty(["", long, "a"], 1) == nil)
+        precondition(firstNonempty(["", long, "a"], 2) == long)
+        precondition(coordinateDifference(11, 4) == -7)
+        precondition(reversedPair(long, "hi") == "hi" + long)
+        precondition(segmentText([], [], false) == "none")
+        precondition(segmentText(["x"], ["x"], true) == "yes 3 9 1 0")
+        precondition(segmentText(["é", "x", "x"], ["e\u{301}"], false) == "no 3 9 3 2")
         for head in ["", "+", long] {
             for tail in [[], ["a", "", "b"], ["", "-" + long, "+"], ["+" + long]] {
                 let expected = ([head] + tail).first { $0.hasPrefix("+") || $0.hasPrefix("-") }

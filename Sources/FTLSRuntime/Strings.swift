@@ -364,6 +364,24 @@ public func stringsSubset(_ a: [String], _ b: [String]) -> Bool {
     Set(a).isSubset(of: Set(b))
 }
 
+@_silgen_name("ftls1_string_setFromArray")
+public func stringSetFromArray(_ values: [String]) -> Set<String> { Set(values) }
+
+@_silgen_name("ftls1_string_setCopy")
+public func stringSetCopy(_ values: Set<String>) -> Set<String> { values }
+
+@_silgen_name("ftls1_string_setRelease")
+public func stringSetRelease(_ values: consuming Set<String>) {}
+
+@_silgen_name("ftls1_string_setContains")
+public func stringSetContains(_ values: Set<String>, _ element: String) -> Bool { values.contains(element) }
+
+@_silgen_name("ftls1_string_setCount")
+public func stringSetCount(_ values: Set<String>) -> Int { values.count }
+
+@_silgen_name("ftls1_string_setEqual")
+public func stringSetEqual(_ a: Set<String>, _ b: Set<String>) -> Bool { a == b }
+
 @_silgen_name("ftls1_string_nextCharacter")
 public func nextCharacter(_ text: String, _ offset: Int) -> (String, Int) {
     let index = position(text, offset)

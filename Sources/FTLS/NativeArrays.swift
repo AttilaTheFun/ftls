@@ -106,8 +106,8 @@ extension ImportedFunction {
 }
 
 extension ValueChecker {
-    // Recognize an immediate standard Set(sequence) consumer only. The
-    // runtime constructs the Set and keeps its representation private.
+    // Only recognize the standard Set(sequence) constructor. A local,
+    // declaration or imported overload must go through normal lookup.
     func setSequence(_ id: NodeID) -> NodeID? {
         guard index.runtime, tree[id].kind == .call, tree.text(id) == "Set",
               tree.children(id).count == 1, let input = tree.children(id).first,

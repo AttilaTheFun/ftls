@@ -113,6 +113,18 @@ extension ValueChecker {
         return base
     }
 
+    // Array.prefix(_:) preserves the original zero-based indices. A
+    // predicate can iterate the bounded source without materializing
+    // an ArraySlice. Leave String.prefix and labeled calls to lookup.
+    private func prefixedArrayInput(_ id: NodeID) -> (array: NodeID, limit: NodeID)? {
+        guard index.runtime, tree[id].kind == .invoke, tree.children(id).count == 2,
+              let method = tree.children(id).first, tree[method].kind == .member,
+              tree.text(method) == "prefix", let array = tree.children(method).first,
+              let limit = tree.children(id).last, tree[limit].kind != .argument,
+              tree[array].kind == .array || hint(array)?.isArray == true else { return nil }
+        return (array, limit)
+    }
+
     /// A nonescaping, single-expression closure is checked once in the
     /// caller's scopes. Bind the parameter to the borrowed payload or to
     /// the current element. No function object or capture box escapes.
@@ -137,9 +149,15 @@ extension ValueChecker {
         }
         let receiver: Value
         var skip = skippingFirst
+        var prefixLimit: Value?
         if let bound {
             receiver = bound.source
-        } else if ["contains", "allSatisfy", "first", "firstIndex"].contains(method),
+        } else if ["contains", "allSatisfy", "first", "firstIndex", "lastIndex", "filter"].contains(method),
+                  let prefix = prefixedArrayInput(base) {
+            receiver = try expr(prefix.array)
+            guard receiver.type.isArray else { throw error(prefix.array, "expected an array before prefix") }
+            prefixLimit = try require(prefix.limit, .scalar(.nativeInt))
+        } else if ["contains", "allSatisfy", "first", "firstIndex", "lastIndex"].contains(method),
                   let input = droppedArrayInput(base) {
             receiver = try expr(input)
             guard receiver.type == .splitParts || receiver.type.isArray else {
@@ -465,13 +483,28 @@ extension ValueChecker {
                           .set(i.first), .repeatLoop]
             if let keys { manage(keys, copy: false) }
             return try acceptOwned(output, at: id)
-        case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex"].contains(method):
+        case .array(let element) where ["map", "compactMap", "filter", "allSatisfy", "contains", "first", "firstIndex", "lastIndex"].contains(method):
             body.code.append(.literal(.nativeInt, skip ? 1 : 0))
             let i = scalar(.nativeInt)
             arrayCall(element, .count, source)
             let count = scalar(.nativeInt)
+            if let limit = prefixLimit {
+                body.code += [.get(limit.first), .literal(.nativeInt, 0), .binary(.lt, .nativeInt),
+                              .branch, .unreachable, .end,
+                              .get(limit.first), .get(count.first), .binary(.lt, .nativeInt),
+                              .branch, .get(limit.first), .set(count.first), .end]
+            }
+            let reverse = method == "lastIndex"
             func beginLoop() -> Value {
-                body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+                if reverse {
+                    // Test the exclusive end before decrementing. This
+                    // handles empty input and preserves ArraySlice indices.
+                    body.code += [.get(count.first), .set(i.first), .loop,
+                                  .get(i.first), .literal(.nativeInt, skip ? 1 : 0), .binary(.gt, .nativeInt), .test,
+                                  .get(i.first), .literal(.nativeInt, 1), .binary(.wrapSub, .nativeInt), .set(i.first)]
+                } else {
+                    body.code += [.loop, .get(i.first), .get(count.first), .binary(.lt, .nativeInt), .test]
+                }
                 let item: Value
                 if slices { item = splitItem(receiver, i) }
                 else {
@@ -532,7 +565,7 @@ extension ValueChecker {
                     pop(output)
                 } else if method == "first" {
                     output = zero(.optional(slices ? .substring : element.type))
-                } else if method == "firstIndex" {
+                } else if method == "firstIndex" || reverse {
                     output = zero(.optional(.scalar(.nativeInt)))
                 } else {
                     // The initial answer is also the answer for an empty array.
@@ -559,7 +592,7 @@ extension ValueChecker {
                     body.code += [.literal(.bool, 1), .set(output.first)]
                     copy(item, to: output.first + 1)
                     body.code.append(.breakLoop)
-                } else if method == "firstIndex" {
+                } else if method == "firstIndex" || reverse {
                     body.code += [.literal(.bool, 1), .set(output.first), .get(i.first), .set(output.first + 1), .breakLoop]
                 } else {
                     body.code += [.get(predicate.first), .set(output.first), .breakLoop]
@@ -567,8 +600,10 @@ extension ValueChecker {
                 body.code.append(.end)
                 if method == "filter" || method == "first" { manage(item, copy: false) }
             }
-            body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt),
-                          .set(i.first), .repeatLoop]
+            if !reverse {
+                body.code += [.get(i.first), .literal(.nativeInt, 1), .binary(.wrapAdd, .nativeInt), .set(i.first)]
+            }
+            body.code.append(.repeatLoop)
             return index.managed(output.type) ? try acceptOwned(output, at: id) : output
         default: throw error(id, "unsupported '\(method)' transform on \(source.type.name)")
         }

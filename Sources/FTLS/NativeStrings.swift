@@ -19,6 +19,7 @@ enum StringOperation: String, CaseIterable {
     case components, previousCharacter, sliceBounds, splitOmitting
     case characterBounds, dropCharacters
     case describeError
+    case setFromArray, setCopy, setRelease, setCount, setContains, setEqual
     var symbol: String { "ftls1_string_" + rawValue }
 
     var signature: Signature {
@@ -35,7 +36,11 @@ enum StringOperation: String, CaseIterable {
         case .sliceBounds, .characterBounds: return Signature(parameters: string + [.nativeInt, .nativeInt, .bool], result: .u64, moreResults: [.u64], swiftString: true)
         case .nextCharacter, .previousCharacter: return Signature(parameters: string + [.nativeInt], result: .u64, moreResults: [.u64, .nativeInt], swiftTuple: true)
         case .isASCII, .isLetter, .isNumber: return Signature(parameters: string, result: .bool)
-        case .subset: return Signature(parameters: [.nativeUInt, .nativeUInt], result: .bool)
+        case .subset, .setEqual: return Signature(parameters: [.nativeUInt, .nativeUInt], result: .bool)
+        case .setFromArray, .setCopy: return Signature(parameters: [.nativeUInt], result: .nativeUInt)
+        case .setRelease: return Signature(parameters: [.nativeUInt], result: .void)
+        case .setCount: return Signature(parameters: [.nativeUInt], result: .nativeInt)
+        case .setContains: return Signature(parameters: [.nativeUInt] + string, result: .bool)
         case .splitSlice: return Signature(parameters: string + string, result: .bool, moreResults: [.u64, .u64, .nativeInt], swiftTuple: true)
         case .splitWhitespace: return Signature(parameters: string, result: .nativeUInt)
         case .replaceOccurrences, .replacing: return Signature(parameters: string + string + string, result: .u64, moreResults: [.u64], swiftString: true)

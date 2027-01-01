@@ -1,5 +1,99 @@
 import FTLSCore
 
+/// The internal Swift ABI of an indirect, immutable POD record. A leading
+/// Bool provides the spare values for Optional. All remaining fields have
+/// word alignment and use one word per Int, including those in tuples.
+struct DescribedPOD: Sendable {
+    struct Stored: Sendable {
+        let name: String
+        let getter: String
+        let typeRef: String
+        let word: Int
+        let width: Int
+    }
+
+    let name: String
+    let prefix: String
+    let fields: [Stored]
+    let words: Int
+    let description: String
+    let initializer: String
+    let inputs: [Scalar]
+    let consumed: [Int]
+
+    init?(_ record: Record, in tree: FileTree, module: String) {
+        name = record.name
+        guard isIdentifier(name), !tree.publicNominals.contains(name), !tree.privateNominals.contains(name),
+              !record.equatable, record.hasInitializer, record.fields.count <= 16,
+              let stem = SwiftSymbol.recordContext(module: module, name: name),
+              let getter = SwiftSymbol.recordContext(module: module, name: name, member: "description") else { return nil }
+        prefix = stem
+        description = getter + "SSvg"
+        var stored: [Stored] = []
+        var next = 0
+        for field in record.fields {
+            let property = tree.text(field)
+            let parts = tree.children(field)
+            guard tree[field].kind == .constant, tree.restrictions[Int(tree[field].offset)] == nil,
+                  parts.count == 1, let type = parts.first, isIdentifier(property), property != "description",
+                  let member = SwiftSymbol.recordContext(module: module, name: name, member: property) else { return nil }
+            let spelling = tree.text(type)
+            let typeRef: String, suffix: String, width: Int
+            if next == 0 {
+                guard spelling == "Bool" else { return nil }
+                typeRef = "Sb"
+                suffix = typeRef
+                width = 1
+            } else if spelling == "Int" {
+                typeRef = "Si"
+                suffix = typeRef
+                width = 1
+            } else {
+                guard let ref = SwiftSymbol.integerPair(spelling),
+                      let encoded = SwiftSymbol.integerPair(spelling, context: [module, name, property]) else { return nil }
+                typeRef = ref
+                suffix = encoded
+                width = 2
+            }
+            stored.append(Stored(name: property, getter: member + suffix + "vg", typeRef: typeRef, word: next, width: width))
+            next += width
+        }
+        guard (5...16).contains(next) else { return nil }
+        fields = stored
+        words = next
+
+        let members = tree.functions.filter { $0.owner == record.name }
+        guard members.count == 2, members.allSatisfy({
+            !$0.isAsync && !$0.isThrowing && !$0.isPublic && $0.mainActorOffset == nil && tree.restrictions[$0.offset] == nil
+        }), members.contains(where: { $0.kind == .getter && $0.name == "description" && $0.result == "String" }),
+        let constructor = members.first(where: { $0.kind == .initializer && $0.result == "Self?" }) else { return nil }
+        var lanes: [Scalar] = [], arrays: [Int] = []
+        var labels: [String] = [], types: [String] = []
+        for parameter in constructor.parameters {
+            let parts = tree.children(parameter)
+            guard (1...2).contains(parts.count), let type = parts.first else { return nil }
+            let spelling = tree.text(type)
+            switch spelling {
+            case "[String]":
+                arrays.append(lanes.count)
+                lanes.append(.nativeUInt)
+            case "Int": lanes.append(.nativeInt)
+            case "Bool": lanes.append(.bool)
+            case "(Int,Int)": lanes += [.nativeInt, .nativeInt]
+            default: return nil
+            }
+            types.append(spelling)
+            labels.append(parts.dropFirst().first.map(tree.text) ?? "_")
+        }
+        guard (1...8).contains(lanes.count),
+              let initName = SwiftSymbol.indirectInitializer(module: module, owner: name, labels: labels, types: types)
+        else { return nil }
+        initializer = initName
+        inputs = lanes
+        consumed = arrays
+    }
+}
+
 /// Frozen records with a direct ABI up to four words and larger
 /// managed records with an indirect result.
 struct WordRecord: Codable, Equatable, Sendable {

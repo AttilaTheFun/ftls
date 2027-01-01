@@ -129,7 +129,8 @@ struct ObjectFile {
             }
         }
         var metadata = ELFMetadata()
-        if platform == .linux, let api = index.interface, api.version >= 2 || !index.byteEnums.isEmpty || !classCalls.isEmpty {
+        if platform == .linux, let api = index.interface, api.version >= 2 || !index.byteEnums.isEmpty ||
+            !classCalls.isEmpty || index.values?.describedRecords.isEmpty == false {
             // Emit one descriptor per namespace, including for split-object
             // builds. The file defining the first exported method owns it.
             let included = range.map { slots in Set(slots.map { index.declarations[$0].symbol }) }
@@ -145,6 +146,36 @@ struct ObjectFile {
             let records = (api.wordRecords ?? []).filter { record in
                 guard let source else { return true }
                 return index.values?.records[record.name]?.0.file.name == source
+            }
+            var described: [ELFMetadata.DescribedEntry] = []
+            if let values = index.values {
+                for shape in values.describedRecords.values.sorted(by: { $0.name < $1.name }) {
+                    let owner = values.records[shape.name]?.0.file.name
+                    if let source, owner != source { continue }
+                    // An extension in an earlier primary can add a getter
+                    // or an initializer with identical machine lanes.
+                    let slots = definitions.filter {
+                        index.declarations[$0].function.owner == shape.name && values.functions[$0].tree.file.name == owner
+                    }
+                    let lanes: [Scalar] = [.bool] + Array(repeating: .nativeInt, count: shape.words - 1)
+                    guard let setup = slots.first(where: { index.declarations[$0].function.kind == .initializer }),
+                          let getter = slots.first(where: {
+                              let fn = index.declarations[$0].function
+                              return fn.kind == .getter && fn.name == "description"
+                          }),
+                          index.declarations[setup].signature.parameters == shape.inputs,
+                          index.declarations[setup].signature.indirectResult,
+                          index.declarations[setup].signature.result == .bool,
+                          index.declarations[setup].signature.moreResults == lanes,
+                          index.declarations[getter].signature.parameters == lanes,
+                          index.declarations[getter].signature.result == .u64,
+                          index.declarations[getter].signature.moreResults == [.u64] else {
+                        throw SourceFile(name: shape.name, source: "").error(0, "unsupported described record ABI")
+                    }
+                    described.append(.init(shape: shape, initializer: setup - definitions.lowerBound,
+                                           getter: getter - definitions.lowerBound,
+                                           indirectString: index.declarations[getter].signature.indirectResult))
+                }
             }
             var initializers: [String: (Int, Signature)] = [:]
             var identityGetters: [String: ELFMetadata.IdentityGetter] = [:], descriptionGetters: [String: Int] = [:]
@@ -183,7 +214,7 @@ struct ObjectFile {
                 let owner = index.declarations[slot].function.owner
                 destructors[owner] = table.entries[slot - definitions.lowerBound].offset
             }
-            try metadata.emit(module: api.name, owners: owners, records: records, protocols: protocols,
+            try metadata.emit(module: api.name, owners: owners, records: records, described: described, protocols: protocols,
                               classes: classes, destructors: destructors, observers: observers,
                               initializers: initializers, identityGetters: identityGetters,
                               descriptionGetters: descriptionGetters, text: &table.text,

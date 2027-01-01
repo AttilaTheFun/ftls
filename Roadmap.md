@@ -122,7 +122,7 @@ in the front end against the original source files.
    [HTTP defaults](Progress.md#visorhttpservice-defaults),
    [VisorNotificationHandler](Progress.md#linked-visornotificationhandler)
    and [VisorHost](Progress.md#all-visorservices-implementations-on-ftls)
-   bring the application to 167 implementations (one synthesized)
+   bring the application to 168 implementations (one synthesized)
    plus four descriptor-only files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
    exercise one-word storage, strong fields and destruction in a
    stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)
@@ -165,8 +165,8 @@ in the front end against the original source files.
    Six VisorServices implementations now exercise Linux Error and
    CustomStringConvertible witnesses and shared tags for multiple empty
    cases. The [combined overlay](Documentation/Applications.md#messagecache-and-visorui)
-   at `a382febf` covers nine VisorClient implementations including
-   [String.leftPadded](Progress.md#linked-string-leftpadded), five
+   at `a382febf` covers ten VisorClient implementations including
+   [ThreadChange](Progress.md#linked-threadchange), five
    MessageCache values including [PlacedMessage](Progress.md#linked-placedmessage)
    and two VisorUI files. Check each expansion against the
    linked headless app and tests. Check omitted arguments in a sibling

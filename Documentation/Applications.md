@@ -581,6 +581,15 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [ThreadChange build](../Progress.md#linked-threadchange)
+use the MessageHit flags below. Check that ThreadChange.swift occurs
+in the VisorClient action and has no separate primary in the mixed
+link. Inspect the stock AgentServerConnection references to the
+initializer, type metadata and CustomStringConvertible conformance.
+Check that the definitions come from VisorClient.o and appear in
+the final executable. Compare first and settled inspector reads
+separately, including the pending approval label.
+
 For the [String.leftPadded build](../Progress.md#linked-string-leftpadded)
 use the MessageHit flags below. Inspect String+LeftPadded.swift in
 the VisorClient action. Expect one hidden definition and five call

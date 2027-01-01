@@ -23,6 +23,7 @@ enum ValueType: Hashable, Sendable {
     static let void = Self.scalar(.void)
     static let date = Self.record("FoundationEssentials.Date")
     static let splitParts = Self.record("$SplitParts")
+    static let stringSet = Self.record("$StringSet")
     static let substring = Self.record("$Substring")
     static let allowedCharacters = Self.record("$AlphanumericSet")
     // Contiguous slices of one String preserve Character boundaries.
@@ -197,6 +198,7 @@ struct ValueIndex: Sendable {
     private var fileTypes: [String: [String: String]] = [:]
     private(set) var integerInitializers: [String: Int] = [:]
     private(set) var wordRecords: [String: WordRecord] = [:]
+    private(set) var describedRecords: [String: DescribedPOD] = [:]
     private(set) var records: [String: (FileTree, Record)] = [:]
     private var aliases: [String: (FileTree, NodeID)] = [:]
     private var operators: Set<String> = []
@@ -289,6 +291,9 @@ struct ValueIndex: Sendable {
             // A Swift.Error argument is one borrowed box. This private
             // representation cannot be returned or stored in public fields.
             layouts[.borrowedError] = Layout(lanes: [.nativeUInt], memberwise: false, equatable: false)
+            // Only inferred local values can name this type. The word is an
+            // owned Swift Set, never interchangeable with its source array.
+            layouts[.stringSet] = Layout(managed: true, lanes: [.nativeUInt], memberwise: false, equatable: true)
             layouts[.splitParts] = Layout(fields: [
                 Field(name: "$parts", type: .array(.string), first: 0, mutable: false),
                 Field(name: "$offsets", type: .array(.int), first: 1, mutable: false)
@@ -417,7 +422,16 @@ struct ValueIndex: Sendable {
                             continue
                         }
                     }
-                    if tree.text(base) == "CustomStringConvertible", wordRecords[tree.text(inheritance)]?.customDescription == true { continue }
+                    if tree.text(base) == "CustomStringConvertible" {
+                        let name = tree.text(inheritance)
+                        if wordRecords[name]?.customDescription == true { continue }
+                        if runtime, target == .arm64(.linux), let module, !module.enumBodies,
+                           tree.children(inheritance).count == 1, let record = tree.records.first(where: { $0.name == name }),
+                           let value = DescribedPOD(record, in: tree, module: module.name) {
+                            describedRecords[name] = value
+                            continue
+                        }
+                    }
                     if tree.text(base) == "RawRepresentable", wordRecords[tree.text(inheritance)]?.rawString == true { continue }
                     if tree.text(base) == "Identifiable", wordRecords[tree.text(inheritance)]?.identity != nil { continue }
                     if rawEnums.contains(tree.text(inheritance)) || wordRecords[tree.text(inheritance)] != nil,
@@ -521,7 +535,8 @@ struct ValueIndex: Sendable {
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             try indexClassEntries(trees, module)
             for tree in trees {
-                for inheritance in tree.inheritances where errorEnums.contains(tree.text(inheritance)) {
+                for inheritance in tree.inheritances where errorEnums.contains(tree.text(inheritance)) ||
+                    describedRecords[tree.text(inheritance)] != nil {
                     for base in tree.children(inheritance) {
                         let name = tree.text(base)
                         guard protocols[name] == nil, resolve(name, file: tree.file.name) == nil,

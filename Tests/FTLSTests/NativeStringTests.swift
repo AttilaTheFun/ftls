@@ -487,6 +487,40 @@ func diagnoseClosure(_ expression: String) {
     }
 }
 
+@Test func positionalTupleLabels() throws {
+    let source = """
+        private struct Coordinates {
+            let point: (x: Int, y: Int)
+            init(_ point: (Int, Int)) { self.point = point }
+        }
+        public func coordinateDifference(_ x: Int, _ y: Int) -> Int {
+            let location = Coordinates((x, y))
+            return location.point.y - location.point.x
+        }
+        func unnamedPair(_ first: String, _ second: String) -> (String, String) {
+            (first, second)
+        }
+        public func reversedPair(_ first: String, _ second: String) -> String {
+            let named: (start: String, end: String) = unnamedPair(first, second)
+            let plain: (String, String) = named
+            return named.end + plain.0
+        }
+        """
+    for mode in [Configuration.TypeChecking.fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode), module: NativeModule("Points", runtime: true))
+        _ = try compiler.compile(source, to: .arm64(.linux))
+        _ = try compiler.compile(source, to: .arm64(.macOS))
+        for invalid in [
+            "func f(_ p: (Int, Bool)) -> (x: Int, y: Int) { p }",
+            "func f(_ p: (Int, Int, Int)) -> (x: Int, y: Int) { p }",
+            "func f(_ p: (a: Int, b: Int)) -> (x: Int, y: Int) { p }",
+            "func f(_ p: (x: Int, y: Int)) -> (y: Int, x: Int) { p }"
+        ] {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+        }
+    }
+}
+
 @Test func managedTupleBindings() throws {
     let source = #"""
         public func size(_ value: Int) -> String {
@@ -2877,6 +2911,86 @@ func singleStringErrorAndProtocolResults(_ optimize: Bool) throws {
     #expect(throws: CompilerDiagnostic.self) { try Compiler().compile(failures, to: .wasm) }
     let noRuntime = Compiler(module: NativeModule("Transport"))
     #expect(throws: CompilerDiagnostic.self) { try noRuntime.compile(failures, to: target) }
+}
+
+@Test func describedInitializerParameters() throws {
+    let compiler = Compiler(configuration: .init(typeChecking: .compatible), module: NativeModule("Shapes", runtime: true))
+    for (input, suffix) in [("_ corners: (Int, Int)", "yACSgSi_Sit_tcfC"), ("size: Int", "4sizeACSgSi_tcfC"),
+                            ("_ on: Bool", "yACSgSbcfC"), ("names: [String]", "5namesACSgSaySSG_tcfC")] {
+        let source = """
+            struct Window: CustomStringConvertible {
+                let visible: Bool
+                let start: (Int, Int)
+                let end: (Int, Int)
+                init?(\(input)) { visible = true; start = (1, 2); end = (3, 4) }
+                var description: String { "ok" }
+            }
+            """
+        let object = try compiler.compile(source, to: .arm64(.linux))
+        #expect(String(decoding: object, as: UTF8.self).contains("$s6Shapes6WindowV" + suffix + "\0"))
+    }
+}
+
+@Test func describedPODRecords() throws {
+    let source = """
+        struct SegmentSummary: CustomStringConvertible {
+            let active: Bool
+            let bounds: (low: Int, high: Int)
+            let length: Int
+            let gaps: Int
+            init?(words: [String], seen: [String], active: Bool, bounds: (Int, Int)) {
+                let found = Set(seen)
+                self.active = active
+                self.bounds = bounds
+                length = words.count
+                gaps = words.filter { !found.contains($0) }.count
+                guard active || gaps > 0 else { return nil }
+            }
+            var description: String {
+                let state = active ? "yes" : "no"
+                return "\\(state) \\(bounds.low) \\(bounds.high) \\(length) \\(gaps)"
+            }
+        }
+        public func segmentText(_ words: [String], _ seen: [String], _ valid: Bool) -> String {
+            guard let record = SegmentSummary(words: words, seen: seen, active: valid, bounds: (3, 9)) else { return "none" }
+            return record.description
+        }
+        """
+    for mode in [Configuration.TypeChecking.fast, .compatible] {
+        let compiler = Compiler(configuration: .init(typeChecking: mode), module: NativeModule("Measurements", runtime: true))
+        var session = compiler.makeSession()
+        session.update(SourceFile(name: "Segments.swift", source: source))
+        let artifact = try session.compile(to: .arm64(.linux))
+        let symbols = String(decoding: artifact.bytes, as: UTF8.self)
+        for suffix in ["N", "Ma", "Mn", "s23CustomStringConvertibleAAMc", "11descriptionSSvg",
+                       "11descriptionSSvpMV", "6boundsSi3low_Si4hightvpMV", "4gapsSivpMV",
+                       "6boundsSi3low_Si4hightvg", "5words4seen6active6boundsACSgSaySSG_AISbSi_SittcfC"] {
+            #expect(symbols.contains("$s12Measurements14SegmentSummaryV" + suffix + "\0"))
+        }
+        let current = session.moduleInterface
+        let api = try #require(current)
+        let declarations = try api.swiftDeclarations()
+        #expect(!declarations.contains("SegmentSummary"))
+        #expect(declarations.contains("segmentText"))
+        let file = SourceFile(name: "Segments.swift", source: source)
+        let extensionFile = SourceFile(name: "Earlier.swift", source: "extension SegmentSummary { var size: Int { length } }")
+        _ = try compiler.compile(sources: [extensionFile, file], to: .arm64(.linux))
+        let shadow = SourceFile(name: "Protocol.swift", source: "public protocol CustomStringConvertible { func other() -> Int }")
+        #expect(throws: CompilerDiagnostic.self) {
+            try compiler.compile(sources: [shadow, file], to: .arm64(.linux))
+        }
+        for invalid in [
+            source.replacingOccurrences(of: "let gaps", with: "var gaps"),
+            source.replacingOccurrences(of: "struct SegmentSummary", with: "public struct SegmentSummary"),
+            source.replacingOccurrences(of: "var description", with: "private var description"),
+            source.replacingOccurrences(of: "var description", with: "var summary"),
+            source.replacingOccurrences(of: "active: Bool, bounds", with: "active: Bool = false, bounds"),
+            source.replacingOccurrences(of: "let active: Bool", with: "let active: Bool?")
+        ] {
+            #expect(throws: CompilerDiagnostic.self) { try compiler.compile(invalid, to: .arm64(.linux)) }
+        }
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source, to: .arm64(.macOS)) }
+    }
 }
 
 @Test func errorWithStringAndArray() throws {

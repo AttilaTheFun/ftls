@@ -213,6 +213,16 @@ extension ValueChecker {
             if info.stringExtension != nil, localFunctions[name] == nil {
                 return try callStringWitness(id, args)
             }
+            if let input = setSequence(id) {
+                let values = try expr(input)
+                guard values.type == .array(.string) else {
+                    throw error(input, "expected [String] for a stored Set")
+                }
+                stringCall(.setFromArray, values)
+                let result = allocate(.stringSet)
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if name == "Date", tree.importsFoundation, resolve(name) == .date, let slot = index.dateInitializer,
                args.count == 1, args[0].label == "timeIntervalSince1970" {
                 push(try require(args[0].value, .scalar(.f64)))
@@ -943,6 +953,10 @@ extension ValueChecker {
             }
             if value.type == .string || value.type == .substring, name == "dropFirst", args.map(\.label) == ["_"] {
                 return try droppingCharacters(value, count: require(args[0].value, intType), at: id)
+            }
+            if value.type == .stringSet, name == "contains", args.map(\.label) == ["_"] {
+                stringCall(.setContains, value, try require(args[0].value, .string))
+                return scalar(.bool)
             }
             if case .collection(let item, false) = value.type, name == "contains",
                args.map(\.label) == ["_"], index.cases[.record(item)] != nil || index.wordRecords[item]?.rawString == true {

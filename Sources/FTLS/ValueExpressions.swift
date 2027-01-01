@@ -7,6 +7,15 @@ extension ValueChecker {
 
     private func coerce(_ value: Value, to type: ValueType, at id: NodeID) throws -> Value {
         if value.type == type { return value }
+        // Adding or removing labels is positional when one tuple has no
+        // labels. Two labeled tuples may require reordering instead.
+        if case .tuple(let source) = value.type, case .tuple(let target) = type,
+           source.allSatisfy({ $0.label == nil }) || target.allSatisfy({ $0.label == nil }),
+           source.map(\.type) == target.map(\.type) {
+            let renamed = Value(type: type, first: value.first, count: value.count)
+            if consumeTemporary(value) { temporaries.append(renamed) }
+            return renamed
+        }
         if case .optional(let payload) = type, payload == value.type {
             let result = allocate(type)
             body.code += [.literal(.bool, 1), .set(result.first)]
@@ -359,6 +368,12 @@ extension ValueChecker {
             return scalar(.nativeInt)
         }
         let value = try (name == "count" || name == "isEmpty") ? scalarReceiver(first, allowString: true) : expr(first)
+        if value.type == .stringSet, name == "count" || name == "isEmpty" {
+            stringCall(.setCount, value)
+            if name == "count" { return scalar(.nativeInt) }
+            body.code += [.literal(.nativeInt, 0), .binary(.eq, .nativeInt)]
+            return scalar(.bool)
+        }
         if case .object = value.type { return try classField(value, at: id) }
         if name == "removingPercentEncoding", value.type == .string, tree.importsFoundation {
             stringCall(.percentDecode, value)
@@ -776,6 +791,7 @@ extension ValueChecker {
             }
             cellCall(keyed ? .equalMap : .equalList, a, b)
         case .array(let element): arrayCall(element, .equal, a, b)
+        case .stringSet: stringCall(.setEqual, a, b)
         case .string: stringCall(.equal, a, b)
         case .substring, .characterSlice, .characterArray:
             // String equality ignores the slice's starting index.

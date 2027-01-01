@@ -6732,3 +6732,37 @@ SwiftPM passed 334 compiler, ten inventory and 83 differential
 tests. The parsers agreed on all 171 files selected in the previous
 Visor build. Both Bazel tests, the persistent worker and both native
 correctness drivers passed.
+
+### Linked ThreadChange
+
+The Linux ARM64 runtime path can return an internal, immutable
+record of five to sixteen words through a failable initializer.
+A leading Bool supplies the spare representation. Int and Int
+pairs follow it. The emitted getters, tuple labels, metadata and
+CustomStringConvertible witness let a stock Swift primary inspect
+the result and use its description. The initializer can count
+String set matches across an array or a prefix and find the last
+member. Membership uses Swift String equality.
+
+A separate stock Swift caller linked the actual VisorClient object
+from the application. All 4,608 inputs matched stock Swift at
+-Onone and -O, including 76 nil results. For the 4,532 values
+the caller checked the description through an existential and
+compared reflected fields, including the labeled tuple values.
+
+At Visor `a382febf` the VisorClient action includes ten of 69 files.
+FTLS supplies 168 implementations (one synthesized) and four
+descriptor-only files out of 348. AgentServerConnection references
+the initializer, type metadata and conformance. All 21 required
+definitions reach the mixed executable. Stock Swift emitted nine
+binary modules and performed the final link.
+
+All 34 argument rows and 17 of 18 first screen reads matched. The
+stock inspector alone showed “Waiting for approval” on first read.
+All 18 settled screens and the 12 named phases agreed.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 339 compiler, ten inventory and 84 differential tests.
+The parsers agreed on all 172 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.
