@@ -52,6 +52,8 @@ public struct WasmPackageSession: ~Copyable {
     private let order: [String]
     private let targets: [String: State]
     private var owners: [String: String]
+    // Set only for a host-selected product. Its granted file set is fixed.
+    var selectedSizes: [String: Int]?
     private let configuration: Configuration
 
     public init(product: Product, targets: [Target], configuration: Configuration = .init()) throws {
@@ -128,18 +130,32 @@ public struct WasmPackageSession: ~Copyable {
         }
     }
 
-    /// Replace a source or add it to a target. Graph edits require a new session.
+    /// Replace a source or add it to an unrestricted target. Graph edits
+    /// and membership changes in a Selection require a new session.
     public mutating func update(_ source: SourceFile, in target: String) throws {
+        if let selectedSizes {
+            guard source.name.utf8.count <= 1024, let slot = selectedSizes.index(forKey: source.name),
+                  selectedSizes[slot].key.utf8.elementsEqual(source.name.utf8),
+                  owners[source.name]?.utf8.elementsEqual(target.utf8) == true else {
+                throw Self.error("source does not match the selected target and path")
+            }
+            let otherBytes = selectedSizes.values.reduce(0, +) - selectedSizes[slot].value
+            guard source.source.utf8.count <= Selection.byteLimit - otherBytes else {
+                throw Self.error("selected sources exceed 128 KiB")
+            }
+        }
         try Self.checkPath(source)
         guard let state = targets[target] else { throw Self.error("missing Swift target '\(target)'") }
         if let owner = owners[source.name], owner != target {
             throw source.error(0, "source already belongs to target '\(owner)'")
         }
         try state.update(source)
+        selectedSizes?[source.name] = source.source.utf8.count
         owners[source.name] = target
     }
 
     public mutating func remove(_ path: String) throws {
+        guard selectedSizes == nil else { throw Self.error("select the product again to remove files") }
         guard let entry = owners.index(forKey: path), owners[entry].key.utf8.elementsEqual(path.utf8),
               let state = targets[owners[entry].value] else {
             throw Self.error("unknown package source '\(path)'")

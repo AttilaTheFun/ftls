@@ -16,6 +16,8 @@ features visible in diagnostics and retain the working guest on a failed edit.
 1. Start from a [resolved product](Progress.md#resolved-swift-package-targets-in-one-wasm-image).
    Track per-target edits and link scalar library calls in a single Wasm
    image. Compare incremental results byte for byte with clean builds.
+   [Validate the host selection](Progress.md#validate-a-resolved-wasm-product-before-binding-sources)
+   before granting sources and compare direct edges as well as file sets.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.

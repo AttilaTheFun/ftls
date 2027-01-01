@@ -6633,3 +6633,37 @@ SwiftPM passed 320 compiler, ten inventory and 82 differential tests.
 The parsers agreed on all 170 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Validate a resolved Wasm product before binding sources
+
+WasmPackageSession.Selection takes a host's resolved description.
+The host gets its answer from its package model. In the Shaker check
+that was BrowserFolder and BrowserProgram. FTLS receives a product,
+ordered local targets, direct dependencies and Swift paths. It takes
+no manifest text and does no file I/O, resolution or evaluation.
+
+Validate the exact dependency closure before asking for file contents.
+The same order and paths can hide a different direct import. Compare
+the full selections, then bind the original paths once in any delivery
+order. Membership is fixed in this session. Source updates recheck the
+128 KiB total. The host remains responsible for access to the project
+directory and for validating the folder revision and bytes before
+activating a candidate.
+
+Shaker `caf66a3d` selected the product `2048`, target `Game2048`
+and two original Swift files totaling 16,714 UTF-8 bytes. FTLS accepted
+both in reverse order. Compiling them stops at Game2048.swift line 223
+column 50. Both Base, Scoring, Run graphs agreed with Shaker, including
+the change to Run's direct dependencies. These were graph checks only.
+
+The unchanged Hello World, Counter and edited Counter inputs compiled
+to the same bytes as the existing session API. Chromium retained the
+count from 2 to 5 to 6 across the increment edit and restore. Native
+WasmKit replayed six draws and three actions with fresh and reset
+instances. Return values and all 65,536 memory bytes matched each time.
+
+SwiftPM passed 326 compiler, ten inventory and 82 differential
+tests. Both parsers agreed on the 170 sources selected in the preceding
+Visor build. Both Bazel tests, the persistent worker, both native
+correctness drivers and both Wasm package controls passed. No changes
+to the Shaker checkout, its default compiler or the guest imports.

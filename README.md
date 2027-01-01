@@ -164,6 +164,51 @@ The host supplies the package identity, product name, root module, direct
 target dependencies and project-relative Swift sources. FTLS does not read
 the filesystem, run a manifest or fetch remote dependencies.
 
+A browser or editor can validate the host's selection before requesting
+any file contents. For example, take a single library product whose name
+differs from its root target.
+
+```swift
+import FTLS
+
+let path = "Sources/Rules/Double.swift"
+let selected = try WasmPackageSession.Selection(
+    product: .init(package: "demo", name: "ScoreKit", target: "Rules"),
+    targets: [.init(name: "Rules", paths: [path])]
+)
+var session = try selected.makeSession(sources: [
+    SourceFile(name: path, source: "public func twice(_ n: Int32) -> Int32 { n * 2 }")
+])
+let bytes = try session.compile().bytes
+```
+
+The host supplies a single root and its dependencies in depth-first
+build order, following each target's direct imports in declaration order.
+For a SwiftUI screen use `.snapshotView`. The identity, product, kind,
+module names, direct edges and target membership all participate in
+selection equality. Per-target paths sort by their original UTF-8 bytes.
+With two independent descriptions, compare them before granting files
+and pass the second as `matching:` to `makeSession`. A host that only
+needs to compare graphs can call `Selection.checkedTargets(_:root:)`.
+That check does not imply the compiler supports a given executable.
+
+This API accepts at most eight local targets, 64 files and 128 KiB
+of Swift source across the selection, including edits. Bind each
+selected path exactly once in any order. Paths must be relative with
+no hidden or empty components, aliases, manifest names or URL escapes.
+Files within a module must have distinct basenames. Use `update(_:in:)`
+for an edit. A change in file membership, imports between targets,
+product or root requires a new selection.
+
+Selection takes no manifest text. The host owns package resolution, folder
+access including symlink checks, and the final revision and content check
+before activating a staged build. Keep the last working instance until
+the replacement validates. This path never invokes SwiftPM or a compiler
+as a subprocess.
+
+For an already trusted graph with dynamic membership, construct a session
+directly as below.
+
 ```swift
 import FTLS
 
