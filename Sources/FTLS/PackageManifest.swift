@@ -28,6 +28,7 @@ extension WasmPackageSession {
 
         public let name: String
         public let products: [Item]
+        private let testNames: Set<String>
         public let platforms: [Platform]
         /// All Swift files outside every declared target, including exclusions.
         /// Sorted for display. A host never grants their contents to a product.
@@ -69,12 +70,17 @@ extension WasmPackageSession {
             self.name = name
             self.platforms = platforms
             products = items
+            testNames = reader.testNames
         }
 
         /// Supply the host's package identity separately from the display
         /// name. Choose a command or SwiftUI preview for an executable.
         /// Its source and entry point are still checked by the compiler.
         public func selection(package: String, product: String, kind: Product.Kind) throws -> Selection {
+            if testNames.contains(product), !products.contains(where: { $0.name == product }) {
+                throw SourceFile(name: "Package.swift", source: "").error(
+                    0, "'\(product)' is a test target. FTLS cannot run tests yet")
+            }
             guard let item = products.first(where: { $0.name.utf8.elementsEqual(product.utf8) }),
                   let first = item.roots.first,
                   (item.kind == .library) == (kind == .library) else {
@@ -121,6 +127,7 @@ private struct ManifestReader {
     let bytes: [UInt8]
     let withheld: [String]
     let resources: [String]?
+    private(set) var testNames = Set<String>()
     var cursor = 0
 
     mutating func read(paths: [String]) throws -> (String, [Platform], [Item], [String], [String]) {
@@ -177,6 +184,7 @@ private struct ManifestReader {
         try require(",")
         try label("targets")
         let modules = try list("targets", limit: Self.declarationLimit) { try $0.module() }
+        for module in modules where module.role == .test { testNames.insert(module.name) }
         try require(")")
         skip()
         guard cursor == bytes.count else { throw file.error(cursor, "unexpected text after Package declaration") }
@@ -491,7 +499,10 @@ private struct ManifestReader {
             var active = Set<String>(), done = Set<String>()
             var result = [Selection.Target]()
             func visit(_ name: String, from at: Int) throws {
-                guard let module = graph[name], name == root.name || module.role == .library else {
+                // An executable is importable directly by a test. This
+                // does not grant that permission to the test's libraries.
+                guard let module = graph[name], name == root.name || module.role == .library ||
+                        (root.role == .test && active.count == 1 && module.role == .executable) else {
                     throw file.error(at, "expected a local library dependency '\(name)'")
                 }
                 if done.contains(name) { return }

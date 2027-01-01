@@ -7553,3 +7553,46 @@ tests. Both correctness drivers, both Bazel suites, the persistent
 worker and both Wasm package checks passed. Chromium matched all
 twelve native Notebook images and retained the previous screen
 through three invalid edits. WasmKit agreed on fresh and reset runs.
+
+### Allow a test target to depend on an executable
+
+The literal manifest reader allows a test to name an executable
+directly, including alongside a library. This is the shape of
+SlalomGameTests and SceneTests in Shaker's Examples. Test targets
+remain outside every product grant. Requesting one directly reports
+that FTLS cannot run tests yet. A real product with the same name
+remains selectable.
+
+Stock SwiftPM 6.4 and FTLS accepted the three positive manifests
+with an executable, a library or both as test dependencies. The
+stock tests imported those modules and ran one test in each package.
+The corresponding stock executables printed 4. Native FTLS linked
+the same 394-byte command for all three. Running that image in a
+WASI host printed 4. The earlier Worker accepted just the library-only
+case.
+
+A second stock package had one test importing three executables and
+a shared library. Its test ran and passed. Native FTLS selected each
+executable separately, granting only that executable and the shared
+source. All three 480-byte Wasm images matched their corresponding
+stock command output (3, 5 and 7).
+
+Both readers refused a missing edge, a cycle across targets, two
+self-cycles and an executable depending on a test. Two intentional
+differences remain. Stock warned and ran the duplicate dependency
+case and allowed a library to depend on an executable. FTLS refused
+both. Separate regressions compared the complete command and snapshot
+images with and without the test target. Both comparisons were
+byte-identical.
+
+Chromium matched the native images in both exercises. It refused
+attempts to reuse another executable's selection before requesting
+any sources. Switching back restored the first image. No test
+file was requested.
+
+SwiftPM passed 410 compiler, eleven inventory and 90 differential
+tests. Both correctness drivers, both Bazel suites, the persistent
+worker, browser and WasmKit checks passed. The unchanged Shaker
+draft still runs four of twelve template products and none of
+eleven examples. The Examples manifest still requires package
+dependencies resolved by the host.
