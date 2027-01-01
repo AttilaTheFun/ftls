@@ -948,7 +948,14 @@ final class ValueChecker {
             let value = try require(rhs, type)
             // The setter consumes its operand even if it aliases the old field.
             let operand = index.managed(type) && !consumeTemporary(value) ? ownedCopy(value) : value
-            if type.payload == .string {
+            if let name = entry.item.fields.first(where: { $0.name == tree.text(lhs) })?.optionalRecord {
+                guard entry.local, type == .optional(.record(name)), field.type == name + "?",
+                      index.wordRecords[name]?.stringPair == true else {
+                    throw error(lhs, "expected a local stored optional record")
+                }
+                push(receiver)
+                push(operand)
+            } else if type.payload == .string {
                 push(receiver)
                 push(operand)
             } else {

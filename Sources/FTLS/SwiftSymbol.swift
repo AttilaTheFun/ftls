@@ -23,7 +23,7 @@ public enum SwiftSymbol {
         var classes: [String: String] = [:]
         for field in storage {
             var getter = words
-            guard isIdentifier(field.name), field.isPair || isIdentifier(field.type), name != field.type,
+            guard isIdentifier(field.name), field.isPair || field.optionalRecord != nil || isIdentifier(field.type), name != field.type,
                   RootClass.accepts(field.name), RootClass.accepts(field.type),
                   let property = getter.encode(field.name) else { return nil }
             if field.type == "Int" { properties.append((prefix + property + "Siv", "Si")) }
@@ -31,6 +31,13 @@ public enum SwiftSymbol {
             else if field.isText {
                 let type = field.type == "String" ? "SS" : "SSSg"
                 properties.append((prefix + property + type + "v", type))
+            } else if let record = field.optionalRecord {
+                var typeWords = Words()
+                guard isIdentifier(record), RootClass.accepts(record), record != name,
+                      record != "String", Scalar.resolve(record, .arm64(.linux)) == nil,
+                      let ref = getter.encode(record), let mod = typeWords.encode(module),
+                      let child = typeWords.encode(record) else { return nil }
+                properties.append((prefix + property + "AA" + ref + "VSgv", "$s" + mod + child + "VSg"))
             } else {
                 var typeWords = Words()
                 guard let ref = getter.encode(field.type), let mod = typeWords.encode(module),

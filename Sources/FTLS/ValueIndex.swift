@@ -789,7 +789,20 @@ struct ValueIndex: Sendable {
                     let lane: Scalar = field.type == "Int" ? .nativeInt : word
                     var read = Signature(parameters: [word], result: lane, context: .instance)
                     var write = Signature(parameters: [lane, word], result: .void, context: .instance)
-                    if field.isCallback {
+                    if let type = field.optionalRecord {
+                        if owner == module.name, wordRecords[type]?.stringPair != true {
+                            let file = trees.first { $0.rootClasses.contains(item) } ?? trees[0]
+                            let i = file.rootClasses.firstIndex(of: item) ?? 0
+                            let j = storage.firstIndex(of: field) ?? 0
+                            let offsets = file.classFieldOffsets.indices.contains(i) ? file.classFieldOffsets[i] : []
+                            throw file.file.error(offsets.indices.contains(j) ? offsets[j] : 0,
+                                                  "expected a local public record containing two Strings")
+                        }
+                        read = Signature(parameters: [word], result: .bool, moreResults: [.u64, .u64, .u64, .u64],
+                                         context: .instance, nullableResult: true)
+                        write = Signature(parameters: [word, .bool, .u64, .u64, .u64, .u64],
+                                          result: .void, context: .method, nullableTags: 2)
+                    } else if field.isCallback {
                         read = Signature(parameters: [word], result: word, moreResults: [word],
                                          swiftTuple: true, context: .instance)
                         write = Signature(parameters: [word, word, word], result: .void, context: .method)

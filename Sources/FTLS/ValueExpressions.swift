@@ -199,6 +199,12 @@ extension ValueChecker {
               let property = entry.fields[name], let field = resolve(property.type) else {
             throw error(id, "unknown stored class property '\(name)'")
         }
+        if let name = entry.item.fields.first(where: { $0.name == name })?.optionalRecord {
+            guard entry.local, field == .optional(.record(name)), property.type == name + "?",
+                  index.wordRecords[name]?.stringPair == true else {
+                throw error(id, "expected a local stored optional record")
+            }
+        }
         try checkIsolation(entry, reading: property, at: id)
         push(parent)
         body.code.append(.call(index.functions.count + property.getter))

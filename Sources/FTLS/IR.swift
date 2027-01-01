@@ -198,6 +198,8 @@ struct Index: Sendable {
         for tree in trees {
             for (i, item) in tree.rootClasses.enumerated() {
                 for (j, field) in item.fields.enumerated() where !field.isPair && field.type != "Int" && classSources[field.type] == nil {
+                    // ValueIndex checks the complete local record after all files have been collected.
+                    if field.optionalRecord != nil, module?.runtime == true { continue }
                     let offsets = tree.classFieldOffsets[i]
                     let location = j < offsets.count ? offsets[j] : tree.classOffsets[i].name
                     throw tree.file.error(location, "unsupported stored class field type '\(field.type)'")

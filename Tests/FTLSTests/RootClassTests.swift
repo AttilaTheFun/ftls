@@ -799,3 +799,48 @@ private let isolatedCounter = """
         try compiler.compile("public typealias Void = Int\n" + source, to: target)
     }
 }
+
+@Test func optionalRecordClassStorage() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let source = """
+        public struct Row: Equatable, Sendable {
+            public let key: String
+            public let note: String
+            public init(key: String, note: String) { self.key = key; self.note = note }
+        }
+        """
+    let handler = """
+        public final class Holder {
+            public var current: Row?
+            public var next: Row?
+            public init() {}
+            public func move() { current = next; next = nil }
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(.init(name: "Holder.swift", source: handler))
+    session.update(.init(name: "Later.swift", source: source))
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 129)
+    let decls = try api.swiftDeclarations()
+    #expect(decls.contains("`current`: `Row`?"))
+    for text in [handler, handler.replacingOccurrences(of: "Row?", with: "Int?"),
+                 source + "\n" + handler.replacingOccurrences(of: "var current", with: "let current"),
+                 source.replacingOccurrences(of: "note: String", with: "note: Int") + "\n" + handler] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(text, to: target) }
+    }
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    #expect(try decoded.swiftDeclarations() == decls)
+    let json = String(decoding: data, as: UTF8.self)
+    for modified in [json.replacingOccurrences(of: "\"version\":129", with: "\"version\":127"),
+                     json.replacingOccurrences(of: "Row?", with: "Missing?")] {
+        #expect(modified != json)
+        #expect(throws: (any Error).self) {
+            try JSONDecoder().decode(ModuleInterface.self, from: Data(modified.utf8)).swiftDeclarations()
+        }
+    }
+}

@@ -265,6 +265,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         case emptyText
         case absentText
         case absentCallback
+        case absentRecord(String)
 
         public var type: String {
             switch self {
@@ -272,6 +273,7 @@ public struct RootClass: Codable, Equatable, Sendable {
             case .emptyText: "String"
             case .absentText: "String?"
             case .absentCallback: "(() -> Void)?"
+            case .absentRecord(let name): name + "?"
             }
         }
 
@@ -285,6 +287,10 @@ public struct RootClass: Codable, Equatable, Sendable {
         public let name, type: String
         public let mutable: Bool
         public let initial: Initial?
+        public var optionalRecord: String? {
+            if case .absentRecord(let name) = initial { return name }
+            return nil
+        }
         public var isCallback: Bool { type == "(() -> Void)?" }
         public var isPair: Bool { isText || isCallback }
         public var isText: Bool { type == "String" || type == "String?" }
@@ -323,7 +329,7 @@ public struct RootClass: Codable, Equatable, Sendable {
         let required = storage.indices.filter { storage[$0].initial == nil }
         guard mainActor != false, mutable != false, additional?.isEmpty != true, storage.count <= 8,
               storage.allSatisfy({ $0.initial == nil || $0.initial?.type == $0.type }),
-              storage.allSatisfy({ !$0.isPair || ($0.mutable && $0.initial != nil) }),
+              storage.allSatisfy({ (!$0.isPair && $0.optionalRecord == nil) || ($0.mutable && $0.initial != nil) }),
               Set(storage.map(\.name)).count == storage.count, parameters.count == required.count,
               parameters.map(\.field).sorted() == required,
               parameters.allSatisfy({ $0.label == "_" || Self.accepts($0.label) }) else { return false }
