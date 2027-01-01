@@ -41,10 +41,10 @@ struct SceneProgram {
             let text = tree.text(literal)
             guard [.integer, .floating].contains(tree[literal].kind),
                   text.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }),
-                  let number = Float(text), number.isFinite else {
+                  let number = tree.floatLiteral(literal, negative: negative), number.isFinite else {
                 throw error(n, "expected a finite decimal Float literal")
             }
-            return negative ? -number : number
+            return number
         }
 
         // Match supplied arguments in order, skipping only indexed defaults.
