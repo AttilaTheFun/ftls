@@ -73,6 +73,9 @@ private struct Frame {
             case .alternate: if controls.last == true { depth -= 1 }
             case .end: controls.removeLast()
             case .exit: depth -= signature.resultCount
+            case .callRecordCallback:
+                savesLink = true
+                depth -= 6
             case .optionalCallback:
                 savesLink = true
                 depth -= 2
@@ -381,6 +384,29 @@ struct ARM64: ~Copyable {
         code.adjustStack(16, allocate: false)
     }
 
+    // A conditional binding owns the closure. Borrow its context and
+    // both Strings for this call. Preserve the enclosing method's self.
+    private mutating func callRecordCallback() {
+        for i in (0..<4).reversed() {
+            let word = pop()
+            code.move(Reg(i), word, .u64)
+        }
+        let context = pop()
+        let function = pop()
+        let live = min(stack.count, Frame.registers)
+        for i in 0..<live {
+            code.access(register(i, stack[i]), stack[i], frame.spill(i), load: false)
+        }
+        code.emit(0xa9bf7bf4) // stp x20, x30, [sp, #-16]!
+        code.move(20, context, .nativeUInt)
+        code.move(8, function, .nativeUInt)
+        code.emit(0xd63f0100) // blr x8
+        code.emit(0xa8c17bf4) // ldp x20, x30, [sp], #16
+        for i in 0..<live {
+            code.access(register(i, stack[i]), stack[i], frame.spill(i), load: true)
+        }
+    }
+
     // The getter owns the context until the callback returns, even if
     // user code clears or replaces the property during this invocation.
     private mutating func optionalCallback(release: Int) {
@@ -622,7 +648,7 @@ struct ARM64: ~Copyable {
         var candidates: [Int] = []
         scan: for op in body.code[start...] {
             switch op {
-            case .call, .optionalCallback, .witnessBool, .witnessString, .loop: return
+            case .call, .optionalCallback, .callRecordCallback, .witnessBool, .witnessString, .loop: return
             case .repeatLoop: break scan
             case .set(let i): writes.insert(i)
             case .packed(let p):
@@ -767,6 +793,7 @@ struct ARM64: ~Copyable {
             case .packed(let op): packed(op, body)
             case .call(let slot): call(slot)
             case .optionalCallback(let release): optionalCallback(release: release)
+            case .callRecordCallback: callRecordCallback()
             case .witnessBool(let slot, let layout): call(slot, witness: layout)
             case .witnessString(let witness): call(Int(witness.slot), stringWitness: witness.signature)
             case .exit:

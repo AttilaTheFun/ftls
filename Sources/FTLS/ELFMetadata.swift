@@ -454,7 +454,7 @@ struct ELFMetadata {
     /// Ordinary accesses use a tracked 32-byte buffer above saved x19 and LR.
     /// The modify coroutine instead borrows the caller's frame across yield.
     private mutating func mutableAccessors(_ property: String, strong: Bool, offset: Int, privateSetter: Bool,
-                                           pair: Bool, string: Bool, record: Bool,
+                                           privateStorage: Bool, pair: Bool, string: Bool, record: Bool, observer: Int?,
                                            text: inout Bytes, strings: inout Bytes) {
         func call(_ name: String) {
             classCall(name, at: text.count, strings: &strings)
@@ -472,7 +472,8 @@ struct ELFMetadata {
         }
         func finish(_ suffix: String, _ start: Int) {
             helpers[property + suffix] = firstGlobal + globals.count / 24
-            recordMethod(property + suffix, start, text.count, hidden: privateSetter && suffix == "s", strings: &strings)
+            recordMethod(property + suffix, start, text.count, hidden: privateStorage || (privateSetter && suffix == "s"),
+                         strings: &strings)
         }
 
         if record {
@@ -524,12 +525,28 @@ struct ELFMetadata {
             finish("g", getter)
 
             let setter = text.count
-            text.words(0xa9bc7bf3, 0xa90107e0, 0x910083e1)
+            text.words(0xa9bc7bf3, 0xa90107e0)
+            if observer != nil {
+                // Keep the incoming closure alive across a reentrant didSet.
+                text.words(0xaa0103e0)
+                call("swift_retain")
+            }
+            text.words(0x910083e1)
             begin(write: true)
             text.words(0xf9400293 | high, 0xa94107e0) // keep old object in x19
             text.words(0xf9000280 | slot, 0xf9000281 | high)
             end()
-            text.words(0xaa1303e0, 0xa8c47bf3)
+            if let observer {
+                text.words(0xaa1303e0) // old closure context
+                call("swift_release")
+                text.words(0xaa1403e0) // internal method borrows self in x0
+                let delta = (observer - text.count) / 4
+                text.words(0x94000000 | (delta & 0x3ffffff))
+                text.words(0xf9400fe0) // incoming context, sp + 24
+            } else {
+                text.words(0xaa1303e0)
+            }
+            text.words(0xa8c47bf3)
             tailCall(string ? "swift_bridgeObjectRelease" : "swift_release", text: &text, strings: &strings)
             finish("s", setter)
         } else {
@@ -559,24 +576,37 @@ struct ELFMetadata {
             text.words(0xa8c37bf3, 0xd65f03c0)
             finish("s", setter)
         }
-        if privateSetter { return }
+        if privateSetter || privateStorage { return }
 
         let modify = text.count
         text.words(0xa9bf7bfd, 0x910003fd, 0xaa0003e1) // frame pointer, caller's buffer to x1
+        // The Swift coroutine buffer has 32 bytes. The tracked access
+        // occupies the first 24. Borrow self in the final word until resume.
+        if observer != nil { text.words(0xf9000c14) } // str x20, [x0, #24]
         begin(write: true)
         // Return the resume address in x0 and the field address in x1.
         text.words(0x10000080, 0x91000281 | address, 0xa8c17bfd, 0xd65f03c0)
         finish("M", modify)
-        // Both normal and unwind resume with the buffer in x0. The stored
-        // field was yielded in place and needs no writeback on either path.
+        if let observer {
+            // Stock calls didSet on normal resume only. The low bit of
+            // w1 indicates unwind. Both paths end the tracked access.
+            text.words(0x370000e1) // tbnz w1, #0, +28
+            text.words(0xa9bf7bf3, 0xf9400c13) // save x19, LR and load self
+            call("swift_endAccess")
+            text.words(0xaa1303e0, 0xa8c17bf3)
+            let delta = (observer - text.count) / 4
+            text.words(0x14000000 | (delta & 0x3ffffff))
+        }
+        // Unobserved storage and unwind resume only end the access.
         tailCall("swift_endAccess", text: &text, strings: &strings)
     }
 
     /// Fixed-layout native root classes. The two header words belong to the
     /// runtime. Stored strings and optional callbacks occupy two words.
-    private mutating func emitClass(_ item: RootClass, destructor: Int?, module: String, strings: inout Bytes,
+    private mutating func emitClass(_ item: RootClass, destructor: Int?, observer: Int?, module: String, strings: inout Bytes,
                                     text: inout Bytes) throws {
-        guard let s = SwiftSymbol.rootClass(module: module, item) else {
+        guard (observer != nil) == (item.observedField != nil),
+              let s = SwiftSymbol.rootClass(module: module, item) else {
             throw SourceFile(name: module, source: "").error(0, "unsupported class symbols")
         }
         let storage = item.fields, args = item.parameters
@@ -596,11 +626,12 @@ struct ELFMetadata {
         var names = [Int]()
         for (i, symbol) in s.fields.enumerated() {
             names.append(parts[ro].data.string(storage[i].name))
+            let visibility: Int = item.privateFields?.contains(storage[i].name) == true ? 0x211 : 0x311
             parts[ro].data.align(8)
-            globals.words(strings.string(symbol.property + "pWvd"), (Section.descriptors.index << 16) | 0x311)
+            globals.words(strings.string(symbol.property + "pWvd"), (Section.descriptors.index << 16) | visibility)
             globals.quads(parts[ro].data.count, 8)
             parts[ro].data.quads(offsets[i])
-            globals.words(strings.string(symbol.property + "pMV"), (Section.descriptors.index << 16) | 0x311)
+            globals.words(strings.string(symbol.property + "pMV"), (Section.descriptors.index << 16) | visibility)
             globals.quads(parts[ro].data.count, 4)
             parts[ro].data.words(0)
         }
@@ -621,6 +652,7 @@ struct ELFMetadata {
         recordMethod(s.owner + "Ma", accessor, text.count, strings: &strings)
 
         for (i, symbol) in s.fields.enumerated() {
+            let hidden = item.privateFields?.contains(storage[i].name) == true
             if let initial = storage[i].initial {
                 let start = text.count
                 switch initial {
@@ -628,19 +660,21 @@ struct ELFMetadata {
                     loadImmediate(value, register: 0, text: &text)
                 case .absentRecord:
                     text.words(0xaa1f03e0, 0xaa1f03e1, 0xaa1f03e2, 0xaa1f03e3)
-                case .emptyText, .absentText, .absentCallback:
+                case .emptyText, .absentText, .absentCallback, .absentRecordCallback:
                     text.words(0xaa1f03e0) // mov x0, xzr
                     loadImmediate(textDefault(storage[i]), register: 1, text: &text)
                 }
                 text.words(0xd65f03c0)
-                recordMethod(symbol.property + "pfi", start, text.count, strings: &strings)
+                recordMethod(symbol.property + "pfi", start, text.count, hidden: hidden, strings: &strings)
             }
             let strong = storage[i].type != "Int"
             if storage[i].mutable {
                 mutableAccessors(symbol.property, strong: strong, offset: offsets[i],
                                  privateSetter: item.privateSetters?.contains(storage[i].name) == true,
-                                 pair: storage[i].isPair, string: storage[i].isText,
-                                 record: storage[i].optionalRecord != nil, text: &text, strings: &strings)
+                                 privateStorage: hidden, pair: storage[i].isPair, string: storage[i].isText,
+                                 record: storage[i].optionalRecord != nil,
+                                 observer: storage[i].name == item.observedField ? observer : nil,
+                                 text: &text, strings: &strings)
             } else {
                 let getter = text.count
                 text.words(0xf9400280 | ((offsets[i] / 8) << 10)) // ldr x0, [x20, #offset]
@@ -807,7 +841,7 @@ struct ELFMetadata {
     }
 
     mutating func emit(module: String, owners: [EnumDescriptor], records: [WordRecord], protocols: [ProtocolDecl],
-                       classes: [RootClass], destructors: [String: Int],
+                       classes: [RootClass], destructors: [String: Int], observers: [String: Int],
                        initializers: [String: (Int, Signature)], identityGetters: [String: IdentityGetter],
                        descriptionGetters: [String: Int], text: inout Bytes,
                        strings: inout Bytes, functionCount: Int, needsRecordTable: Bool) throws {
@@ -865,7 +899,8 @@ struct ELFMetadata {
         _ = parts[ro].data.string(module)
         for decl in protocols { try emitProtocol(decl, module: module, strings: &strings) }
         for item in classes {
-            try emitClass(item, destructor: destructors[item.name], module: module, strings: &strings, text: &text)
+            try emitClass(item, destructor: destructors[item.name], observer: observers[item.name],
+                          module: module, strings: &strings, text: &text)
         }
         for record in records {
             exported = true

@@ -2284,3 +2284,111 @@ func applicationSources() throws {
     let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
     #expect(native == reference)
 }
+
+@Test func classDeclarationOrder() throws {
+    let text = """
+        public final class Pair {
+            public func total() -> Int { low + high }
+            public let low: Int
+            public init(_ value: Int) { self.low = value }
+            public final func reset() { high = 0 }
+            public var high = 7
+        }
+        """
+    let file = SourceFile(name: "Pair.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.classFieldOffsets == b.classFieldOffsets)
+    #expect(a.functions.map(\.name) == b.functions.map(\.name))
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
+}
+
+@Test func storedRecordCallback() throws {
+    let text = """
+        public struct Place: Sendable, Equatable {
+            public let region: String
+            public let room: String
+            public init(region: String, room: String) { self.region = region; self.room = room }
+        }
+        @MainActor
+        public final class Viewer {
+            public var active: Place?
+            public var onSelect: ((Place) -> Void)?
+            public init() {}
+        }
+        """
+    let file = SourceFile(name: "Viewer.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.classFieldOffsets == b.classFieldOffsets)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
+}
+
+@Test func storedPrivateRecord() throws {
+    let text = """
+        public struct Place: Sendable, Equatable {
+            public let region: String
+            public let room: String
+            public init(region: String, room: String) { self.region = region; self.room = room }
+        }
+        @MainActor
+        public final class Viewer {
+            public var active: Place?
+            public var onSelect: ((Place) -> Void)?
+            private var pending: Place?
+            public init() {}
+            public func stage() { pending = active }
+        }
+        """
+    let file = SourceFile(name: "Viewer.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.classFieldOffsets == b.classFieldOffsets)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
+}
+
+@Test func observedCallback() throws {
+    let text = """
+        public struct Place: Sendable, Equatable {
+            public let region: String
+            public let room: String
+            public init(region: String, room: String) { self.region = region; self.room = room }
+        }
+        @MainActor
+        public final class Viewer {
+            public var active: Place?
+            public var onSelect: ((Place) -> Void)? {
+                didSet {
+                    if let pending, let onSelect { self.pending = nil; onSelect(pending) }
+                }
+            }
+            private var pending: Place?
+            public init() {}
+            public func publish() {
+                guard let active else { return }
+                if let onSelect { onSelect(active) } else { pending = active }
+            }
+        }
+        """
+    let file = SourceFile(name: "Viewer.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.classFieldOffsets == b.classFieldOffsets)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
+}

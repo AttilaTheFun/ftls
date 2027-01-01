@@ -345,6 +345,7 @@ enum Instruction {
     case literal(Scalar, UInt64), get(Int), set(Int), call(Int)
     /// Invoke the owned (code, context) pair and release its context.
     case optionalCallback(release: Int)
+    case callRecordCallback
     case witnessBool(Int, BorrowedLayout)
     case witnessString(StringWitness)
     case binary(Binary, Scalar), convert(Scalar, Scalar), negate(Scalar), squareRoot(Scalar), absolute(Scalar), not

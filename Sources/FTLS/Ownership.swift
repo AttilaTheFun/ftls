@@ -31,6 +31,13 @@ extension ValueChecker {
             return
         }
         switch value.type {
+        case .recordCallback:
+            // The code pointer is not an owner. A thin function may have
+            // a null context even when the optional is present.
+            body.code.append(.get(value.first + 1))
+            let operation = copy ? index.retainObject : index.releaseObject
+            body.code.append(.call(index.functions.count + operation))
+            if copy { body.code.append(.set(value.first + 1)) }
         case .object:
             push(value)
             let operation = copy ? index.retainObject : index.releaseObject

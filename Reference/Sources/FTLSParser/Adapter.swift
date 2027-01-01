@@ -68,9 +68,18 @@ private struct Adapter: ~Copyable {
         }
         let members = Array(decl.memberBlock.members)
         var fields: [RootClass.Field] = [], offsets: [Int] = [], instances: [String] = []
-        var restricted: [String] = []
+        var restricted: [String] = [], hidden: [String] = []
+        var observed: String?
+        // Collect layout in declaration order, independently of where
+        // the initializer and the methods occur.
+        var initializer: InitializerDeclSyntax?
         for member in members {
-            guard let storage = member.decl.as(VariableDeclSyntax.self) else { break }
+            if let decl = member.decl.as(InitializerDeclSyntax.self) {
+                guard initializer == nil else { throw error(decl, "only one initializer is supported") }
+                initializer = decl
+                continue
+            }
+            guard let storage = member.decl.as(VariableDeclSyntax.self) else { continue }
             if let modifier = storage.modifiers.first(where: { $0.name.text == "static" }) {
                 let tokens = storage.tokens(viewMode: .sourceAccurate).map(\.text)
                 guard mainActor, instances.count < 8, let first = storage.bindings.first,
@@ -93,20 +102,44 @@ private struct Adapter: ~Copyable {
             let syntax = binding.typeAnnotation?.type
             let optional = syntax?.as(OptionalTypeSyntax.self)
             let annotation = (optional?.wrappedType ?? syntax)?.as(IdentifierTypeSyntax.self)?.name
-            var tokens = ["public"]
-            if storage.modifiers.contains(where: { $0.name.text == "private" }) {
+            let isPrivate = storage.modifiers.count == 1 && storage.modifiers.first?.name.text == "private"
+            var tokens = [isPrivate ? "private" : "public"]
+            if isPrivate {
+                hidden.append(field.text)
+            } else if storage.modifiers.contains(where: { $0.name.text == "private" }) {
                 guard storage.bindingSpecifier.text == "var" else { throw error(member, "expected var after private(set)") }
                 tokens += ["private", "(", "set", ")"]
                 restricted.append(field.text)
             }
             tokens += [storage.bindingSpecifier.text, field.text]
             if let syntax, let optional, annotation == nil {
-                tokens += [":", "(", "(", ")", "->", "Void", ")", "?"]
-                guard storage.tokens(viewMode: .sourceAccurate).map(\.text) == tokens else {
-                    throw error(optional, "expected a stored optional callback without arguments")
+                tokens += [":", "(", "("]
+                var actual = storage.tokens(viewMode: .sourceAccurate).map(\.text)
+                if let access = binding.accessorBlock {
+                    guard observed == nil, case .accessors(let list) = access.accessors, list.count == 1,
+                          let observer = list.first, observer.accessorSpecifier.text == "didSet",
+                          observer.attributes.isEmpty, observer.modifier == nil, observer.parameters == nil,
+                          observer.effectSpecifiers == nil, observer.body != nil else {
+                        throw error(access, "expected a single didSet without parameters on a record callback")
+                    }
+                    observed = field.text
+                    let suffix = access.tokens(viewMode: .sourceAccurate).map(\.text)
+                    guard actual.suffix(suffix.count).elementsEqual(suffix) else {
+                        throw error(access, "unsupported observed property")
+                    }
+                    actual.removeLast(suffix.count)
                 }
-                fields.append(.init(field.text, "(() -> Void)?", mutable: storage.bindingSpecifier.text == "var",
-                                    initial: .absentCallback))
+                var initial = RootClass.Initial.absentCallback
+                if actual.count == tokens.count + 6, RootClass.accepts(actual[tokens.count]) {
+                    initial = .absentRecordCallback(actual[tokens.count])
+                    tokens.append(actual[tokens.count])
+                }
+                tokens += [")", "->", "Void", ")", "?"]
+                guard actual == tokens else {
+                    throw error(optional, "expected an optional callback with zero or one record argument")
+                }
+                fields.append(.init(field.text, initial.type, mutable: storage.bindingSpecifier.text == "var",
+                                    initial: initial))
                 offsets.append(base + syntax.offset)
                 continue
             }
@@ -138,10 +171,7 @@ private struct Adapter: ~Copyable {
             fields.append(.init(field.text, type, mutable: storage.bindingSpecifier.text == "var", initial: initial))
             offsets.append(base + (annotation ?? field).offset)
         }
-        let initIndex = fields.count + instances.count
-        guard members.count > initIndex,
-              let initDecl = members[initIndex].decl.as(InitializerDeclSyntax.self),
-              let body = initDecl.body else { throw error(decl.name, "expected a class initializer") }
+        guard let initDecl = initializer, let body = initDecl.body else { throw error(decl.name, "expected a class initializer") }
         var header = ["public", "init", "("]
         var args: [(label: String, name: String, type: String)] = []
         for parameter in initDecl.signature.parameterClause.parameters {
@@ -171,11 +201,24 @@ private struct Adapter: ~Copyable {
         guard initDecl.tokens(viewMode: .sourceAccurate).map(\.text) == header,
               let item = RootClass(name: decl.name.text, fields: fields, arguments: args,
                                    assignments: assignments, mainActor: mainActor,
-                                   staticInstances: instances, privateSetters: restricted) else {
+                                   staticInstances: instances, privateSetters: restricted, privateFields: hidden,
+                                   observedField: observed) else {
             throw error(initDecl, "expected one matching initializer parameter per stored field")
         }
         var destroyed = false
-        for member in members.dropFirst(initIndex + 1) {
+        for member in members {
+            if let variable = member.decl.as(VariableDeclSyntax.self) {
+                if let access = variable.bindings.first?.accessorBlock,
+                   case .accessors(let list) = access.accessors, let observer = list.first, let body = observer.body {
+                    let code = try block(body)
+                    tree.functions.append(Function(name: "didSet.body", offset: observer.accessorSpecifier.offset,
+                                                   parameters: [], result: "Void", body: code, owner: decl.name.text,
+                                                   kind: .finalMethod,
+                                                   endOffset: body.rightBrace.endPositionBeforeTrailingTrivia.utf8Offset))
+                }
+                continue
+            }
+            if member.decl.is(InitializerDeclSyntax.self) { continue }
             if let method = member.decl.as(FunctionDeclSyntax.self) {
                 let modifiers = method.modifiers.map(\.trimmedDescription)
                 guard modifiers == ["public"] || modifiers == ["public", "final"] else {

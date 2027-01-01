@@ -844,3 +844,163 @@ private let isolatedCounter = """
         }
     }
 }
+
+@Test func classMemberOrder() throws {
+    let parts = [
+        "public let low: Int",
+        "public func total() -> Int { low + high }",
+        "public var high = 7",
+        "public init(_ value: Int) { self.low = value }",
+        "public final func reset() { high = 0 }",
+    ]
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    func body(_ order: [Int]) -> String {
+        "public final class Pair {\n" + order.map { parts[$0] }.joined(separator: "\n") + "\n}"
+    }
+    var expected: String?
+    for order in [[0, 2, 3, 1, 4], [1, 0, 2, 3, 4], [0, 1, 2, 4, 3], [3, 1, 0, 4, 2]] {
+        var session = compiler.makeSession()
+        session.update(SourceFile(name: "Pair.swift", source: body(order)))
+        _ = try session.compile(to: target)
+        let snapshot = session.moduleInterface
+        let api = try #require(snapshot)
+        let declarations = try api.swiftDeclarations()
+        if let expected { #expect(expected == declarations) }
+        expected = declarations
+    }
+    for order in [[0, 1, 2, 4], [3, 0, 1, 2, 3], [0, 3, 1, 2, 0], [1, 0, 3, 2, 1]] {
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(body(order), to: target) }
+    }
+}
+
+@Test func recordCallbackStorage() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let source = """
+        public struct Place: Sendable, Equatable {
+            public let region: String
+            public let room: String
+            public init(region: String, room: String) { self.region = region; self.room = room }
+        }
+        @MainActor
+        public final class Viewer {
+            public var active: Place?
+            public var onSelect: ((Place) -> Void)?
+            public init() {}
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(.init(name: "Viewer.swift", source: source))
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 132)
+    let decls = try api.swiftDeclarations()
+    #expect(decls.contains("((`Place`) -> Swift.Void)?"))
+    let symbols = try session.definitions().flatMap { $0 }
+    #expect(symbols.contains("$s5Cells6ViewerC8onSelectyAA5PlaceVcSgvg"))
+    #expect(symbols.contains("$s5Cells6ViewerC8onSelectyAA5PlaceVcSgvs"))
+    let data = try JSONEncoder().encode(api)
+    let decoded = try JSONDecoder().decode(ModuleInterface.self, from: data)
+    #expect(try decoded.swiftDeclarations() == decls)
+    for argument in ["String", "Missing", "Viewer", "Place?", "Place, Place", "Int", "inout Place"] {
+        let bad = source.replacingOccurrences(of: "((Place)", with: "((" + argument + ")")
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: target) }
+    }
+    let wrong = source.replacingOccurrences(of: "public init() {}", with:
+        "public init() {}\n    public func test() { onSelect?() }")
+    #expect(throws: CompilerDiagnostic.self) { try compiler.compile(wrong, to: target) }
+}
+
+@Test func privateRecordStorage() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let source = """
+        public struct Place: Sendable, Equatable {
+            public let region: String
+            public let room: String
+            public init(region: String, room: String) { self.region = region; self.room = room }
+        }
+        @MainActor
+        public final class Viewer {
+            public var active: Place?
+            public var onSelect: ((Place) -> Void)?
+            private var pending: Place?
+            public init() {}
+            public func stage() { pending = active }
+            public func dismiss() { active = pending; pending = nil }
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(.init(name: "Viewer.swift", source: source))
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 134)
+    let definitions = try session.definitions().flatMap { $0 }
+    #expect(!definitions.contains { $0.hasPrefix("_ftls_private_") })
+    let decls = try api.swiftDeclarations()
+    #expect(decls.contains("final private var `pending`: `Place`?"))
+    let outsider = """
+        @MainActor public final class Outside {
+            public let viewer: Viewer
+            public init(_ viewer: Viewer) { self.viewer = viewer }
+            public func update() { viewer.pending = nil }
+        }
+        """
+    let client = Compiler(module: NativeModule("Access", dependencies: [api], runtime: true))
+    for body in ["viewer.pending = nil", "viewer.active = viewer.pending"] {
+        let wrong = outsider.replacingOccurrences(of: "viewer.pending = nil", with: body)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(source + "\n" + wrong, to: target) }
+        #expect(throws: CompilerDiagnostic.self) { try client.compile("import Cells\n" + wrong, to: target) }
+    }
+    for bad in ["private let", "private(set) var", "private private(set) var"] {
+        let wrong = source.replacingOccurrences(of: "private var", with: bad)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(wrong, to: target) }
+    }
+}
+
+@Test func observedRecordCallback() throws {
+    let target = Target.arm64(.linux)
+    let compiler = Compiler(module: NativeModule("Cells", runtime: true))
+    let source = """
+        public struct Place: Sendable, Equatable {
+            public let region: String
+            public let room: String
+            public init(region: String, room: String) { self.region = region; self.room = room }
+        }
+        @MainActor
+        public final class Viewer {
+            public var active: Place?
+            public var onSelect: ((Place) -> Void)? {
+                didSet {
+                    if let pending, let onSelect { self.pending = nil; onSelect(pending) }
+                }
+            }
+            private var pending: Place?
+            public init() {}
+            public func publish() {
+                guard let active else { return }
+                if let onSelect { onSelect(active) } else { pending = active }
+            }
+        }
+        """
+    var session = compiler.makeSession()
+    session.update(.init(name: "Viewer.swift", source: source))
+    _ = try session.compile(to: target)
+    let snapshot = session.moduleInterface
+    let api = try #require(snapshot)
+    #expect(api.version == 135)
+    let decls = try api.swiftDeclarations()
+    #expect(decls.contains("@_hasStorage final public var `onSelect`: ((`Place`) -> Swift.Void)? { get set }"))
+    #expect(!decls.contains("didSet.body"))
+    for syntax in ["willSet", "didSet(previous)", "didSet {} didSet"] {
+        let bad = source.replacingOccurrences(of: "didSet", with: syntax)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(bad, to: target) }
+    }
+    for call in ["onSelect()", "onSelect(0)", "onSelect(oldValue)", "onSelect(value: pending)"] {
+        let wrong = source.replacingOccurrences(of: "onSelect(pending)", with: call)
+        #expect(throws: CompilerDiagnostic.self) { try compiler.compile(wrong, to: target) }
+    }
+}

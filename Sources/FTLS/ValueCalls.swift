@@ -91,6 +91,9 @@ extension ValueChecker {
             if !item.stringParameters.isEmpty && !index.runtime {
                 throw error(id, "String arguments require FTLSRuntime")
             }
+            if api.usesStringDictionary, !index.runtime || index.stringMapAccess == nil {
+                throw error(id, "dictionary arguments require FTLSRuntime")
+            }
             if let owner = api.classOwner, let entry = index.classes[owner] {
                 try checkIsolation(entry, at: id)
             }
@@ -192,6 +195,18 @@ extension ValueChecker {
                index.overloads[name] != nil || resolve(name) != nil ||
                 index.imports.contains(where: { $0.name == name }) {
                 throw error(id, "shadowed Array in a static initializer")
+            }
+            if let place = local(name), case .recordCallback(let type) = place.value.type {
+                guard discardedExpression == id, args.count == 1, args[0].label == "_",
+                      info.function.kind == .finalMethod, localName == nil, !inDefault else {
+                    throw error(id, "expected a standalone callback with one unlabeled record")
+                }
+                let callback = try read(place, at: id)
+                let input = try require(args[0].value, .record(type))
+                push(callback)
+                push(input)
+                body.code.append(.callRecordCallback)
+                return .void
             }
             guard local(name) == nil else { throw error(id, "'\(name)' is not callable") }
             guard localName != name else { throw error(id, "recursive local functions are unsupported") }

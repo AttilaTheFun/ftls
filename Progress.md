@@ -6336,3 +6336,41 @@ and their five interfaces reproduced all ten files byte for byte.
 The last linked VisorHeadless count stays at 160 implementations
 (including one synthesized) and four descriptor-only files out of
 348. This change did not move an application source or rerun the app.
+
+### Linked VisorNotificationHandler
+
+VisorNotificationHandler.swift is the nineteenth VisorServices file
+in the FTLS object. Its main-actor callback accepts a two-String
+record. Assigning the callback delivers a pending value after
+clearing it. A reentrant callback therefore cannot deliver that
+same pending value again. This implements a restricted observer
+pattern. Other observer bodies still receive a diagnostic.
+
+The separate Swift 6 observer fixture exercised dictionary lookup,
+matching, callback replacement and clearing, including writeback
+through an inout argument. It ran 4,096 iterations for each combination
+of stock and FTLS headers, helper and provider under both `-Onone`
+and `-O`.
+
+At Visor `a382febf`, the Linux ARM64 VisorHeadless link moved from
+160 to 161 implementation files (including one synthesized), plus
+four descriptor-only files out of 348. All 49 non-private strong
+definitions checked against stock appeared in the FTLS object and
+the executable. The stock VisorStore object references the shared
+instance and onOpen setter. FTLS uses five hidden symbols for the
+private pending field. Its private name does not match stock's
+file-specific discriminator. VisorHost is the sole remaining
+VisorServices primary. Stock Swift still emitted all nine binary
+modules and linked the application.
+
+All 18 first responses matched. The 11 static screens and 12 named
+phases matched across the 18 fixtures. The approval message can be
+transient. The later settled checks also require the refusal note
+and both About sheets. The rebuild reproduced both executable hashes
+and all 188 direct application object hashes from the screened run.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 314 compiler, ten inventory and 78 differential tests.
+The parsers agreed on all 165 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.

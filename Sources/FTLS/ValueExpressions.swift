@@ -196,8 +196,28 @@ extension ValueChecker {
     private func classField(_ parent: Value, at id: NodeID) throws -> Value {
         let name = tree.text(id)
         guard case .object(let owner) = parent.type, let entry = index.classes[owner],
-              let property = entry.fields[name], let field = resolve(property.type) else {
+              let property = entry.fields[name] else {
             throw error(id, "unknown stored class property '\(name)'")
+        }
+        if let input = entry.item.fields.first(where: { $0.name == name })?.callbackInput {
+            guard entry.local, index.wordRecords[input]?.stringPair == true, index.runtime else {
+                throw error(id, "expected a local callback over a two-String record")
+            }
+            try checkIsolation(entry, reading: property, at: id)
+            push(parent)
+            body.code.append(.call(index.functions.count + property.getter))
+            let value = allocate(.optional(.recordCallback(input)))
+            body.code += [.set(value.first + 2), .set(value.first + 1),
+                          .get(value.first + 1), .literal(.nativeUInt, 0), .binary(.ne, .nativeUInt), .set(value.first)]
+            return try acceptOwned(value, at: id)
+        }
+        guard let field = resolve(property.type) else {
+            throw error(id, "unknown stored class property '\(name)'")
+        }
+        if entry.item.privateFields?.contains(name) == true {
+            guard entry.local, info.function.kind == .finalMethod, info.function.owner == owner else {
+                throw error(id, "'\(name)' is private to '\(owner)'")
+            }
         }
         if let name = entry.item.fields.first(where: { $0.name == name })?.optionalRecord {
             guard entry.local, field == .optional(.record(name)), property.type == name + "?",
@@ -216,6 +236,9 @@ extension ValueChecker {
 
     private func referenceExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
         let name = tree.text(id)
+        if name == "oldValue", info.function.name == "didSet.body" {
+            throw error(id, "oldValue is unsupported in didSet")
+        }
         if name == "nil", let expected, case .optional = expected { return zero(expected) }
         if info.function.kind == .deinitializer, name == "self" {
             throw error(id, "only stored property access on self is supported during deinit")
@@ -732,6 +755,7 @@ extension ValueChecker {
             }
         }
         switch type {
+        case .recordCallback: throw error(id, "callback values do not conform to Equatable")
         case .object: throw error(id, "class equality requires a supported Equatable conformance")
         case .collection(let item, let keyed):
             let custom = index.overloads["=="]?.contains {

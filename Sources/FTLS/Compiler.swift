@@ -170,6 +170,7 @@ extension Index {
                 result.append((item.name + "." + name + ".address", symbol + "au"))
             }
             for (field, symbols) in zip(item.fields, s.fields) {
+                if item.privateFields?.contains(field.name) == true { continue }
                 let name = item.name + "." + field.name
                 if field.initial != nil { result.append((name + ".initial", symbols.property + "pfi")) }
                 result.append((name, symbols.property + "g"))
