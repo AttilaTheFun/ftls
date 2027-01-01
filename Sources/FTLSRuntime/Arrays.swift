@@ -186,6 +186,21 @@ public func stringsMake(_ value: String, _ count: Int) -> [String] {
     [String](repeating: value, count: count)
 }
 
+// The default argument generator passes a bounded sequence of zero-terminated
+// literals. Return an owned array, including an element for every empty literal.
+@_silgen_name("ftls1_strings_literal")
+public func stringsLiteral(_ source: UnsafeRawPointer, _ count: Int) -> [String] {
+    let bytes = UnsafeRawBufferPointer(start: source, count: count)
+    var result: [String] = []
+    var start = 0
+    for end in bytes.indices where bytes[end] == 0 {
+        result.append(String(decoding: bytes[start..<end], as: UTF8.self))
+        start = end + 1
+    }
+    precondition(start == count)
+    return result
+}
+
 @_silgen_name("ftls1_strings_count")
 public func stringsCount(_ input: [String]) -> Int { input.count }
 

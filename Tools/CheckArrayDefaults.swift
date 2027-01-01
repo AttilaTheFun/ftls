@@ -15,7 +15,7 @@ let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDire
 func path(_ name: String) -> String { dir.appendingPathComponent(name).path }
 
 @discardableResult
-func run(_ args: [String], missing: Set<String> = []) throws -> String {
+func run(_ args: [String]) throws -> String {
     let process = Process()
     let pipe = Pipe()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -25,16 +25,7 @@ func run(_ args: [String], missing: Set<String> = []) throws -> String {
     try process.run()
     let output = String(decoding: pipe.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
     process.waitUntilExit()
-    if missing.isEmpty {
-        guard process.terminationStatus == 0 else { throw Failure(output) }
-    } else {
-        let unresolved = output.split(separator: "\n").filter { $0.contains("undefined reference") }
-        guard process.terminationStatus != 0, !unresolved.isEmpty,
-              missing.allSatisfy({ output.contains($0) }),
-              unresolved.allSatisfy({ line in missing.contains(where: { line.contains($0) }) }) else {
-            throw Failure("expected only the two missing array defaults\n" + output)
-        }
-    }
+    guard process.terminationStatus == 0 else { throw Failure(output) }
     return output
 }
 
@@ -57,7 +48,7 @@ func check(_ driver: String) throws {
             public var icons: [String]
             public var visible: Bool
             public var label: String
-            public init(icons: [String] = ["first", "a longer default value"], visible: Bool, label: String) {
+            public init(icons: [String] = ["", "first", "", "a longer default value", ""], visible: Bool, label: String) {
                 self.icons = icons
                 self.visible = visible
                 self.label = label
@@ -69,9 +60,9 @@ func check(_ driver: String) throws {
         precondition(item.elements.isEmpty && !item.enabled)
         for i in 1...4096 {
             var batch = Batch(visible: i % 2 == 0, label: "a")
-            precondition(batch.icons == ["first", "a longer default value"])
+            precondition(batch.icons == ["", "first", "", "a longer default value", ""])
             batch.icons.append(String(i))
-            precondition(batch.icons.count == 3)
+            precondition(batch.icons.count == 6)
         }
         print("array defaults")
         """.write(toFile: main, atomically: true, encoding: .utf8)
@@ -96,12 +87,18 @@ func check(_ driver: String) throws {
                 let link = ["swiftc", "-j", "1", path("client.o"), path(provider + ".o"), path("Support.o"),
                             "-use-ld=bfd", "-Xlinker", "-z", "-Xlinker", "separate-code", "-o", path("check")]
                 if provider == "ftls" {
-                    try run(link, missing: defaults)
-                    print("Swift \(mode) \(opt) reproduced both undefined array defaults")
-                    continue
+                    let symbols = try run(["readelf", "-Ws", path("ftls.o")]).split(separator: "\n")
+                    for name in defaults {
+                        guard symbols.contains(where: { row in
+                            let fields = row.split(separator: " ")
+                            return fields.count == 8 && fields[3] == "FUNC" && fields[4] == "WEAK"
+                                && fields[5] == "HIDDEN" && fields[6] != "UND" && fields[7] == name
+                        }) else { throw Failure("missing weak hidden definition of \(name)") }
+                    }
                 }
                 try run(link)
                 guard try run([path("check")]) == "array defaults\n" else { throw Failure("wrong array value") }
+                print("Swift \(mode) \(opt) \(provider) array defaults passed")
             }
         }
     }

@@ -932,6 +932,9 @@ func rejectMalformedTupleOrSplit(_ binding: String) {
     let symbols = String(decoding: first.bytes, as: UTF8.self)
     #expect(symbols.contains("$s11Collections7CatalogV5title5names6activeACSS_SaySSGSbtcfcfA1_\0"))
     #expect(symbols.contains("$s11Collections9SelectionV7enabled8elements4nameACSb_SaySSGSStcfcfA_\0"))
+    #expect(symbols.contains("$s11Collections9SelectionV7enabled8elements4nameACSb_SaySSGSStcfcfA0_\0"))
+    #expect(symbols.contains("$s11Collections5BatchV5icons7visible5labelACSaySSG_SbSStcfcfA_\0"))
+    #expect(symbols.contains("ftls1_strings_literal\0"))
     let current = session.moduleInterface
     let api = try #require(current)
     #expect(api.version == 139)

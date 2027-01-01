@@ -2535,8 +2535,13 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
     // primary calls the hidden generator in the defining file instead.
     try """
         let list = Catalog(title: "a", names: ["b"])
-        let item = Selection(elements: ["c"], name: "d")
-        precondition(list.active && !item.enabled)
+        let item = Selection(name: "d")
+        precondition(list.active && !item.enabled && item.elements.isEmpty)
+        var batch = Batch(visible: true, label: "e")
+        precondition(batch.icons == ["first", "a longer default value"])
+        batch.icons.append("changed")
+        let next = Batch(visible: false, label: "f")
+        precondition(next.icons == ["first", "a longer default value"] && batch.icons.count == 3)
         print("sibling defaults")
         """.write(toFile: path("stock/main.swift"), atomically: true, encoding: .utf8)
     try run(["swiftc", "-frontend", "-c", "-swift-version", "5", "-Onone", "-module-name", "Model",

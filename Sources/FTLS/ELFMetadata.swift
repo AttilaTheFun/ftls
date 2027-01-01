@@ -2605,6 +2605,19 @@ extension ELFMetadata {
                 // order of the fields determines the bit in trueDefaults.
                 let enabled = managed.trueDefaults & (1 << field) != 0
                 text.words(enabled ? 0x52800020 : 0x52800000, 0xd65f03c0) // mov w0, #flag; ret
+            case "[String]":
+                // Each printable ASCII literal ends with a zero byte. The
+                // byte count distinguishes [] from [""] and ["", ""].
+                let ro = Section.descriptors.rawValue
+                let offset = parts[ro].data.count
+                if let list = record.arrayDefault, list.index == field {
+                    for value in list.values { _ = parts[ro].data.string(value) }
+                }
+                let count = parts[ro].data.count - offset
+                if count == 0 { parts[ro].data.zeroes(1) } // keep the pointer inside the section
+                address(.descriptors, offset, register: 0, text: &text)
+                loadImmediate(count, register: 1, text: &text)
+                tailCall("ftls1_strings_literal", text: &text, strings: &strings)
             case "String":
                 let value = record.defaultStrings?[field] ?? ""
                 let offset = parts[Section.descriptors.rawValue].data.string(value)

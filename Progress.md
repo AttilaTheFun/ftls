@@ -6552,7 +6552,12 @@ response lacked “Waiting for approval” (hash prefix `193fc042`).
 All 18 settled screens and 12 named phases matched. In a separate
 control, 24 fresh stock processes followed by 24 fresh mixed processes
 each returned the other response (`3d5fc4ee`) on their first read.
-The first-read difference remains open.
+The first-read difference remains open. The fixture sends the approval
+in a task that the headless `ls` command never awaits, and the transcript
+can defer a redraw for one second. The mixed frame already showed Bash,
+Deny and Allow. The view captures the activity label by value and reads
+the controls in a closure, so an earlier label can survive beside newer
+controls, though the frame alone cannot establish the cause.
 
 Both builds ran 83 tests, passed 83, skipped 12 and failed none.
 All 34 argument rows matched. SwiftPM passed 319 compiler, ten inventory
@@ -6561,3 +6566,39 @@ sources. Both Bazel configurations, the persistent worker, both
 correctness drivers and both Wasm package checks passed before
 rebasing the interface cache and adding standalone checks.
 The link, app tests and screens above were verified after the rebase.
+
+### Hidden string array defaults
+
+On Linux ARM64, a stock primary can now omit a `[String]` literal
+default defined in another primary compiled by FTLS in the same
+module. FTLS emits the weak hidden generator at the argument's
+position. Its byte count distinguishes an empty array from an array
+containing empty strings. The runtime returns an owned array.
+Defaults that name static properties still use their getters.
+
+From the root run
+`swift Tools/CheckArrayDefaults.swift .build/debug/swiftc`.
+The same two references that previously failed now link and run with
+both providers in Swift 5 and 6, with and without optimization.
+The checker verifies the references and definitions and mutates
+4,096 fresh arrays per combination. The native correctness driver
+also calls both generators from a stock sibling primary.
+
+At Visor `a382febf`, only VisorProtocol.o changed among the 184
+application objects. Ten array generators in eight records jump to
+`ftls1_strings_literal`. All ten names and weak hidden definitions
+matched the stock primaries. Both executables contain all ten
+symbols. This checks linkage. The sibling driver above exercises
+the calls.
+
+Coverage remains 165 implementations (one synthesized) and four
+descriptor-only files of 348. Stock Swift emitted the nine binary
+modules and linked the app. All 34 argument rows, 18 first reads,
+18 settled screens and 12 named phases matched. The earlier inspector
+observation remains recorded above.
+
+Both builds ran 83 tests, passed 83, skipped 12 and failed none.
+SwiftPM passed 319 compiler, ten inventory and 81 differential tests.
+The parsers agreed on all 169 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed.
