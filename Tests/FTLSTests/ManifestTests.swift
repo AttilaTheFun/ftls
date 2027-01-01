@@ -126,7 +126,7 @@ private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int?
         (".target(name: \"Base\")", ".target(name: \"Base\", dependencies: [\"Score\"])"),
         ("\"Specs\"", "\"sCOre\""), ("\"Specs\"", "\"Not-A-Module\""),
         ("[\"Score\"]),\n    ]", "[\"Missing\"]),\n    ]"),
-        ("[\"Score\"]),\n    ]", "[\"Game\"]),\n    ]"),
+        ("[\"Score\"]),\n    ]", "[\"Specs\"]),\n    ]"),
         (".testTarget(", ".executableTarget("),
     ] {
         let text = manifestText.replacingOccurrences(of: needle, with: replacement)
@@ -167,6 +167,66 @@ private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int?
     _ = try readPackage(full, paths: manifestPaths + names.dropLast())
     let overflow = full.replacingOccurrences(of: ".testTarget(", with: extra.last! + ".testTarget(")
     refusal(overflow, paths: manifestPaths + names, line: 14, "32 targets")
+}
+
+@Test func testsCanDependOnExecutables() throws {
+    func withTests(_ dependencies: String) -> String {
+        manifestText.replacingOccurrences(of: "Specs\", dependencies: [\"Score\"]",
+                                          with: "Specs\", dependencies: [\(dependencies)]")
+    }
+    let root = try readPackage()
+    let game = try root.selection(package: "local", product: "2048", kind: .snapshotView)
+    let score = try root.selection(package: "local", product: "ScoreKit", kind: .library)
+    for edges in [#""Game""#, #""Score""#, #""Game", "Score""#, #""Score", "Game""#] {
+        let manifest = try readPackage(withTests(edges))
+        #expect(try manifest.selection(package: "local", product: "2048", kind: .snapshotView) == game)
+        #expect(try manifest.selection(package: "local", product: "ScoreKit", kind: .library) == score)
+        for kind in [WasmPackageSession.Product.Kind.library, .command, .snapshotView] {
+            do {
+                _ = try manifest.selection(package: "local", product: "Specs", kind: kind)
+                Issue.record("test target selected")
+            } catch let issue as CompilerDiagnostic {
+                #expect(issue.message.contains("cannot run tests yet"))
+            }
+        }
+    }
+    let named = try readPackage(withTests(#""Game""#).replacingOccurrences(of: "2048", with: "Specs"))
+    #expect(try named.selection(package: "local", product: "Specs", kind: .command).targets == game.targets)
+    refusal(withTests(#""Game", "Game""#), line: 14, "duplicate dependency")
+    refusal(withTests(#""Gone""#))
+    refusal(withTests(#""Specs""#))
+    refusal(withTests(#""Game""#).replacingOccurrences(of: #"["Score", "Base"]"#, with: #"["Specs"]"#))
+    refusal(withTests(#""Game", "Score""#).replacingOccurrences(of: #"["Base"]"#, with: #"["Game"]"#))
+}
+
+@Test func testsDoNotContributeToExecutableImages() throws {
+    let without = """
+        // swift-tools-version: 6.2
+        import PackageDescription
+        let package = Package(name: "Board", products: [.executable(name: "Run", targets: ["Game"])],
+            targets: [.executableTarget(name: "Game")])
+        """
+    let with = without.replacingOccurrences(of: "Game\")]", with:
+        "Game\"), .testTarget(name: \"Checks\", dependencies: [\"Game\"])]")
+    for (kind, path, source) in [
+        (WasmPackageSession.Product.Kind.command, "Sources/Game/main.swift", "print(\"Ready\")"),
+        (.snapshotView, "Sources/Game/App.swift", """
+            import SwiftUI
+            @main struct Board: App { var body: some Scene { WindowGroup { Card() } } }
+            struct Card: View { var body: some View { Text("Ready") } }
+            """),
+    ] {
+        let files = [SourceFile(name: path, source: source)]
+        var images = [[UInt8]]()
+        for (manifest, paths) in [(without,[path]), (with,[path,"Tests/Checks/Test.swift"])] {
+            let input = try readPackage(manifest, paths: paths)
+            let grant = try input.selection(package: "board", product: "Run", kind: kind)
+            #expect(grant.targets.flatMap(\.paths) == [path])
+            var session = try grant.makeSession(sources: files)
+            images.append(try session.compile().bytes)
+        }
+        #expect(!images[0].isEmpty && images[0] == images[1])
+    }
 }
 
 @Test func independentProductLimits() throws {

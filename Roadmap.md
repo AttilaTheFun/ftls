@@ -38,9 +38,10 @@ features visible in diagnostics and retain the working guest on a failed edit.
    in a command. [Report unclaimed files](Progress.md#separate-the-inventory-from-copied-files)
    apart from the selected copies. [Show imported String values](Progress.md#display-imported-bundle-text-in-snapshots)
    in SwiftUI snapshots. [Select small graphs](Progress.md#select-a-small-graph-from-a-larger-manifest)
-   from manifests with up to 32 products and 32 targets. Next check
-   Foundation's geometry re-exports in snapshots, then support SDK
-   dependencies resolved by the host. After those steps and Shaker's
+   from manifests with up to 32 products and 32 targets. [Validate test
+   dependencies on executables](Progress.md#allow-a-test-target-to-depend-on-an-executable).
+   Next check Foundation's geometry re-exports in snapshots, then support
+   SDK dependencies resolved by the host. After those steps and Shaker's
    0.76 draft, select a test target independently of the package's
    products and execute supported Swift Testing assertions in Wasm.
    Retire `TextChecker` once library code can pass String and optional

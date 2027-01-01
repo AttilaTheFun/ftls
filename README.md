@@ -275,6 +275,10 @@ Use ASCII text, LF or CRLF, optional line comments, ordinary name
 literals and arrays. Declare a `.library` with one to eight targets
 or an `.executable` with one. Use `.target`, `.executableTarget` or
 `.testTarget` with a name and optional array of local library names.
+A test target may also list local executables directly. FTLS checks
+these edges when reading the manifest. It cannot run tests yet. Test sources
+stay outside the selected product. Duplicate dependencies and library
+dependencies on executable targets are refused.
 Give each executable exactly one explicit product. Other declarations,
 directives, package dependencies, resource processing, settings,
 macros and computed expressions are refused.
