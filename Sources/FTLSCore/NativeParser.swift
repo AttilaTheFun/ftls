@@ -6,13 +6,23 @@ public struct NativeParser: SourceParser {
     @_spi(PackageCommands) public init(command: Bool) { self.command = command }
 
     public func parse(_ file: SourceFile) throws -> FileTree {
+        try parse(file, computedNamespacesOnly: false)
+    }
+
+    /// Keep a package constant provider separate from ordinary executable
+    /// code. Parse the original expressions, guards and returns unchanged.
+    @_spi(PackageResources) public func parseComputedNamespaces(_ file: SourceFile) throws -> FileTree {
+        try parse(file, computedNamespacesOnly: true)
+    }
+
+    private func parse(_ file: SourceFile, computedNamespacesOnly: Bool) throws -> FileTree {
         var source = file.source
         guard source.utf8.count < UInt32.max else {
             throw file.error(0, "source exceeds 32-bit offset limit")
         }
         return try source.withUTF8 { bytes in
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
-            try parser.parse(command: command)
+            try parser.parse(command: command, computedNamespacesOnly: computedNamespacesOnly)
             parser.tree.directives = parser.lexer.directives
             return parser.tree
         }
@@ -63,10 +73,21 @@ struct Parser: ~Copyable {
         return result
     }
 
-    mutating func parse(command: Bool = false) throws {
+    mutating func parse(command: Bool = false, computedNamespacesOnly: Bool = false) throws {
         if command { tree.needsValues = true }
         try advance()
         while token.kind != .end {
+            if computedNamespacesOnly {
+                if try take("import") {
+                    try require("Foundation")
+                    tree.importsFoundation = true
+                } else {
+                    try require("public")
+                    try enumeration(owner: "", isPublic: true, computedOnly: true)
+                }
+                try separator(atTopLevel: true)
+                continue
+            }
             if command {
                 if token.text == "print" || token.text == "if" { return try parseCommandOutput() }
                 guard ["func", "public", "import"].contains(token.text) else {
@@ -287,7 +308,8 @@ struct Parser: ~Copyable {
         return callback
     }
 
-    mutating func enumeration(owner: String, isPublic: Bool = false, restricted: Bool = false, entry: Int? = nil) throws {
+    mutating func enumeration(owner: String, isPublic: Bool = false, restricted: Bool = false,
+                              entry: Int? = nil, computedOnly: Bool = false) throws {
         let first = tree.functions.count
         try require("enum")
         let type = try name()
@@ -298,6 +320,7 @@ struct Parser: ~Copyable {
         var bases: [(String, Int)] = []
         let inherits = try take(":")
         if inherits {
+            if computedOnly { throw error("expected a namespace without conformances") }
             repeat {
                 guard !bases.contains(where: { $0.0 == token.text }) else { throw error("duplicate enum inheritance") }
                 bases.append((token.text, token.offset))
@@ -326,6 +349,7 @@ struct Parser: ~Copyable {
         var cases: [NodeID] = []
         var raw: [String] = []
         while try !take("}") {
+            if computedOnly, token.text != "public" { throw error("expected a public static computed property") }
             if token.text == "@", isPublic, owner.isEmpty, !inherits, try startsMainActorProperty() {
                 let offset = token.offset
                 var words: [String] = []
@@ -376,6 +400,9 @@ struct Parser: ~Copyable {
                 let start = tree.functions.count
                 defer { tree.restrict(access, from: start) }
                 let isStatic = try take("static")
+                if computedOnly, !isStatic || token.text != "var" {
+                    throw error("expected a public static computed property")
+                }
                 if !isStatic && token.text == "struct" {
                     try record(isPublic: visible, parent: full)
                     try separator()
