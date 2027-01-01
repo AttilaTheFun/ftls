@@ -1070,9 +1070,9 @@ struct Scoreboard: View {
                         '        return value\n    }\n}'}
                 ];
                 let active;
-                async function updateLabel(data, source = 'print(Title.label)') {
+                async function updateLabel(data, source = 'print(Title.label)', inputs = filesFor(source)) {
                     const candidate = await compiler.compileProduct(labels, labelSelection, {
-                        files:filesFor(source), resources:[{target:"Rules", path, data}]
+                        files:inputs, resources:[{target:"Rules", path, data}]
                     });
                     if (candidate.diagnostic) {
                         check(!candidate.wasm && !candidate.resources);
@@ -1106,6 +1106,17 @@ struct Scoreboard: View {
                 verifyLabel("VHdv","Two");
                 check(!await updateLabel("/w=="));
                 verifyLabel("/w==","Empty");
+                const local = filesFor("print(Title.label)");
+                local[1].source = "// Resource provider\nimport Swift\n" + local[1].source;
+                check(!await updateLabel("T25l",undefined,local));
+                verifyLabel("T25l","One");
+                local[0].source = "enum Title { static var label: Int { 7 } }\nprint(Title.label)";
+                check(!await updateLabel("T25l",undefined,local));
+                verifyLabel("T25l","7");
+                local[0].source = "import Rules\n" + local[0].source;
+                const conflict = await updateLabel("VHdv",undefined,local);
+                check(conflict.includes("Rules") && conflict.includes("Title"));
+                verifyLabel("T25l","7");
             } finally { compiler.close(); }
         }, project);
         console.log("Product descriptions, direct edges, linked library, snapshot edits and recovery passed.");

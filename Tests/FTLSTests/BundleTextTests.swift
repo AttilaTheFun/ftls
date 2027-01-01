@@ -144,6 +144,25 @@ private func read(_ text: String = chapter, _ bytes: [UInt8] = [65], _ name: Str
     #expect(throws: CompilerDiagnostic.self) { try read(chapter, [], "Other.txt", available: 6) }
 }
 
+@Test func unsupportedBundleGetterPointsAtExpression() throws {
+    for (before, after, line, detail) in [
+        (#"return "Unknown""#, #"return "Unknown".lowercased()"#, 6, "expected a String literal fallback"),
+        ("return title", "return title.uppercased()", 7, "expected a bound String")
+    ] {
+        let source = chapter.replacingOccurrences(of: before, with: after)
+        do {
+            _ = try read(source)
+            Issue.record("accepted an unsupported String call")
+        } catch let error as CompilerDiagnostic {
+            #expect(error.file == path)
+            #expect(error.line == line)
+            #expect(error.column > 1)
+            #expect(error.message.contains("bundle getter 'Chapter.heading' is not supported yet"))
+            #expect(error.message.contains(detail))
+        }
+    }
+}
+
 @Test func resourceChecksEveryBranch() throws {
     let missingFirst = """
         import Foundation

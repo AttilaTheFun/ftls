@@ -91,6 +91,54 @@ private func command(_ data: [UInt8], _ body: String = main, provider: String = 
     }
 }
 
+@Test func commandUsesOnlyItsOwnTextImports() throws {
+    let local = "enum Chapter { static var heading: Int { 7 } }"
+    let body = "print(Chapter.heading)"
+    // A dependency can own the same namespace. Importing it in another
+    // file cannot turn this file's integer into a String operand.
+    var inline = try command([65], local + "\n" + body)
+    let original = try inline.compile()
+    var sibling = try command([65], body, extra: "import Reading\n" + local)
+    let first = try sibling.compile()
+    #expect(first.bytes == original.bytes)
+    var stored = try command([65], "enum Chapter { static let heading: Int = 7 }\n" + body)
+    let constant = try stored.compile()
+    #expect(constant.bytes == first.bytes)
+
+    // An explicit import with a shadowing local type must not print A.
+    try sibling.update(.init(name: entry, source: main), in: "App")
+    do {
+        _ = try sibling.compile()
+        Issue.record("a local Int was silently replaced by imported text")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.file == entry)
+        #expect(error.line == 2)
+        #expect(error.message.contains("Chapter"))
+        #expect(error.message.contains("Reading"))
+    }
+    #expect(sibling.lastSuccessfulBuild?.bytes == first.bytes)
+    try sibling.update(.init(name: entry, source: body), in: "App")
+    #expect(try sibling.compile().bytes == first.bytes)
+}
+
+@Test func resourceImportsAfterTriviaAndSwift() throws {
+    var original = try command([65])
+    let baseline = try original.compile()
+    for prefix in ["// note\n", "/* leading */\nimport Swift\n", "import Swift; "] {
+        var session = try command([65], provider: prefix + chapter)
+        #expect(try session.compile().bytes == baseline.bytes)
+    }
+    var unknown = try command([65], provider: "import Missing\n" + chapter)
+    do {
+        _ = try unknown.compile()
+        Issue.record("an unsupported import was ignored")
+    } catch let error as CompilerDiagnostic {
+        #expect(error.file == page)
+        #expect(error.line == 1)
+        #expect(error.message.contains("Missing"))
+    }
+}
+
 @Test func resourceTextBudget() throws {
     var edge = try command(.init(repeating: 65, count: 65_503))
     _ = try edge.compile()

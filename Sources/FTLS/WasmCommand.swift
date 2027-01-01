@@ -70,6 +70,11 @@ struct WasmCommand {
                 }
                 let owner = entry.text(base), name = entry.text(id)
                 let matches = textModules.filter { $0.members.contains { $0.owner == owner } }
+                if !matches.isEmpty, index.values?.resolve(owner, file: entry.file.name) != nil {
+                    let imports = matches.map(\.target).joined(separator: ", ")
+                    throw entry.file.error(offset,
+                        "local type '\(owner)' shadows a text namespace from \(imports), not supported yet")
+                }
                 guard matches.count == 1, index.values?.overloads[owner] == nil,
                       !imported.contains(owner),
                       !imported.contains(where: { environment.imports[$0]?.contains { $0.name == owner } == true }),

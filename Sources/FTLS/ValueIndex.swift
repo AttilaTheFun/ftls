@@ -495,7 +495,8 @@ struct ValueIndex: Sendable {
                 let namespace = names.isEmpty && tree.stringRawValues[id] == nil &&
                     !tree.caseIterableEnums.contains(id) && !tree.equatableEnums.contains(id) &&
                     (tree.publicNamespaces.contains(name) || tree.constantNamespaces[name] != nil ||
-                        tree.functions.contains { $0.owner == name && $0.kind == .typeMethod })
+                        tree.functions.contains { $0.owner == name && ($0.kind == .typeMethod ||
+                            ($0.kind == .typeGetter && $0.result == "Int")) })
                 guard namespace || (!names.isEmpty && Set(names).count == names.count) else {
                     throw tree.file.error(offset, "expected distinct enum cases")
                 }

@@ -1,23 +1,28 @@
 /// Streaming parser for the FTLS language subset.
 public struct NativeParser: SourceParser {
     private let command: Bool
-    private var textOwners = Set<String>()
+    private var textOwners = [String: Set<String>]()
 
     public init() { command = false }
     @_spi(PackageCommands) public init(command: Bool) { self.command = command }
-    @_spi(PackageCommands) public init(commandTextOwners: Set<String>) {
+    @_spi(PackageCommands) public init(commandTextOwners: [String: Set<String>]) {
         command = true
         textOwners = commandTextOwners
     }
 
     /// Decide which grammar to use for a resource-bearing leaf. The full
     /// declaration parser still checks every import, statement and getter.
-    @_spi(PackageResources) public static func beginsWithFoundation(_ file: SourceFile) throws -> Bool {
+    @_spi(PackageResources) public static func importsFoundation(_ file: SourceFile) throws -> Bool {
         var source = file.source
         return try source.withUTF8 { bytes in
             var lexer = Lexer(file: file, bytes: bytes)
-            guard try lexer.next().text == "import" else { return false }
-            return try lexer.next().text == "Foundation"
+            var token = try lexer.next()
+            while token.text == "import" {
+                if try lexer.next().text == "Foundation" { return true }
+                token = try lexer.next()
+                if token.text == ";" { token = try lexer.next() }
+            }
+            return false
         }
     }
 
@@ -38,8 +43,8 @@ public struct NativeParser: SourceParser {
         }
         return try source.withUTF8 { bytes in
             var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
-            parser.commandTextOwners = textOwners
-            try parser.parse(command: command, computedNamespacesOnly: computedNamespacesOnly)
+            try parser.parse(command: command, computedNamespacesOnly: computedNamespacesOnly,
+                             commandOwners: textOwners)
             parser.tree.directives = parser.lexer.directives
             return parser.tree
         }
@@ -91,14 +96,18 @@ struct Parser: ~Copyable {
         return result
     }
 
-    mutating func parse(command: Bool = false, computedNamespacesOnly: Bool = false) throws {
+    mutating func parse(command: Bool = false, computedNamespacesOnly: Bool = false,
+                        commandOwners: [String: Set<String>] = [:]) throws {
         if command { tree.needsValues = true }
         try advance()
         while token.kind != .end {
             if computedNamespacesOnly {
                 if try take("import") {
-                    try require("Foundation")
-                    tree.importsFoundation = true
+                    if try take("Foundation") {
+                        tree.importsFoundation = true
+                    } else if try !take("Swift") {
+                        throw error("unsupported bundle import '\(token.text)'")
+                    }
                 } else {
                     try require("public")
                     try enumeration(owner: "", isPublic: true, computedOnly: true)
@@ -108,7 +117,7 @@ struct Parser: ~Copyable {
             }
             if command {
                 if token.text == "print" || token.text == "if" { return try parseCommandOutput() }
-                guard ["func", "public", "import"].contains(token.text) else {
+                guard ["func", "public", "import", "enum"].contains(token.text) else {
                     throw error("expected imports, scalar functions or command statements")
                 }
             }
@@ -187,6 +196,9 @@ struct Parser: ~Copyable {
                 else {
                     let node = tree.append(.reference, at: module.offset, text: module.text)
                     tree.moduleImports.append(node)
+                    // File-scoped imports decide which properties can be
+                    // String operands. A package dependency alone cannot.
+                    if let names = commandOwners[module.text] { commandTextOwners.formUnion(names) }
                 }
                 tree.needsValues = true
             case "enum":

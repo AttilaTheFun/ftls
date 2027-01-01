@@ -42,8 +42,9 @@ features visible in diagnostics and retain the working guest on a failed edit.
    values through ordinary calls. Resolve `Bundle.module.url` and
    `String(contentsOf:encoding:)` as imported functions over the
    immutable copies and compile them through the same path as other
-   calls. Until then, report unsupported getters at their source
-   location. Keep the current evaluator limited to its checked subset.
+   calls. [Locate unsupported getters](Progress.md#locate-unsupported-bundle-getters)
+   at the expression that stopped the checker. Keep the current
+   evaluator limited to its checked subset.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.

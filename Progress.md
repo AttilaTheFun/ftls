@@ -7386,3 +7386,39 @@ drivers and the Wasm package checks passed. Chromium checked the full
 inventory, refusal at 1,025 names, byte-distinct unclaimed spellings
 and stale selections. The 24 command comparisons and the WasmKit
 snapshot checks passed.
+
+### Locate unsupported bundle getters
+
+A command resolves a library's text namespace only in a file that
+imports that library. A dependency edge or an import in a sibling
+file gives no such access. The bundle parser accepts comments and a
+plain Swift import before Foundation. An unknown preceding import
+is diagnosed at its name.
+
+When the checker cannot handle a parsed getter body it names the
+namespace and property, preserves the expression's file, line and
+column, and explains which rule failed. The wording distinguishes a
+current FTLS limitation from a language rule. Errors while reading
+the resource still report the file involved.
+
+Stock SwiftPM ran two variants of the same getter with a present
+and a missing file. One lowercases its fallback and one uppercases the
+result. FTLS refused both, pointing to Chapter.heading on the line
+of the unsupported expression.
+
+A local enum with an Int getter or stored property of the same name
+printed 7 in SwiftPM and FTLS, including when a sibling file imported
+the library. An importing command without a local declaration printed
+the library's A. Explicitly importing the library and declaring the
+same namespace locally in the command is still unsupported. SwiftPM
+selects the local declaration in that case. FTLS reports the conflict.
+
+SwiftPM passed 397 compiler, eleven inventory and 89 differential
+tests. Both Bazel suites, the persistent worker, the two correctness
+drivers and the Wasm package checks passed. WasmKit agreed on fresh
+and reset snapshots. Chromium reported First.value and the affected
+line for both String calls in both modes. The active command still
+ran after each refusal. A corrected rebuild reproduced the earlier
+image byte for byte. The combined changes also passed the 24 Notebook
+comparisons and 20 Chromium comparisons against SwiftPM for two
+libraries. The offline terminal reopened and recovered from edits.

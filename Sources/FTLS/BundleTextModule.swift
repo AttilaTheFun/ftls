@@ -49,7 +49,14 @@ struct BundleTextModule: Sendable, Equatable {
                 }
                 pending.remove(function.owner)
                 var checker = TextChecker(tree: tree)
-                let program = try checker.check(function.body)
+                let program: TextProgram
+                do {
+                    program = try checker.check(function.body)
+                } catch let reason as CompilerDiagnostic {
+                    // Keep the failing expression's position and the precise subset rule.
+                    throw file.error(reason.offset,
+                        "bundle getter '\(function.owner).\(name)' is not supported yet (\(reason.message))")
+                }
                 let text = try program.evaluate(resources, in: tree, available: limit - size, decoded: &decoded)
                 guard text.bytes.count <= limit - size else {
                     throw file.error(function.offset, "text from '\(text.origin)' exceeds the image data budget")
