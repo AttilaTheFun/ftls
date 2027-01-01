@@ -125,19 +125,25 @@ def _module_impl(ctx):
     frontend, tools = _linux_frontend(ctx)
     base = ctx.label.name + "/"
     binary = ctx.actions.declare_file(base + ctx.attr.module_name + ".swiftmodule")
-    cache = ctx.actions.declare_directory(base + "module-cache")
     args = ctx.actions.args()
-    args.add("-module-cache-path", cache.path)
+    args.add(frontend)
     args.add("-target", triple)
     args.add("-module-name", ctx.attr.module_name)
     args.add("-compile-module-from-interface", ctx.file.interface)
     args.add("-o", binary)
-    ctx.actions.run(
+    # Clang writes ephemeral, path-dependent files while loading SDK modules.
+    # Keep them private to the action and out of the remote cache.
+    ctx.actions.run_shell(
         mnemonic = "SwiftCompileFTLSInterface",
-        executable = frontend,
+        command = """
+set -eu
+cache=$(mktemp -d "${TMPDIR:-/tmp}/ftls-module.XXXXXXXX")
+trap 'rm -rf -- "$cache"' EXIT
+"$@" -module-cache-path "$cache"
+""",
         inputs = depset([ctx.file.interface], transitive = [tools]),
         arguments = [args],
-        outputs = [binary, cache],
+        outputs = [binary],
         toolchain = _SWIFT,
     )
     return [DefaultInfo(files = depset([binary]))]

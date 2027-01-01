@@ -384,6 +384,28 @@ service accessors referenced by VisorStore. Compare the stock and
 mixed test identities and the phases of each headless screen.
 See [the checked build](../Progress.md#all-visorservices-implementations-on-ftls).
 
+The Linux action publishes only the binary module. Inspect the
+outputs of `bazel aquery --config=headless 'mnemonic("SwiftCompileFTLSInterface", //libraries/visor_services:visor_services_module)'`
+in the overlaid checkout. A private temporary directory holds SDK
+modules during the invocation.
+
+### Sign-in first replies
+
+For the pinned `a382febf` sign-in-code fixture, keep the first
+complete `ls` reply and continue until the first sign-in alert.
+Pass the complete ordered sequence for one process to the checker.
+It requires Linux, jq and sha256sum.
+
+```sh
+swift Tools/VisorSignIn.swift first.json second.json
+```
+
+Use just the first file if it already shows the alert. Every earlier
+reply must match the known underlying chat. The final reply must
+match the full alert, including all controls. The checker compares
+SHA-256 digests after sorting JSON keys with `jq -eS .`. Preserve
+the original first-read comparison regardless of this check.
+
 ### VisorServices with explicit primary files
 
 On the same pinned Linux ARM64 checkout, add `--mixed-services` to
