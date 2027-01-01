@@ -84,6 +84,7 @@ extension ValueChecker {
         }
         guard let slot = match else { return nil }
         let item = index.imports[slot]
+        if item.isolatedText, !inMainActorMethod { throw error(id, "property access requires a @MainActor context") }
         guard args.map(\.label) == item.labels else {
             throw error(id, "incorrect argument count or labels for '\(name)'")
         }

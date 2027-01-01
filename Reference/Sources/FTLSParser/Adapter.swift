@@ -661,6 +661,12 @@ private struct Adapter: ~Copyable {
         let strings = inherited.contains("String")
         var raw: [String] = []
         for item in decl.memberBlock.members {
+            if publicEnum, inherited.isEmpty, let property = item.decl.as(VariableDeclSyntax.self),
+               !property.attributes.isEmpty {
+                let words = property.tokens(viewMode: .sourceAccurate).map(\.text)
+                try tree.recordTextForward(words, owner: name, at: property.offset)
+                continue
+            }
             let access = try restriction(item)
             let start = tree.functions.count
             defer { tree.restrict(access, from: start) }

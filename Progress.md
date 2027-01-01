@@ -7031,3 +7031,37 @@ SwiftPM passed 356 compiler, ten inventory and 87 differential
 tests. The parsers agreed on 175 selected Visor sources. Both
 Bazel tests, the persistent worker, both correctness drivers,
 both Wasm package checks and the Chromium suite passed.
+
+### Forward isolated static text properties
+
+On Linux ARM64, a public enum can forward a public static
+`@MainActor` property of type `String?` to another such property.
+The getter reads it and the setter assigns newValue directly.
+FTLS emits the getter, setter, modify coroutine and metadata.
+The interface preserves isolation for subsequent callers.
+
+Resolve the owner from an imported FTLS interface or configured
+stock Swift actions. The latter path checks sources and producer
+artifacts and follows at most one single-file re-export. It reads
+the supported declaration from the original sources. Stock Swift
+remains responsible for compiling that provider. A missing edge,
+second owner, unsupported accessor or mismatched action fails
+before code generation.
+
+A separate client used Visor's original Pasteboard.swift from
+a382febf and Isomer's stock Clipboard through a recording host.
+Fast and Compatible each matched all seven public symbols with
+and without optimization. Swift 5 and 6 clients at -Onone and -O
+matched stock in all 24 links, with and without an extra actor
+client. Each link ran 96 rounds including nil, embedded NUL,
+long text, throwing inout calls and a direct modify callback.
+All 26 invalid graph controls were refused.
+
+This exercises the library API. VisorHeadless still uses stock
+VisorPasteboard until the Bazel actions supply those same inputs.
+The linked count stays at 175 of 348.
+
+SwiftPM passed 357 compiler, ten inventory and 88 differential
+tests. Both parsers agreed on all 175 selected Visor sources.
+Both Bazel tests, the persistent worker, both correctness drivers
+and the two Wasm package checks passed.

@@ -8,14 +8,132 @@ public struct NativeModule: Sendable {
     public let runtime: Bool
     public let enumBodies: Bool
     public let swiftVersion: Int
+    public let stockGraph: StockModuleGraph?
 
     public init(_ name: String, dependencies: [ModuleInterface] = [], runtime: Bool = false,
-                enumBodies: Bool = false, swiftVersion: Int = 6) {
+                enumBodies: Bool = false, swiftVersion: Int = 6, stockGraph: StockModuleGraph? = nil) {
+        self.stockGraph = stockGraph
         self.swiftVersion = swiftVersion
         self.enumBodies = enumBodies
         self.runtime = runtime
         self.name = name
         self.dependencies = dependencies
+    }
+}
+
+/// A projection of configured Swift actions. Module edges use the producing
+/// artifact, never a spelling supplied as an alias for another module.
+public struct StockModuleGraph: Sendable {
+    public struct Action: Sendable, Codable, Equatable {
+        let name, output, configuration, target: String
+        let swiftVersion: Int
+        let sources, moduleInputs: [String]
+
+        @_spi(Driver) public var module: String { name }
+        @_spi(Driver) public var inputs: [String] { sources }
+        @_spi(Driver) public var artifact: String { output }
+
+        public init(name: String, output: String, configuration: String, target: String, swiftVersion: Int,
+                    sources: [String], moduleInputs: [String]) {
+            self.name = name
+            self.output = output
+            self.configuration = configuration
+            self.target = target
+            self.swiftVersion = swiftVersion
+            self.sources = sources
+            self.moduleInputs = moduleInputs
+        }
+    }
+
+    let consumer: Action
+    let producers: [Action]
+    let files: [SourceFile]
+
+    public init(consumer: Action, producers: [Action], files: [SourceFile]) {
+        self.consumer = consumer
+        self.producers = producers
+        self.files = files
+    }
+
+    func validate(_ module: NativeModule, trees: [FileTree], target: Target) throws {
+        let actions = producers + [consumer]
+        let paths = actions.flatMap(\.sources)
+        func validPath(_ path: String, suffix: String) -> Bool {
+            path.hasSuffix(suffix) && !path.contains("//") && !path.utf8.contains(0) &&
+                !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+        }
+        func validInput(_ path: String) -> Bool {
+            guard validPath(path, suffix: ".swiftmodule"), let filename = path.split(separator: "/").last else {
+                return false
+            }
+            if let producer = actions.first(where: { $0.name + ".swiftmodule" == filename }) {
+                return producer.output == path
+            }
+            return true
+        }
+        guard target == .arm64(.linux), module.runtime, !module.enumBodies,
+              trees.contains(where: { !$0.textForwards.isEmpty }),
+              paths.allSatisfy({ validPath($0, suffix: ".swift") }),
+              consumer.name == module.name, consumer.swiftVersion == module.swiftVersion,
+              consumer.target == "aarch64-unknown-linux-gnu", !consumer.configuration.isEmpty,
+              Set(consumer.sources) == Set(trees.map { $0.file.name }),
+              !producers.isEmpty, Set(actions.map(\.name)).count == actions.count,
+              Set(actions.map(\.output)).count == actions.count,
+              actions.allSatisfy({ action in
+                  let inputs = action.moduleInputs.map { $0.split(separator: "/").last }
+                  return action.configuration == consumer.configuration && action.target == consumer.target &&
+                      (validPath(action.output, suffix: ".swiftmodule") ||
+                       (action == consumer && validPath(action.output, suffix: ".ftlsmodule"))) &&
+                      Set(inputs).count == inputs.count &&
+                      action.moduleInputs.allSatisfy(validInput) &&
+                      [5, 6].contains(action.swiftVersion) && isIdentifier(action.name) &&
+                      action.output.split(separator: "/").last.map(String.init) ==
+                        action.name + (action.output.hasSuffix(".ftlsmodule") ? ".ftlsmodule" : ".swiftmodule") &&
+                      !action.sources.isEmpty && !action.moduleInputs.contains(action.output) &&
+                      !module.dependencies.contains(where: { $0.name == action.name })
+              }),
+              paths.count == files.count, Set(paths).count == paths.count, Set(files.map(\.name)) == Set(paths),
+              trees.allSatisfy({ tree in files.contains {
+                  $0.name.utf8.elementsEqual(tree.file.name.utf8) && $0.source.utf8.elementsEqual(tree.file.source.utf8)
+              } }) else {
+            throw SourceFile(name: module.name, source: "").error(0, "incompatible or incomplete stock module graph")
+        }
+        var pending = Set(actions.map(\.output))
+        while !pending.isEmpty {
+            let ready = actions.filter { pending.contains($0.output) && pending.isDisjoint(with: $0.moduleInputs) }
+            guard !ready.isEmpty else {
+                throw SourceFile(name: module.name, source: "").error(0, "cyclic stock module graph")
+            }
+            pending.subtract(ready.map(\.output))
+        }
+    }
+
+    /// Search a direct import or a one-file re-export. Unrelated files in
+    /// a producer can also extend or shadow the owner. Refuse a second
+    /// occurrence instead of binding to the first matching declaration.
+    func origin(importing name: String, property: FileTree.TextForward, file: SourceFile) throws -> String? {
+        func edge(_ parent: Action, _ child: String) throws -> Action {
+            guard let action = producers.first(where: { $0.name == child }),
+                  parent.moduleInputs.contains(action.output) else {
+                throw file.error(property.offset, "missing stock producer for '\(child)'")
+            }
+            return action
+        }
+        var action = try edge(consumer, name)
+        if action.sources.count == 1, let facade = files.first(where: { $0.name == action.sources.first }),
+           let exported = try StockDeclaration.reexport(facade) {
+            action = try edge(action, exported)
+        }
+        let candidates = try files.filter { source in
+            guard action.sources.contains(source.name) else { return false }
+            return try StockDeclaration.mentions(property.sourceOwner, in: source)
+        }
+        if candidates.isEmpty { return nil }
+        guard candidates.count == 1, let source = candidates.first else {
+            throw file.error(property.offset, "ambiguous stock owner '\(property.sourceOwner)'")
+        }
+        try StockDeclaration.isolatedText(source, owner: property.sourceOwner, name: property.sourceName)
+        return action.name
     }
 }
 
@@ -59,6 +177,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         public let result: String
         public let symbol: String
         public let enumOwner: String?
+        var isolatedText: Bool?
         var storedText: Bool?
         var mainActor: Bool?
         var classBound: Bool?
@@ -84,6 +203,13 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
 
         func signature(on platform: ARM64Platform) -> Signature? {
+            if let isolatedText {
+                guard isolatedText, platform == .linux, enumOwner != nil, isIdentifier(name), RootClass.accepts(name),
+                      labels.isEmpty, parameters.isEmpty, result == "String?", mainActor == true,
+                      storedText == nil, classBound == nil, classModules == nil, throwing == nil, classOwner == nil
+                else { return nil }
+                return Signature(parameters: [], result: .bool, moreResults: [.u64, .u64], nullableResult: true)
+            }
             if let classes = classModules {
                 guard platform == .linux, !classes.isEmpty, enumOwner == nil, labels.count == parameters.count,
                       parameters.count <= 8, throwing != false, throwing == nil || classes[result] != nil,
@@ -291,6 +417,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?, actorNamespaces: [ActorNamespace]?,
                                actorInstallers: [ActorInstaller]?) -> Int {
+        if exports.contains(where: { $0.isolatedText != nil }) { return 143 }
         if records?.contains(where: { $0.children.contains { $0.definingModule != nil } }) == true { return 141 }
         if unions?.contains(where: \.stringArrayError) == true { return 140 }
         if records?.contains(where: \.directStringListFlag) == true { return 139 }
@@ -886,7 +1013,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             if let bound = fn.classBound, !bound || fn.borrowedProtocol == nil {
                 throw file.error(0, "invalid class-bound export '\(fn.name)'")
             }
-            if let isolated = fn.mainActor, !isolated || fn.borrowedProtocol == nil {
+            if let isolated = fn.mainActor, !isolated || (fn.borrowedProtocol == nil && fn.isolatedText != true) {
                 throw file.error(0, "invalid @MainActor export '\(fn.name)'")
             }
             if let owner = fn.borrowedProtocol {
@@ -897,6 +1024,14 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                       SwiftSymbol.function(module: name, name: fn.name, labels: fn.labels,
                                            parameters: fn.parameters, result: fn.result) == fn.symbol else {
                     throw file.error(0, "invalid borrowed protocol export '\(fn.name)'")
+                }
+            }
+            if fn.isolatedText != nil {
+                guard let owner = fn.enumOwner, RootClass.accepts(owner),
+                      !["MainActor", "_Concurrency", "String", "Optional"].contains(where: declaresType),
+                      let stem = SwiftSymbol.enumProperty(module: name, name: owner, property: fn.name),
+                      fn.symbol == stem + "SSSgvgZ", symbols.insert(stem + "SSSgvsZ").inserted else {
+                    throw file.error(0, "invalid isolated String? property")
                 }
             }
             if let stored = fn.storedText {
@@ -1067,6 +1202,9 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         }
         var emitted: Set<String> = []
         func declaration(_ fn: Export, member: Bool) -> String {
+            if fn.isolatedText == true {
+                return "  @_Concurrency.MainActor public static var `\(fn.name)`: Swift.String? { get set }\n"
+            }
             if fn.storedText == true { return "  public static let `\(fn.name)`: \(spelling(fn.result))\n" }
             let args = fn.parameters.enumerated().map { i, type in
                 let label = fn.labels[i] == "_" ? "_" : "`\(fn.labels[i])`"
@@ -1384,6 +1522,7 @@ extension Index {
         }
         let prefix = "ftls1_\(module.name.utf8.count)_\(module.name)_"
         var exports: [ModuleInterface.Export] = []
+        if let values { exports += values.textForwards.map(\.item) }
         var rawEnums: [ModuleInterface.RawEnum] = []
         var unions: [UnionLayout] = []
         var wordRecords: [WordRecord] = []
@@ -2023,6 +2162,8 @@ struct ImportedFunction: Sendable {
     var collectionParameters: [Int: ValueType] = [:]
     var collectionResult: ValueType?
     var storedGetter = false
+    var isolatedText = false
+    var textSetter: Int?
     let stringParameters: Set<Int>
     let signature: Signature
 
@@ -2038,7 +2179,8 @@ struct ImportedFunction: Sendable {
     init(module: String, export: ModuleInterface.Export, signature: Signature) {
         self.module = module
         if export.classModules != nil { referenceAPI = export }
-        storedGetter = export.storedText == true
+        isolatedText = export.isolatedText == true
+        storedGetter = export.storedText == true || isolatedText
         stringParameters = Set(export.parameters.indices.filter { ["String", "String?"].contains(export.parameters[$0]) })
         for (i, type) in export.parameters.enumerated() {
             collectionParameters[i] = ValueType.nativeCollection(type.hasSuffix("?") ? String(type.dropLast()) : type)

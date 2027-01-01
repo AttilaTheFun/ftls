@@ -303,6 +303,13 @@ extension ValueChecker {
         }
         let type = first.map { staticBase($0) } ?? expected?.payload
         if let type {
+            if let field = index.textForwards.first(where: { $0.item.enumOwner == type.name && $0.item.name == name }) {
+                guard inMainActorMethod else { throw error(id, "property access requires a @MainActor context") }
+                body.code.append(.call(index.functions.count + field.getter))
+                let result = allocate(.optional(.string))
+                pop(result)
+                return try acceptOwned(result, at: id)
+            }
             if case .object(let owner) = type, let entry = index.classes[owner],
                let getter = entry.instances[name] {
                 try checkIsolation(entry, at: id)

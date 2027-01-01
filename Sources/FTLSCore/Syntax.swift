@@ -440,6 +440,38 @@ public struct ActorNamespace: Codable, Equatable, Sendable {
 }
 
 public struct FileTree: Sendable {
+    /// The two accessors must forward to the same qualified property.
+    /// A forwarding setter transfers the owned input without modifying it.
+    public struct TextForward: Sendable, Equatable {
+        public let owner: String
+        public let name: String
+        public let offset: Int
+        public let module: String?
+        public let sourceOwner: String
+        public let sourceName: String
+    }
+    public private(set) var textForwards: [TextForward] = []
+
+    public mutating func recordTextForward(_ tokens: [String], owner: String, at offset: Int) throws {
+        func invalid() -> CompilerDiagnostic { file.error(offset, "expected an isolated String? get/set forwarding property") }
+        guard tokens.starts(with: ["@", "MainActor", "public", "static", "var"]), tokens.count > 12,
+              tokens[6..<12].elementsEqual([":", "String", "?", "{", "get", "{"]) else {
+            guard tokens.count >= 2 else { throw invalid() }
+            throw file.error(offset, "unsupported member attribute '@\(tokens[1])'")
+        }
+        guard let end = tokens.firstIndex(of: "}") else { throw invalid() }
+        let start = tokens[12] == "return" ? 13 : 12
+        guard end == start + 3 || end == start + 5 else { throw invalid() }
+        let path = Array(tokens[start..<end])
+        guard path[1] == ".", path[path.count - 2] == ".",
+              tokens[(end + 1)...].elementsEqual(["set", "{"] + path + ["=", "newValue", "}", "}"]),
+              path.first != "newValue" else { throw invalid() }
+        textForwards.append(TextForward(owner: owner, name: tokens[5], offset: offset,
+                                        module: path.count == 5 ? path[0] : nil,
+                                        sourceOwner: path[path.count - 3], sourceName: path.last!))
+        needsValues = true
+    }
+
     public private(set) var actorNamespaces: [ActorNamespace] = []
     public private(set) var actorNamespaceAttributes: Set<Int> = []
 
@@ -659,7 +691,8 @@ public struct FileTree: Sendable {
     public mutating func recordNamespace(_ name: String, from first: Int) {
         if functions[first...].contains(where: {
             $0.owner == name && $0.isPublic && ($0.kind == .typeMethod || storedGetterOffsets.contains($0.offset))
-        }) || staticProperties.contains(where: { $0.owner == name && $0.isPublic }) {
+        }) || staticProperties.contains(where: { $0.owner == name && $0.isPublic })
+            || textForwards.contains(where: { $0.owner == name }) {
             publicNamespaces.insert(name)
         }
     }

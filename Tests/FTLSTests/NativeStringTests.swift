@@ -381,6 +381,126 @@ func splitKeepsSubstringElements(_ mode: Configuration.TypeChecking) throws {
 }
 
 @Test(arguments: [Configuration.TypeChecking.fast, .compatible])
+func isolatedTextForward(_ checking: Configuration.TypeChecking) throws {
+    let source = """
+        import Facade
+        public enum Relay {
+            @MainActor public static var current: String? {
+                get { Mailbox.text }
+                set { Mailbox.text = newValue }
+            }
+        }
+        """
+    let definition = """
+        @MainActor public enum Mailbox {
+            public static var text: String? {
+                get { nil }
+                set {}
+            }
+        }
+        """
+    typealias Action = StockModuleGraph.Action
+    func action(_ name: String, _ files: [String], _ inputs: [String], configuration: String = "linux") -> Action {
+        Action(name: name, output: "bin/" + name + ".swiftmodule", configuration: configuration,
+               target: "aarch64-unknown-linux-gnu", swiftVersion: 5, sources: files, moduleInputs: inputs)
+    }
+    let target = Target.arm64(.linux)
+    let config = Configuration(typeChecking: checking)
+    func compile(_ code: String, supplier: String, exported: String = "@_exported import Backend",
+                 edges: [String] = ["bin/Backend.swiftmodule"], configuration: String = "linux",
+                 second: String = "public struct Other {}", omit: Bool = false, sibling: String? = nil,
+                 unrelated: Bool = false) throws -> (ModuleInterface, String) {
+        let file = SourceFile(name: "Relay.swift", source: code)
+        var inputs = [file]
+        if let sibling { inputs.append(SourceFile(name: "Sibling.swift", source: sibling)) }
+        let entry = action("Kit", inputs.map(\.name), ["bin/Facade.swiftmodule"])
+        let facade = action("Facade", ["Exports.swift"], edges)
+        let backend = action("Backend", ["Mailbox.swift", "Other.swift"], [], configuration: configuration)
+        var producers = [facade, backend]
+        var dependencies = inputs + [SourceFile(name: "Exports.swift", source: exported),
+                                     SourceFile(name: "Mailbox.swift", source: supplier)]
+        if !omit { dependencies.append(SourceFile(name: "Other.swift", source: second)) }
+        if unrelated {
+            producers.append(action("Unused", ["Unused.swift"], []))
+            dependencies.append(SourceFile(name: "Unused.swift", source: "public struct Unexpected {}"))
+        }
+        let graph = StockModuleGraph(consumer: entry, producers: producers, files: dependencies)
+        let module = NativeModule("Kit", runtime: true, swiftVersion: 5, stockGraph: graph)
+        var session = Compiler(configuration: config, module: module).makeSession()
+        for input in inputs { session.update(input) }
+        let image = try session.compile(to: target)
+        let current = session.moduleInterface
+        return (try #require(current), String(decoding: image.bytes, as: UTF8.self))
+    }
+    let (api, symbols) = try compile(source, supplier: definition)
+    #expect(api.version == 143)
+    let header = try api.swiftDeclarations()
+    #expect(header.contains("@_Concurrency.MainActor public static var `current`: Swift.String? { get set }"))
+    let stem = "$s3Kit5RelayO7currentSSSgv"
+    for suffix in ["gZ", "sZ", "MZ", "pZMV"] { #expect(symbols.contains(stem + suffix + "\0")) }
+    for suffix in ["gZ", "sZ"] { #expect(symbols.contains("$s7Backend7MailboxO4textSSSgv" + suffix + "\0")) }
+    #expect(!symbols.contains("$s6Facade"))
+    let json = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for bad in [json.replacingOccurrences(of: "\"version\":143", with: "\"version\":142"),
+                json.replacingOccurrences(of: "\"mainActor\":true", with: "\"mainActor\":false"),
+                json.replacingOccurrences(of: "SSSgvgZ", with: "SSSgvsZ")] {
+        let broken = try JSONDecoder().decode(ModuleInterface.self, from: Data(bad.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try broken.swiftDeclarations() }
+    }
+    #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: definition, omit: true) }
+    #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: definition, configuration: "macOS") }
+    #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: definition, edges: ["wrong/Backend.swiftmodule"]) }
+    #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: definition, exported: "import Backend") }
+    #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: definition, unrelated: true) }
+    for other in ["extension Mailbox {}", "public typealias String = Int", "public enum MainActor {}"] {
+        #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: definition, second: other) }
+    }
+    for edges in [["bin/Backend.swiftmodule", "other/Backend.swiftmodule"],
+                  ["bin/Backend.swiftmodule", "bin/Backend.swiftmodule"]] {
+        #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: definition, edges: edges) }
+    }
+    let actor = """
+        @MainActor public final class User {
+            public var counter = 0
+            public init() {}
+            public func empty() -> Bool { Relay.current == nil }
+            public func write(_ value: String) { Relay.current = value }
+            public func repeatValue() { Relay.current = Relay.current }
+            public func reset() { Relay.current = nil }
+        }
+        """
+    let otherFile = #"public func title(_ i: Int) -> String { "Mailbox \(i)" } // Mailbox"#
+    _ = try compile(source, supplier: definition, second: otherFile, sibling: actor)
+    let ordinary = actor.replacingOccurrences(of: "@MainActor ", with: "")
+    for sibling in [ordinary, "public enum Mailbox {}", "public final class Mailbox { public init() {} }",
+                    "public func peek() -> Bool { Relay.current == nil }",
+                    "public func clear() { Relay.current = nil }"] {
+        #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: definition, sibling: sibling) }
+    }
+    for token in ["@MainActor", "public static", "set {}", "?"] {
+        let invalid = definition.replacingOccurrences(of: token, with: "")
+        #expect(throws: CompilerDiagnostic.self) { try compile(source, supplier: invalid) }
+    }
+    for (token, replacement) in [("@MainActor", ""), ("= newValue", "= nil"), ("set { Mailbox", "set { Unknown"),
+                                 ("String?", "String"), ("import Facade", ""), ("text = ", "other = ")] {
+        let invalid = source.replacingOccurrences(of: token, with: replacement)
+        #expect(throws: CompilerDiagnostic.self) { try compile(invalid, supplier: definition) }
+    }
+    let client = Compiler(configuration: config, module: NativeModule("Use", dependencies: [api], runtime: true))
+    let forward = source.replacingOccurrences(of: "import Facade", with: "import Kit")
+        .replacingOccurrences(of: "enum Relay", with: "enum Output")
+        .replacingOccurrences(of: "Mailbox.text", with: "Kit.Relay.current")
+    _ = try client.compile(forward, to: target)
+    _ = try client.compile("import Kit\n" + actor, to: target)
+    _ = try client.compile("import Kit\n" + actor.replacingOccurrences(of: "Relay.", with: "Kit.Relay."), to: target)
+    #expect(throws: CompilerDiagnostic.self) { try client.compile("import Kit\n" + ordinary, to: target) }
+    #expect(throws: CompilerDiagnostic.self) { try client.compile(actor, to: target) }
+    for body in ["public func read() -> String? { Relay.current }", "public func reset() { Relay.current = nil }"] {
+        #expect(throws: CompilerDiagnostic.self) { try client.compile("import Kit\n" + body, to: target) }
+    }
+}
+
+@Test(arguments: [Configuration.TypeChecking.fast, .compatible])
 func internalRecordMethodsAcrossFiles(_ mode: Configuration.TypeChecking) throws {
     let compiler = Compiler(configuration: .init(typeChecking: mode), module: NativeModule("Tokens", runtime: true))
     let record = """

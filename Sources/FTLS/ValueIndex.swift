@@ -199,6 +199,14 @@ struct ValueIndex: Sendable {
     private(set) var integerInitializers: [String: Int] = [:]
     private(set) var wordRecords: [String: WordRecord] = [:]
     private(set) var describedRecords: [String: DescribedPOD] = [:]
+    struct TextForward {
+        let source: String
+        let item: ModuleInterface.Export
+        let target: String
+        let getter: Int
+    }
+    private(set) var textForwards: [TextForward] = []
+    private var stockImports: Set<String> = []
     private(set) var pairEnums: [String: EnumDescriptor.PairCase] = [:]
     private(set) var stringCases: [String: EnumDescriptor.StringCases] = [:]
     private(set) var records: [String: (FileTree, Record)] = [:]
@@ -567,6 +575,15 @@ struct ValueIndex: Sendable {
         }
         let protocols = Dictionary(uniqueKeysWithValues: trees.flatMap(\.protocols).map { ($0.name, $0) })
         let operationsStart = imports.count
+        if let module, let graph = module.stockGraph {
+            try graph.validate(module, trees: trees, target: target)
+        }
+        if let tree = trees.first(where: { !$0.textForwards.isEmpty }) {
+            guard runtime, target == .arm64(.linux), let module, !module.enumBodies else {
+                throw tree.file.error(tree.textForwards[0].offset, "isolated text properties require the Linux ARM64 runtime")
+            }
+            try indexTextForwards(trees, module, protocols: protocols)
+        }
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             try indexClassEntries(trees, module)
             for tree in trees {
@@ -812,6 +829,7 @@ struct ValueIndex: Sendable {
                 // Linux Swift 6 ships Synchronization in the toolchain.
                 // It is visible to named modules, with no callable API in
                 // this profile. Type lookup and calls still fail closed.
+                if matches.isEmpty, stockImports.contains(name) { continue }
                 if matches.isEmpty, name == "Synchronization", module != nil, target == .arm64(.linux) {
                     matches.append(ModuleInterface(name: name, platform: .linux, exports: []))
                 }
@@ -858,7 +876,16 @@ struct ValueIndex: Sendable {
                     guard linked.insert(item.symbol).inserted, let signature = item.signature(on: dependency.platform) else {
                         throw tree.file.error(Int(tree[node].offset), "conflicting import '\(item.symbol)'")
                     }
-                    imports.append(ImportedFunction(module: name, export: item, signature: signature))
+                    var imported = ImportedFunction(module: name, export: item, signature: signature)
+                    if item.isolatedText == true {
+                        let setter = String(item.symbol.dropLast(2)) + "sZ"
+                        guard linked.insert(setter).inserted else {
+                            throw tree.file.error(Int(tree[node].offset), "conflicting property setter")
+                        }
+                        imported.textSetter = imports.count + 1
+                        imports.append(imported)
+                        imports.append(.init(payload: setter, Self.textSetter))
+                    } else { imports.append(imported) }
                 }
             }
         }
@@ -917,6 +944,76 @@ struct ValueIndex: Sendable {
             result[tree.file.name] = available
         }
         return result
+    }
+
+    private static var textSetter: Signature {
+        Signature(parameters: [.bool, .u64, .u64], result: .void, nullableTags: 1)
+    }
+
+    private mutating func indexTextForwards(_ trees: [FileTree], _ module: NativeModule,
+                                            protocols: [String: ProtocolDecl]) throws {
+        var used = Set<String>()
+        for tree in trees where !tree.textForwards.isEmpty {
+            let visible = Set(tree.moduleImports.map(tree.text))
+            let dependencies = module.dependencies.filter { visible.contains($0.name) }
+            for property in tree.textForwards {
+                func failure() -> CompilerDiagnostic {
+                    tree.file.error(property.offset, "expected a unique @MainActor String? get/set property")
+                }
+                let receiver = property.sourceOwner
+                let names = [property.owner, property.name, receiver, property.sourceName] + [property.module].compactMap { $0 }
+                guard names.allSatisfy({ isIdentifier($0) && RootClass.accepts($0) }),
+                      tree.publicNamespaces.contains(property.owner),
+                      resolve("MainActor", file: tree.file.name) == nil, protocols["MainActor"] == nil,
+                      resolve("String", file: tree.file.name) == .string,
+                      !dependencies.contains(where: { $0.declaresType("String") || $0.declaresType("MainActor") }),
+                      let prefix = SwiftSymbol.enumProperty(module: module.name, name: property.owner,
+                                                           property: property.name) else { throw failure() }
+                let base = property.module ?? receiver
+                guard resolve(base, file: tree.file.name) == nil, protocols[base] == nil,
+                      !trees.contains(where: { source in
+                          source.rootClasses.contains { $0.name == base } ||
+                              source.functions.contains { ($0.owner.isEmpty && $0.name == base) ||
+                                  ($0.owner == property.owner && ($0.name == property.name || $0.name == base)) } ||
+                              source.staticProperties.contains {
+                                  $0.owner == property.owner && ($0.name == base || $0.name == property.name)
+                              } ||
+                              source.textForwards.contains { $0.owner == property.owner && $0.name == base }
+                      }) else { throw failure() }
+                var candidates: [String] = []
+                for name in visible where property.module == nil || property.module == name {
+                    if let graph = module.stockGraph, graph.producers.contains(where: { $0.name == name }) {
+                        if let origin = try graph.origin(importing: name, property: property, file: tree.file) {
+                            candidates.append(origin)
+                            stockImports.insert(name)
+                            used.insert(name)
+                            used.insert(origin)
+                        }
+                    }
+                    for dep in dependencies where dep.name == name && dep.declaresType(receiver) {
+                        guard dep.exports.contains(where: {
+                            $0.enumOwner == receiver && $0.name == property.sourceName && $0.isolatedText == true
+                        }) else { throw failure() }
+                        candidates.append(dep.name)
+                    }
+                }
+                guard candidates.count == 1, let origin = candidates.first,
+                      let target = SwiftSymbol.enumProperty(module: origin, name: receiver, property: property.sourceName)
+                else { throw failure() }
+                var item = ModuleInterface.Export(name: property.name, labels: [], parameters: [], result: "String?",
+                                                  symbol: prefix + "SSSgvgZ", enumOwner: property.owner)
+                item.isolatedText = true
+                item.mainActor = true
+                guard let signature = item.signature(on: .linux),
+                      !textForwards.contains(where: { $0.item.qualifiedName == item.qualifiedName }) else { throw failure() }
+                textForwards.append(.init(source: tree.file.name, item: item, target: target + "SSSgv", getter: imports.count))
+                imports.append(.init(payload: item.symbol, signature))
+                imports.append(.init(payload: prefix + "SSSgvsZ", Self.textSetter))
+            }
+        }
+        if let graph = module.stockGraph, Set(graph.producers.map(\.name)) != used {
+            throw SourceFile(name: module.name, source: "").error(0, "unrelated stock producer in graph")
+        }
     }
 
     private mutating func indexClassEntries(_ trees: [FileTree], _ module: NativeModule) throws {
