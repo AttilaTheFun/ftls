@@ -7065,3 +7065,29 @@ SwiftPM passed 357 compiler, ten inventory and 88 differential
 tests. Both parsers agreed on all 175 selected Visor sources.
 Both Bazel tests, the persistent worker, both correctness drivers
 and the two Wasm package checks passed.
+
+### Choose the window from the App entry
+
+In a SwiftUI package, @main chooses the window. A trailing #Preview
+can show a different local view with no required arguments, or
+occupy its own Swift file. FTLS validates the call and checks that
+view without adding records, state slots or actions to the window.
+It never executes a macro. Refuse unsupported traits, bodies,
+companions or additional scenes at the original file and line.
+
+An inactive companion file can test literal os and canImport
+conditions. The README lists the exact Wasm answers and the
+additional conditions accepted in files that still have live code.
+
+Shaker’s Dawn and Dusk controls each produced 388 bytes. The
+Guide fixture with a separate App, screen and preview produced
+644 bytes. Native FTLS and the compiler in Chromium agreed on
+every guest byte and the initial draw. Reordering files, changing
+only a preview or removing it left the window unchanged. A bad
+edit gave its original path and line. Restoring it recovered the
+same bytes. WasmKit replayed fresh and reset instances.
+
+SwiftPM passed 361 compiler, ten inventory and 88 differential
+tests. Both parsers agreed on 175 Visor sources. Both Bazel tests,
+the persistent worker, both correctness drivers, both Wasm package
+checks and the Chromium suite passed.

@@ -21,13 +21,19 @@ public struct ConditionalParser: SourceParser {
     }
 
     func activeSource(_ file: SourceFile) throws -> SourceFile {
-        guard file.source.utf8.contains(35) else { return file }
+        try classifiedSource(file).file
+    }
+
+    /// Record the first condition that cannot justify omitting an entire
+    /// snapshot source. The caller knows whether any declarations survived.
+    func classifiedSource(_ file: SourceFile) throws -> (file: SourceFile, restricted: Int?) {
+        guard file.source.utf8.contains(35) else { return (file, nil) }
         var text = file.source
-        let active = try text.withUTF8 { bytes in
+        return try text.withUTF8 { bytes in
             var scanner = Conditions(config: self, lexer: Lexer(file: file, bytes: bytes))
-            return try scanner.mask()
+            let active = try scanner.mask()
+            return (SourceFile(name: file.name, source: active), scanner.restricted)
         }
-        return SourceFile(name: file.name, source: active)
     }
 }
 
@@ -43,6 +49,7 @@ private struct Conditions: ~Copyable {
     var lexer: Lexer
     var token = Token()
     var branches: [Branch] = []
+    var restricted: Int?
 
     func error(_ message: String) -> CompilerDiagnostic { lexer.file.error(token.offset, message) }
 
@@ -62,8 +69,10 @@ private struct Conditions: ~Copyable {
         }
         guard token.kind == .identifier, !token.newline else { throw error("expected a compilation condition") }
         let name = token.text
+        let start = token.offset
         token = try lexer.next()
         guard try take("(") else {
+            if restricted == nil { restricted = start }
             if name == "true" { return true }
             if name == "false" { return false }
             return config.defines.contains(name)
@@ -73,8 +82,15 @@ private struct Conditions: ~Copyable {
         token = try lexer.next()
         guard try take(")") else { throw error("expected ')'") }
         switch name {
-        case "os": return config.os == argument
-        case "arch": return config.architecture == argument
+        case "os":
+            if restricted == nil, !["WASI", "Linux", "Windows", "macOS", "iOS", "tvOS",
+                                    "watchOS", "visionOS", "Android", "FreeBSD", "OpenBSD"].contains(argument) {
+                restricted = start
+            }
+            return config.os == argument
+        case "arch":
+            if restricted == nil { restricted = start }
+            return config.architecture == argument
         case "canImport": return config.modules.contains(argument)
         default: throw error("unsupported compilation condition '\(name)'")
         }

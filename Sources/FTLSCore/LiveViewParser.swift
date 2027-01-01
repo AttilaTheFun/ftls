@@ -28,10 +28,11 @@ public struct LiveViewParser: SourceParser {
     public static func packageSnapshot(_ files: [SourceFile], modules: [String: Set<String>]) throws -> FileTree {
         var entry: (file: SourceFile, app: LiveApp)?
         var screen: SourceFile?
+        var previews = [LivePreview]()
         let conditions = ConditionalParser(os: "WASI", architecture: "wasm32",
                                            modules: Set(modules.keys).union(["SwiftUI"]), defines: ["SWIFT_PACKAGE"])
         for input in files {
-            let file = try conditions.activeSource(input)
+            let (file, restricted) = try conditions.classifiedSource(input)
             var source = file.source
             guard source.utf8.count < UInt32.max else { throw file.error(0, "source exceeds 32-bit offset limit") }
             if files.count == 1 {
@@ -40,13 +41,25 @@ public struct LiveViewParser: SourceParser {
             }
             try source.withUTF8 { bytes in
                 var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
-                _ = try parser.liveImports(modules)
-                if let app = try parser.liveApp(snapshot: true) {
-                    guard entry == nil else { throw file.error(app.name.offset, "duplicate @main App") }
-                    try parser.matchingPreview(of: app)
-                    guard parser.token.kind == .end else { throw parser.error("expected a separate App entry file") }
-                    entry = (file, app)
+                _ = try parser.liveImports(modules, allowEmpty: true)
+                if parser.token.kind == .end {
+                    if let restricted {
+                        throw input.error(restricted, "a skipped source can only test literal os and canImport conditions")
+                    }
+                    return
+                }
+                let app = try parser.liveApp(snapshot: true)
+                if parser.token.text == "#" || (app != nil && parser.token.kind == .end) {
+                    if let app {
+                        guard entry == nil else { throw file.error(app.name.offset, "duplicate @main App") }
+                        entry = (file, app)
+                    }
+                    if let preview = try parser.packagePreview() { previews.append(preview) }
+                    guard parser.token.kind == .end else { throw parser.error("unexpected declaration after preview") }
                 } else {
+                    if app != nil && !["struct", "enum", "extension"].contains(parser.token.text) {
+                        throw parser.error("expected a screen or preview after the App")
+                    }
                     guard screen == nil else { throw parser.error("expected one snapshot screen") }
                     screen = file
                 }
@@ -60,13 +73,15 @@ public struct LiveViewParser: SourceParser {
             var parser = Parser(lexer: Lexer(file: screen, bytes: bytes), tree: FileTree(file: screen))
             parser.builderClosures = true
             parser.tree.needsValues = true
-            try parser.liveScreen(shared: true, snapshot: true, entry: entry, modules: modules, requiresEntry: true)
+            try parser.liveScreen(shared: true, snapshot: true, entry: entry, modules: modules,
+                                  requiresEntry: true, previews: previews)
             parser.tree.directives = parser.lexer.directives
             return parser.tree
         }
     }
 }
 
+private typealias LivePreview = (file: SourceFile, view: Token)
 private typealias LiveApp = (name: Token, root: Token, navigation: Bool, colorScheme: String?)
 
 extension Parser {
@@ -97,30 +112,36 @@ extension Parser {
         return (app, root, navigation, colorScheme)
     }
 
-    // A package snapshot already presents this exact scene. Support a
-    // SwiftUI preview of that same root, with no other expressions to run.
-    // Other macros and custom preview bodies need separate resolution.
-    fileprivate mutating func matchingPreview(of app: LiveApp) throws {
-        guard try take("#") else { return }
+    // Package previews are fixed syntax. Nothing in this declaration
+    // runs and it never selects a different product entry point.
+    fileprivate mutating func packagePreview() throws -> LivePreview? {
+        guard try take("#") else { return nil }
         guard token.text == "Preview", !token.leadingSpace, !token.newline else {
-            throw error("expected #Preview of the app's root view")
+            throw error("expected #Preview")
         }
         try advance()
+        if try take("(") {
+            guard token.kind == .string, !token.text.utf8.contains(92) else {
+                throw error("expected a plain preview name")
+            }
+            try advance()
+            try require(")")
+        }
         try require("{")
         let navigation = try take("NavigationStack")
-        guard navigation == app.navigation, app.colorScheme == nil else {
-            throw error("expected the same scene as the app's WindowGroup")
-        }
         if navigation { try require("{") }
-        guard token.text == app.root.text else { throw error("expected the app's root view in #Preview") }
-        try expect(app.root.text, "(", ")")
+        let view = try name()
+        try expect("(", ")")
         if navigation { try require("}") }
         try require("}")
         try separator(atTopLevel: true)
+        if token.text == "#" { throw error("expected at most one #Preview in this file") }
+        return (tree.file, view)
     }
 
-    fileprivate mutating func liveImports(_ modules: [String: Set<String>]) throws -> Set<String> {
+    fileprivate mutating func liveImports(_ modules: [String: Set<String>], allowEmpty: Bool = false) throws -> Set<String> {
         try advance()
+        if allowEmpty && token.kind == .end { return [] }
         var swiftUI = false
         var calls = Set<String>()
         while try take("import") {
@@ -141,7 +162,8 @@ extension Parser {
     }
 
     fileprivate mutating func liveScreen(shared: Bool, snapshot: Bool, entry: (file: SourceFile, app: LiveApp)? = nil,
-                                         modules: [String: Set<String>] = [:], requiresEntry: Bool = false) throws {
+                                         modules: [String: Set<String>] = [:], requiresEntry: Bool = false,
+                                         previews: [LivePreview] = []) throws {
         var calls = try liveImports(modules)
         var modifiers: [String: (method: FileTree.LiveView.Modifier, option: Int)] = [:]
         if snapshot { try viewExtensions(&modifiers) }
@@ -293,7 +315,25 @@ extension Parser {
             app = entry.app
         }
         if requiresEntry && app == nil { throw error("expected an @main App in the executable target") }
-        if requiresEntry, entry == nil, let app { try matchingPreview(of: app) }
+        // Build calls in the screen tree even when the preview lives in
+        // another file. Diagnostics for an unknown name stay at its use.
+        var previewCalls: [NodeID] = []
+        if requiresEntry {
+            var companions = previews
+            if let local = try packagePreview() { companions.append(local) }
+            var checked = Set<String>()
+            for preview in companions where preview.view.text != view.text {
+                let name = preview.view.text
+                guard let child = helpers[name], child.kind == .view,
+                      child.parameters.allSatisfy({ tree.children($0).count == 2 }) else {
+                    throw preview.file.error(preview.view.offset, "expected a declared View with no required inputs")
+                }
+                if checked.insert(name).inserted {
+                    let offset = preview.file.name == tree.file.name ? preview.view.offset : Int(tree[child.body].offset)
+                    previewCalls.append(tree.append(.call, at: offset, text: name))
+                }
+            }
+        }
         if token.text == "@" { throw error("expected only one @main App") }
         guard token.kind == .end else { throw error("expected one live screen") }
         if let app {
@@ -320,6 +360,7 @@ extension Parser {
                                      shared: shared, snapshot: snapshot, colorScheme: app?.colorScheme,
                                      modifiers: modifiers, colors: colors, slots: properties)
         live.helpers = helpers
+        live.previewCalls = previewCalls
         live.dimensions = dimensions
         // The mutation is checked as a free function, outside the View's
         // scope. Keep an imported function from bypassing a shadowing member.
@@ -452,9 +493,11 @@ extension Parser {
                                           text: field.text, children: parts))
                 try separator()
             }
-            guard !inputs.isEmpty else { throw error("expected stored inputs on a child view") }
-            tree.records.append(Record(name: key.text, offset: key.offset, fields: inputs,
-                                       equatable: false, hasInitializer: false))
+            // A child with no stored fields needs no record layout.
+            if !inputs.isEmpty {
+                tree.records.append(Record(name: key.text, offset: key.offset, fields: inputs,
+                                           equatable: false, hasInitializer: false))
+            }
         }
         let names = inputs.map { tree.text($0) }
         guard names.count <= 32, Set(names).count == names.count, !names.contains("self") else {

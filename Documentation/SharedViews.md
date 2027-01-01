@@ -29,11 +29,14 @@ For a resolved package, create a `WasmPackageSession` with a
 `.snapshotView` product. The root target must contain an `@main` App.
 It may precede or follow the screen or live in a separate file.
 A package screen may have no state. Its schema then has zero slots.
-The App file can end in a single `#Preview` that constructs the same
-root with the same optional `NavigationStack` as the window. In this
-form the application and preview share a render plan. Preview arguments,
-additional expressions, a preferred color scheme on the window with a
-preview, and other macros are unsupported.
+Each file can end in one `#Preview` with an optional plain name.
+It may also appear in its own file. It must construct a local view
+without arguments, optionally inside a `NavigationStack`. Only the
+App's WindowGroup selects the displayed screen. FTLS checks a
+preview-only view without adding its records or actions to the
+window. Traits, multiple expressions and macro expansion are
+unsupported. See the [package rules](../README.md) for the
+conditions that can exclude a companion file.
 
 The screen can import a direct library dependency and call a public
 unary helper in a scalar button action,
