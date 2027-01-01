@@ -90,12 +90,21 @@ func checkWorker() throws {
     // Compile the same unmodified function with official Swift as an oracle.
     try run(["swiftc", "-j", "1", "Radius.swift", test.appendingPathComponent("Reference.swift").path,
              "-o", "reference"] + hostLink, in: work)
+    // Keep the native FTLS objects separate from the WASI compiler. The
+    // optional Shaker SDK comparison below reuses the native objects.
+    let native = ["swiftc", "-parse-as-library", "-swift-version", "6", "-j", "1", "-I", "."]
+    let host = work.appendingPathComponent("host")
+    try files.createDirectory(at: host, withIntermediateDirectories: false)
+    try buildCompiler(native, in: host)
+    try run(native + [test.appendingPathComponent("NotebookReference.swift").path,
+                      "FTLSCore.o", "FTLS.o", "-o", "notebook-reference"] + hostLink, in: host)
+    try run(["host/notebook-reference", test.appendingPathComponent("Notebook").path], in: work)
+    try files.copyItem(at: test.appendingPathComponent("notebook.cjs"), to: work.appendingPathComponent("notebook.cjs"))
     try run(["node", "test.cjs"], in: work)
     if let shaker = ProcessInfo.processInfo.environment["FTLS_SHAKER_ROOT"] {
         // Optional oracle against the host's actual Swift modules. Nothing
         // from these modules is linked into the compiler or staged site.
         let sources = URL(fileURLWithPath: shaker, isDirectory: true).appendingPathComponent("Sources")
-        let native = ["swiftc", "-parse-as-library", "-swift-version", "6", "-j", "1", "-I", "."]
         var objects: [String] = []
         for module in ["ShakerGeometry", "ShakerMaterials", "ShakerScene", "Physics", "Destruction"] {
             let inputs = try files.contentsOfDirectory(at: sources.appendingPathComponent(module),
@@ -110,11 +119,6 @@ func checkWorker() throws {
                           "-o", "modifier-reference"] + objects + hostLink, in: work)
         try run(["./modifier-reference"], in: work)
 
-        // Keep the native FTLS objects separate from the production-style
-        // executable above and from the cross-compiled WASI modules.
-        let host = work.appendingPathComponent("host")
-        try files.createDirectory(at: host, withIntermediateDirectories: false)
-        try buildCompiler(native, in: host)
         try run(native + [test.appendingPathComponent("NativeReference.swift").path,
                           "FTLSCore.o", "FTLS.o", "-o", "native-reference"] + hostLink, in: host)
         try run(["host/native-reference"], in: work)

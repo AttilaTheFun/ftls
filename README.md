@@ -396,9 +396,12 @@ reports `exceeds the image data budget` for a larger read. A command
 may use `import Reading` and `print(Chapter.heading)` if Reading is
 a direct dependency with no dependencies of its own, imports
 Foundation and supplies the checked static String property in a public
-enum. The linker embeds the selected bytes in the command. The host
-must publish the resulting image and its resources together. Snapshot
-views and standalone library products cannot use these getters yet.
+enum. With that import in the screen file, a SwiftUI snapshot can
+use `Text(Chapter.heading)` or `Text(verbatim: Chapter.heading)`.
+Both display the String verbatim, including Markdown punctuation.
+The snapshot allows 32,768 bytes per label and 49,152 bytes in total.
+The host must publish the resulting image and its resources together.
+Standalone library products cannot export these getters yet.
 
 ### Browser package selection
 
