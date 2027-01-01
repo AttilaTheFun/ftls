@@ -43,9 +43,11 @@ features visible in diagnostics and retain the working guest on a failed edit.
    [Check geometry](Progress.md#check-sdk-geometry-in-package-snapshots)
    through Foundation's CoreGraphics re-export. [Withhold oversized
    products](Progress.md#withhold-only-oversized-products-and-targets)
-   while selecting smaller ones. Next support package dependencies
-   resolved by the host. SDK archive linkage needs separate
-   verification. After host resolution and Shaker's 0.76 draft, select
+   while selecting smaller ones. [Bind source libraries](Progress.md#bind-host-resolved-swift-source-libraries)
+   to a native host's resolution. Next select commands and snapshots from
+   a resolved graph. Verify input digests and stale responses with
+   Shaker before exposing the Worker API. SDK archive linkage needs
+   separate verification. After Shaker's 0.76 draft, select
    a test target independently and execute supported Swift Testing
    assertions in Wasm.
    Retire `TextChecker` once library code can pass String and optional

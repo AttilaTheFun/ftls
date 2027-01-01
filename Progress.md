@@ -7685,3 +7685,44 @@ differential tests. Both correctness drivers, Bazel test suites,
 Wasm package checks, Chromium recovery and WasmKit fresh and reset
 checks passed. The twelve Shaker template products and eleven
 example products gave identical results to the previous build.
+
+### Bind host-resolved Swift source libraries
+
+A native host can select a scalar library and link it against
+host-resolved Swift source packages. Each manifest is read in its
+own package, with Swift tools 6.2 and Swift 6 required. Literal
+HTTPS exact and from requirements are checked against every
+incoming edge. Product roots define visible imports. The host
+approves module membership and each delivery's bytes. FTLS checks
+the grants, revision and digest tokens and retains byte comparisons
+on reuse. No network, manifest execution or compiler fallback.
+
+An isolated SwiftPM mirror supplied versions 1.2.3 and 1.2.4 of
+a library with two exposed roots and one private dependency. The
+app and both manifests stayed unchanged. Native SwiftPM, stock
+Swift WASI and FTLS agreed on −1000, 0 and 232. Results changed
+from −1995, 5 and 469 to −1991, 9 and 473. Chromium and WasmKit ran
+both FTLS images and the restored original. The initial guest was
+241 bytes with no imports. A second build reused all three library
+objects. A stale delivery failed, and each release change invalidated
+all three. A fresh build matched the incremental image exactly.
+
+Stock denied internal access across modules and package access
+across packages. It permitted package access within the dependency.
+FTLS currently refuses package declarations even there. Stock's
+shared module search path made the private transitive module
+importable. FTLS deliberately grants imports of the product roots
+only. The native API supports scalar libraries, with no change to
+the Worker contract or default compiler.
+
+Shaker independently encoded a common input fixture in five orders.
+It matched Swift and Node at 293 bytes, including empty files,
+Unicode and embedded zero bytes. Both hosts rejected the four
+duplicate and alias cases. Digest agreement does not grant access.
+
+SwiftPM passed 422 compiler tests, 11 inventory checks and 90
+differential tests. Both Bazel test suites, both correctness drivers
+and both Wasm package checks passed. The README client type-checked
+against the SwiftPM library. The Worker kept identical results on
+the twelve template products and eleven examples. The Chromium
+offline reopen and recovery tests and WasmKit checks passed.

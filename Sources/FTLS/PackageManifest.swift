@@ -110,7 +110,7 @@ extension WasmPackageSession {
 
 // A fixed-depth grammar for literal names, paths and declarations.
 // There is no general expression or recovery path.
-private struct ManifestReader {
+struct ManifestReader {
     // A package can offer many independent products. Each selection
     // still fits the same bounded graph on both sides of the Worker.
     static let declarationLimit = 32
@@ -142,6 +142,11 @@ private struct ManifestReader {
     let bytes: [UInt8]
     let withheld: [String]
     let resources: [String]?
+    // Only the host-resolved API consumes external edges. A local
+    // selection must never silently drop an external dependency.
+    var resolvePackages = false
+    var requirements = [String: PackageRequirement]()
+    var edges = [String: [Edge]]()
     private(set) var testNames = Set<String>()
     private(set) var withheldTargets = [Withheld]()
     private(set) var withheldProducts = [Withheld]()
@@ -199,8 +204,24 @@ private struct ManifestReader {
         try label("products")
         let exports = try list("products", limit: Self.declarationLimit) { try $0.export() }
         try require(",")
+        if resolvePackages, take("dependencies") {
+            try require(":")
+            let packages = try list("packages", limit: 3) { try $0.packageRequirement() }
+            for package in packages {
+                guard requirements.updateValue(package, forKey: package.identity) == nil else {
+                    throw file.error(package.offset, "duplicate package identity '\(package.identity)'")
+                }
+            }
+            try require(",")
+        }
         try label("targets")
         let modules = try list("targets", limit: Self.declarationLimit) { try $0.module() }
+        if resolvePackages, take(",") {
+            try label("swiftLanguageModes")
+            try require("[")
+            guard take(".v6") else { throw file.error(cursor, "expected Swift 6 language mode") }
+            try require("]")
+        }
         for module in modules where module.role == .test { testNames.insert(module.name) }
         try require(")")
         skip()
@@ -330,7 +351,19 @@ private struct ManifestReader {
             skip()
             if position == 0, take("dependencies") {
                 try require(":")
-                module.dependencies = try list("dependencies") { try $0.literal() }
+                if resolvePackages {
+                    let dependencies = try list("dependencies") { try $0.edge() }
+                    guard Set(dependencies).count == dependencies.count else {
+                        throw file.error(module.offset, "duplicate dependency of '\(module.name)'")
+                    }
+                    edges[module.name] = dependencies
+                    module.dependencies = dependencies.compactMap {
+                        if case .local(let name) = $0 { return name }
+                        return nil
+                    }
+                } else {
+                    module.dependencies = try list("dependencies") { try $0.literal() }
+                }
                 position = 1
             } else if position <= 1, take("path") {
                 try require(":")

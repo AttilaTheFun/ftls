@@ -211,6 +211,85 @@ Files within a module must have distinct basenames. Use `update(_:in:)`
 for an edit. A change in file membership, imports between targets,
 product or root requires a new selection.
 
+### Host-resolved Swift libraries
+
+Use `WasmPackageSession.ResolvedSelection` in a native host to link
+a scalar Swift library against other source packages in memory. The
+host supplies the resolution. FTLS never fetches dependencies, runs
+Package.swift or starts a plugin. The Worker uses the local API and
+cannot yet consume these grants.
+
+1. Create one `SourcePackage` per package, with its lowercase identity,
+   immutable revision, manifest and inventory of Swift paths. Include
+   the SHA-256 of the raw manifest and an input digest for that package.
+2. Issue one `LibraryGrant` per selected dependency from the host's
+   trusted resolution. Use the exact HTTPS URL, pinned stable release,
+   allowed product names and ordered roots. Supply each granted target's
+   direct module names in declaration order and package-relative paths
+   in UTF-8 order. A product edge expands to its roots. Transitive
+   modules remain private.
+3. Construct the selection. Check the returned module list against
+   the host's own selection and revision before reading any files.
+   Deliver exactly those sources grouped by package. Include the
+   same revision and input digest in each delivery.
+4. Compile with the actual compiler and runtime digests. Offer the
+   previous successful build's `dependencies` only within the same
+   authorization. A changed dependency invalidates its consumers.
+   Preserve the installed guest until the new build and the host's
+   final revision and cancellation checks all succeed.
+
+```swift
+import FTLS
+
+func buildLibrary(
+    root: WasmPackageSession.SourcePackage,
+    product: String,
+    libraries: [WasmPackageSession.LibraryGrant],
+    tools: WasmPackageSession.ToolchainDigests,
+    previous: WasmPackageSession.DependencyCache?,
+    load: (WasmPackageSession.ResolvedSelection) throws
+        -> [WasmPackageSession.ResolvedSelection.Delivery]
+) throws -> WasmPackageSession.Build {
+    let request = try WasmPackageSession.ResolvedSelection(
+        root: root, product: product, libraries: libraries)
+    let deliveries = try load(request)
+    return try request.compile(deliveries, toolchain: tools, reusing: previous)
+}
+```
+
+For each package independently, hash the raw manifest with SHA-256.
+Also compute the input SHA-256 over the bytes below. Compute it on
+the trusted snapshot, then verify it again on delivery.
+
+- Start with ASCII `FTLSINPUT`, one byte `0x01` and a little-endian
+  UInt32 record count. Include one `Package.swift` and the selected
+  files, including empty files.
+- Encode each record as four fields in order. Use package identity,
+  relative path, kind (`manifest`, `swift` or `resource`) and contents.
+  Prefix each with its byte count as a little-endian UInt32. Use
+  exact UTF-8 for text and preserve the original file bytes.
+- Reject duplicate and aliased paths across all kinds before hashing.
+  Sort by identity, path and kind using unsigned lexicographic byte
+  comparisons of the original fields without their length prefixes.
+
+FTLS compares supplied tokens and exact source bytes on cache reuse.
+It cannot verify a revision or authenticate a digest. Each package
+gets a virtual directory named after its identity for diagnostics.
+
+This API accepts Swift tools 6.2 manifests in Swift 6 mode with
+literal `.package(url:exact:)` or `.package(url:from:)` dependencies
+and explicit `.product(name:package:)` edges. Use simple HTTPS paths
+and three decimal version components. A `from:` range ends before
+the next major version, including for 0.x. The compiler checks a
+single release against every incoming requirement. It accepts up
+to four packages including the root, 512 KiB of metadata and the
+existing eight-module, 64-file and 128 KiB selected source limits.
+
+Only public scalar functions cross modules. Package-scoped access,
+resources, SDK binaries, macros, executable products and SwiftUI
+snapshots are outside this API. The existing local APIs still cover
+commands, snapshots and resource copies.
+
 ### SDK geometry in package snapshots
 
 The WASI package reader uses the module inventory for the supported
