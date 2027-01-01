@@ -271,9 +271,62 @@ private func refusal(_ text: String, paths: [String] = manifestPaths, line: Int?
     // M6 is already reachable from M7. M8 adds a distinct ninth target.
     let pair = try readPackage(package(#""M7","M6""#), paths: paths)
     #expect(pair.products.first?.targets.map(\.name) == Array(names.prefix(8)))
-    refusal(package(#""M7","M8""#), paths: paths, line: 3, "more than 8 targets in product")
-    // Validate even an unselected library's transitive dependencies.
-    refusal(package(#""M0""#, join: true), paths: paths, line: 4, "more than 8 targets needed")
+    let union = try readPackage(package(#""M7","M8""#), paths: paths)
+    #expect(union.products.isEmpty)
+    #expect(union.withheldTargets.isEmpty)
+    #expect(union.withheldProducts.map(\.name) == ["Pair"])
+    do {
+        _ = try union.selection(package: "tools", product: "Pair", kind: .library)
+        Issue.record("granted nine modules across two roots")
+    } catch let issue as CompilerDiagnostic {
+        #expect(issue.line == 3)
+        #expect(issue.message.contains("more than 8 targets in product 'Pair'"))
+    }
+    let small = try readPackage(package(#""M0""#, join: true), paths: paths)
+    #expect(small.withheldTargets.map(\.name) == ["M8"])
+    #expect(small.withheldTargets.first?.diagnostic.line == 4)
+    #expect(small.withheldProducts.isEmpty)
+    let selected = try small.selection(package: "tools", product: "Pair", kind: .library)
+    #expect(selected.targets.flatMap(\.paths) == [paths[0]])
+}
+
+@Test func withheldClosuresStillCheckAllEdges() throws {
+    let names = (0..<32).map { "M\($0)" }
+    let paths = names.map { "Sources/\($0)/Value.swift" }
+    func package(_ last: String = "", extra: String = "") -> String {
+        let targets = names.enumerated().map { i, name in
+            let edge = i == 0 ? last : ", dependencies: [\"M\(i-1)\"]"
+            return ".target(name: \"\(name)\"\(edge))"
+        }
+        return """
+        // swift-tools-version: 6.2
+        import PackageDescription
+        let package = Package(name: "Shelf", products: [
+            .library(name: "Large", targets: ["M31"\(extra)]),
+            .library(name: "Small", targets: ["M7"]),
+            .library(name: "AlsoLarge", targets: ["M0", "M8"])
+        ], targets: [\(targets.reversed().joined(separator: ","))])
+        """
+    }
+    let manifest = try readPackage(package(), paths: paths)
+    #expect(manifest.products.map(\.name) == ["Small"])
+    #expect(manifest.withheldProducts.map(\.name) == ["Large", "AlsoLarge"])
+    #expect(manifest.withheldTargets.map(\.name) == Array(names.dropFirst(8).reversed()))
+    for (product, root) in [("Large", "M31"), ("AlsoLarge", "M8")] {
+        do {
+            _ = try manifest.selection(package: "tools", product: product, kind: .library)
+            Issue.record("granted \(product)")
+        } catch let issue as CompilerDiagnostic {
+            #expect(issue.file == "Example/Package.swift")
+            #expect(issue.message.contains("'\(product)' needs '\(root)'"))
+        }
+    }
+    let granted = try manifest.selection(package: "tools", product: "Small", kind: .library)
+    #expect(granted.targets.flatMap(\.paths) == Array(paths.prefix(8)))
+    refusal(package(#", dependencies: ["Gone"]"#), paths: paths, "Gone")
+    refusal(package(#", dependencies: ["M31"]"#), paths: paths, "cyclic")
+    refusal(package(extra: #", "Missing""#), paths: paths, "Missing")
+    refusal(package().replacingOccurrences(of: "AlsoLarge", with: "Large"), paths: paths, "duplicate product")
 }
 
 private func platforms(_ minimums: String) -> String {

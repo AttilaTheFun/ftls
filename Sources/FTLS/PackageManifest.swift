@@ -26,8 +26,17 @@ extension WasmPackageSession {
             public let resources: [Copy]
         }
 
+        /// Metadata only. A withheld declaration never grants source or resource reads.
+        public struct Withheld: Sendable {
+            public let name: String
+            public let diagnostic: CompilerDiagnostic
+        }
+
         public let name: String
+        /// Selectable products in declaration order.
         public let products: [Item]
+        public let withheldTargets: [Withheld]
+        public let withheldProducts: [Withheld]
         private let testNames: Set<String>
         public let platforms: [Platform]
         /// All Swift files outside every declared target, including exclusions.
@@ -70,6 +79,8 @@ extension WasmPackageSession {
             self.name = name
             self.platforms = platforms
             products = items
+            withheldTargets = reader.withheldTargets
+            withheldProducts = reader.withheldProducts
             testNames = reader.testNames
         }
 
@@ -77,6 +88,9 @@ extension WasmPackageSession {
         /// name. Choose a command or SwiftUI preview for an executable.
         /// Its source and entry point are still checked by the compiler.
         public func selection(package: String, product: String, kind: Product.Kind) throws -> Selection {
+            if let withheld = withheldProducts.first(where: { $0.name.utf8.elementsEqual(product.utf8) }) {
+                throw withheld.diagnostic
+            }
             if testNames.contains(product), !products.contains(where: { $0.name == product }) {
                 throw SourceFile(name: "Package.swift", source: "").error(
                     0, "'\(product)' is a test target. FTLS cannot run tests yet")
@@ -102,6 +116,7 @@ private struct ManifestReader {
     static let declarationLimit = 32
     typealias Selection = WasmPackageSession.Selection
     typealias Item = WasmPackageSession.Manifest.Item
+    typealias Withheld = WasmPackageSession.Manifest.Withheld
     typealias Platform = WasmPackageSession.Manifest.Platform
     enum Role { case library, executable, test }
     struct Module {
@@ -128,6 +143,8 @@ private struct ManifestReader {
     let withheld: [String]
     let resources: [String]?
     private(set) var testNames = Set<String>()
+    private(set) var withheldTargets = [Withheld]()
+    private(set) var withheldProducts = [Withheld]()
     var cursor = 0
 
     mutating func read(paths: [String]) throws -> (String, [Platform], [Item], [String], [String]) {
@@ -486,7 +503,7 @@ private struct ManifestReader {
         return (graph, paths.filter { claimed[$0] == nil }.sorted(), unclaimed)
     }
 
-    func resolve(_ modules: [Module], _ exports: [Export], _ graph: [String: Module]) throws -> [Item] {
+    mutating func resolve(_ modules: [Module], _ exports: [Export], _ graph: [String: Module]) throws -> [Item] {
         // Check each declaration where it occurs, even if an earlier root
         // reaches it first.
         for module in modules {
@@ -495,30 +512,44 @@ private struct ManifestReader {
             }
         }
 
-        // Bound recursion by the selected graph size. Validate every
-        // dependency closure, including tests and unselected targets.
+        // Check every edge even after crossing the selection limit. An
+        // explicit stack bounds work by the manifest's declarations and
+        // edges without recursing through a potentially deep unused chain.
         var closures = [String: [Selection.Target]]()
+        enum Visit {
+            case enter(String, from: Int)
+            case leave(Module)
+        }
         for root in modules {
             var active = Set<String>(), done = Set<String>()
             var result = [Selection.Target]()
-            func visit(_ name: String, from at: Int) throws {
-                // An executable is importable directly by a test. This
-                // does not grant that permission to the test's libraries.
-                guard let module = graph[name], name == root.name || module.role == .library ||
-                        (root.role == .test && active.count == 1 && module.role == .executable) else {
-                    throw file.error(at, "expected a local library dependency '\(name)'")
+            var pending = [Visit.enter(root.name, from: root.offset)]
+            while let next = pending.popLast() {
+                switch next {
+                case .leave(let module):
+                    active.remove(module.name)
+                    done.insert(module.name)
+                    result.append(.init(name: module.name, dependencies: module.dependencies, paths: module.paths))
+                case .enter(let name, let at):
+                    // Only a test may directly import an executable. Check
+                    // each edge even if we visited the destination before.
+                    guard let module = graph[name], name == root.name || module.role == .library ||
+                            (root.role == .test && active.count == 1 && module.role == .executable) else {
+                        throw file.error(at, "expected a local library dependency '\(name)'")
+                    }
+                    if done.contains(name) { continue }
+                    guard active.insert(name).inserted else { throw file.error(at, "cyclic dependency on '\(name)'") }
+                    pending.append(.leave(module))
+                    for edge in module.dependencies.reversed() {
+                        pending.append(.enter(edge, from: module.offset))
+                    }
                 }
-                if done.contains(name) { return }
-                guard active.insert(name).inserted else { throw file.error(at, "cyclic dependency on '\(name)'") }
-                guard active.count + done.count <= Selection.targetLimit else {
-                    throw file.error(at, "more than \(Selection.targetLimit) targets needed by '\(root.name)'")
-                }
-                for edge in module.dependencies { try visit(edge, from: module.offset) }
-                active.remove(name)
-                done.insert(name)
-                result.append(.init(name: name, dependencies: module.dependencies, paths: module.paths))
             }
-            try visit(root.name, from: root.offset)
+            if result.count > Selection.targetLimit {
+                let issue = file.error(root.offset, "more than \(Selection.targetLimit) targets needed by '\(root.name)'")
+                withheldTargets.append(Withheld(name: root.name, diagnostic: issue))
+                continue
+            }
             do { closures[root.name] = try Selection.checkedTargets(result, root: root.name) }
             catch let diagnostic as CompilerDiagnostic { throw file.error(root.offset, diagnostic.message) }
         }
@@ -531,20 +562,30 @@ private struct ManifestReader {
             }
             var seen = Set<String>()
             var targets = [Selection.Target]()
+            var unavailable: CompilerDiagnostic?
             for root in product.roots {
-                guard let role = graph[root]?.role, let closure = closures[root],
+                guard let role = graph[root]?.role,
                       role == (product.kind == .library ? .library : .executable),
                       role == .library || claimed.insert(root).inserted else {
                     let path = graph[root]?.path ?? "unknown"
                     throw file.error(product.offset,
                         "target '\(root)' at '\(path)' does not match product '\(product.name)'")
                 }
+                guard let closure = closures[root] else {
+                    unavailable = unavailable ?? file.error(product.offset,
+                        "product '\(product.name)' needs '\(root)', which requires more than \(Selection.targetLimit) targets")
+                    continue
+                }
                 for target in closure where seen.insert(target.name).inserted {
-                    guard seen.count <= Selection.targetLimit else {
-                        throw file.error(product.offset, "more than \(Selection.targetLimit) targets in product '\(product.name)'")
-                    }
                     targets.append(target)
                 }
+            }
+            if targets.count > Selection.targetLimit && unavailable == nil {
+                unavailable = file.error(product.offset, "more than \(Selection.targetLimit) targets in product '\(product.name)'")
+            }
+            if let unavailable {
+                withheldProducts.append(Withheld(name: product.name, diagnostic: unavailable))
+                continue
             }
             let resources = targets.flatMap { graph[$0.name]!.copies }.sorted(by: WasmPackageSession.Copy.ordered)
             products.append(Item(name: product.name, kind: product.kind, roots: product.roots,

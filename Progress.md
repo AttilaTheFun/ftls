@@ -7656,3 +7656,32 @@ Wasm package checks passed. Chromium ran the offline reopen and
 recovery checks. All eight example diagnostics from the selected
 graphs matched native FTLS. Rechecking the three sibling executables
 gave the same bytes as before and refused stale selections before reads.
+
+### Withhold only oversized products and targets
+
+A manifest can describe up to 32 targets. An individual selection
+still includes at most eight. Manifest.withheldTargets and
+Manifest.withheldProducts name declarations that need more modules.
+A product with several roots can exceed the limit even when its
+roots fit separately. Selection fails at the product before granting
+any sources or resources. The compiler still checks invalid edges,
+ownership, duplicate names and cycles throughout the graph. An explicit
+stack avoids recursing through long chains of unselected targets.
+
+Stock SwiftPM built a package with 32 modules in a chain and four
+products. The previous FTLS Worker refused even the eight-module
+product. In native FTLS the one-module and eight-module products
+matched the stock client on −1000, 0 and 232. The nine-module and
+32-module products stayed withheld.
+
+Chromium read 16 of 64 files for the eight-module product and
+two for the leaf. Both images matched native FTLS and their outputs
+matched SwiftPM. Neither oversized request read any sources, even
+with a previous selection. Returning to the eight-module product
+reproduced the same 962 bytes.
+
+SwiftPM passed 415 compiler tests, 11 inventory checks and 90
+differential tests. Both correctness drivers, Bazel test suites,
+Wasm package checks, Chromium recovery and WasmKit fresh and reset
+checks passed. The twelve Shaker template products and eleven
+example products gave identical results to the previous build.

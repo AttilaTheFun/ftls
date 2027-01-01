@@ -783,6 +783,24 @@ struct Scoreboard: View {
                     return [{path:paths[0],source:"public func value() -> Int32 { 31 }"}];
                 });
                 check(end.value() === 31);
+                // The 32-module product is withheld. The independent read
+                // grant for its leaf still works, even after stale delivery.
+                let chain = shelf.manifest;
+                for (let i = 1; i < names.length; ++i) {
+                    chain = chain.replace('.target(name:"'+names[i]+'")',
+                        '.target(name:"'+names[i]+'", dependencies:["'+names[i-1]+'"])');
+                }
+                const large = {...shelf, manifest:chain};
+                let reads = 0;
+                const blocked = await refuse(compiler.compileProduct(large, last, () => { reads++; return []; }));
+                check(!reads && blocked.includes("M31") && blocked.includes("more than 8 targets"), blocked);
+                const small = {...large, product:"M0"};
+                const leaf = await module(small, await describe(small), paths => {
+                    ++reads;
+                    check(paths.length === 1 && paths[0] === shelf.paths[0]);
+                    return [{path:paths[0],source:"public func value() -> Int32 { 19 }"}];
+                });
+                check(reads === 1 && leaf.value() === 19);
                 tap(await module(project, selection, files), 8n, 9n);
                 const targets = "platforms: [.macOS(.v14), .iOS(.v17)], products:";
                 const app = {...project, manifest:manifest.replace("products:", targets)};
