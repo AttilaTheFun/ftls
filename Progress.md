@@ -7257,3 +7257,22 @@ executables and the library select ProjectLibrary/Message.txt.
 
 The isolated package suite passed 48 tests. This step handles literal
 copies only. It does not process or localize resources.
+
+### Bind resources to compiled products
+
+The native selection and Worker now accept the selected files' exact
+bytes. Resource contents participate in dependency reuse. A successful
+build returns the image and its resources together. Changed selections
+are rejected before the deferred loader runs.
+
+In Chromium, four Notebook products reached source compilation
+with a checked copy of ProjectLibrary/Message.txt. The combined app
+and both library selections stopped at Greeting.swift line 3. The
+combined command stopped at main.swift line 4 on the imported String
+property. Standalone MyApp and MyCLI still matched the reference
+guest bytes. No host filesystem is exposed to a guest.
+
+The two changes passed 382 compiler, eleven inventory and 89
+differential tests, Bazel tests, the persistent worker, both correctness
+drivers and both package checks. Chromium checked edited resources,
+rejected mismatches and recovery. WasmKit checked both screen revisions.

@@ -126,12 +126,17 @@ extension WasmPackageSession {
         /// A new selection is required to add, remove or move a file.
         public func makeSession(sources: [SourceFile], matching expected: Self? = nil,
                                 configuration: Configuration = .init()) throws -> WasmPackageSession {
+            try makeSession(sources: sources, resources: [], matching: expected, configuration: configuration)
+        }
+
+        /// The host checks the snapshot identity before loading and before
+        /// publishing. A resource edit requires binding a new session.
+        public func makeSession(sources: [SourceFile], resources: [ResourceInput], matching expected: Self? = nil,
+                                configuration: Configuration = .init()) throws -> WasmPackageSession {
             if let expected, expected != self {
                 throw Self.invalid("package selections disagree")
             }
-            if let copy = resources.first {
-                throw Self.invalid("target '\(copy.target)' needs copied resource bytes for '\(copy.path)'")
-            }
+            let bundled = try bind(resources)
             let paths = targets.flatMap(\.paths)
             guard sources.count == paths.count else {
                 throw Self.invalid("expected exactly \(paths.count) selected Swift files")
@@ -158,12 +163,13 @@ extension WasmPackageSession {
             }
             var session = try WasmPackageSession(product: product, targets: units, configuration: configuration)
             session.selectedSizes = inputs.mapValues { $0.source.utf8.count }
+            session.resources = bundled
             return session
         }
 
         static let byteLimit = 128 * 1024
 
-        private static func invalid(_ message: String) -> CompilerDiagnostic {
+        static func invalid(_ message: String) -> CompilerDiagnostic {
             SourceFile(name: "<selection>", source: "").error(0, message)
         }
 

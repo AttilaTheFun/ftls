@@ -1,6 +1,31 @@
 import FTLSCore
 
 extension WasmPackageSession {
+    /// A file from the same immutable snapshot as the selected Swift sources.
+    /// The host supplies its original project-relative name and exact bytes.
+    public struct ResourceInput: Sendable {
+        public let target: String
+        public let path: String
+        public let bytes: [UInt8]
+
+        public init(target: String, path: String, bytes: [UInt8]) {
+            self.target = target
+            self.path = path
+            self.bytes = bytes
+        }
+    }
+
+    /// Host-owned companion data. A guest gains no filesystem access.
+    public struct BundledResource: Sendable, Equatable {
+        public let package: String
+        public let copy: Copy
+        public let bytes: [UInt8]
+
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.package.utf8.elementsEqual(rhs.package.utf8) && lhs.copy == rhs.copy && lhs.bytes == rhs.bytes
+        }
+    }
+
     /// A single file discovered by a literal .copy rule. The root and path
     /// are project relative. The destination is relative to this target's
     /// bundle. The package identity belongs to the enclosing selection.
@@ -19,6 +44,37 @@ extension WasmPackageSession {
             if lhs.target != rhs.target { return lhs.target.utf8.lexicographicallyPrecedes(rhs.target.utf8) }
             return lhs.destination.utf8.lexicographicallyPrecedes(rhs.destination.utf8)
         }
+    }
+}
+
+extension WasmPackageSession.Selection {
+    func bind(_ inputs: [WasmPackageSession.ResourceInput]) throws -> [WasmPackageSession.BundledResource] {
+        let limit = 2 * 1024 * 1024
+        guard inputs.count <= 128 else { throw Self.invalid("expected at most 128 resource files") }
+        // The manifest checks ownership across all targets, so an original
+        // path uniquely identifies a copy. Also compare the exact spelling
+        // and the target before granting any file.
+        var remaining = limit
+        var supplied = [String: WasmPackageSession.ResourceInput]()
+        for input in inputs {
+            guard input.bytes.count <= limit else { throw Self.invalid("resource file exceeds 2 MiB") }
+            guard input.bytes.count <= remaining else { throw Self.invalid("resources exceed 2 MiB in total") }
+            remaining -= input.bytes.count
+            guard input.path.utf8.count <= 1024, input.target.utf8.count <= 128,
+                  supplied.updateValue(input, forKey: input.path) == nil else {
+                throw Self.invalid("duplicate or oversized resource name")
+            }
+        }
+        let result = try resources.map { copy in
+            guard let input = supplied.removeValue(forKey: copy.path),
+                  copy.target.utf8.elementsEqual(input.target.utf8),
+                  copy.path.utf8.elementsEqual(input.path.utf8) else {
+                throw Self.invalid("target '\(copy.target)' needs copied resource bytes for '\(copy.path)'")
+            }
+            return WasmPackageSession.BundledResource(package: product.package, copy: copy, bytes: input.bytes)
+        }
+        guard supplied.isEmpty else { throw Self.invalid("unexpected resource outside the selected product") }
+        return result
     }
 }
 

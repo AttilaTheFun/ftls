@@ -355,8 +355,25 @@ normalization conflicts even on a case-sensitive filesystem.
 
 Check `selection.resources` before granting access. Each entry has
 `target`, project-relative `root` and `path`, and bundle-relative
-`destination`. The Worker omits the list when empty. This step refuses
-compilation if the selected product requires resource bytes.
+`destination`. The Worker omits the list when empty.
+
+For each selected file supply one `ResourceInput(target:path:bytes:)`
+with the exact spelling of its original path. Use
+`makeSession(sources:resources:)` and keep `Build.resources` with
+`Build.bytes`. Bind a new session on a resource edit. The cache checks
+the original bytes and identities before it reuses a dependency.
+
+When the Worker selects copies, its deferred loader receives both
+the Swift paths and the copy list. Return `{files, resources}` instead
+of a file array. Each input resource has `target`, original `path` and
+`data` in standard padded base64. The same object works as the third
+argument of `compileProduct`. On success `result.resources` lists
+`package`, `target`, bundle-relative `path` and base64 `data`.
+Publish these files and the image together after checking the revision.
+A failed or stale edit must leave both parts of the old build active.
+
+The limit is 2 MiB of decoded bytes in total. The files stay with the
+host. Packaging does not yet allow Swift code to use `Bundle.module`.
 
 ### Browser package selection
 
@@ -399,7 +416,7 @@ roots, direct edges or membership stops the call before the loader runs.
 Optional compile settings are `{typeChecking: "explicit", fuel: 1000000}`.
 The other checking mode is `"fast"`. Library fuel resets on each
 call. The UTF-8 request limit is 512 KiB including separators and
-the repeated selection. The smaller manifest and source budgets
+the repeated selection. Decoded resource bytes have a separate limit. The smaller manifest and source budgets
 still apply. The resolved `compilePackage` API remains available.
 
 A compiler returns candidates. The host keeps the active guest and

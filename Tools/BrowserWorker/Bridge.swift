@@ -198,9 +198,33 @@ private struct ProductFields {
     typealias Session = WasmPackageSession
     typealias Selection = Session.Selection
     private var fields: ArraySlice<Substring>
+    private var copies = [(input: Session.ResourceInput, root: String, destination: String)]()
 
     init(_ bytes: UnsafeBufferPointer<UInt8>) throws {
-        guard bytes.count <= 524_288, let input = String(validating: bytes, as: UTF8.self) else {
+        var body = bytes[...]
+        if bytes.first == 0 {
+            guard bytes.count >= 9 else { throw ContractError.invalid }
+            let frame = UnsafeRawBufferPointer(bytes)
+            let request = UInt32(littleEndian: frame.loadUnaligned(fromByteOffset: 1, as: UInt32.self))
+            let names = UInt32(littleEndian: frame.loadUnaligned(fromByteOffset: 5, as: UInt32.self))
+            guard request <= 524_288, names <= 524_288 else { throw ContractError.invalid }
+            let start = 9 + Int(request)
+            var cursor = start + Int(names)
+            guard cursor <= bytes.count, bytes.count - cursor <= 2_097_152,
+                  let text = String(validating: bytes[start..<cursor], as: UTF8.self) else { throw ContractError.invalid }
+            let items = text.split(separator: "\0", maxSplits: 640, omittingEmptySubsequences: false)
+            guard (1...640).contains(items.count), items.count % 5 == 0 else { throw ContractError.invalid }
+            for i in stride(from: 0, to: items.count, by: 5) {
+                guard let n = Int(items[i + 4]), n >= 0, n <= bytes.count - cursor else { throw ContractError.invalid }
+                let input = Session.ResourceInput(target: String(items[i]), path: String(items[i + 2]),
+                                                  bytes: Array(bytes[cursor..<(cursor + n)]))
+                copies.append((input, String(items[i + 1]), String(items[i + 3])))
+                cursor += n
+            }
+            guard cursor == bytes.count else { throw ContractError.invalid }
+            body = bytes[9..<start]
+        }
+        guard body.count <= 524_288, let input = String(validating: body, as: UTF8.self) else {
             throw ContractError.invalid
         }
         fields = input.split(separator: "\0", maxSplits: 768, omittingEmptySubsequences: false)[...]
@@ -268,7 +292,7 @@ private struct ProductFields {
         }
         let selected = try description.selection(package: identity, product: name, kind: kind)
         if describe {
-            guard fields.isEmpty else { throw ContractError.invalid }
+            guard fields.isEmpty, copies.isEmpty else { throw ContractError.invalid }
             let output: String
             switch kind {
             case .library: output = "library"
@@ -299,13 +323,20 @@ private struct ProductFields {
             }
             return (Array(result.joined(separator: "\0").utf8), nil)
         }
-        if let first = selected.resources.first {
-            throw file.error(0, "target '\(first.target)' needs copied resource bytes for '\(first.path)'")
-        }
         guard let mode = Configuration.TypeChecking(rawValue: try next()),
               mode == .explicit || mode == .fast else { throw ContractError.invalid }
         let prior = try expected()
-        guard prior == selected else { throw file.error(0, "package selections disagree") }
+        let graph = try Selection(product: selected.product, targets: selected.targets)
+        guard prior == graph else { throw file.error(0, "package selections disagree") }
+        guard copies.count == selected.resources.count else { throw file.error(0, "resource count changed") }
+        for (grant, fileCopy) in zip(copies, selected.resources) {
+            guard grant.input.target.utf8.elementsEqual(fileCopy.target.utf8),
+                  grant.input.path.utf8.elementsEqual(fileCopy.path.utf8),
+                  grant.root.utf8.elementsEqual(fileCopy.root.utf8),
+                  grant.destination.utf8.elementsEqual(fileCopy.destination.utf8) else {
+                throw file.error(0, "resource selection changed")
+            }
+        }
         var files = [SourceFile]()
         for _ in 0..<(try count(1...64)) {
             try files.append(.init(name: next(), source: next(empty: true)))
@@ -329,7 +360,7 @@ private struct ProductFields {
         }
         guard fields.isEmpty else { throw ContractError.invalid }
         let settings = Configuration(typeChecking: mode, wasmFuel: fuel, wasmFuelPerCall: kind == .library)
-        var session = try selected.makeSession(sources: files, matching: prior, configuration: settings)
+        var session = try selected.makeSession(sources: files, resources: copies.map(\.input), configuration: settings)
         let built = try session.compile()
         return (built.bytes, built.commandStatusOffset)
     }

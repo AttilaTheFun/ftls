@@ -36,13 +36,16 @@ extension WasmPackageSession {
         struct Entry: Sendable {
             let edges: [String]
             let files: [SourceFile]
+            let resources: [BundledResource]
             let environment: WasmEnvironment
             let object: WasmObject
 
-            func matches(_ dependencies: [String], _ sources: [SourceFile], _ input: WasmEnvironment) -> Bool {
+            func matches(_ dependencies: [String], _ sources: [SourceFile], _ input: WasmEnvironment,
+                         _ copies: [BundledResource]) -> Bool {
                 // Selection only accepts ASCII module names. Check the direct
                 // edges in order, as well as imports, signatures and link slots.
-                guard edges == dependencies, environment == input, files.count == sources.count else { return false }
+                guard edges == dependencies, environment == input, files.count == sources.count,
+                      resources == copies else { return false }
                 // Swift String equality is too permissive here. Even two
                 // canonically equivalent strings can have different bytes.
                 return zip(files, sources).allSatisfy { first, second in
@@ -61,7 +64,16 @@ extension WasmPackageSession.Selection {
                             configuration: Configuration = .init(),
                             toolchain: WasmPackageSession.ToolchainDigests,
                             reusing cache: WasmPackageSession.DependencyCache? = nil) throws -> WasmPackageSession {
-        var session = try makeSession(sources: sources, matching: expected, configuration: configuration)
+        try makeSession(sources: sources, resources: [], matching: expected, configuration: configuration,
+                        toolchain: toolchain, reusing: cache)
+    }
+
+    public func makeSession(sources: [SourceFile], resources: [WasmPackageSession.ResourceInput],
+                            matching expected: Self? = nil, configuration: Configuration = .init(),
+                            toolchain: WasmPackageSession.ToolchainDigests,
+                            reusing cache: WasmPackageSession.DependencyCache? = nil) throws -> WasmPackageSession {
+        var session = try makeSession(sources: sources, resources: resources,
+                                      matching: expected, configuration: configuration)
         session.offer(cache, for: toolchain)
         return session
     }
