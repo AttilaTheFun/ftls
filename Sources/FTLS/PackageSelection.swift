@@ -26,15 +26,22 @@ extension WasmPackageSession {
 
         public let product: Product
         public let targets: [Target]
+        /// Only the selected targets' copies, sorted by target and bundle path.
+        public let resources: [Copy]
 
         public static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.product.package.utf8.elementsEqual(rhs.product.package.utf8)
                 && lhs.product.name.utf8.elementsEqual(rhs.product.name.utf8)
                 && lhs.product.roots == rhs.product.roots && lhs.product.kind == rhs.product.kind
                 && lhs.targets == rhs.targets
+                && lhs.resources == rhs.resources
         }
 
         public init(product: Product, targets: [Target]) throws {
+            try self.init(product: product, targets: targets, resources: [])
+        }
+
+        init(product: Product, targets: [Target], resources: [Copy]) throws {
             for label in [product.package, product.name] {
                 guard (1...256).contains(label.utf8.count), label != ".", label != "..",
                       label.utf8.allSatisfy({ $0 >= 32 && $0 != 127 && $0 != 47 && $0 != 92 && $0 != 58 })
@@ -47,6 +54,7 @@ extension WasmPackageSession {
             }
             self.product = product
             self.targets = checked
+            self.resources = resources
         }
 
         /// Compare selections before requesting contents, even for a product
@@ -118,9 +126,17 @@ extension WasmPackageSession {
         /// A new selection is required to add, remove or move a file.
         public func makeSession(sources: [SourceFile], matching expected: Self? = nil,
                                 configuration: Configuration = .init()) throws -> WasmPackageSession {
+            try makeSession(sources: sources, resources: [], matching: expected, configuration: configuration)
+        }
+
+        /// The host checks the snapshot identity before loading and before
+        /// publishing. A resource edit requires binding a new session.
+        public func makeSession(sources: [SourceFile], resources: [ResourceInput], matching expected: Self? = nil,
+                                configuration: Configuration = .init()) throws -> WasmPackageSession {
             if let expected, expected != self {
                 throw Self.invalid("package selections disagree")
             }
+            let bundled = try bind(resources)
             let paths = targets.flatMap(\.paths)
             guard sources.count == paths.count else {
                 throw Self.invalid("expected exactly \(paths.count) selected Swift files")
@@ -147,12 +163,13 @@ extension WasmPackageSession {
             }
             var session = try WasmPackageSession(product: product, targets: units, configuration: configuration)
             session.selectedSizes = inputs.mapValues { $0.source.utf8.count }
+            session.resources = bundled
             return session
         }
 
         static let byteLimit = 128 * 1024
 
-        private static func invalid(_ message: String) -> CompilerDiagnostic {
+        static func invalid(_ message: String) -> CompilerDiagnostic {
             SourceFile(name: "<selection>", source: "").error(0, message)
         }
 
@@ -165,10 +182,10 @@ extension WasmPackageSession {
             }
             var names: [Component: (index: Int, original: String, file: Bool)] = [:]
 
-            mutating func register(_ path: String) throws -> Set<String> {
-                guard path.utf8.count <= 1024, path.hasSuffix(".swift"),
+            mutating func register(_ path: String, resource: Bool = false) throws -> Set<String> {
+                guard path.utf8.count <= 1024, resource || path.hasSuffix(".swift"),
                       path.utf8.allSatisfy({ $0 >= 32 && $0 != 127 && $0 != 92 && $0 != 58 && $0 != 37 })
-                else { throw invalid("expected a project-relative Swift source path") }
+                else { throw invalid(resource ? "invalid resource path" : "expected a project-relative Swift source path") }
                 // Split bytes, so a combining character cannot hide a slash.
                 let pieces = path.utf8.split(separator: 47, omittingEmptySubsequences: false)
                 guard pieces.count <= 32 else { throw invalid("too many path components") }
@@ -177,13 +194,16 @@ extension WasmPackageSession {
                 for (i, bytes) in pieces.enumerated() {
                     guard !bytes.isEmpty, bytes.first != 46, bytes.last != 32,
                           bytes.last != 46, bytes.count <= 255 else {
-                        throw invalid("invalid or empty Swift path component")
+                        throw invalid(resource ? "invalid resource path component" : "invalid or empty Swift path component")
                     }
                     let name = String(decoding: bytes, as: UTF8.self)
                     // Check canonical equality before changing case too.
                     // Uppercasing U+0345 can change combining mark order.
                     let upper = name.uppercased()
                     let forms: Set = [name, name.lowercased(), upper, upper.lowercased()]
+                    if resource && forms.contains(where: { $0.hasSuffix(".swift") || $0.hasSuffix(".lproj") }) {
+                        throw invalid("Swift and localized resources are unsupported")
+                    }
                     guard !forms.contains("package.swift") else {
                         throw invalid("a package manifest cannot be a source")
                     }
@@ -191,7 +211,8 @@ extension WasmPackageSession {
                     let keys = forms.map { Component(parent: parent, spelling: $0) }
                     if let existing = keys.compactMap({ names[$0] }).first {
                         guard !existing.file, !file, existing.original.utf8.elementsEqual(bytes) else {
-                            throw invalid("duplicate or aliased Swift path '\(path)'")
+                            throw invalid(resource ? "duplicate or aliased resource path '\(path)'"
+                                                   : "duplicate or aliased Swift path '\(path)'")
                         }
                         parent = existing.index
                     } else {

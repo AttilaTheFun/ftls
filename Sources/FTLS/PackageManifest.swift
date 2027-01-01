@@ -23,6 +23,7 @@ extension WasmPackageSession {
             public let roots: [String]
             /// Exactly the selected closure in dependency-first order.
             public let targets: [Selection.Target]
+            public let resources: [Copy]
         }
 
         public let name: String
@@ -33,14 +34,33 @@ extension WasmPackageSession {
         public let unassignedPaths: [String]
 
         public init(_ source: SourceFile, paths: [String]) throws {
+            try self.init(source, paths: paths, withheldPaths: [], inventory: nil)
+        }
+
+        /// Supply verified file names from one immutable project snapshot.
+        /// The host checks file kinds and symlinks. Only a root Editor.swift
+        /// can be withheld and it must be excluded by any enclosing target.
+        public init(_ source: SourceFile, paths: [String], withheldPaths: [String] = [],
+                    resourcePaths: [String]) throws {
+            try self.init(source, paths: paths, withheldPaths: withheldPaths, inventory: resourcePaths)
+        }
+
+        private init(_ source: SourceFile, paths: [String], withheldPaths: [String], inventory: [String]?) throws {
             guard source.source.utf8.count <= 65_536 else {
                 throw source.error(65_536, "manifest exceeds 64 KiB")
             }
-            guard (1...64).contains(paths.count) else {
+            guard withheldPaths.isEmpty || withheldPaths == ["Editor.swift"] else {
+                throw source.error(0, "only Editor.swift may be withheld")
+            }
+            guard !paths.isEmpty, paths.count <= 64 - withheldPaths.count else {
                 throw source.error(0, "expected 1 to 64 source paths")
             }
-            var reader = ManifestReader(file: source, bytes: Array(source.source.utf8))
-            let (name, platforms, items, unassigned) = try reader.read(paths: paths)
+            guard (inventory?.count ?? 0) <= 128 else {
+                throw source.error(0, "expected at most 128 resource files")
+            }
+            var reader = ManifestReader(file: source, bytes: Array(source.source.utf8),
+                                        withheld: withheldPaths, resources: inventory)
+            let (name, platforms, items, unassigned) = try reader.read(paths: paths + withheldPaths)
             unassignedPaths = unassigned
             self.name = name
             self.platforms = platforms
@@ -59,7 +79,7 @@ extension WasmPackageSession {
             let selected = kind == .library
                 ? try Product(package: package, name: item.name, libraryTargets: item.roots)
                 : Product(package: package, name: item.name, target: first, kind: kind)
-            return try Selection(product: selected, targets: item.targets)
+            return try Selection(product: selected, targets: item.targets, resources: item.resources)
         }
     }
 }
@@ -80,6 +100,8 @@ private struct ManifestReader {
         var exclude = [String]()
         var sources: [String]?
         var paths = [String]()
+        var copyRoots = [String]()
+        var copies = [WasmPackageSession.Copy]()
     }
     struct Export {
         let offset: Int
@@ -90,6 +112,8 @@ private struct ManifestReader {
 
     let file: SourceFile
     let bytes: [UInt8]
+    let withheld: [String]
+    let resources: [String]?
     var cursor = 0
 
     mutating func read(paths: [String]) throws -> (String, [Platform], [Item], [String]) {
@@ -292,6 +316,18 @@ private struct ManifestReader {
                 }
                 module.sources = values
                 position = 4
+            } else if position <= 4, resources != nil, take("resources") {
+                try require(":")
+                module.copyRoots = try list("resource copies", limit: 128) { reader in
+                    try reader.require(".copy(")
+                    let root = try reader.path(copy: true)
+                    try reader.require(")")
+                    return root
+                }
+                guard !module.copyRoots.isEmpty else {
+                    throw file.error(cursor - 1, "expected a nonempty array of resource copies")
+                }
+                position = 5
             } else {
                 let token = bytes[cursor...].prefix(while: isNameByte)
                 let label = String(decoding: token.prefix(128), as: UTF8.self)
@@ -303,15 +339,21 @@ private struct ManifestReader {
 
     // A dot may stand for the containing directory, never a component
     // in a longer path. No escaping, expansion or host path normalization.
-    mutating func path(directory: Bool = false) throws -> String {
+    mutating func path(directory: Bool = false, copy: Bool = false) throws -> String {
         skip()
         let start = cursor
         guard take("\"") else { throw file.error(start, "expected a literal path") }
         let first = cursor
         while cursor < bytes.count, bytes[cursor] != 34, bytes[cursor] != 10 { cursor += 1 }
         let text = String(decoding: bytes[first..<cursor].prefix(1024), as: UTF8.self)
-        guard cursor - first <= 1024, cursor < bytes.count, bytes[cursor] == 34,
-              text == "." || validPath(text, directory: directory) else {
+        guard cursor - first <= 1024, cursor < bytes.count, bytes[cursor] == 34 else {
+            throw file.error(start, "unsupported path '\(text)'")
+        }
+        if copy {
+            var check = Selection.Paths()
+            do { _ = try check.register(text, resource: true) }
+            catch { throw file.error(start, "unsupported copy path '\(text)'") }
+        } else if text != "." && !validPath(text, directory: directory) {
             throw file.error(start, "unsupported path '\(text)'")
         }
         cursor += 1
@@ -356,6 +398,14 @@ private struct ManifestReader {
             throw file.error(owners.first?.offset ?? 0,
                              "invalid or aliased inventory path '\(path)' for targets [\(names)]")
         }
+        var copies = CopyInventory(paths: resources ?? [])
+        for path in copies.paths {
+            do { _ = try inventory.register(path, resource: true) }
+            catch {
+                let name = String(decoding: path.utf8.prefix(1024), as: UTF8.self)
+                throw file.error(0, "invalid or aliased resource inventory path '\(name)'")
+            }
+        }
         var claimed = [String: String]()
         for var module in modules {
             let root = module.path
@@ -377,6 +427,16 @@ private struct ManifestReader {
             }
             let included = try module.sources.map(entries) ?? Set(available)
             let excluded = try entries(module.exclude)
+            for path in withheld where under(path, root) && !excluded.contains(path) {
+                throw failure(path, "must be explicitly excluded")
+            }
+            module.copies = try copies.assign(module.copyRoots, in: root, target: module.name,
+                                              swift: paths, failure: failure)
+            for copy in module.copies {
+                for entry in module.exclude where under(copy.path, root == "." ? entry : root + "/" + entry) {
+                    throw failure(copy.path, "is both copied and excluded")
+                }
+            }
             var basenames = Set<String>()
             for path in available where included.contains(path) && !excluded.contains(path) {
                 let last = path.split(separator: "/").last!.lowercased()
@@ -394,6 +454,9 @@ private struct ManifestReader {
             do { _ = try Selection.checkedTargets([target], root: module.name) }
             catch let error as CompilerDiagnostic { throw failure(root, error.message) }
             graph[module.name] = module
+        }
+        if let extra = copies.paths.first(where: { copies.owners[$0] == nil }) {
+            throw file.error(0, "resource '\(extra)' has no copy rule")
         }
         return (graph, paths.filter { claimed[$0] == nil }.sorted())
     }
@@ -447,7 +510,9 @@ private struct ManifestReader {
                 }
                 for target in closure where seen.insert(target.name).inserted { targets.append(target) }
             }
-            products.append(Item(name: product.name, kind: product.kind, roots: product.roots, targets: targets))
+            let resources = targets.flatMap { graph[$0.name]!.copies }.sorted(by: WasmPackageSession.Copy.ordered)
+            products.append(Item(name: product.name, kind: product.kind, roots: product.roots,
+                                 targets: targets, resources: resources))
         }
         for module in modules where module.role == .executable && !claimed.contains(module.name) {
             throw file.error(module.offset, "expected an explicit product for '\(module.name)'")

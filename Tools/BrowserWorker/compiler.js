@@ -21,10 +21,13 @@ export class FTLSCompiler {
             if (!pending) return;
             this.#waiting.delete(data.id);
             if (data.selection) pending.resolve({selection: data.selection});
-            else if (data.commandStatusOffset !== undefined) {
-                pending.resolve({wasm: data.wasm, commandStatusOffset: data.commandStatusOffset});
+            else if (data.wasm) {
+                const result = {wasm:data.wasm};
+                if (data.commandStatusOffset !== undefined) result.commandStatusOffset = data.commandStatusOffset;
+                if (data.resources) result.resources = data.resources;
+                pending.resolve(result);
             }
-            else pending.resolve(data.wasm ? {wasm: data.wasm} : {diagnostic: data.diagnostic});
+            else pending.resolve({diagnostic: data.diagnostic});
         };
     }
 
@@ -48,6 +51,9 @@ export class FTLSCompiler {
         // Discovery sends only a manifest and an inventory. In particular
         // never forward embedded source records in an invalid request.
         project = structuredClone(project);
+        if (Array.isArray(project?.resourcePaths) && project.resourcePaths.length > 128) {
+            return Promise.resolve({diagnostic:"Package.swift:1:1: error: expected at most 128 resource files"});
+        }
         if (!productInventory(project)) {
             return Promise.resolve({diagnostic:"Invalid local Swift product request"});
         }
@@ -78,7 +84,29 @@ export class FTLSCompiler {
         }
         if (this.closed) throw Error("Compiler closed");
         const paths = grant.targets.flatMap(target => target.paths);
-        if (load) input.files = structuredClone(await load([...paths]));
+        if (grant.resources) {
+            const delivery = load ? structuredClone(await load([...paths], structuredClone(grant.resources))) : input.files;
+            if (!delivery || Object.getPrototypeOf(delivery) !== Object.prototype ||
+                Object.keys(delivery).length !== 2 || !Object.hasOwn(delivery, "files") ||
+                !Object.hasOwn(delivery, "resources")) {
+                const first = grant.resources[0];
+                return {diagnostic:"Expected copied resource for target '" + first.target + "' at '" + first.path + "'"};
+            }
+            if (Array.isArray(delivery.resources) && delivery.resources.length > 128) {
+                return {diagnostic:"Expected at most 128 resource files"};
+            }
+            const requested = new Map(grant.resources.map(copy => [copy.path, copy.target]));
+            if (!denseList(delivery.resources, grant.resources.length) ||
+                delivery.resources.length !== grant.resources.length ||
+                !delivery.resources.every(file => file && Object.getPrototypeOf(file) === Object.prototype &&
+                    Object.keys(file).length === 3 && typeof file.data === "string" &&
+                    typeof file.target === "string" && requested.get(file.path) === file.target &&
+                    requested.delete(file.path))) {
+                return {diagnostic:"Expected exactly the selected resource files"};
+            }
+            input.files = delivery.files;
+            input.resources = delivery.resources;
+        } else if (load) input.files = structuredClone(await load([...paths]));
         const allowed = new Set(paths);
         if (!denseList(input.files, paths.length) || input.files.length !== paths.length ||
             !input.files.every(file => file && Object.getPrototypeOf(file) === Object.prototype &&
@@ -115,10 +143,15 @@ function denseList(value, max) {
 }
 
 function productInventory(value) {
-    return value && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === 6 &&
+    const names = (list, max) => denseList(list, max) && list.every(name => typeof name === "string");
+    return value && Object.getPrototypeOf(value) === Object.prototype &&
+        Object.keys(value).length === 6 + Number(Object.hasOwn(value, "resourcePaths")) +
+                                          Number(Object.hasOwn(value, "withheldPaths")) &&
+        (!Object.hasOwn(value, "resourcePaths") || names(value.resourcePaths, 128)) &&
+        (!Object.hasOwn(value, "withheldPaths") || names(value.withheldPaths, 1)) &&
         value.version === 1 && typeof value.identity === "string" && typeof value.product === "string" &&
         typeof value.output === "string" && typeof value.manifest === "string" &&
-        denseList(value.paths, 64) && value.paths.every(name => typeof name === "string");
+        names(value.paths, 64);
 }
 
 // Walk the fixed-depth description returned by the compiler. Key order

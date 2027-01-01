@@ -29,8 +29,11 @@ features visible in diagnostics and retain the working guest on a failed edit.
    in a newly validated local selection. [Local target paths](Progress.md#local-target-paths)
    separate source ownership from permission to read. Select [multiple library
    roots](Progress.md#multiple-library-roots) in memory. The [browser Worker](Progress.md#ordered-library-roots-in-the-worker)
-   validates the same selections before reading sources. Add support for
-   explicitly copied resource files next.
+   validates the same selections before reading sources. Resolve
+   [copy rules](Progress.md#select-copied-resource-names) before asking
+   for bytes. Publish [resources with the image](Progress.md#bind-resources-to-compiled-products).
+   Next compare copied products end to end and support typed reads of
+   bundled text in Swift.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.

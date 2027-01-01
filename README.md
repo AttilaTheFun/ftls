@@ -276,7 +276,7 @@ literals and arrays. Declare a `.library` with one to eight targets
 or an `.executable` with one. Use `.target`, `.executableTarget` or
 `.testTarget` with a name and optional array of local library names.
 Give each executable exactly one explicit product. Other declarations,
-directives, package dependencies, resources, settings,
+directives, package dependencies, resource processing, settings,
 macros and computed expressions are refused.
 
 An optional `platforms: [.macOS(.v14), .iOS(.v17)]` can follow
@@ -295,12 +295,12 @@ existing SwiftUI snapshot path accepts a limited availability
 guard in View extensions. The wildcard covers Wasm, so the
 Apple-only list still takes the first arm.
 
-The manifest is limited to 64 KiB. Its grammar has four levels of
-parentheses and brackets, with no recursive expressions. Lists hold up
-to eight items except for the path lists, which allow up to 64.
+The manifest is limited to 64 KiB and uses a fixed grammar. Lists hold
+up to eight items except for source path lists, which allow up to 64,
+and resource copy rules, which allow up to 128 per target.
 Names contain 1 to 128 ASCII letters, digits, underscores
 or hyphens. Use identifier components for module and folder names.
-The filename stem also allows a plus sign. Use up to 64 paths in the entire inventory.
+The filename stem also allows a plus sign. Use up to 64 Swift paths including withheld files.
 The selected files still have the 128 KiB source budget above.
 
 ### Local target paths
@@ -332,6 +332,50 @@ unowned files, such as a separate Editor.swift. The Worker includes
 `selection.unassignedPaths` when nonempty and checks it again before
 compiling. Files belonging to an unselected target still have an owner.
 Grant text only for the selected targets.
+
+### Copied resources
+
+To enable literal resource rules, use
+`Manifest(_:paths:withheldPaths:resourcePaths:)`. Give the Worker
+the same `resourcePaths` and optional `withheldPaths` on the project.
+Supply separate project-relative lists of Swift and resource files
+from one snapshot. Check file kinds and reject symlinks in the host.
+Only a root `Editor.swift` can be withheld. Keep it out of `paths`
+and exclude it explicitly from any containing target.
+
+Use `resources: [.copy("Assets/Icons")]` after the source arguments
+on a target. A rule names a file or a directory relative to that
+target. In this example a file at `Assets/Icons/Sun.png` has the
+bundle destination `Icons/Sun.png`. Provide the names of individual
+files, including nested files. The entire resource inventory may have
+up to 128 files. Hidden paths, Swift sources as resources, localized
+directories, missing copies, overlapping ownership and ambiguous
+destinations are refused. Names are checked for case and Unicode
+normalization conflicts even on a case-sensitive filesystem.
+
+Check `selection.resources` before granting access. Each entry has
+`target`, project-relative `root` and `path`, and bundle-relative
+`destination`. The Worker omits the list when empty.
+
+For each selected file supply one `ResourceInput(target:path:bytes:)`
+with the exact spelling of its original path. Use
+`makeSession(sources:resources:)` and keep `Build.resources` with
+`Build.bytes`. Bind a new session on a resource edit. The cache checks
+the original bytes and identities before it reuses a dependency.
+
+When the Worker selects copies, its deferred loader receives both
+the Swift paths and the copy list. Return `{files, resources}` instead
+of a file array. Each input resource has `target`, original `path` and
+`data` in standard padded base64. The same object works as the third
+argument of `compileProduct`. On success `result.resources` lists
+`package`, `target`, bundle-relative `path` and base64 `data`.
+Publish these files and the image together after checking the revision.
+A failed or stale edit must leave both parts of the old build active.
+
+The limit is 2 MiB of decoded bytes in total. The files stay with the
+host. Packaging does not yet allow Swift code to use `Bundle.module`.
+
+### Browser package selection
 
 For the [browser Worker](Tools/BrowserWorker/README.md), give
 `FTLSCompiler` the same inputs in two calls. Use a stable copy of
@@ -372,7 +416,7 @@ roots, direct edges or membership stops the call before the loader runs.
 Optional compile settings are `{typeChecking: "explicit", fuel: 1000000}`.
 The other checking mode is `"fast"`. Library fuel resets on each
 call. The UTF-8 request limit is 512 KiB including separators and
-the repeated selection. The smaller manifest and source budgets
+the repeated selection. Decoded resource bytes have a separate limit. The smaller manifest and source budgets
 still apply. The resolved `compilePackage` API remains available.
 
 A compiler returns candidates. The host keeps the active guest and

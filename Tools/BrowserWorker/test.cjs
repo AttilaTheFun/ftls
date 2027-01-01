@@ -788,6 +788,84 @@ struct Scoreboard: View {
                     Worker.prototype.postMessage = post;
                 }
 
+                // Selection never grants the editor, a test fixture, or a
+                // copied resource as Swift. No loader runs on a stale grant.
+                {
+                    const root = "Resources/Rules", path = root + "/Message.txt";
+                    const copied = {...project, withheldPaths:["Editor.swift"], resourcePaths:[path],
+                        manifest:manifest.replace('.target(name: "Rules")',
+                            '.target(name: "Rules", path: ".", exclude: ["Editor.swift","Tests","Sources/ScoreApp"], '+
+                            'sources: ["Sources/Rules"], resources: [.copy("Resources/Rules")])')};
+                    const plan = await describe(copied);
+                    check(plan.unassignedPaths.join() === "Editor.swift");
+                    check(JSON.stringify(plan.targets) === JSON.stringify(selection.targets));
+                    check(JSON.stringify(plan.resources) === JSON.stringify([
+                        {target:"Rules",rule:"copy",root,path,destination:"Rules/Message.txt"}
+                    ]));
+                    let loaded = 0;
+                    const grant = () => { loaded++; return files; };
+                    const issue = await refuse(compiler.compileProduct(copied, plan, files));
+                    check(issue.includes("Rules") && issue.includes(path));
+                    const stale = structuredClone(plan);
+                    stale.resources[0].destination = "Elsewhere";
+                    const changed = await refuse(compiler.compileProduct(copied, stale, grant));
+                    check(changed.includes("selections disagree"));
+                    await refuse(compiler.compileProduct({...copied,resourcePaths:[path,root + "/New"]}, plan, grant));
+                    for (const resourcePaths of [[],[path,path],[path,root + "/message.txt"],
+                            [path,root + "/A/../B"],[{path,data:"AA=="}]]) {
+                        await refuse(compiler.describeProduct({...copied,resourcePaths}));
+                    }
+                    const many = Array.from({length:129}, (_, i) => root + "/" + i);
+                    const limit = await refuse(compiler.describeProduct({...copied,resourcePaths:many}));
+                    check(limit.includes("128") && loaded === 0);
+                    const hello = {target:"Rules",path,data:"SGVsbG8="};
+                    const valid = {files,resources:[hello]};
+                    const result = await compiler.compileProduct(copied, plan, (sources, copies) => {
+                        loaded++;
+                        check(sources.join() === files.map(file => file.path).join());
+                        check(JSON.stringify(copies) === JSON.stringify(plan.resources));
+                        copies[0].path = "stale";
+                        return valid;
+                    });
+                    check(result.wasm && loaded === 1, result.diagnostic);
+                    check(JSON.stringify(result.resources) === JSON.stringify([{
+                        package:copied.identity,target:"Rules",path:"Rules/Message.txt",data:"SGVsbG8="
+                    }]));
+                    tap(new WebAssembly.Instance(await WebAssembly.compile(result.wasm)).exports, 2n, 3n);
+                    for (const resources of [[],[hello,hello],[{...hello,target:"Specs"}],
+                        [{...hello,path:"Rules/Message.txt"}],[{...hello,path:"Editor.swift"}],
+                        ...["a","====","ab==","AAB=","a a=","AAAA\n","AAA-"].map(data => [{...hello,data}])]) {
+                        const bad = await compiler.compileProduct(copied, plan, {files,resources});
+                        check(bad.diagnostic && !bad.wasm && !bad.resources);
+                    }
+                    const office = {...copied,resourcePaths:[root + "/One/A",root + "/Two/A"]};
+                    const two = await describe(office);
+                    const one = {target:"Rules",path:office.resourcePaths[0],data:""};
+                    const other = {target:"Rules",path:office.resourcePaths[1],data:"AP8="};
+                    const packet = (a,b) => compiler.compileProduct(office,two,{files,resources:[b,a]});
+                    const success = await packet(one, other);
+                    check(success.wasm && success.resources[0].data === "" && success.resources[1].data === "AP8=");
+                    check(success.resources.map(r => r.path).join() === "Rules/One/A,Rules/Two/A");
+                    const maximum = "A".repeat(2796203) + "=";
+                    const full = {...one,data:maximum};
+                    check((await packet(full,{...other,data:""})).wasm);
+                    check((await refuse(packet(full, other))).includes("2 MiB in total"));
+                    check((await refuse(packet({...one,data:maximum.slice(0,-1) + "A"}, other))).includes("file exceeds 2 MiB"));
+                    const broken = structuredClone(valid);
+                    broken.files[0].source = "public func broken(";
+                    const failure = await compiler.compileProduct(copied, plan, broken);
+                    check(failure.diagnostic && !failure.resources && !failure.wasm);
+                    const restored = await compiler.compileProduct(copied, plan, valid);
+                    check(JSON.stringify(restored.resources) === JSON.stringify(result.resources));
+                    check(restored.wasm.length === result.wasm.length && restored.wasm.every((v,i) => v === result.wasm[i]));
+                    const unselected = {...project,resourcePaths:["Tests/Specs/Data/Zero.bin"],
+                        manifest:manifest.replace('name: "Specs", dependencies: ["Rules"]',
+                            'name: "Specs", dependencies: ["Rules"], resources: [.copy("Data")]')};
+                    const unaffected = await describe(unselected);
+                    check(!("resources" in unaffected));
+                    tap(await module(unselected, unaffected, files), 1n, 2n);
+                }
+
                 // The root and two nested targets must own disjoint files.
                 for (const base of [project, app]) {
                     const inventory = [...paths, "Notes/Extra.swift", "Editor.swift"];

@@ -69,6 +69,8 @@ public struct WasmPackageSession: ~Copyable {
         public let dependencies: DependencyCache?
         /// Libraries taken from a previous selection, in build order.
         public let reusedDependencies: [String]
+        /// Files to publish with this image, in selection order.
+        public let resources: [BundledResource]
     }
 
     public private(set) var lastSuccessfulBuild: Build?
@@ -78,6 +80,7 @@ public struct WasmPackageSession: ~Copyable {
     private var owners: [String: String]
     // Set only for a host-selected product. Its granted file set is fixed.
     var selectedSizes: [String: Int]?
+    var resources: [BundledResource] = []
     private let configuration: Configuration
     private var toolchain: ToolchainDigests?
     private var offered: DependencyCache?
@@ -239,16 +242,17 @@ public struct WasmPackageSession: ~Copyable {
                 let exports = ["memory", "ftls_plan3"] + plan.actions.indices.map { "ftls_action3_\($0)" }
                 modules.append(Module(name: name, exports: exports, metrics: metrics))
                 let result = Build(product: product, modules: modules, bytes: bytes,
-                                   dependencies: saved, reusedDependencies: hits)
+                                   dependencies: saved, reusedDependencies: hits, resources: resources)
                 lastSuccessfulBuild = result
                 return result
             }
             // Never seed the parser or its incremental body cache. Only a
             // newly bound library can use this path. A miss in a dependency
             // also invalidates its importers, even if the interface survived.
+            let copies = resources.filter { $0.copy.target == name }
             if !root, let entry = previous?.entries[name],
                target.dependencies.allSatisfy({ hits.contains($0) }),
-               entry.matches(target.dependencies, target.session.packageSources, input) {
+               entry.matches(target.dependencies, target.session.packageSources, input, copies) {
                 target.environment = input
                 target.object = entry.object
                 hits.append(name)
@@ -256,7 +260,7 @@ public struct WasmPackageSession: ~Copyable {
             let (object, metrics) = try target.compile(input, prepared: root ? entry : nil)
             if !root || product.kind == .library {
                 saved?.entries[name] = .init(edges: target.dependencies, files: target.session.packageSources,
-                                             environment: input, object: object)
+                                             resources: copies, environment: input, object: object)
             }
             if root && object.command == nil && object.exports.isEmpty {
                 throw Self.error("root target '\(name)' requires a public scalar function")
@@ -278,7 +282,7 @@ public struct WasmPackageSession: ~Copyable {
                 modules.append(Module(name: name, exports: ["memory", "_start"], metrics: metrics))
                 let result = Build(product: product, modules: modules, bytes: bytes,
                                    commandStatusOffset: command.statusOffset,
-                                   dependencies: saved, reusedDependencies: hits)
+                                   dependencies: saved, reusedDependencies: hits, resources: resources)
                 lastSuccessfulBuild = result
                 return result
             }
@@ -288,7 +292,7 @@ public struct WasmPackageSession: ~Copyable {
                                 includeHeader: true, cachedHeader: nil)
         for chunk in chunks { image.reuse(chunk[...]) }
         let result = Build(product: product, modules: modules, bytes: image.finish(),
-                           dependencies: saved, reusedDependencies: hits)
+                           dependencies: saved, reusedDependencies: hits, resources: resources)
         lastSuccessfulBuild = result
         return result
     }
