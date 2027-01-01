@@ -3212,8 +3212,8 @@ extension ELFMetadata {
                 }
             } else if let child = record.tagField(i), child.external == true {
                 guard let symbol = SwiftSymbol.wrappedField(module: module, record: record.name, field: field,
-                                                            type: child.name, enumeration: true),
-                      let type = SwiftSymbol.enumContext(module: module, name: child.name) else {
+                                                            type: child.name, enumeration: true, origin: child.definingModule),
+                      let type = SwiftSymbol.enumContext(module: child.definingModule ?? module, name: child.name) else {
                     throw SourceFile(name: module, source: "").error(0, "unsupported enum field symbol")
                 }
                 let suffix = record.isOptionalTag(i) ? "Sg" : ""

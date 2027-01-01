@@ -992,7 +992,23 @@ struct WordRecord: Codable, Equatable, Sendable {
         var initialCase: String?
         var plain: Bool?
         var external: Bool?
+        /// A nested enum from another module keeps its defining ABI context.
+        var definingModule: String?
         var payload: String?
+
+        var importable: Bool {
+            external != true && plain != true && codable != false && flags == nil && payload == nil
+        }
+
+        func matches(_ provider: ModuleInterface) -> Bool {
+            guard let dot = name.firstIndex(of: "."),
+                  let owner = provider.wordRecords?.first(where: { $0.name == name[..<dot] }) else { return false }
+            let child = name[name.index(after: dot)...]
+            return owner.tags.contains {
+                $0.importable && $0.name == child && $0.cases == cases && $0.values == values && $0.sendable == sendable
+            }
+        }
+
     }
 
     struct Managed: Codable, Equatable, Sendable {
@@ -1490,6 +1506,14 @@ struct WordRecord: Codable, Equatable, Sendable {
                       (managed?.defaults ?? 0) & (1 << nested.index) != 0 else { return false }
             }
             if nested.plain == true && (nested.codable != false || nested.external == true || nested.values != nested.cases) { return false }
+            if let origin = nested.definingModule {
+                guard isIdentifier(origin), !["_", "Swift", "Foundation", module].contains(origin),
+                      nested.external == true, nested.name.contains("."), nested.payload == nil,
+                      nested.plain == nil, nested.flags == nil, nested.codable == nil,
+                      nested.initialCase == nil, nested.nullable == nil,
+                      !hasCoders, indirect, !hashable, equatable, tags.count == 1,
+                      self.parentName == nil, mutable == 0 else { return false }
+            }
             if nested.external == true && !directPair && !indirect { return false }
             let components = nested.name.split(separator: ".", omittingEmptySubsequences: false)
             guard (nested.codable != false || !hasCoders), managed != nil, fields.indices.contains(nested.index),
@@ -1768,7 +1792,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             case _ where enums[unwrapped] != nil && parts.count == 1:
                 let tag = enums[unwrapped]!
                 let field = Nested(index: i, name: unwrapped, cases: tag.cases, values: tag.values,
-                                   sendable: tag.sendable, nullable: spelling.hasSuffix("?") ? true : nil, external: true)
+                                   sendable: tag.sendable, nullable: spelling.hasSuffix("?") ? true : nil,
+                                   external: true, definingModule: tag.definingModule)
                 if child == nil { child = field } else { extraTags.append(field) }
             case _ where parts.count == 1:
                 let type = spelling.hasSuffix("?") ? String(spelling.dropLast()) : spelling
@@ -2010,7 +2035,8 @@ struct WordRecord: Codable, Equatable, Sendable {
             }
             if let nested = tagField(i) {
                 let path = nested.name.split(separator: ".").map { quoted(String($0)) }.joined(separator: ".")
-                return path + (isOptionalTag(i) ? "?" : "")
+                let prefix = nested.definingModule.map { quoted($0) + "." } ?? ""
+                return prefix + path + (isOptionalTag(i) ? "?" : "")
             }
             if isDate(i) { return "FoundationEssentials." + spelling(i) }
             return "Swift." + spelling(i)

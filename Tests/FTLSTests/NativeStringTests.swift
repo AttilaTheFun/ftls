@@ -1313,6 +1313,84 @@ func payloadGetterWidths(_ width: Int) throws {
     }
 }
 
+@Test func importedNestedRawFieldInterface() throws {
+    let definition = """
+        public struct Ticket: Codable, Hashable, Sendable {
+            public enum Phase: String, Codable, Sendable { case opened, closed = "finished" }
+            public var title: String
+            public var phase: Phase
+            public init(title: String, phase: Phase) { self.title = title; self.phase = phase }
+        }
+        """
+    let source = """
+        import Values
+        public struct Match: Sendable, Equatable {
+            public let group: String
+            public let key: String
+            public let phase: Ticket.Phase
+            public let label: String
+            public init(group: String, key: String, phase: Ticket.Phase, label: String) {
+                self.group = group; self.key = key; self.phase = phase; self.label = label
+            }
+        }
+        """
+    func emit(_ name: String, _ sources: [String], _ imports: [ModuleInterface] = []) throws -> ModuleInterface {
+        let module = NativeModule(name, dependencies: imports, runtime: true)
+        var session = Compiler(module: module).makeSession()
+        for (i, text) in sources.enumerated() {
+            session.update(SourceFile(name: "Unit\(i).swift", source: text))
+        }
+        _ = try session.compile(to: .arm64(.linux))
+        let snapshot = session.moduleInterface
+        return try #require(snapshot)
+    }
+    let values = try emit("Values", [definition])
+    let matches = try emit("Matches", [source], [values])
+    let api = try JSONDecoder().decode(ModuleInterface.self, from: JSONEncoder().encode(matches))
+    #expect(api.version == 138)
+    let text = try api.swiftDeclarations()
+    #expect(text.contains("import Values\n"))
+    #expect(text.contains("public let `phase`: `Values`.`Ticket`.`Phase`"))
+    let invisible = source.replacingOccurrences(of: "import Values", with: "")
+    let other = try emit("Other", [definition])
+    #expect(throws: CompilerDiagnostic.self) { try emit("Matches", ["import Values", invisible], [values]) }
+    #expect(throws: CompilerDiagnostic.self) { try emit("Matches", ["import Other\n" + source], [other, values]) }
+    #expect(throws: CompilerDiagnostic.self) { try emit("Matches", [source, "typealias Ticket = Int"], [values]) }
+    let client = "import Matches\npublic func one() -> Int { 1 }"
+    _ = try emit("Client", [client], [api, values])
+    #expect(throws: CompilerDiagnostic.self) { try emit("Client", [client], [api]) }
+    let changed = definition.replacingOccurrences(of: "case opened, closed = \"finished\"", with: "case closed, opened")
+    let stale = try emit("Values", [changed])
+    #expect(throws: CompilerDiagnostic.self) { try emit("Client", [client], [api, stale]) }
+    let renamed = try emit("Values", [definition.replacingOccurrences(of: "finished", with: "done")])
+    #expect(throws: CompilerDiagnostic.self) { try emit("Client", [client], [api, renamed]) }
+    for replacement in [
+        source.replacingOccurrences(of: "let phase", with: "var phase"),
+        source.replacingOccurrences(of: "Ticket.Phase", with: "Ticket.Phase?"),
+        source.replacingOccurrences(of: "label: String", with: "label: Ticket.Phase"),
+        source.replacingOccurrences(of: "Equatable", with: "Hashable"),
+        source.replacingOccurrences(of: "Sendable,", with: "Sendable, Codable,"),
+        source.replacingOccurrences(of: "phase: Ticket.Phase,", with: "phase: String,"),
+        source + "\npublic func unwrap(_ hit: Match) -> Ticket.Phase { hit.phase }",
+    ] {
+        #expect(throws: CompilerDiagnostic.self) { try emit("Matches", [replacement], [values]) }
+    }
+
+    let encoded = String(decoding: try JSONEncoder().encode(api), as: UTF8.self)
+    for (field, bad) in [
+        (#""definingModule":"Values""#, #""definingModule":"Matches""#),
+        (#""definingModule":"Values""#, #""definingModule":"Swift""#),
+        (#""external":true"#, #""external":false"#),
+        (#""name":"Ticket.Phase""#, #""name":"Phase""#),
+        (#""version":138"#, #""version":137"#),
+    ] {
+        let changed = encoded.replacingOccurrences(of: field, with: bad)
+        try #require(changed != encoded)
+        let invalid = try JSONDecoder().decode(ModuleInterface.self, from: Data(changed.utf8))
+        #expect(throws: CompilerDiagnostic.self) { try invalid.swiftDeclarations() }
+    }
+}
+
 @Test func rejectPackedDirectRecord() {
     // The discriminator and the following tag fit in the same register.
     // Five private lanes do not imply a Swift indirect return through x8.

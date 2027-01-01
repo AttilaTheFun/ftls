@@ -454,7 +454,13 @@ public enum SwiftSymbol {
                     if nested.nullable == true { encoder.tokens.append(.literal("Sg")); encoder.next += 1 }
                     return true
                 }
-                encoder.tokens.append(.reference(nested.external == true ? 0 : 2))
+                if let origin = nested.definingModule {
+                    guard let identifier = encoder.words.encode(origin) else { return false }
+                    encoder.tokens.append(.literal(identifier))
+                    encoder.next += 1
+                } else {
+                    encoder.tokens.append(.reference(nested.external == true ? 0 : 2))
+                }
                 let parts = nested.name.split(separator: ".")
                 if parts.count == 2 {
                     guard let parent = encoder.words.encode(String(parts[0])) else { return false }
@@ -591,7 +597,8 @@ public enum SwiftSymbol {
         }
     }
 
-    static func wrappedField(module: String, record: String, field: String, type: String, enumeration: Bool = false) -> String? {
+    static func wrappedField(module: String, record: String, field: String, type: String,
+                             enumeration: Bool = false, origin: String? = nil) -> String? {
         var words = Words()
         guard let module = words.encode(module) else { return nil }
         var symbol = "$s" + module
@@ -600,7 +607,13 @@ public enum SwiftSymbol {
             symbol += owner + "V"
         }
         guard let member = words.encode(field) else { return nil }
-        symbol += member + "AA"
+        symbol += member
+        if let origin {
+            guard enumeration, let identifier = words.encode(origin) else { return nil }
+            symbol += identifier
+        } else {
+            symbol += "AA"
+        }
         let parts = type.split(separator: ".")
         if !enumeration && parts.count == 2 && parts[0] == record {
             symbol = String(symbol.dropLast(2)) + "AC"
