@@ -33,7 +33,9 @@ features visible in diagnostics and retain the working guest on a failed edit.
    [copy rules](Progress.md#select-copied-resource-names) before asking
    for bytes. Publish [resources with the image](Progress.md#bind-resources-to-compiled-products).
    [Compare copied products](Progress.md#check-copied-files-across-hosts)
-   across hosts. Next type check bundled text reads.
+   across hosts. [Check bundled text](Progress.md#check-computed-bundle-text)
+   in a library. Next expose checked values to a command through its
+   direct imports.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.

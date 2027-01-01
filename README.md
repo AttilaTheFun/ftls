@@ -374,8 +374,21 @@ A failed or stale edit must leave both parts of the old build active.
 
 The [Swatches package](Tools/BrowserWorker/Swatches/Package.swift)
 uses the same manifest and resource files in native and browser checks.
-The limit is 2 MiB of decoded bytes in total. The files stay with the
-host. Packaging does not yet allow Swift code to use `Bundle.module`.
+Copies for all selected targets share one 2 MiB budget, measured in
+decoded bytes. A larger single file gives `resource file exceeds 2 MiB`.
+The aggregate diagnostic is `resources exceed 2 MiB in total`. The
+host keeps the copies. No filesystem is mapped into Wasm.
+
+The internal package checker resolves `Bundle.module` in the declaring
+target with `import Foundation`. It checks `url(forResource:withExtension:)`
+with an optional `subdirectory:` argument and the throwing String
+initializer `String(contentsOf:encoding:)` with `.utf8`. Only immutable
+copies are visible. A missing file gives nil. Invalid UTF-8 makes the
+read fail, so `try?` yields nil. The Swift code chooses its own fallback.
+The checker refuses ambiguous paths and byte order marks. It checks
+the remaining 65,504-byte image text budget before decoding and
+reports `exceeds the image data budget` for a larger read. This step
+still refuses to link these getters.
 
 ### Browser package selection
 

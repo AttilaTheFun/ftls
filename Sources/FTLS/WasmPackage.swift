@@ -81,6 +81,16 @@ public struct WasmPackageSession: ~Copyable {
     // Set only for a host-selected product. Its granted file set is fixed.
     var selectedSizes: [String: Int]?
     var resources: [BundledResource] = []
+
+    /// An opt-in compiler check, separate from scalar library exports.
+    /// Only a bound local target can supply the immutable resource bytes.
+    func bundleText(in name: String, available: Int = WasmCommand.textLimit) throws -> BundleTextModule {
+        guard selectedSizes != nil, let state = targets[name], state.dependencies.isEmpty else {
+            throw Self.error("expected a selected resource target with no dependencies")
+        }
+        return try BundleTextModule(package: product.package, target: name, files: state.session.packageSources,
+                                    copies: resources, available: available)
+    }
     private let configuration: Configuration
     private var toolchain: ToolchainDigests?
     private var offered: DependencyCache?

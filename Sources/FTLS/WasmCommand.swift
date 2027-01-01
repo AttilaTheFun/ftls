@@ -3,6 +3,7 @@
 /// A WASI Preview 1 command. Only include the streams used in main.swift.
 /// When both are needed fd_write precedes fd_read.
 struct WasmCommand {
+    static let textLimit = 65_536 - 32
     private enum Output {
         // A nil span is the line just read by readLine().
         case line([Range<Int>?], fixed: Int, copies: Int)
@@ -53,7 +54,7 @@ struct WasmCommand {
             }
         }
 
-        var remaining = 65_536 - 32
+        var remaining = Self.textLimit
         let prefix = trees.prefix { $0.file.name != entry.file.name }.reduce(0) { $0 + $1.functions.count }
         var pending = 32, first = 32, copies = 0
         var pieces = [Range<Int>?]()
