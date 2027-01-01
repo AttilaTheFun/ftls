@@ -665,6 +665,32 @@ private struct Overlay {
             """ + "\n" + original[deps.lowerBound...]
     }
 
+    // The pinned Linux target has no platform service implementations.
+    // Keep its source filegroup for the separate portable host targets.
+    mutating func wholeServices() throws {
+        let path = "libraries/visor_services/BUILD.bazel"
+        let original = try read(path)
+        guard original.contains(#"module_name = "VisorServices""#),
+              original.contains(#"srcs = glob(["Sources/*.swift"]) + select({"#),
+              let native = original.range(of: "# The portable implementations as sources"),
+              original[native.lowerBound...].contains(#"name = "native_srcs""#) else {
+            throw ValidationError("unexpected VisorServices build rule")
+        }
+        changes[path] = """
+            load("@ftls//Toolchain:defs.bzl", "ftls_native_library")
+
+            package(default_visibility = ["//visibility:public"])
+
+            ftls_native_library(
+                name = "visor_services",
+                srcs = glob(["Sources/*.swift"]),
+                module_name = "VisorServices",
+                swift_version = "5",
+                runtime = True,
+            )
+            """ + "\n\n" + original[native.lowerBound...]
+    }
+
     mutating func mixedServices() throws {
         let path = "libraries/visor_services/BUILD.bazel"
         let original = try read(path)
@@ -879,7 +905,8 @@ struct ApplicationOverlay: ParsableCommand {
     @Option(help: "Path to the FTLS checkout.") var ftls: String
     @Flag(help: "Compile VisorUI session selection and String trimming alongside --mixed-cache.") var mixedUI = false
     @Flag(help: "Include three MessageCache files alongside --mixed-client.") var mixedCache = false
-    @Flag(help: "Compile the pinned VisorClient subset with FTLS alongside --mixed-services.") var mixedClient = false
+    @Flag(help: "Compile the pinned VisorClient subset with FTLS alongside --whole-services or --mixed-services.") var mixedClient = false
+    @Flag(help: "Compile the complete pinned Linux VisorServices target with FTLS.") var wholeServices = false
     @Flag(help: "Compile fifteen VisorServices implementations and four protocol-only files alongside --whole-protocol.") var mixedServices = false
     @Flag(help: "Replace the full VisorProtocol Bazel rule. No extractions or stock fallback.") var wholeProtocol = false
     @Flag(help: "Also compile Visor path, status and appearance enum members.") var paths = false
@@ -904,6 +931,9 @@ struct ApplicationOverlay: ParsableCommand {
         guard !wholeProtocol || (application == .visor && !views && !paths && !controls) else {
             throw ValidationError("--whole-protocol requires visor without extraction options")
         }
+        guard !wholeServices || (wholeProtocol && !mixedServices) else {
+            throw ValidationError("--whole-services requires --whole-protocol and excludes --mixed-services")
+        }
         guard !mixedServices || wholeProtocol else {
             throw ValidationError("--mixed-services requires --whole-protocol")
         }
@@ -913,14 +943,14 @@ struct ApplicationOverlay: ParsableCommand {
         guard !mixedCache || mixedClient else {
             throw ValidationError("--mixed-cache requires --mixed-client")
         }
-        guard !mixedClient || mixedServices else {
-            throw ValidationError("--mixed-client requires --mixed-services")
+        guard !mixedClient || mixedServices || wholeServices else {
+            throw ValidationError("--mixed-client requires --mixed-services or --whole-services")
         }
         let revision = try git("rev-parse", "HEAD")
         let previous = mixedClient ? "77c7f89ea209a24296f7d2c0de771d211fdb4ba3" : "e9b66cf2ae4278640605328dca39d8d7459c1d3e"
         let current = "9087f9d6393a58445e96975a73317c3e080135f8"
         let boxes = "a382febf8c9dd18020d855c6acbb7d0dacce948a"
-        let supported = wholeProtocol ? [previous, current, boxes] : [application.revision]
+        let supported = wholeServices ? [boxes] : wholeProtocol ? [previous, current, boxes] : [application.revision]
         guard supported.contains(revision),
               try git("status", "--porcelain").isEmpty,
               FileManager.default.fileExists(atPath: compiler.appendingPathComponent("Toolchain/defs.bzl").path) else {
@@ -944,7 +974,11 @@ struct ApplicationOverlay: ParsableCommand {
             let protocolCount = revision == boxes ? 135 : revision == current ? 126 : 123
             try verifyInputs("libraries/visor_protocol/Sources", count: protocolCount)
             try overlay.wholeProtocol(ftls: compiler.path, swiftVersion: revision == boxes ? "5" : "6")
-            if mixedServices {
+            if wholeServices {
+                try verifyInputs("libraries/visor_services/Sources", count: 20)
+                try overlay.wholeServices()
+                print("VisorServices uses FTLS for all 20 Swift files. Stock Swift imports the generated interface.")
+            } else if mixedServices {
                 try verifyInputs("libraries/visor_services/Sources", count: 20)
                 try overlay.mixedServices()
                 print("VisorServices uses FTLS for fifteen implementations (including one synthesized) and four protocol-only files, with 1 stock primary file.")

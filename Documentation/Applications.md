@@ -338,8 +338,8 @@ Only `MODULE.bazel` and `libraries/visor_protocol/BUILD.bazel` change.
 The rule sends the original source glob to one FTLS action in Compatible
 mode with runtime support. There is no implementation selector, source
 extraction or stock implementation target for this module. The consumer
-uses rules_swift's `swift_import` to import the generated interface and
-link the object. Official Swift still builds dependencies, the FTLS
+uses rules_swift's `swift_import` with a binary module serialized
+from the generated interface. Official Swift still builds dependencies, the FTLS
 runtime and the rest of Visor.
 
 For the stock control, build `//applications/visor_headless` and run
@@ -352,6 +352,37 @@ This verifies the ABI exercised by this client on Linux ARM64. The
 generated interface imports FoundationEssentials, which Swift warns
 was built without library evolution support. Repeat the client checks
 when changing toolchains.
+
+### Whole VisorServices
+
+Use a fresh pinned Linux ARM64 checkout. The whole-module overlay
+replaces the headless rule and keeps the portable native source group.
+
+```sh
+swift run --package-path Reference ApplicationOverlay visor --whole-protocol \
+  --whole-services --checkout "$VISOR" --ftls "$PWD" --apply
+cd "$VISOR"
+git diff --exit-code -- libraries/visor_protocol/Sources libraries/visor_services/Sources
+bazel build --config=headless --strategy=FTLSCompile=worker \
+  //applications/visor_headless //libraries/visor_protocol:visor_protocol_manifest \
+  //libraries/visor_services:visor_services_manifest
+bazel test --config=headless --strategy=FTLSCompile=worker \
+  //tests/visor_client_proto_tests //tests/feature_map_tests
+```
+
+The FTLS action takes all 20 original VisorServices sources. On Linux,
+`ftls_native_library` uses `SwiftCompileFTLSInterface` for SDK-only
+modules. Check that the registered frontend reads the FTLS interface
+in the target's original Swift mode. Forcing library evolution here
+would change the required symbols in a downstream protocol conformer.
+The frontend still emits the binary module.
+
+Audit the actual executable link inputs. Each complete module must
+contribute its one FTLS object and no other implementation object
+or archive. Trace the call from App to `installVisorServices` and the
+service accessors referenced by VisorStore. Compare the stock and
+mixed test identities and the phases of each headless screen.
+See [the checked build](../Progress.md#all-visorservices-implementations-on-ftls).
 
 ### VisorServices with explicit primary files
 

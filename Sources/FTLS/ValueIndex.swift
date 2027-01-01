@@ -112,6 +112,15 @@ extension ProtocolDecl {
 }
 
 struct Callable: Sendable {
+    struct Installer: Sendable {
+        struct Write: Sendable {
+            let setter: Int
+            let indirect: Bool
+        }
+        let declaration: ActorInstaller
+        let symbol: String
+        let writes: [Write]
+    }
     /// The regular value checker owns the synchronous work through
     /// 'argument'. The Swift async entry forwards the borrowed prefix.
     struct AsyncForward: Sendable {
@@ -141,6 +150,7 @@ struct Callable: Sendable {
     var stringExtension: StringExtension?
     var errorRequirement: Int?
     var asyncForward: AsyncForward?
+    var installer: Installer?
     var synchronousThrows: Bool { function.isThrowing && !function.isAsync && !initializer }
 
     var receiver: ValueType? {
@@ -175,7 +185,8 @@ struct ValueIndex: Sendable {
     private(set) var retainObject = 0
     private(set) var releaseObject = 0
     private(set) var willThrow = 0
-    private(set) var classOperations: Range<Int> = 0..<0
+    private(set) var metadataOperations: Range<Int> = 0..<0
+    private var borrowedSetters: [String: Int] = [:]
     private var classImports: [String: Set<String>] = [:]
     let target: Target
     private var types: [String: ValueType] = [:]
@@ -499,6 +510,7 @@ struct ValueIndex: Sendable {
             }
         }
         let protocols = Dictionary(uniqueKeysWithValues: trees.flatMap(\.protocols).map { ($0.name, $0) })
+        let operationsStart = imports.count
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             try indexClassEntries(trees, module)
             for tree in trees {
@@ -572,6 +584,20 @@ struct ValueIndex: Sendable {
                     try declareErrorExtension(tree, fn, parameter, decl)
                     continue
                 }
+                if let owner = tree.isolatedAssignmentOwner(of: fn) {
+                    guard runtime, target == .arm64(.linux), let module, !module.enumBodies,
+                          let item = trees.lazy.flatMap(\.actorNamespaces).first(where: { $0.name == owner }),
+                          protocols["MainActor"] == nil, resolve("MainActor", file: tree.file.name) == nil,
+                          resolve("String", file: tree.file.name) == .string,
+                          !module.dependencies.contains(where: { dep in
+                              tree.moduleImports.contains { tree.text($0) == dep.name } &&
+                                  ["MainActor", "String", "Void", owner].contains(where: dep.declaresType)
+                          }) else {
+                        throw tree.file.error(fn.offset, "expected a local isolated namespace and unshadowed Swift types")
+                    }
+                    try declareInstaller(tree, fn, item, protocols, module.name)
+                    continue
+                }
                 if let param = tree.existentialParameter(of: fn),
                    tree.text(tree.children(param).first!) != "any Error" || classes.isEmpty {
                     let name = String(tree.text(tree.children(param).first!).dropFirst(4))
@@ -592,6 +618,7 @@ struct ValueIndex: Sendable {
                 try declare(tree, fn)
             }
         }
+        metadataOperations = operationsStart..<imports.count
         if runtime, target == .arm64(.linux), let module, !module.enumBodies {
             for tree in trees {
                 for id in tree.enumerations where tree.equatableEnums.contains(id) {
@@ -840,7 +867,6 @@ struct ValueIndex: Sendable {
                 types[item.name] = .object(item.name)
             }
         }
-        classOperations = retainObject..<imports.count
         if resolve("Error") == nil && !trees.contains(where: { $0.protocols.contains { $0.name == "Error" } }) {
             types["any Error"] = .object("any Error")
         }
@@ -1136,6 +1162,67 @@ struct ValueIndex: Sendable {
     /// Opaque existentials are indirect. Class-bound values are a pair.
     /// Admit only the use checked here. No conversion, escape, implicit
     /// copy or lookup through the ordinary scalar overload set is safe.
+    private mutating func declareInstaller(_ tree: FileTree, _ fn: Function, _ owner: ActorNamespace,
+                                           _ protocols: [String: ProtocolDecl], _ module: String) throws {
+        func failure() -> CompilerDiagnostic {
+            tree.file.error(fn.offset, "expected one direct isolated assignment for each argument of '\(fn.name)'")
+        }
+        let body = tree.children(fn.body)
+        let locals = Set(fn.parameters.map(tree.text))
+        guard fn.isPublic, fn.result == "Void", !fn.isThrowing, !fn.isAsync,
+              body.count == fn.parameters.count, locals.count == body.count, !locals.contains(owner.name),
+              locals.allSatisfy(RootClass.accepts) else { throw failure() }
+        var inputs: [ActorInstaller.Input] = []
+        var writes: [Callable.Installer.Write] = []
+        var words = 0
+        for (param, stmt) in zip(fn.parameters, body) {
+            let parts = tree.children(param)
+            let sides = tree.children(stmt)
+            guard tree[stmt].kind == .assign, tree.text(stmt) == "=", sides.count == 2,
+                  let lhs = sides.first, tree[lhs].kind == .member,
+                  tree.children(lhs).count == 1, let base = tree.children(lhs).first,
+                  tree[base].kind == .reference, tree.text(base) == owner.name,
+                  let rhs = sides.last, tree[rhs].kind == .reference, tree.text(rhs) == tree.text(param),
+                  let field = owner.properties.first(where: { $0.name == tree.text(lhs) }),
+                  let stem = SwiftSymbol.actorProperty(module: module, owner: owner, property: field),
+                  (1...3).contains(parts.count), let annotation = parts.first else { throw failure() }
+            let type = tree.text(annotation)
+            let label = parts.dropFirst().first.map(tree.text) ?? "_"
+            let value = parts.dropFirst(2).first
+            let indirect: Bool, inject: Bool
+            switch field.kind {
+            case .string:
+                guard type == "String" else { throw failure() }
+                if let value, tree[value].kind != .string || tree.text(value) != "\"\"" { throw failure() }
+                indirect = false
+                inject = false
+            case .existential(let name):
+                guard let decl = protocols[name], resolve(name, file: tree.file.name) == nil,
+                      type == "any " + name || type == "(any " + name + ")?" else { throw failure() }
+                indirect = !decl.bases.contains("AnyObject")
+                inject = type.hasPrefix("any ")
+                if let value, inject || tree[value].kind != .reference || tree.text(value) != "nil" { throw failure() }
+            default: throw failure()
+            }
+            inputs.append(.init(label: label, property: field.name, inject: inject, defaulted: value != nil))
+            let symbol = stem + "sZ_ftls_copy"
+            let setter = borrowedSetters[symbol] ?? imports.count
+            if setter == imports.count {
+                borrowedSetters[symbol] = setter
+                let signature = Signature(parameters: [.nativeUInt, indirect ? .bool : .nativeUInt], result: .void)
+                imports.append(.init(payload: symbol, signature))
+            }
+            writes.append(.init(setter: setter, indirect: indirect))
+            words += indirect ? 1 : 2
+        }
+        let declaration = ActorInstaller(name: fn.name, owner: owner.name, inputs: inputs)
+        guard let symbol = SwiftSymbol.actorInstaller(module: module, declaration, owner: owner) else { throw failure() }
+        let parameter = Parameter(label: "_", type: .scalar(.nativeUInt), defaultValue: nil)
+        let plan = Callable.Installer(declaration: declaration, symbol: symbol, writes: writes)
+        functions.append(Callable(tree: tree, function: fn, owner: nil, parameters: Array(repeating: parameter, count: words),
+                                  result: .void, installer: plan))
+    }
+
     private mutating func declareReader(_ tree: FileTree, _ fn: Function, _ param: NodeID,
                                         _ name: String, _ decl: ProtocolDecl?) throws {
         func unsupported(_ feature: String) -> CompilerDiagnostic {

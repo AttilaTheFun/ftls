@@ -25,7 +25,8 @@ private final class Build {
         self.key = key
         let config = FTLS.Configuration(typeChecking: key.profile, optimize: key.optimize,
                                         inferenceLimit: key.inferenceLimit)
-        let module = NativeModule(key.name, dependencies: key.imports, runtime: key.runtime, enumBodies: key.enumBodies)
+        let module = NativeModule(key.name, dependencies: key.imports, runtime: key.runtime, enumBodies: key.enumBodies,
+                                  swiftVersion: Int(key.swiftVersion) ?? 0)
         let compiler = key.views ? Compiler.staticViews(module: key.name, platform: key.platform, configuration: config)
                                  : Compiler(configuration: config, module: module)
         var modules = Set(key.imports.map(\.name))

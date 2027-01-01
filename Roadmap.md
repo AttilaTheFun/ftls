@@ -114,9 +114,10 @@ in the front end against the original source files.
    led to [default getters and forwarding](Progress.md#socket-protocol-defaults).
    [Settings methods](Progress.md#linked-visorsettingsservice),
    [SSH error equality](Progress.md#visorsshservice-and-synthesized-error-equality)
-   [HTTP defaults](Progress.md#visorhttpservice-defaults) and
+   [HTTP defaults](Progress.md#visorhttpservice-defaults),
    [VisorNotificationHandler](Progress.md#linked-visornotificationhandler)
-   bring the application to 161 implementations (one synthesized)
+   and [VisorHost](Progress.md#all-visorservices-implementations-on-ftls)
+   bring the application to 162 implementations (one synthesized)
    plus four descriptor-only files out of 348. [Immutable root classes](Progress.md#immutable-root-classes-on-linux-arm64)
    exercise one-word storage, strong fields and destruction in a
    stock client. [Class reference calls](Progress.md#borrowed-parameters-and-owned-class-returns)
@@ -135,8 +136,10 @@ in the front end against the original source files.
    callbacks](Progress.md#stored-class-callbacks) now cover invoking
    a nullary closure. [Optional record storage](Progress.md#optional-record-class-storage)
    covers its notification destination. [Observed callbacks](Progress.md#linked-visornotificationhandler)
-   deliver pending records in the handler. Next cover the service
-   installation function and all of VisorHost. All 28 classes in the
+   deliver pending records in the handler. [VisorHost and the service
+   installer](Progress.md#all-visorservices-implementations-on-ftls)
+   complete VisorServices. Move on to MessageCache and the remaining
+   VisorClient and VisorUI sources. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add
    suspended calls in VisorAgentServer

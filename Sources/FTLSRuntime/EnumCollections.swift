@@ -1,3 +1,34 @@
+/// A symbolic reference to a local protocol descriptor followed by "_p"
+/// names its existential type. Open that exact type so its witnesses copy,
+/// move and destroy every inline or boxed payload, including a nil optional.
+private func existentialType(_ reference: UnsafePointer<UInt8>) -> Any.Type {
+    guard let type = _getTypeByMangledNameInContext(reference, 7, genericContext: nil, genericArguments: nil) else {
+        preconditionFailure("invalid protocol descriptor")
+    }
+    return type
+}
+
+@_silgen_name("ftls1_copyOptionalExistential")
+public func copyOptionalExistential(_ destination: UnsafeMutableRawPointer, _ source: UnsafeRawPointer,
+                                    _ reference: UnsafePointer<UInt8>, _ required: Bool) {
+    func copy<T>(_ type: T.Type) {
+        let target = destination.assumingMemoryBound(to: Optional<T>.self)
+        if required { target.initialize(to: .some(source.assumingMemoryBound(to: T.self).pointee)) }
+        else { target.initialize(to: source.assumingMemoryBound(to: Optional<T>.self).pointee) }
+    }
+    _openExistential(existentialType(reference), do: copy)
+}
+
+@_silgen_name("ftls1_takeOptionalExistential")
+public func takeOptionalExistential(_ destination: UnsafeMutableRawPointer, _ source: UnsafeMutableRawPointer,
+                                    _ reference: UnsafePointer<UInt8>) {
+    func take<T>(_ type: T.Type) {
+        let target = destination.assumingMemoryBound(to: Optional<T>.self)
+        target.pointee = source.assumingMemoryBound(to: Optional<T>.self).move()
+    }
+    _openExistential(existentialType(reference), do: take)
+}
+
 // These entry points receive the concrete enum metadata as Swift's
 // implicit final generic argument. Arrays and dictionaries always store
 // the actual element, including when a Swift client mutates them.

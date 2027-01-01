@@ -156,11 +156,23 @@ public struct TypeCheckResult: Sendable {
 }
 
 extension Index {
-    /// Include the public accessors, allocating initializer and deallocator
-    /// even though they have no free-standing function body in the tree.
+    /// Include public namespace and class accessors, allocating initializer
+    /// and deallocator even without free-standing function bodies.
     func classEntries(_ tree: FileTree) -> [(name: String, symbol: String)] {
         guard let module = interface?.name else { return [] }
         var result: [(String, String)] = []
+        for item in interface?.actorNamespaces ?? [] where tree.actorNamespaces.contains(where: { $0.name == item.name }) {
+            for property in item.properties {
+                guard let symbol = SwiftSymbol.actorProperty(module: module, owner: item, property: property) else {
+                    preconditionFailure("unvalidated isolated namespace")
+                }
+                let name = item.name + "." + property.name
+                result.append((name, symbol + "gZ"))
+                result.append((name + ".set", symbol + "sZ"))
+                result.append((name + ".modify", symbol + "MZ"))
+                result.append((name + ".address", symbol + "au"))
+            }
+        }
         for item in tree.rootClasses {
             guard let s = SwiftSymbol.rootClass(module: module, item) else {
                 preconditionFailure("unvalidated class in native module")

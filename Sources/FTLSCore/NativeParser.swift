@@ -141,7 +141,9 @@ struct Parser: ~Copyable {
                 tree.needsValues = true
             case "enum":
                 tree.needsValues = true
-                try enumeration(owner: "", isPublic: isPublic, entry: entry)
+                if let mainActor, isPublic, entry == nil {
+                    try actorNamespace(attribute: mainActor)
+                } else { try enumeration(owner: "", isPublic: isPublic, entry: entry) }
             case "struct", "extension":
                 tree.needsValues = true
                 try record(isPublic: isPublic, limited: limited, entry: entry)
@@ -169,6 +171,40 @@ struct Parser: ~Copyable {
             }
             try separator(atTopLevel: true)
         }
+    }
+
+    mutating func actorNamespace(attribute: Int) throws {
+        try require("enum")
+        let owner = try name()
+        try require("{")
+        var properties: [ActorNamespace.Property] = []
+        while try !take("}") {
+            try require("public")
+            try require("static")
+            try require("var")
+            let property = try name()
+            var annotation: [String]?
+            if try take(":") {
+                if try take("(") {
+                    if try take("any") { annotation = ["(", "any", try name().text] }
+                    else {
+                        for part in ["@", "MainActor", "(", ")", "->", "Void"] { try require(part) }
+                        annotation = ["(", "@", "MainActor", "(", ")", "->", "Void"]
+                    }
+                    try require(")")
+                    try require("?")
+                    annotation?.append(contentsOf: [")", "?"])
+                } else { annotation = [try name().text] }
+            }
+            let initial = try take("=") ? token.text : nil
+            if initial != nil { try advance() }
+            guard let field = ActorNamespace.Property(name: property.text, annotation: annotation, initial: initial) else {
+                throw tree.file.error(property.offset, "unsupported isolated static property")
+            }
+            properties.append(field)
+            try separator()
+        }
+        tree.recordNamespace(.init(name: owner.text, properties: properties), offset: owner.offset, attribute: attribute)
     }
 
     mutating func protocolDeclaration(mainActor: Bool) throws {

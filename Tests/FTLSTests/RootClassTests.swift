@@ -29,6 +29,7 @@ private let box = """
     let module = try #require(api)
     #expect(module.version == 112)
     #expect(try module.swiftDeclarations().contains("final public class"))
+    #expect(try !module.swiftDeclarations().contains("Swift.Sendable"))
     let symbols = try session.definitions()
     let names = try session.declarationNames()
     #expect(check.symbols == symbols)
@@ -448,6 +449,7 @@ private let isolatedCounter = """
     }
     let decoded = try JSONDecoder().decode(ModuleInterface.self, from: Data(json.utf8))
     #expect(try decoded.swiftDeclarations().contains("@_Concurrency.MainActor final public class"))
+    #expect(try decoded.swiftDeclarations().contains("extension `Counter` : Swift.Sendable {}"))
     let client = Compiler(module: NativeModule("Access", dependencies: [decoded], runtime: true))
     let read = "public func read(_ p: Counter) -> Int { p.start }"
     _ = try provider.compile(sources: [cells, SourceFile(name: "Use.swift", source: read)], to: target)

@@ -189,6 +189,7 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
     let emit = ["-module-name", "Numbers", "-emit-module-interface-path", numbersInterface]
     let firstConsumer = requests.count
     requests += [consumer, consumer, emit + [path("Different.swift")], consumer, emit + [a, b], consumer]
+    requests += ["4", "7", "bad"].map { base + ["-swift-version", $0] }
     struct Request: Encodable { let requestId: Int, arguments: [String] }
     struct Response: Decodable { let requestId: Int, exitCode: Int, output: String }
     let input = try requests.enumerated().map { i, args in
@@ -199,7 +200,8 @@ func verifyNativeDriver(_ temp: URL, _ driver: String, _ platform: ARM64Platform
     }
     guard replies.map(\.requestId) == Array(1...requests.count),
           replies.prefix(firstConsumer).map(\.exitCode) == [0, 0, 1, 1, 1, 1, 1, 0, 0, 1, 0] + Array(repeating: 0, count: 14),
-          replies.dropFirst(firstConsumer).map(\.exitCode) == [0, 0, 0, 1, 0, 0],
+          replies.dropFirst(firstConsumer).map(\.exitCode) == [0, 0, 0, 1, 0, 0, 1, 1, 1],
+          replies.suffix(3).allSatisfy({ $0.output.contains("expected -swift-version 5 or 6") }),
           replies[firstConsumer + 3].output.contains("Caller.swift"),
           try JSONDecoder().decode(Metrics.self, from: Data(replies[0].output.utf8)).filesParsed == 2,
           try JSONDecoder().decode(Metrics.self, from: Data(replies[1].output.utf8)).functionsReused == 2,
@@ -1545,14 +1547,17 @@ private func verifyCallbackModes(_ dir: URL, _ driver: String) throws {
     let client = dir.appendingPathComponent("CallbackClient.swift")
     try """
         import CallbackABI
+        func requiresSendable<T: Sendable>(_ type: T.Type) {}
         @MainActor final class Recorder: Source {
             var name = "recorder"
             var onChange: (@MainActor () -> Void)?
             func fetch(limit: Int) async throws -> String { name }
         }
         @MainActor func replace(_ source: any Source) {
+            requiresSendable(Bindings.self)
             var saved: (@MainActor () -> Void)?
             swap(&source.onChange, &saved)
+            swap(&Bindings.onReset, &saved)
         }
         """.write(to: client, atomically: true, encoding: .utf8)
     for version in ["5", "6"] {
@@ -1568,6 +1573,19 @@ private func verifyCallbackModes(_ dir: URL, _ driver: String) throws {
                 let object = folder.appendingPathComponent("\(module).o").path
                 try run([driver, "--compatible", "--ftls-runtime"] + flags +
                         ["-emit-module-interface-path", header, "-c", source, "-o", object])
+                let bytes = try Data(contentsOf: URL(fileURLWithPath: object))
+                let callback = version == "5" ? "yyScMYccSg" : "yyYbScMYccSg"
+                guard bytes.range(of: Data(("7onReset" + callback + "vgZ").utf8)) != nil else {
+                    throw Failure("wrong Swift \(version) callback symbol")
+                }
+                if version == "6" {
+                    let implicit = folder.appendingPathComponent("implicit.o")
+                    try run([driver, "--compatible", "--ftls-runtime", "-module-name", module,
+                             "-parse-as-library", "-c", source, "-o", implicit.path])
+                    guard try Data(contentsOf: implicit) == bytes else {
+                        throw Failure("implicit Swift mode differs from Swift 6")
+                    }
+                }
                 try run(["swiftc", "-frontend", "-compile-module-from-interface", header,
                          "-module-name", module, "-o", binary])
             }
@@ -2381,17 +2399,22 @@ private func verifyScalarRecords(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(Event(packet: p) == Event(enabled: i != 0, time: nil, first: true, last: false))
             precondition(p == .text(s))
         }
+        let keyed = Symbol(rawValue: "property")
+        precondition(keyed[keyPath: \.hashValue] == keyed.hashValue)
         print("packed Bool pairs")
         """#
     try source.write(toFile: path("Options.swift"), atomically: true, encoding: .utf8)
     try client.write(toFile: path("main.swift"), atomically: true, encoding: .utf8)
-    // Check the reverse pairing on records alone. The main fixture also
-    // uses payload enums, whose operator symbols follow a separate path.
+    // Check concrete and generic equality imported from the textual
+    // interface against the stock object's synthesized witnesses.
     try """
         import Model
         @inline(never) func same<T: Equatable>(_ a: T, _ b: T) -> Bool { a == b }
         @inline(never) func hash<T: Hashable>(_ value: T) -> Int { value.hashValue }
+        @inline(never) func equal(_ x: Packet, _ y: Packet) -> Bool { x == y }
         for text in ["", "short", String(repeating: "long 🦦", count: 64)] {
+            precondition(equal(.text(text), .text(text)) && !equal(.text(text), .count(42)))
+            precondition(same(Packet.empty, Packet.empty))
             let x = Comment(number: 7, title: text)
             let y = Comment(number: 7, title: text + "!")
             precondition(x == x && x != y && same(x, x) && !same(x, y))
@@ -3869,6 +3892,29 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
         }
         """)
     try write("Protocols.swift", """
+        @MainActor public enum Bindings {
+            public static var journal: (any Journal)?
+            public static var source: (any Source)?
+            public static var second: (any Source)?
+            public static var third: (any Source)?
+            public static var fourth: (any Source)?
+            public static var fallback: (any Journal)?
+            public static var title = ""
+            public static var enabled = true
+            public static var onReset: (@MainActor () -> Void)?
+        }
+        @MainActor public func configure(journal: any Journal, source: any Source,
+                                         second: (any Source)? = nil, third: (any Source)? = nil,
+                                         fourth: (any Source)? = nil, title: String = "",
+                                         fallback: (any Journal)? = nil) {
+            Bindings.journal = journal
+            Bindings.source = source
+            Bindings.second = second
+            Bindings.third = third
+            Bindings.fourth = fourth
+            Bindings.title = title
+            Bindings.fallback = fallback
+        }
         public protocol Relay: Sendable {
             func send(_ operation: String, path: String, body: String, token: String) async throws -> String
             func send(_ operation: String, path: String, body: String, metadata: [String: String]) async throws -> String
@@ -4042,6 +4088,51 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
     // Escape the entry attribute so SwiftPM sees only the benchmark driver as the entry point.
     try write("Dispatch.swift", """
         import WireABI
+        @MainActor @inline(never) func checkBindings(_ source: any Source) {
+            precondition(Bindings.journal == nil && Bindings.source == nil)
+            precondition(Bindings.enabled && Bindings.title.isEmpty && Bindings.onReset == nil)
+            Bindings.source = source
+            precondition(Bindings.source === source)
+            let text = String(repeating: "café", count: 50)
+            Bindings.title += text
+            Bindings.enabled.toggle()
+            precondition(!Bindings.enabled && Bindings.title == text)
+            weak var weakBook: Notebook?
+            do {
+                let book = Notebook()
+                weakBook = book
+                Bindings.journal = book
+                Bindings.onReset = { book.write("name", contents: text) }
+            }
+            Bindings.onReset?()
+            precondition(Bindings.journal?.read("name") == text)
+            var next: (any Journal)? = Preview()
+            swap(&Bindings.journal, &next)
+            precondition(Bindings.journal?.backup("new") == "new" && next?.read("name") == text)
+            next = nil
+            precondition(weakBook != nil)
+            Bindings.onReset = nil
+            precondition(weakBook == nil)
+            weak var weakFourth: Client?
+            do {
+                let fourth = Client(), other = Notebook()
+                weakFourth = fourth
+                weakBook = other
+                configure(journal: Preview(), source: source, second: Client(), third: source,
+                          fourth: fourth, title: text, fallback: other)
+            }
+            precondition(Bindings.source === source && Bindings.third === source && Bindings.second !== source)
+            precondition(weakFourth != nil && Bindings.fourth === weakFourth && Bindings.title == text)
+            Bindings.fallback?.write("saved", contents: text)
+            precondition(weakBook?.read("saved") == text)
+            configure(journal: Preview(), source: source)
+            precondition(weakFourth == nil && weakBook == nil && Bindings.title.isEmpty)
+            precondition(Bindings.second == nil && Bindings.third == nil && Bindings.fourth == nil)
+            Bindings.journal = nil
+            Bindings.source = nil
+            Bindings.title = ""
+            Bindings.enabled = true
+        }
         enum RelayState { @TaskLocal static var attempt = 0 }
         final class RelayFault: Error {}
         actor RelayTarget: Relay {
@@ -4137,7 +4228,24 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 return Output(names + [key])
             }
         }
+        // Compare against a separate enum whose witnesses stock Swift emits
+        // in this client. The ARM64 value witness table pointer precedes the
+        // metadata address point by one pointer. The first eight words are functions.
+        private enum LocalFailure: Error, Equatable, Sendable {
+            case reason(String)
+            case cancelled, invalid
+        }
+        @inline(never) private func checkFailureLayout<T>(_ type: T.Type) {
+            let address = unsafeBitCast(type, to: UnsafeRawPointer.self)
+            let table = address.load(fromByteOffset: -8, as: UnsafeRawPointer.self)
+            precondition(table.load(fromByteOffset: 64, as: UInt.self) == 16)
+            precondition(table.load(fromByteOffset: 72, as: UInt.self) == 16)
+            precondition(table.load(fromByteOffset: 80, as: UInt32.self) == 0x02210007)
+            precondition(table.load(fromByteOffset: 84, as: UInt32.self) == 4094)
+        }
         @inline(never) func exerciseErrors<T: Error & Equatable>(_ values: [T]) {
+            checkFailureLayout(LocalFailure.self)
+            checkFailureLayout(T.self)
             precondition(MemoryLayout<T>.size == 16 && MemoryLayout<T>.stride == 16)
             precondition(MemoryLayout<T?>.size == 16 && MemoryLayout<T??>.stride == 16)
             var copy = values
@@ -4242,7 +4350,9 @@ private func verifyRawEnums(_ root: URL, _ temp: URL, _ driver: String) throws {
                 visitor.reset()
                 precondition(visitor.capacity() == 42 && plus.enabled())
                 precondition(!visitor.reconnects && plus.weight == 12)
+                precondition(!Client()[keyPath: \\.reconnects])
                 checkInspection(Inspector())
+                checkBindings(source)
                 try await checkRelay()
                 let text = String(repeating: "é", count: 150)
                 try await exerciseLoader(LoaderImpl(), text)

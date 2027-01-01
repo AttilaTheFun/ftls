@@ -16,11 +16,12 @@ functions from Visor and stateless view bodies from Isomer's Storybook
 alongside stock Swift. An optional native runtime handles String and
 selected Array operations. The worker retains recently edited modules
 and reports which source declarations emitted each linked symbol.
-In the [Linux ARM64 VisorHeadless build](Progress.md#linked-visornotificationhandler)
-at Visor `a382febf`, FTLS supplied 161 implementations (one synthesized)
-and four descriptor-only files out of 348. All 135 VisorProtocol sources
-compiled to one FTLS object. Stock Swift imported its textual
-interface and compiled the other eight Visor modules from source.
+In the [Linux ARM64 VisorHeadless build](Progress.md#all-visorservices-implementations-on-ftls)
+at Visor `a382febf`, FTLS supplied 162 implementations (one synthesized)
+and four descriptor-only files out of 348. All 135 VisorProtocol and
+20 VisorServices sources compiled to two FTLS objects. Stock Swift
+imported both interfaces, compiled source from seven other Visor modules
+and performed the final link.
 Each build ran 83 tests, skipped 12 and failed none.
 The [earlier headless measurements](Documentation/HeadlessResults.md)
 cover a different revision. FTLS still needs the host toolchain for

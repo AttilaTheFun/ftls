@@ -540,6 +540,41 @@ public enum SwiftSymbol {
         return context + property + "SayAA" + item + "VGvgZ"
     }
 
+    static func actorInstaller(module: String, _ fn: ActorInstaller, owner: ActorNamespace) -> String? {
+        guard RootClass.accepts(fn.name), let fields = fn.fields(in: owner) else { return nil }
+        var parameters: [String] = []
+        for (input, field) in zip(fn.inputs, fields) {
+            guard input.label == "_" || RootClass.accepts(input.label) else { return nil }
+            switch field.kind {
+            case .string: parameters.append("String")
+            case .existential(let type):
+                parameters.append(input.inject ? "any " + type : "(any " + type + ")?")
+            default: return nil
+            }
+        }
+        return encode(module: module, enumOwner: nil, name: fn.name, labels: fn.inputs.map(\.label),
+                      parameters: parameters, result: "Void", localProtocols: true)
+    }
+
+    static func actorProperty(module: String, owner: ActorNamespace, property: ActorNamespace.Property) -> String? {
+        var words = Words()
+        guard let context = enumContext(module: module, name: owner.name, words: &words),
+              isIdentifier(property.name), RootClass.accepts(property.name),
+              let name = words.encode(property.name) else { return nil }
+        let suffix: String
+        switch property.kind {
+        case .boolean: suffix = "Sb"
+        case .string: suffix = "SS"
+        case .callback:
+            guard let sendable = owner.sendableCallbacks else { return nil }
+            suffix = sendable ? "yyYbScMYccSg" : "yyScMYccSg"
+        case .existential(let type):
+            guard isIdentifier(type), let protocolName = words.encode(type) else { return nil }
+            suffix = "AA" + protocolName + "_pSg"
+        }
+        return context + name + suffix + "v"
+    }
+
     static func enumProperty(module: String, name: String, property: String) -> String? {
         var words = Words()
         guard let context = enumContext(module: module, name: name, words: &words),
@@ -607,7 +642,7 @@ public enum SwiftSymbol {
     static func encode(module: String, enumOwner: String?, name: String, labels: [String],
                        parameters: [String], result: String, instance: Bool = false, recordOwner: String? = nil,
                        protocolOwner: String? = nil, classes: [String: String] = [:], throwing: Bool = false,
-                       classOwner: String? = nil, asynchronous: Bool = false) -> String? {
+                       classOwner: String? = nil, asynchronous: Bool = false, localProtocols: Bool = false) -> String? {
         guard labels.count == parameters.count, parameters.count <= 16,
               isIdentifier(module), isIdentifier(name), module != "Swift", module != "_", name != "_",
               labels.allSatisfy(isIdentifier) else { return nil }
@@ -632,7 +667,7 @@ public enum SwiftSymbol {
                 }
             }
         }
-        if parameters.count == 1, parameters[0].hasPrefix("any "), classes.isEmpty,
+        if !localProtocols, parameters.count == 1, parameters[0].hasPrefix("any "), classes.isEmpty,
            protocolOwner == nil || parameters[0] != "any Error" {
             let protocolName = String(parameters[0].dropFirst(4))
             guard owner == nil, !instance, labels == ["_"], result == "Bool",
@@ -656,12 +691,12 @@ public enum SwiftSymbol {
         if result == "Void" { text += "y" }
         else if !encoder.append(result) { return nil }
         if let first = parameters.first {
-            guard encoder.append(first) else { return nil }
+            guard encoder.argument(first, localProtocols: localProtocols) else { return nil }
             // Swift encodes a single labeled argument as a one-element tuple.
             if parameters.count > 1 || labels[0] != "_" {
                 encoder.tokens.append(.literal("_"))
                 for type in parameters.dropFirst() {
-                    guard encoder.append(type) else { return nil }
+                    guard encoder.argument(type, localProtocols: localProtocols) else { return nil }
                 }
                 encoder.tokens.append(.literal("t"))
             }
@@ -696,6 +731,33 @@ public enum SwiftSymbol {
         var tokens: [Token] = []
         var classes: [String: String] = [:]
         var modules: [String: Int] = [:]
+
+        /// A local protocol contributes its identifier to the substitution
+        /// table. The existential itself is repeated, but Optional adds a
+        /// substitution for the whole wrapped type.
+        mutating func argument(_ type: String, localProtocols: Bool) -> Bool {
+            guard localProtocols, positions[type] == nil else { return append(type) }
+            let optional = type.hasPrefix("(any ") && type.hasSuffix(")?")
+            guard optional || type.hasPrefix("any ") else { return append(type) }
+            let name = optional ? String(type.dropFirst(5).dropLast(2)) : String(type.dropFirst(4))
+            guard isIdentifier(name) else { return false }
+            tokens.append(.reference(0))
+            let identifier = "protocol " + name
+            if positions[identifier] != nil {
+                guard append(identifier) else { return false }
+            } else {
+                guard let spelling = words.encode(name) else { return false }
+                tokens.append(.literal(spelling))
+                positions[identifier] = next
+                next += 1
+            }
+            tokens.append(.literal(optional ? "_pSg" : "_p"))
+            if optional {
+                positions[type] = next
+                next += 1
+            }
+            return true
+        }
 
         mutating func append(_ type: String) -> Bool {
             if let code = standard(type) {

@@ -1,5 +1,5 @@
 load("@build_bazel_rules_swift//swift:swift.bzl", "swift_library", "swift_test")
-load("//Toolchain:defs.bzl", "ftls_mixed_library", "ftls_swift_library")
+load("//Toolchain:defs.bzl", "ftls_mixed_library", "ftls_native_library", "ftls_swift_library")
 
 swift_library(
     name = "HostUnits",
@@ -53,12 +53,21 @@ ftls_mixed_library(
     tags = ["manual"],
 )
 
+ftls_native_library(
+    name = "PreferencesAPI",
+    srcs = ["Preferences.swift"],
+    module_name = "PreferencesAPI",
+    runtime = True,
+    swift_version = "5",
+    tags = ["manual"],
+)
+
 swift_test(
     name = "ToolchainTests",
-    srcs = ["MixedTests.swift", "Ownership.swift", "ToolchainTests.swift"],
+    srcs = ["MixedTests.swift", "Ownership.swift", "StandaloneTests.swift", "ToolchainTests.swift"],
     features = ["swift.enable_v6"],
     deps = [":Report", ":Measurements"] + select({
-        "@platforms//os:linux": [":Mixed", ":WireValues"],
+        "@platforms//os:linux": [":Mixed", ":PreferencesAPI", ":WireValues"],
         "//conditions:default": [],
     }),
 )
