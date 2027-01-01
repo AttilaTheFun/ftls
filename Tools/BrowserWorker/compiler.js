@@ -45,11 +45,47 @@ export class FTLSCompiler {
     }
 
     describeProduct(project) {
+        // Discovery sends only a manifest and an inventory. In particular
+        // never forward embedded source records in an invalid request.
+        project = structuredClone(project);
+        if (!productInventory(project)) {
+            return Promise.resolve({diagnostic:"Invalid local Swift product request"});
+        }
         return this.#request({productRequest:{describe:true, project}});
     }
 
-    compileProduct(project, selection, files, options = {}) {
-        return this.#request({productRequest:{describe:false, project, selection, files, options}});
+    async compileProduct(project, selection, files, options = {}) {
+        // A caller can edit these objects while the Worker is resolving the
+        // manifest. Keep one immutable-by-ownership request across both steps.
+        const load = typeof files === "function" ? files : null;
+        const input = structuredClone({project, selection, files:load ? null : files, options});
+        const current = await this.describeProduct(input.project);
+        if (!current.selection) return current;
+        const grant = current.selection;
+        const supplied = input.selection;
+        if (!sameProduct(grant.platforms, supplied?.platforms)) {
+            return {diagnostic:"Package.swift:1:1: error: platform metadata changed since product selection"};
+        }
+        if (!sameProduct(grant.unassignedPaths, supplied?.unassignedPaths)) {
+            return {diagnostic:"Package.swift:1:1: error: unassigned paths changed since product selection"};
+        }
+        // Before multiple roots, a complete postorder implied one root.
+        if (!grant.roots && supplied && Object.hasOwn(supplied, "roots")) {
+            grant.roots = [grant.targets.at(-1).name];
+        }
+        if (!sameProduct(grant, supplied)) {
+            return {diagnostic:"Package.swift:1:1: error: package selections disagree"};
+        }
+        if (this.closed) throw Error("Compiler closed");
+        const paths = grant.targets.flatMap(target => target.paths);
+        if (load) input.files = structuredClone(await load([...paths]));
+        const allowed = new Set(paths);
+        if (!denseList(input.files, paths.length) || input.files.length !== paths.length ||
+            !input.files.every(file => file && Object.getPrototypeOf(file) === Object.prototype &&
+                Object.keys(file).length === 2 && typeof file.source === "string" && allowed.delete(file.path))) {
+            return {diagnostic:"Expected exactly the selected Swift files"};
+        }
+        return this.#request({productRequest:{describe:false, ...input}});
     }
 
     #request(payload) {
@@ -70,6 +106,33 @@ export class FTLSCompiler {
         for (const pending of this.#waiting.values()) pending.reject(error);
         this.#waiting.clear();
     }
+}
+
+function denseList(value, max) {
+    if (!Array.isArray(value) || value.length > max || Object.keys(value).length !== value.length) return false;
+    for (let i = 0; i < value.length; i++) if (!Object.hasOwn(value, i)) return false;
+    return true;
+}
+
+function productInventory(value) {
+    return value && Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).length === 6 &&
+        value.version === 1 && typeof value.identity === "string" && typeof value.product === "string" &&
+        typeof value.output === "string" && typeof value.manifest === "string" &&
+        denseList(value.paths, 64) && value.paths.every(name => typeof name === "string");
+}
+
+// Walk the fixed-depth description returned by the compiler. Key order
+// in records is irrelevant. Array order and every spelling must agree.
+function sameProduct(expected, supplied) {
+    if (expected === undefined || typeof expected !== "object") return expected === supplied;
+    if (Array.isArray(expected)) {
+        return denseList(supplied, expected.length) && expected.length === supplied.length &&
+            expected.every((item, i) => sameProduct(item, supplied[i]));
+    }
+    const keys = Object.keys(expected);
+    return supplied && Object.getPrototypeOf(supplied) === Object.prototype &&
+        keys.length === Object.keys(supplied).length &&
+        keys.every(key => Object.hasOwn(supplied, key) && sameProduct(expected[key], supplied[key]));
 }
 
 // Compile ordinary scalar Swift. The host selects which successful

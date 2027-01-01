@@ -10,14 +10,32 @@ public struct WasmPackageSession: ~Copyable {
         public enum Kind: Sendable { case library, snapshotView, command }
         public let package: String
         public let name: String
+        /// First declared target. For a library use roots to see all of them.
         public let target: String
+        public let roots: [String]
         public let kind: Kind
 
         public init(package: String, name: String, target: String, kind: Kind = .library) {
             self.package = package
             self.name = name
             self.target = target
+            roots = [target]
             self.kind = kind
+        }
+
+        /// All library roots in declaration order, including any that
+        /// another root also imports. No new module or implicit imports.
+        public init(package: String, name: String, libraryTargets roots: [String]) throws {
+            guard (1...8).contains(roots.count), let first = roots.first,
+                  roots.allSatisfy({ $0.utf8.count <= 128 && isIdentifier($0) }),
+                  Set(roots.map { $0.lowercased() }).count == roots.count else {
+                throw WasmPackageSession.error("expected 1 to 8 distinct library target names")
+            }
+            self.package = package
+            self.name = name
+            self.target = first
+            self.roots = roots
+            kind = .library
         }
     }
 
@@ -41,8 +59,8 @@ public struct WasmPackageSession: ~Copyable {
 
     public struct Build: Sendable {
         public let product: Product
-        /// Dependency order, with the requested root last. A library exposes
-        /// only root functions. A command exposes memory and _start.
+        /// Dependency order, visiting roots in declaration order. Libraries
+        /// expose only public root functions. Commands expose memory and _start.
         public let modules: [Module]
         public let bytes: [UInt8]
         /// Input commands only. After a trap, read one byte from this address.
@@ -102,22 +120,24 @@ public struct WasmPackageSession: ~Copyable {
             states[name] = try State(target, configuration, command: product.kind == .command && name == product.target)
         }
         // Explicit stack so a deep dependency chain cannot exhaust a Wasm stack.
-        var pending = targets.reversed().map { ($0.name, false) }
-        pending.append((product.target, false))
         var active = Set<String>(), done = Set<String>()
         var order: [String] = []
-        while let (name, leaving) = pending.popLast() {
-            if done.contains(name) { continue }
-            guard let target = states[name] else { throw Self.error("missing Swift target '\(name)'") }
-            if leaving {
-                active.remove(name)
-                done.insert(name)
-                // Validate the whole graph, but build just the product closure.
-                if order.last != product.target { order.append(name) }
-            } else {
-                guard active.insert(name).inserted else { throw Self.error("cyclic target dependency at '\(name)'") }
-                pending.append((name, true))
-                for child in target.dependencies.reversed() { pending.append((child, false)) }
+        // Visit the product first. Still validate cycles and missing edges
+        // in every supplied target outside its closure.
+        for (index, start) in (product.roots + targets.map(\.name)).enumerated() where !done.contains(start) {
+            var pending = [(start, false)]
+            while let (name, leaving) = pending.popLast() {
+                if done.contains(name) { continue }
+                guard let target = states[name] else { throw Self.error("missing Swift target '\(name)'") }
+                if leaving {
+                    active.remove(name)
+                    done.insert(name)
+                    if index < product.roots.count { order.append(name) }
+                } else {
+                    guard active.insert(name).inserted else { throw Self.error("cyclic target dependency at '\(name)'") }
+                    pending.append((name, true))
+                    for child in target.dependencies.reversed() { pending.append((child, false)) }
+                }
             }
         }
         self.configuration = configuration
@@ -186,6 +206,7 @@ public struct WasmPackageSession: ~Copyable {
         offered = nil
         var saved = toolchain.map { DependencyCache(package: product.package, toolchain: $0, flags: configuration) }
         var hits = [String]()
+        var exportedBy = [String: String]()
         var definitions: [Declaration] = [], modules: [Module] = []
         var chunks: [[UInt8]] = []
         var entry: CompilationSession.ParsedTarget?
@@ -205,7 +226,7 @@ public struct WasmPackageSession: ~Copyable {
             let target = targets[name]!
             var imports = WasmImports()
             for child in target.dependencies { imports[child] = targets[child]!.object!.exports }
-            let root = name == product.target
+            let root = product.roots.contains(name)
             // WASI imports precede all definitions including the dependencies.
             let first = definitions.count + importCount
             let input = WasmEnvironment(module: name, first: first, imports: imports,
@@ -239,6 +260,13 @@ public struct WasmPackageSession: ~Copyable {
             }
             if root && object.command == nil && object.exports.isEmpty {
                 throw Self.error("root target '\(name)' requires a public scalar function")
+            }
+            if root && product.roots.count > 1 {
+                for symbol in object.exports {
+                    if let other = exportedBy.updateValue(name, forKey: symbol.name) {
+                        throw Self.error("FTLS cannot export '\(symbol.name)' from both '\(other)' and '\(name)' in one Wasm module")
+                    }
+                }
             }
             for var declaration in object.definitions {
                 declaration.hidden = !root || !declaration.function.isPublic

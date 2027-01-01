@@ -30,7 +30,7 @@ extension WasmPackageSession {
         public static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.product.package.utf8.elementsEqual(rhs.product.package.utf8)
                 && lhs.product.name.utf8.elementsEqual(rhs.product.name.utf8)
-                && lhs.product.target == rhs.product.target && lhs.product.kind == rhs.product.kind
+                && lhs.product.roots == rhs.product.roots && lhs.product.kind == rhs.product.kind
                 && lhs.targets == rhs.targets
         }
 
@@ -40,7 +40,7 @@ extension WasmPackageSession {
                       label.utf8.allSatisfy({ $0 >= 32 && $0 != 127 && $0 != 47 && $0 != 92 && $0 != 58 })
                 else { throw Self.invalid("expected a package identity and a product name") }
             }
-            let checked = try Self.checkedTargets(targets, root: product.target)
+            let checked = try Self.checkedTargets(targets, roots: product.roots)
             if product.kind == .snapshotView,
                let conflict = checked.first(where: { ["SwiftUI", "Isomer", "Observation"].contains($0.name) }) {
                 throw Self.invalid("conflicting snapshot SDK module '\(conflict.name)'")
@@ -53,9 +53,16 @@ extension WasmPackageSession {
         /// kind the compiler cannot yet run. Require dependency-first order,
         /// a single root and exactly its closure. Only paths are sorted.
         public static func checkedTargets(_ targets: [Target], root: String) throws -> [Target] {
-            guard (1...8).contains(targets.count), root.utf8.count <= 128, isIdentifier(root),
-                  targets.last?.name.utf8.elementsEqual(root.utf8) == true else {
-                throw invalid("expected 1 to 8 selected targets with the product root last")
+            try checkedTargets(targets, roots: [root])
+        }
+
+        /// Validate just the union of the requested closures. A root may
+        /// precede another in dependency order even when listed after it.
+        public static func checkedTargets(_ targets: [Target], roots: [String]) throws -> [Target] {
+            guard (1...8).contains(targets.count), (1...targets.count).contains(roots.count),
+                  roots.allSatisfy({ $0.utf8.count <= 128 && isIdentifier($0) }),
+                  Set(roots).count == roots.count else {
+                throw invalid("expected 1 to 8 selected targets and distinct product roots")
             }
             var checked = [Target]()
             var seen = [String: [String]]()
@@ -99,7 +106,7 @@ extension WasmPackageSession {
                 for dependency in seen[name] ?? [] { visit(dependency) }
                 order.append(name)
             }
-            visit(root)
+            for name in roots { visit(name) }
             guard order == checked.map(\.name) else {
                 throw invalid("selected targets do not match the product's dependency order")
             }

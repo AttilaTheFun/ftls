@@ -241,9 +241,17 @@ private struct ProductFields {
         for _ in 0..<(try count(1...8)) {
             try targets.append(.init(name: next(), dependencies: list(0...7), paths: list(1...64)))
         }
-        guard let root = targets.last?.name else { throw ContractError.invalid }
-        return try Selection(product: .init(package: identity, name: name, target: root, kind: kind),
-                             targets: targets)
+        guard let last = targets.last?.name else { throw ContractError.invalid }
+        var roots = [last]
+        if fields.first == "roots" {
+            fields.removeFirst()
+            roots = try list(1...8)
+        }
+        guard kind == .library || roots.count == 1 else { throw ContractError.invalid }
+        let product = kind == .library
+            ? try Session.Product(package: identity, name: name, libraryTargets: roots)
+            : Session.Product(package: identity, name: name, target: roots[0], kind: kind)
+        return try Selection(product: product, targets: targets)
     }
 
     mutating func read(describe: Bool, fuel: UInt32) throws -> (bytes: [UInt8], offset: Int?) {
@@ -264,6 +272,10 @@ private struct ProductFields {
                 result += [target.name, String(target.dependencies.count)] + target.dependencies
                 result += [String(target.paths.count)] + target.paths
             }
+            // Preserve the original description for a single root.
+            if selected.product.roots.count > 1 {
+                result += ["roots", String(selected.product.roots.count)] + selected.product.roots
+            }
             if !description.platforms.isEmpty {
                 result.append(String(description.platforms.count))
                 for platform in description.platforms { result += [platform.name.rawValue, platform.version] }
@@ -276,6 +288,7 @@ private struct ProductFields {
         guard let mode = Configuration.TypeChecking(rawValue: try next()),
               mode == .explicit || mode == .fast else { throw ContractError.invalid }
         let prior = try expected()
+        guard prior == selected else { throw file.error(0, "package selections disagree") }
         var files = [SourceFile]()
         for _ in 0..<(try count(1...64)) {
             try files.append(.init(name: next(), source: next(empty: true)))

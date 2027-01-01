@@ -27,8 +27,10 @@ features visible in diagnostics and retain the working guest on a failed edit.
    [App launch and preview validation](Progress.md#choose-the-window-from-the-app-entry)
    are separate. [Reuse compiled libraries](Progress.md#reuse-local-wasm-libraries-across-selections)
    in a newly validated local selection. [Local target paths](Progress.md#local-target-paths)
-   separate source ownership from permission to read. Extend library
-   products to multiple root targets next.
+   separate source ownership from permission to read. Select [multiple library
+   roots](Progress.md#multiple-library-roots) in memory. The [browser Worker](Progress.md#ordered-library-roots-in-the-worker)
+   validates the same selections before reading sources. Add support for
+   explicitly copied resource files next.
 2. [Link view actions to library targets](Documentation/SharedViews.md).
    [Run a resolved project in a Worker](Tools/BrowserWorker/README.md#resolved-swiftui-packages).
    Keep native and Wasm-hosted guest bytes in sync as package support grows.

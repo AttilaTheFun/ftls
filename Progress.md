@@ -7206,3 +7206,38 @@ and 89 differential tests passed. Together the changes passed 372 compiler,
 eleven inventory and 89 differential tests, both correctness drivers,
 both Bazel suites, the persistent worker, both Wasm package checks
 and Chromium. Both parsers agreed on 177 original Visor files.
+
+### Multiple library roots
+
+A local library product can name several targets. The in-memory
+compiler checks all roots and their combined dependencies, builds
+each target once and links one import-free Wasm module. It keeps
+root order in the selection even when build order stays the same.
+Two roots cannot export the same function name. The Worker still
+requires one root and reports a diagnostic for a larger selection.
+
+SwiftPM and stock Swift checked six package shapes. Five linked with
+FTLS in Explicit and Fast modes. Their ten Wasm modules agreed with
+stock calls at five inputs in both Node and WasmKit. The sixth
+uses a name collision that stock can qualify by module. FTLS refused
+it at the Wasm export boundary.
+
+The focused library tests exercise shared dependencies, overlapping
+roots, name collisions, missing targets and invalidation.
+
+### Ordered library roots in the Worker
+
+The Worker checks a library's ordered roots, dependencies and target
+membership against its manifest before calling a deferred file loader.
+A single root can still be implicit. The loader receives only the selected
+paths. The host remains responsible for the source revision.
+
+In Chromium, MyApp and MyCLI compiled from the nine Shaker product
+selections. Both CreativeAlbum manifests now stop at package
+dependencies. The remaining five selections also give diagnostics.
+
+Together the library and Worker changes passed 376 compiler, eleven
+inventory and 89 differential tests. Both Bazel suites, the persistent
+worker, both correctness drivers, both Wasm package checks and the
+Chromium suite passed. WasmKit checked both screen revisions in
+fresh and reused instances.

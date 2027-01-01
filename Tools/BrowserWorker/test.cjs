@@ -727,6 +727,67 @@ struct Scoreboard: View {
                 const {wasm:minimum} = await compiler.compileProduct(app, chosen, files);
                 check(plain.length === minimum.length && plain.every((value,i) => minimum[i] === value));
 
+                const pair = {version:1,identity:"local",product:"Both",output:"library",
+                    paths:["Sources/Rules/A.swift","Sources/More/B.swift"],
+                    manifest:header+'let package = Package(name: "Board", products: ['+
+                        '.library(name: "Both", targets: ["More","Rules"])], targets: ['+
+                        '.target(name: "Rules"), .target(name: "More", dependencies: ["Rules"])])'};
+                const selectedPair = await describe(pair);
+                check(selectedPair.roots.join() === "More,Rules");
+                check(selectedPair.targets.map(t => t.name).join() === "Rules,More");
+                const pairFiles = [
+                    {path:pair.paths[0],source:"public func bump(_ n: Int32) -> Int32 { n + 2 }"},
+                    {path:pair.paths[1],source:"import Rules\npublic func twice(_ n: Int32) -> Int32 { bump(n) * 2 }"},
+                ];
+                const {roots, ...oldGrant} = selectedPair;
+                const switchRoots = {...pair, manifest:pair.manifest.replace('["More","Rules"]','["Rules","More"]')};
+                const switched = await describe(switchRoots);
+                check(switched.roots.join() === "Rules,More");
+                check(JSON.stringify(selectedPair.targets) === JSON.stringify(switched.targets));
+                let loads = 0;
+                const read = paths => {
+                    loads++;
+                    check(paths.length === 2 && pairFiles.every((file, i) => file.path === paths[i]));
+                    return pairFiles.slice().reverse();
+                };
+                const post = Worker.prototype.postMessage;
+                let sent = 0;
+                Worker.prototype.postMessage = function(message, ...rest) {
+                    if (message.productRequest?.files) sent++;
+                    return post.call(this, message, ...rest);
+                };
+                try {
+                    const changed = structuredClone(selectedPair);
+                    changed.targets[1].dependencies = [];
+                    for (const stale of [oldGrant, switched, changed, {...selectedPair,roots:[]},
+                            {...selectedPair,roots:["More"]}, {...selectedPair,roots:["More","More"]},
+                            {...selectedPair,extra:true},{...selectedPair,identity:"foreign"}]) {
+                        await refuse(compiler.compileProduct(pair, stale, read));
+                        await refuse(compiler.compileProduct(pair, stale, pairFiles));
+                    }
+                    await refuse(compiler.compileProduct(pair, selectedPair, [pairFiles[1],pairFiles[1]]));
+                    await refuse(compiler.compileProduct(pair, selectedPair, [
+                        pairFiles[1], {path:"Tests/X.swift",source:"unselected"}]));
+                    check(loads === 0 && sent === 0);
+                    const transient = structuredClone(selectedPair);
+                    const pending = module(pair, transient, read);
+                    transient.roots.reverse();
+                    const linked = await pending;
+                    check(loads === 1 && sent === 1);
+                    check(linked.bump(3) === 5 && linked.twice(3) === 10);
+                    const other = await module(switchRoots, switched, pairFiles);
+                    check(other.bump(-3) === -1 && other.twice(-3) === -2);
+                    const single = {...pair, manifest:pair.manifest.replace('["More","Rules"]','["More"]')};
+                    const original = await module(single, oldGrant, pairFiles);
+                    const explicit = await module(single, {...oldGrant,roots:["More"]}, pairFiles);
+                    check(!original.bump && !explicit.bump && original.twice(4) === explicit.twice(4));
+                    await refuse(compiler.compileProduct(single, selectedPair, read));
+                    await refuse(compiler.compileProduct(single, {...oldGrant,roots:["Rules"]}, read));
+                    check(loads === 1 && sent === 4);
+                } finally {
+                    Worker.prototype.postMessage = post;
+                }
+
                 // The root and two nested targets must own disjoint files.
                 for (const base of [project, app]) {
                     const inventory = [...paths, "Notes/Extra.swift", "Editor.swift"];
