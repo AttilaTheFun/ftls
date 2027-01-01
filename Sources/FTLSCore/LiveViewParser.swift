@@ -30,7 +30,8 @@ public struct LiveViewParser: SourceParser {
         var screen: SourceFile?
         var previews = [LivePreview]()
         let conditions = ConditionalParser(os: "WASI", architecture: "wasm32",
-                                           modules: Set(modules.keys).union(["SwiftUI"]), defines: ["SWIFT_PACKAGE"])
+                                           modules: WasmSDK.modules.union(modules.keys).union(["SwiftUI"]),
+                                           defines: ["SWIFT_PACKAGE"])
         for input in files {
             let (file, restricted) = try conditions.classifiedSource(input)
             var source = file.source
@@ -41,7 +42,7 @@ public struct LiveViewParser: SourceParser {
             }
             try source.withUTF8 { bytes in
                 var parser = Parser(lexer: Lexer(file: file, bytes: bytes), tree: FileTree(file: file))
-                _ = try parser.liveImports(modules, allowEmpty: true)
+                _ = try parser.liveImports(modules, package: true, allowEmpty: true)
                 if parser.token.kind == .end {
                     if let restricted {
                         throw input.error(restricted, "a skipped source can only test literal os and canImport conditions")
@@ -139,7 +140,42 @@ extension Parser {
         return (tree.file, view)
     }
 
-    fileprivate mutating func liveImports(_ modules: [String: Set<String>], allowEmpty: Bool = false) throws -> Set<String> {
+    // Only a package snapshot with an explicit import or re-export can
+    // spell the owning module here. The stored value remains a size or
+    // a layout dimension and has no Foundation object representation.
+    private mutating func geometryTypePrefix() throws {
+        guard viewCoreGraphics else { return }
+        try checkViewSDKReference()
+        guard try take("CoreGraphics") else { return }
+        try require(".")
+        guard token.text == "CGFloat" || token.text == "CGSize" else {
+            throw error("CoreGraphics.\(token.text) is unavailable in FTLS snapshots")
+        }
+    }
+
+    mutating func checkViewSDKReference(expression: Bool = false) throws {
+        guard token.kind == .identifier else { return }
+        // Module-qualified expression lookup is separate from the two
+        // type positions above. Never strip a prefix from an arbitrary
+        // call and bind it to a local function with the same name.
+        if (viewFoundation && token.text == "Foundation") || (expression && token.text == "CoreGraphics") {
+            let module = token
+            try advance()
+            guard try take(".") else { throw tree.file.error(module.offset, "expected a member of \(module.text)") }
+            throw error("\(module.text).\(token.text) is unavailable in FTLS snapshot expressions")
+        }
+        switch token.text {
+        case "CGPoint", "CGRect", "CGVector", "CGAffineTransform": break
+        case "URLSession", "URL", "URLRequest", "Calendar", "Date", "DateComponents",
+             "Data", "JSONEncoder", "JSONDecoder", "TimeInterval", "Bundle", "FileManager":
+            guard viewFoundation else { return }
+        default: return
+        }
+        throw error("\(token.text) is unavailable in FTLS snapshots")
+    }
+
+    fileprivate mutating func liveImports(_ modules: [String: Set<String>], package: Bool,
+                                          allowEmpty: Bool = false) throws -> Set<String> {
         try advance()
         if allowEmpty && token.kind == .end { return [] }
         var swiftUI = false
@@ -147,6 +183,11 @@ extension Parser {
         while try take("import") {
             switch token.text {
             case "SwiftUI": swiftUI = true
+            case "Foundation" where package:
+                viewFoundation = true
+                viewCoreGraphics = true
+            case "CoreGraphics" where package:
+                viewCoreGraphics = true
             case "Isomer", "Observation": break
             default:
                 guard let exports = modules[token.text] else { throw error("unsupported live view import '\(token.text)'") }
@@ -164,7 +205,7 @@ extension Parser {
     fileprivate mutating func liveScreen(shared: Bool, snapshot: Bool, entry: (file: SourceFile, app: LiveApp)? = nil,
                                          modules: [String: Set<String>] = [:], requiresEntry: Bool = false,
                                          previews: [LivePreview] = []) throws {
-        var calls = try liveImports(modules)
+        var calls = try liveImports(modules, package: requiresEntry)
         var modifiers: [String: (method: FileTree.LiveView.Modifier, option: Int)] = [:]
         if snapshot { try viewExtensions(&modifiers) }
         var app = try liveApp(snapshot: snapshot)
@@ -208,6 +249,7 @@ extension Parser {
                 try separator(atTopLevel: true)
                 continue
             }
+            if annotated { try geometryTypePrefix() }
             let annotation = annotated ? try name().text : nil
             if snapshot, annotation == "Set" {
                 guard !properties.contains(where: { if case .intSet = $0.kind { return true }; return false }) else {
@@ -239,6 +281,10 @@ extension Parser {
                 try advance()
                 try separator(atTopLevel: true)
                 continue
+            }
+            if viewCoreGraphics {
+                try checkViewSDKReference()
+                if token.text == "CoreGraphics" { try geometryTypePrefix() }
             }
             if snapshot, token.text == "CGSize" || (annotation == "CGSize" && token.text == ".") {
                 guard annotation == nil || annotation == "CGSize" else { throw error("expected CGSize state") }
@@ -287,6 +333,7 @@ extension Parser {
             guard colors.count + dimensions.count < 64 else { throw error("too many stored view properties") }
             var numeric = false
             if try take(":") {
+                try geometryTypePrefix()
                 numeric = try take("CGFloat")
                 if !numeric { try require("Color") }
             }

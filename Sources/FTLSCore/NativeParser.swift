@@ -65,6 +65,8 @@ struct Parser: ~Copyable {
     var blockEnd = 0
     var builderClosures = false
     var beforeBlock = false
+    var viewCoreGraphics = false
+    var viewFoundation = false
 
     func error(_ message: String) -> CompilerDiagnostic { tree.file.error(token.offset, message) }
 
@@ -1592,6 +1594,7 @@ struct Parser: ~Copyable {
     }
 
     mutating func primary() throws -> Expression {
+        if viewCoreGraphics { try checkViewSDKReference(expression: true) }
         let first = token
         let kind: Operation
         switch first.kind {

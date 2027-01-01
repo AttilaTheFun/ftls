@@ -211,6 +211,44 @@ Files within a module must have distinct basenames. Use `update(_:in:)`
 for an edit. A change in file membership, imports between targets,
 product or root requires a new selection.
 
+### SDK geometry in package snapshots
+
+The WASI package reader uses the module inventory for the supported
+part of Isomer's SDK. `canImport` tests module presence. It does not
+check whether FTLS implements a declaration. Package modules cannot
+replace reserved SDK names. This is stricter than stock Swift,
+which can let a package module shadow CoreGraphics. SwiftUI remains
+a snapshot host capability.
+
+With `import SwiftUI`, a package screen may also import CoreGraphics
+directly or through Foundation. State initialized with
+`CoreGraphics.CGSize.zero` and stored layout constants annotated
+`CoreGraphics.CGFloat` use the same built-in lowering as unqualified
+geometry. For example, this declaration uses Foundation's re-export.
+
+```swift
+import SwiftUI
+import Foundation
+
+struct Board: View {
+    @State private var drag: CoreGraphics.CGSize = .zero
+    private let inset: CoreGraphics.CGFloat = 6.125
+    var body: some View {
+        Button("Tile") { drag = .zero }.offset(x: drag.width, y: inset)
+    }
+}
+```
+
+Both dimensions are binary64 on wasm32. No SDK archive is
+linked. Foundation objects, networking, arbitrary numeric overloads
+and implicit conversion of typed variables remain unsupported.
+
+`WasmPackageSession.sdkIdentity` identifies the SDK tag and SHA-256.
+The optional Worker check with `FTLS_SHAKER_ROOT` verifies that mapping
+against Shaker's pinned Isomer release. Keep that tag in the adjacent
+Isomer checkout or point `FTLS_ISOMER_ROOT` at a local checkout with
+the tag. The check reads the release's MODULE.bazel without fetching.
+
 ### Reuse a checked library after an edit
 
 A host can rebind a whole selection after an edit and offer the last

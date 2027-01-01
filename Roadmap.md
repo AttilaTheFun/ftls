@@ -40,10 +40,12 @@ features visible in diagnostics and retain the working guest on a failed edit.
    in SwiftUI snapshots. [Select small graphs](Progress.md#select-a-small-graph-from-a-larger-manifest)
    from manifests with up to 32 products and 32 targets. [Validate test
    dependencies on executables](Progress.md#allow-a-test-target-to-depend-on-an-executable).
-   Next check Foundation's geometry re-exports in snapshots, then support
-   SDK dependencies resolved by the host. After those steps and Shaker's
-   0.76 draft, select a test target independently of the package's
-   products and execute supported Swift Testing assertions in Wasm.
+   [Check geometry](Progress.md#check-sdk-geometry-in-package-snapshots)
+   through Foundation's CoreGraphics re-export. Next support package
+   dependencies resolved by the host. SDK archive linkage needs separate
+   verification. After host resolution and Shaker's 0.76 draft, select
+   a test target independently and execute supported Swift Testing
+   assertions in Wasm.
    Retire `TextChecker` once library code can pass String and optional
    values through ordinary calls. Resolve `Bundle.module.url` and
    `String(contentsOf:encoding:)` as imported functions over the

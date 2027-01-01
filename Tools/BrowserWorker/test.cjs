@@ -504,6 +504,52 @@ async function check() {
                 return next.states;
             } finally { compiler.close(); }
         });
+        await page.evaluate(async () => {
+            const {FTLSCompiler} = await import("/compiler.js");
+            const compiler = new FTLSCompiler();
+            const modules = ["CoreGraphics","Foundation","FoundationEssentials","FoundationNetworking",
+                "FoundationInternationalization","IsomerFoundationInternationalization",
+                "WASILibc","IsomerDispatchTime","Observation"];
+            const active = modules.map(name => "canImport("+name+")").concat("!canImport(MapKit)", "!canImport(UIKit)");
+            const screen = [
+                "#if " + active.join(" && "), "import SwiftUI", "import Foundation",
+                "struct Board: View {",
+                "    @State private var drag: CoreGraphics.CGSize = .zero",
+                "    private let inset: CoreGraphics.CGFloat = 6.125",
+                '    var body: some View { Text("Tile").offset(x: drag.width, y: inset) }',
+                "}", "#else", "import WrongSDK", "#endif"
+            ].join("\n");
+            const compile = (source, name = "BoardApp") => compiler.compilePackage({
+                version:1, identity:"geometry", package:"Panel", product:"Panel", entry:name,
+                modules:[{id:"scene",moduleName:name,kind:"executable",dependencies:[],sources:[
+                    {path:"Sources/Entry.swift",source:"import SwiftUI\n@main struct Entry: App { var body: some Scene { WindowGroup { Board() } } }"},
+                    {path:"Sources/Panel.swift",source}
+                ]}]
+            });
+            try {
+                for (const name of modules) {
+                    const result = await compile(screen, name);
+                    if (result.wasm || !result.diagnostic?.includes("FTLS reserves '" + name + "'")) {
+                        throw Error(result.diagnostic || "accepted SDK module " + name);
+                    }
+                }
+                for (const owner of ["Foundation", "CoreGraphics"]) {
+                    const {wasm, diagnostic} = await compile(screen.replace("import Foundation", "import " + owner));
+                    if (!wasm) throw Error(diagnostic);
+                    const guest = new WebAssembly.Instance(new WebAssembly.Module(wasm)).exports;
+                    const bytes = new DataView(guest.memory.buffer);
+                    bytes.setFloat64(8192, -12.75, true);
+                    bytes.setFloat64(8448, -12.75, true);
+                    const tail = 16384 + guest.ftls_plan3() - 28;
+                    if (bytes.getUint8(tail) !== 38 || bytes.getUint8(tail+1) !== 2 ||
+                        bytes.getBigUint64(tail+12,true) !== 13846739266815655936n ||
+                        bytes.getBigUint64(tail+20,true) !== 4618582155356798976n) throw Error("wrong geometry");
+                    const bad = await compile(screen.replace("6.125", "URLSession.shared"));
+                    if (bad.wasm || !bad.diagnostic?.includes("Panel.swift:6:") ||
+                        !bad.diagnostic.includes("URLSession")) throw Error("wrong missing API diagnostic");
+                }
+            } finally { compiler.close(); }
+        });
         const project = {
             version: 1, identity: "rules-demo", package: "Scoreboard", product: "Points", entry: "ScoreApp",
             modules: [

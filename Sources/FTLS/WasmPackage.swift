@@ -4,6 +4,13 @@
 /// target membership and file contents. No manifest or filesystem is accessed.
 /// Each target has a separate compiler session and imports only direct dependencies.
 public struct WasmPackageSession: ~Copyable {
+    /// Part of the cache key even when the host keeps its own runtime digest.
+    public static let sdkIdentity = WasmSDK.tag + "/" + WasmSDK.sha256
+    static func sdkConflict(_ name: String) -> String? {
+        guard WasmSDK.modules.contains(name) else { return nil }
+        return "FTLS reserves '\(name)' for the WASI SDK and cannot use it as a package target"
+    }
+
     /// A selected single-target product. The package identity, product
     /// name and resolved Swift module name need not match.
     public struct Product: Equatable, Sendable {
@@ -117,10 +124,11 @@ public struct WasmPackageSession: ~Copyable {
         var states: [String: State] = [:], owners: [String: String] = [:]
         for target in targets {
             let name = target.name
-            if product.kind == .snapshotView, ["SwiftUI", "Isomer", "Observation"].contains(name) {
+            if let conflict = Self.sdkConflict(name) { throw Self.error(conflict) }
+            if product.kind == .snapshotView, ["SwiftUI", "Isomer"].contains(name) {
                 throw Self.error("conflicting snapshot SDK module '\(name)'")
             }
-            guard isIdentifier(name), !["_", "Swift", "Foundation", "Builtin"].contains(name),
+            guard isIdentifier(name), !["_", "Swift", "Builtin"].contains(name),
                   states[name] == nil else {
                 throw Self.error("invalid or duplicate Swift target '\(name)'")
             }
@@ -386,7 +394,7 @@ public struct WasmPackageSession: ~Copyable {
             guard owners != commandOwners else { return }
             let files = session.packageSources
             let parser = ConditionalParser(NativeParser(commandTextOwners: owners), os: "WASI", architecture: "wasm32",
-                                           modules: Set(dependencies), defines: ["SWIFT_PACKAGE"])
+                                           modules: WasmSDK.modules.union(dependencies), defines: ["SWIFT_PACKAGE"])
             session = Compiler(configuration: configuration, parser: parser).makeSession()
             for file in files { session.update(file) }
             commandOwners = owners
@@ -397,7 +405,7 @@ public struct WasmPackageSession: ~Copyable {
         init(_ target: Target, _ configuration: Configuration, command: Bool) throws {
             dependencies = target.dependencies
             let parser = ConditionalParser(NativeParser(command: command), os: "WASI", architecture: "wasm32",
-                                           modules: Set(dependencies), defines: ["SWIFT_PACKAGE"])
+                                           modules: WasmSDK.modules.union(dependencies), defines: ["SWIFT_PACKAGE"])
             session = Compiler(configuration: configuration, parser: parser).makeSession()
             for file in target.sources { try update(file) }
         }
@@ -471,6 +479,7 @@ struct WasmObject: Sendable {
 }
 
 struct WasmEnvironment: Equatable, Sendable {
+    let sdkIdentity = WasmPackageSession.sdkIdentity
     let module: String
     let first: Int
     let imports: WasmImports
