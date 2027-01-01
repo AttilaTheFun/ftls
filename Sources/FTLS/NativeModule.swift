@@ -251,6 +251,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?) -> Int {
         if protocols?.contains(where: { $0.asyncMethods != nil }) == true { return 130 }
+        if classes?.contains(where: { $0.fields.contains { $0.optionalRecord != nil } }) == true { return 129 }
         if protocols?.contains(where: { $0.errorMethods != nil }) == true { return 128 }
         if classes?.contains(where: { $0.fields.contains(where: \.isCallback) }) == true { return 127 }
         if exports.contains(where: { $0.classOwner != nil && $0.parameters.contains("String") }) { return 126 }
@@ -509,7 +510,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             }
             for item in rootClasses {
                 guard owners.insert(item.name).inserted,
-                      item.fields.allSatisfy({ $0.isPair || $0.type == "Int" || classes.contains($0.type) }),
+                      item.fields.allSatisfy({ field in
+                          if let type = field.optionalRecord {
+                              return wordRecords?.contains { $0.name == type && $0.stringPair } == true
+                          }
+                          return field.isPair || field.type == "Int" || classes.contains(field.type)
+                      }),
                       SwiftSymbol.rootClass(module: name, item) != nil else {
                     throw file.error(0, "invalid final class '\(item.name)'")
                 }
@@ -844,6 +850,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
             let storage = item.fields
             let types = storage.map {
                 if $0.isCallback { return "(() -> Swift.Void)?" }
+                if let type = $0.optionalRecord { return "`\(type)`?" }
                 return $0.type == "Int" || $0.isText ? "Swift.\($0.type)" : "`\($0.type)`" }
             text += "final public class `\(item.name)` {\n"
             for name in item.staticInstances ?? [] {

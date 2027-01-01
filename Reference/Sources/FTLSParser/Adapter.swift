@@ -113,11 +113,11 @@ private struct Adapter: ~Copyable {
             if let annotation { tokens += [":", annotation.text] }
             var initial: RootClass.Initial?
             if let optional {
-                guard annotation?.text == "String", binding.initializer == nil else {
-                    throw error(optional, "expected String? with implicit nil")
+                guard let annotation, binding.initializer == nil else {
+                    throw error(optional, "expected an optional stored property with implicit nil")
                 }
                 tokens.append("?")
-                initial = .absentText
+                initial = annotation.text == "String" ? .absentText : .absentRecord(annotation.text)
             } else if let value = binding.initializer?.value {
                 if value.trimmedDescription == "\"\"" {
                     initial = .emptyText
@@ -129,7 +129,7 @@ private struct Adapter: ~Copyable {
                 tokens.append("=")
                 tokens += value.tokens(viewMode: .sourceAccurate).map(\.text)
             }
-            let annotated = optional == nil ? annotation?.text : "String?"
+            let annotated = optional == nil ? annotation?.text : initial?.type
             guard let type = annotated ?? initial?.type, RootClass.accepts(type),
                   initial == nil || initial?.type == type,
                   storage.tokens(viewMode: .sourceAccurate).map(\.text) == tokens else {

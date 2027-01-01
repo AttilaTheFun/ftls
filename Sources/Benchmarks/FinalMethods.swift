@@ -673,6 +673,84 @@ func verifyClassCallbacks(_ root: URL, _ temp: URL, _ driver: String) throws {
     print("ClassCallbacks checks passed")
 }
 
+func verifyClassDestinations(_ root: URL, _ temp: URL, _ driver: String) throws {
+    let dir = temp.appendingPathComponent("ClassDestinations")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    func write(_ name: String, _ source: String) throws {
+        try source.write(to: dir.appendingPathComponent(name), atomically: true, encoding: .utf8)
+    }
+    try write("Cells.swift", #"""
+        public struct Destination: Sendable, Equatable {
+            public let computer: String
+            public let session: String
+            public init(computer: String, session: String) {
+                self.computer = computer
+                self.session = session
+            }
+        }
+        @MainActor
+        public final class Handler {
+            public static let shared = Handler()
+            public var number = 0
+            public var viewing: Destination?
+            public var pending: Destination?
+            public var count = 0
+            public init() {}
+            public func save() { pending = viewing }
+            public func reset() { viewing = nil; pending = nil }
+        }
+        """#)
+    try write("Access.swift", #"""
+        import Cells
+        @MainActor
+        public final class Accessor {
+            public var count = 0
+            public init() {}
+            public func copy(_ item: Handler) { item.save(); count = count + 1 }
+        }
+        """#)
+    try write("main.swift", #"""
+        import Cells
+        import Access
+        @MainActor @inline(never) func clear(_ v: inout Destination?) { v = nil }
+        @MainActor @inline(never) func check() {
+            let helper = Accessor()
+            let item = Handler.shared
+            precondition(item.viewing == nil && item.pending == nil)
+            precondition(Mirror(reflecting: item).children.map(\.label) == ["number","viewing","pending","count"])
+            for n in 1...4096 {
+                let address = String(repeating:"büro-\(n)",count:n % 17)
+                let session = String(repeating:"🍎\(n)",count:17 - n % 17)
+                let current = Destination(computer: address, session: session)
+                item.number = n
+                item.count = 2 * n
+                item.viewing = current
+                if n % 2 == 0 { item.save() } else { helper.copy(item) }
+                precondition(item.pending == current)
+                clear(&item.viewing)
+                precondition(item.viewing == nil && item.pending == current)
+                item.viewing = item.pending
+                let tmp = Handler()
+                tmp.pending = item.viewing
+                tmp.viewing = current
+                item.reset()
+                precondition(item.pending == nil && item.viewing == nil && tmp.pending == current)
+                precondition(item.number == n && item.count == 2 * n)
+                if n % 37 == 0 { item.save() }
+            }
+            precondition(helper.count == 2048)
+        }
+        check()
+        print("4096 destination passes")
+        """#)
+    let runtime = dir.appendingPathComponent("Runtime.o").path
+    let sources = ["Strings", "Records", "EnumPayloads", "EnumCollections", "Arrays", "IntegerValues",
+                   "FoundationStrings"].map { root.appendingPathComponent("Sources/FTLSRuntime/\($0).swift").path }
+    try run(["swiftc", "-parse-as-library", "-whole-module-optimization", "-c"] + sources + ["-o", runtime])
+    try checkClassModules(dir, driver, sources: ["Cells.swift"], expected: "4096 destination passes", runtime: [runtime])
+    print("ClassDestinations checks passed")
+}
+
 private func checkClassModules(_ dir: URL, _ driver: String, sources: [String], expected: String,
                                runtime: [String] = []) throws {
     func path(_ file: String) -> String { dir.appendingPathComponent(file).path }

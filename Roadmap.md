@@ -132,8 +132,9 @@ in the front end against the original source files.
    setter visibility](Progress.md#stored-class-strings-and-restricted-setters)
    cover the text fields of VisorNotificationHandler. [Stored class
    callbacks](Progress.md#stored-class-callbacks) now cover invoking
-   a nullary closure. Next check its notification record, observed
-   writes and callback arguments. All 28 classes in the
+   a nullary closure. [Optional record storage](Progress.md#optional-record-class-storage)
+   covers its notification destination. Next check observed writes and
+   callback arguments. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add
    suspended calls in VisorAgentServer

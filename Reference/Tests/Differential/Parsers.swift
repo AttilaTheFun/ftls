@@ -2259,3 +2259,28 @@ func applicationSources() throws {
     let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
     #expect(native == reference)
 }
+
+@Test func optionalStoredRecord() throws {
+    let text = """
+        public struct Row: Equatable, Sendable {
+            public let key: String
+            public let note: String
+            public init(key: String, note: String) { self.key = key; self.note = note }
+        }
+        public final class Holder {
+            public var current: Row?
+            public var next: Row?
+            public init() {}
+            public func move() { current = next; next = nil }
+        }
+        """
+    let file = SourceFile(name: "Rows.swift", source: text)
+    let a = try NativeParser().parse(file)
+    let b = try SwiftSyntaxParser().parse(file)
+    #expect(a.rootClasses == b.rootClasses)
+    #expect(a.classFieldOffsets == b.classFieldOffsets)
+    let module = NativeModule("Cells", runtime: true)
+    let native = try Compiler(module: module).compile(text, to: .arm64(.linux))
+    let reference = try Compiler(parser: SwiftSyntaxParser(), module: module).compile(text, to: .arm64(.linux))
+    #expect(native == reference)
+}

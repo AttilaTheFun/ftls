@@ -448,8 +448,11 @@ struct Parser: ~Copyable {
             }
             let annotation = typed ? try className() : nil
             var initial: RootClass.Initial?
-            if annotation?.text == "String", try take("?") {
-                initial = .absentText
+            if let annotation, try take("?") {
+                guard mutable else {
+                    throw tree.file.error(name.offset, "expected mutable optional field '\(name.text)'")
+                }
+                initial = annotation.text == "String" ? .absentText : .absentRecord(annotation.text)
             } else if try take("=") {
                 if token.kind == .string, token.text == "\"\"" {
                     initial = .emptyText
@@ -467,7 +470,7 @@ struct Parser: ~Copyable {
             if let annotation, annotation.text == "String", initial == nil {
                 throw tree.file.error(annotation.offset, "stored String requires an empty literal or implicit optional nil")
             }
-            let annotated = initial == .absentText ? "String?" : annotation?.text
+            let annotated = initial?.type.hasSuffix("?") == true ? initial?.type : annotation?.text
             guard let type = annotated ?? initial?.type, initial == nil || initial?.type == type,
                   !["?", "!", "{"].contains(token.text) else {
                 throw error("unsupported stored class property '\(name.text)' at '\(token.text)'")

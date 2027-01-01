@@ -6313,3 +6313,26 @@ and their five interfaces reproduced all ten files byte for byte.
 The last linked VisorHeadless count stays at 160 implementations
 (including one synthesized) and four descriptor-only files out of
 348. This change did not move an application source or rerun the app.
+
+### Optional record class storage
+
+On Linux ARM64 a final class can store an optional public record
+defined in the same module with two stored strings. Instances start
+at nil. Copies retain both strings, including when the source field
+is cleared and when an object holding the only other copy is freed.
+Other optional record layouts receive a diagnostic.
+
+The Swift 6 fixture assigned and cleared two destinations between
+integer fields. It checked nil and non-nil reads, multibyte strings,
+helper calls and object destruction across 4,096 iterations for each
+of eight combinations of headers, helper and provider under both
+`-Onone` and `-O`.
+
+SwiftPM passed 310 compiler, ten inventory and 74 differential tests.
+The parsers agreed on all 164 selected files. Both Bazel tests,
+the persistent worker, both correctness drivers and both Wasm
+package checks passed. Re-emitting all five existing FTLS objects
+and their five interfaces reproduced all ten files byte for byte.
+The last linked VisorHeadless count stays at 160 implementations
+(including one synthesized) and four descriptor-only files out of
+348. This change did not move an application source or rerun the app.
