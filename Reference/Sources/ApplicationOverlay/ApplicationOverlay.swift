@@ -607,7 +607,7 @@ private struct Overlay {
             """ + "\n" + original[deps.lowerBound...]
     }
 
-    mutating func mixedCache(includeHit: Bool) throws {
+    mutating func mixedCache(extended: Bool) throws {
         let path = "libraries/message_cache/BUILD.bazel"
         let original = try read(path)
         guard original.contains(#"module_name = "MessageCache""#),
@@ -616,7 +616,7 @@ private struct Overlay {
             throw ValidationError("unexpected MessageCache build rule")
         }
         var values = ["SourceNode", "SourceState", "SyncState"]
-        if includeHit { values.append("MessageHit") }
+        if extended { values += ["MessageHit", "PlacedMessage"] }
         let paths = values.sorted().map { "\"Sources/\($0).swift\"," }.joined(separator: "\n    ")
         changes[path] = """
             load("@ftls//Toolchain:defs.bzl", "ftls_mixed_library")
@@ -991,8 +991,8 @@ struct ApplicationOverlay: ParsableCommand {
             }
             if mixedCache {
                 try verifyInputs("libraries/message_cache/Sources", count: 10)
-                let cacheCount = revision == boxes ? 4 : 3
-                try overlay.mixedCache(includeHit: revision == boxes)
+                let cacheCount = revision == boxes ? 5 : 3
+                try overlay.mixedCache(extended: revision == boxes)
                 print("MessageCache implementations split between FTLS (\(cacheCount)) and official Swift (\(10 - cacheCount)).")
             }
             if mixedClient {

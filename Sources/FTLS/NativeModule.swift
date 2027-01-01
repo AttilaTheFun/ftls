@@ -291,6 +291,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                                integers: [String]?, unions: [UnionLayout]?, protocols: [ProtocolDecl]?,
                                classes: [RootClass]?, actorNamespaces: [ActorNamespace]?,
                                actorInstallers: [ActorInstaller]?) -> Int {
+        if records?.contains(where: { $0.children.contains { $0.definingModule != nil } }) == true { return 141 }
         if unions?.contains(where: \.stringArrayError) == true { return 140 }
         if records?.contains(where: \.directStringListFlag) == true { return 139 }
         if records?.contains(where: { $0.tags.contains { $0.definingModule != nil } }) == true { return 138 }
@@ -671,6 +672,12 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
                     }
                 }
                 for field in record.children {
+                    if let origin = field.definingModule {
+                        guard !declaresType(origin), !declaresType(field.type) else {
+                            throw file.error(0, "shadowed imported record field")
+                        }
+                        continue
+                    }
                     guard let child = wordRecords.first(where: { $0.name == field.type }),
                           child.embedding(at: field.index, required: field.required == true) == field, !record.hasCoders || child.hasCoders,
                           !record.sendable || child.sendable, !record.equatable || child.equatable,
@@ -925,6 +932,7 @@ public struct ModuleInterface: Sendable, Codable, Equatable {
         var text = "// FTLS scalar declarations for \(name)\n"
         let origins = Set(exports.flatMap { $0.classModules?.values.map { $0 } ?? [] })
             .union((wordRecords ?? []).flatMap { $0.tags.compactMap(\.definingModule) })
+            .union((wordRecords ?? []).flatMap { $0.children.compactMap(\.definingModule) })
         for origin in origins.sorted() where origin != name { text += "import \(origin)\n" }
         if wordRecords?.contains(where: { $0.dateMask != nil }) == true { text += "import FoundationEssentials\n" }
         for label in integerLabels ?? [] {

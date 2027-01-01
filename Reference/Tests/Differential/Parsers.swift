@@ -2541,3 +2541,50 @@ func applicationSources() throws {
     }
     #expect(results.first == results.last)
 }
+
+@Test func importedRequiredStringRecord() throws {
+    let definition = SourceFile(name: "Ticket.swift", source: """
+        public struct Ticket: Codable, Hashable, Sendable {
+            public enum Phase: String, Codable, Sendable { case opened, closed }
+            public var key: String
+            public var phase: Phase
+            public var title: String
+            public var tags: [String]
+            public var note: String?
+            public init(key: String, phase: Phase, title: String, tags: [String], note: String?) {
+                self.key = key
+                self.phase = phase
+                self.title = title
+                self.tags = tags
+                self.note = note
+            }
+        }
+        """)
+    let use = SourceFile(name: "Row.swift", source: """
+        import Tickets
+        public struct Row: Equatable, Sendable {
+            public let item: Ticket
+            public let index: Int
+            public let origin: String?
+            public init(item: Ticket, index: Int, origin: String? = nil) {
+                self.item = item
+                self.index = index
+                self.origin = origin
+            }
+        }
+        """)
+    let module = NativeModule("Tickets", runtime: true)
+    var producer = Compiler(module: module).makeSession()
+    producer.update(definition)
+    _ = try producer.compile(to: .arm64(.linux))
+    let interface = producer.moduleInterface
+    let rows = NativeModule("Rows", dependencies: [try #require(interface)], runtime: true)
+    for (input, context) in [(definition, module), (use, rows)] {
+        let a = try NativeParser().parse(input)
+        let b = try SwiftSyntaxParser().parse(input)
+        #expect(snapshot(a) == snapshot(b))
+        let expected = try Compiler(module: context).compile(input.source, to: .arm64(.linux))
+        let other = try Compiler(parser: SwiftSyntaxParser(), module: context).compile(input.source, to: .arm64(.linux))
+        #expect(expected == other)
+    }
+}
