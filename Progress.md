@@ -7123,3 +7123,29 @@ SwiftPM passed 361 compiler, eleven inventory and 88 differential tests.
 The parsers agreed on all 176 selected files. Both Bazel suites,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Reuse local Wasm libraries across selections
+
+A host can keep a successful build's dependency cache and offer it
+to a fresh package selection. Reuse checks the package, toolchain
+digests, flags, direct edges, source bytes, imported signatures and
+link slots. A miss also invalidates the importing libraries. Only
+library objects can be reused. The root still compiles. The host
+retains the last successful result through errors or cancellation.
+
+Three edit sequences exercised Counter, Report and Chain. All 19
+successful builds matched a fresh image and command status offset.
+The three failed edits matched fresh diagnostics. On an edit confined
+to Chain's entry point, Base and Scoring each parsed zero files and
+reused one function. Changing Base rebuilt both. Removing a WASI
+import also rebuilt both. Node and WasmKit agreed on the command
+outputs and on the Counter draws and taps.
+
+The cache is opt-in through the Swift library. The browser Worker
+still treats each request independently. No files, cache objects or
+compiler processes are shared between hosts.
+
+SwiftPM passed 366 compiler, eleven inventory and 88 differential
+tests. Both parsers agreed on 176 Visor sources. Both Bazel suites,
+the persistent worker, both correctness drivers, both Wasm package
+checks and the Chromium suite passed.

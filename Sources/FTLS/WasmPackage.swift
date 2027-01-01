@@ -47,6 +47,10 @@ public struct WasmPackageSession: ~Copyable {
         public let bytes: [UInt8]
         /// Input commands only. After a trap, read one byte from this address.
         public internal(set) var commandStatusOffset: Int?
+        /// Available when the selection was bound with toolchain digests.
+        public let dependencies: DependencyCache?
+        /// Libraries taken from a previous selection, in build order.
+        public let reusedDependencies: [String]
     }
 
     public private(set) var lastSuccessfulBuild: Build?
@@ -57,6 +61,13 @@ public struct WasmPackageSession: ~Copyable {
     // Set only for a host-selected product. Its granted file set is fixed.
     var selectedSizes: [String: Int]?
     private let configuration: Configuration
+    private var toolchain: ToolchainDigests?
+    private var offered: DependencyCache?
+
+    mutating func offer(_ cache: DependencyCache?, for digests: ToolchainDigests) {
+        toolchain = digests
+        if let cache, cache.matches(product.package, digests, configuration) { offered = cache }
+    }
 
     public init(product: Product, targets: [Target], configuration: Configuration = .init()) throws {
         guard !product.package.isEmpty, !product.name.isEmpty else {
@@ -171,6 +182,10 @@ public struct WasmPackageSession: ~Copyable {
     /// A failed edit may leave useful parsed files in individual sessions.
     /// Publish a new immutable image only once all targets have succeeded.
     public mutating func compile() throws -> Build {
+        let previous = offered
+        offered = nil
+        var saved = toolchain.map { DependencyCache(package: product.package, toolchain: $0, flags: configuration) }
+        var hits = [String]()
         var definitions: [Declaration] = [], modules: [Module] = []
         var chunks: [[UInt8]] = []
         var entry: CompilationSession.ParsedTarget?
@@ -202,11 +217,26 @@ public struct WasmPackageSession: ~Copyable {
                                                      definitions: definitions, chunks: chunks)
                 let exports = ["memory", "ftls_plan3"] + plan.actions.indices.map { "ftls_action3_\($0)" }
                 modules.append(Module(name: name, exports: exports, metrics: metrics))
-                let result = Build(product: product, modules: modules, bytes: bytes)
+                let result = Build(product: product, modules: modules, bytes: bytes,
+                                   dependencies: saved, reusedDependencies: hits)
                 lastSuccessfulBuild = result
                 return result
             }
+            // Never seed the parser or its incremental body cache. Only a
+            // newly bound library can use this path. A miss in a dependency
+            // also invalidates its importers, even if the interface survived.
+            if !root, let entry = previous?.entries[name],
+               target.dependencies.allSatisfy({ hits.contains($0) }),
+               entry.matches(target.dependencies, target.session.packageSources, input) {
+                target.environment = input
+                target.object = entry.object
+                hits.append(name)
+            }
             let (object, metrics) = try target.compile(input, prepared: root ? entry : nil)
+            if !root || product.kind == .library {
+                saved?.entries[name] = .init(edges: target.dependencies, files: target.session.packageSources,
+                                             environment: input, object: object)
+            }
             if root && object.command == nil && object.exports.isEmpty {
                 throw Self.error("root target '\(name)' requires a public scalar function")
             }
@@ -219,7 +249,8 @@ public struct WasmPackageSession: ~Copyable {
                 let bytes = command.image(definitions, chunks, configuration)
                 modules.append(Module(name: name, exports: ["memory", "_start"], metrics: metrics))
                 let result = Build(product: product, modules: modules, bytes: bytes,
-                                   commandStatusOffset: command.statusOffset)
+                                   commandStatusOffset: command.statusOffset,
+                                   dependencies: saved, reusedDependencies: hits)
                 lastSuccessfulBuild = result
                 return result
             }
@@ -228,7 +259,8 @@ public struct WasmPackageSession: ~Copyable {
         var image = WebAssembly(Index(wasmDefinitions: definitions), configuration: configuration,
                                 includeHeader: true, cachedHeader: nil)
         for chunk in chunks { image.reuse(chunk[...]) }
-        let result = Build(product: product, modules: modules, bytes: image.finish())
+        let result = Build(product: product, modules: modules, bytes: image.finish(),
+                           dependencies: saved, reusedDependencies: hits)
         lastSuccessfulBuild = result
         return result
     }
@@ -309,14 +341,14 @@ struct WasmExport: Sendable, Equatable {
 
 typealias WasmImports = [String: [WasmExport]]
 
-struct WasmObject {
+struct WasmObject: Sendable {
     let definitions: [Declaration]
     let exports: [WasmExport]
     let artifact: Artifact
     let command: WasmCommand?
 }
 
-struct WasmEnvironment: Equatable {
+struct WasmEnvironment: Equatable, Sendable {
     let module: String
     let first: Int
     let imports: WasmImports

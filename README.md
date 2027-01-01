@@ -200,6 +200,35 @@ Files within a module must have distinct basenames. Use `update(_:in:)`
 for an edit. A change in file membership, imports between targets,
 product or root requires a new selection.
 
+### Reuse a checked library after an edit
+
+A host can rebind a whole selection after an edit and offer the last
+successful build's library objects. Pass SHA-256 digests of the exact
+compiler and runtime including its SDK. Keep both digests under host
+control.
+
+```swift
+let digests = try WasmPackageSession.ToolchainDigests(
+    compiler: compilerSHA256, runtime: runtimeSHA256)
+var initial = try selected.makeSession(sources: sources, toolchain: digests)
+let good = try initial.compile()
+var next = try editedSelection.makeSession(
+    sources: editedSources, toolchain: digests, reusing: good.dependencies)
+let built = try next.compile()
+print(built.reusedDependencies)
+```
+
+The host validates every new selection and supplies every selected
+source. A matching library skips parsing on that session's first
+compile. A changed source, import, link slot, compiler, runtime or
+flag invalidates affected objects and their importers. Use
+`built.reusedDependencies` for hits in build order. Keep the old
+image and cache until the replacement succeeds and passes the
+revision check. Discard the cache when access to the project ends,
+since it retains source bytes. This API is in memory only.
+
+### Select a literal local product
+
 Selection takes no manifest text. The host owns package resolution, folder
 access including symlink checks, and the final revision and content check
 before activating a staged build. Keep the last working instance until

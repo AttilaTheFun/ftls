@@ -135,7 +135,33 @@ private func verifyPackageView(_ directory: URL) throws {
     }
     var limited = try session("1", fuel: 2)
     var enough = try session("1", fuel: 3)
-    let builds = try [first, edited, fresh, limited.compile(), enough.compile()]
+    // A fresh editor session rechecks the new selection. A UI-only
+    // edit keeps the library. Inserting a function moves its call slot.
+    let digests = try WasmPackageSession.ToolchainDigests(
+        compiler: Array(repeating: 1, count: 32), runtime: Array(repeating: 2, count: 32))
+    let pick = try WasmPackageSession.Selection(product: product, targets: [
+        .init(name: "Steps", paths: [rule("1").name]),
+        .init(name: "Screen", dependencies: ["Steps"], paths: [entry.name, view.name]),
+    ])
+    let revised = SourceFile(name: view.name, source: view.source.replacingOccurrences(of: "Next", with: "Add"))
+    let shifted = SourceFile(name: rule("3").name, source: "public func early() -> Int { 17 }\n" + rule("3").source)
+    func candidate(_ library: SourceFile, _ page: SourceFile, _ previous: WasmPackageSession.Build?,
+                   _ hits: [String]) throws -> WasmPackageSession.Build {
+        let files = [library, page, entry]
+        var warm = try pick.makeSession(sources: files, toolchain: digests, reusing: previous?.dependencies)
+        var cold = try pick.makeSession(sources: files)
+        let result = try warm.compile()
+        guard result.dependencies != nil, result.reusedDependencies == hits, result.bytes == (try cold.compile()).bytes
+        else { throw Failure("incorrect snapshot dependency reuse") }
+        return result
+    }
+    let initial = try candidate(rule("1"), view, nil, [])
+    let ui = try candidate(rule("1"), revised, initial, ["Steps"])
+    let body = try candidate(rule("3"), revised, ui, [])
+    let moved = try candidate(shifted, revised, body, [])
+    let back = try candidate(rule("1"), view, initial, ["Steps"])
+    guard back.bytes == first.bytes else { throw Failure("failed to restore the original guest") }
+    let builds = try [first, edited, fresh, limited.compile(), enough.compile(), ui, body, moved, back]
     var files: [String] = []
     for (index, build) in builds.enumerated() {
         let file = directory.appendingPathComponent("View\(index).wasm")
@@ -187,6 +213,14 @@ private func verifyPackageView(_ directory: URL) throws {
     assert.throws(load(4).tap,WebAssembly.RuntimeError);
     v = load(5);
     assert.equal(v.tap(),1); assert.equal(v.tap(),2);
+    v = load(6,8); v.render(8);
+    assert.equal(v.tap(),9);
+    v = load(7,9); v.render(9);
+    assert.equal(v.tap(),12);
+    v = load(8,12); v.render(12);
+    assert.equal(v.tap(),15);
+    v = load(9,15); v.render(15);
+    assert.equal(v.tap(),16);
     """
     try run(["node", "-e", node] + files)
     print("Snapshot library edits preserved state and shared the action fuel budget")
