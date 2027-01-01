@@ -6697,3 +6697,38 @@ SwiftPM passed 329 compiler, ten inventory and 83 differential tests.
 The parsers agreed on all 171 selected files. Both Bazel tests,
 the persistent worker, both correctness drivers and both Wasm
 package checks passed.
+
+### Read a local package description in memory
+
+WasmPackageSession.Manifest reads a tools 6.2 manifest and the
+complete list of paths under Sources and Tests. The host supplies
+both. FTLS does no I/O or execution. A project may define several
+products and test targets. Only the chosen product and its direct
+and transitive library dependencies enter the selection. The host
+can compare it with an independent answer before binding files.
+
+The reader uses a fixed four-level grammar, 64 KiB of text, at
+most eight entries per list and 64 paths. It checks every target
+including tests. It rejects computed values, conditions, unknown
+arguments, external dependencies and resources with source locations.
+For example, Shaker's new projects stop on the platforms argument
+at Package.swift line 6 column 5. The resolved API remains available.
+
+The SwiftPM comparison used only our own example manifests.
+Four package layouts and five products agreed on names, product
+kinds and roots, modules, direct edges and source membership. The
+ScoreKit program also matched the explicit graph byte for byte
+after edits in both optimization modes, and ran against stock Swift.
+
+Shaker's BrowserFolder and BrowserProgram at `caf66a3d` agreed on
+Counter, Report and Chain. The latter two were graph checks only.
+Counter selected Game and Scores and bound three files in reverse
+order. With a dependent edit and restore, Chromium showed 2, 7,
+22, 45 and 136. A broken edit retained the last good build. Fresh
+and reset native WasmKit runs matched six draws and three actions
+including all 65,536 bytes of memory after each call.
+
+SwiftPM passed 334 compiler, ten inventory and 83 differential
+tests. The parsers agreed on all 171 files selected in the previous
+Visor build. Both Bazel tests, the persistent worker and both native
+correctness drivers passed.

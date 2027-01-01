@@ -206,6 +206,47 @@ before activating a staged build. Keep the last working instance until
 the replacement validates. This path never invokes SwiftPM or a compiler
 as a subprocess.
 
+With the project inventory and manifest already in memory you can
+derive that same selection for a literal local package.
+
+```swift
+import FTLS
+
+func openScoreKit(manifest: SourceFile, allPaths: [String], files: [SourceFile],
+                  host: WasmPackageSession.Selection) throws -> WasmPackageSession {
+    let description = try WasmPackageSession.Manifest(manifest, paths: allPaths)
+    let selected = try description.selection(package: "demo", product: "ScoreKit", kind: .library)
+    return try selected.makeSession(sources: files, matching: host)
+}
+```
+
+Pass the complete path inventory under Sources and Tests, including
+unselected products and tests. The host controls access and must verify
+that inventory. Request bytes only for the chosen closure. Use the host's
+package identity, which can differ from the package display name.
+Inspect `products` to see which targets each product needs. An executable
+can be selected for a snapshot attempt. Describing a command does not
+make its entry point runnable.
+
+This reader accepts the Swift tools header `// swift-tools-version: 6.2`,
+`import PackageDescription` and one literal `let package = Package(...)`.
+Use the argument order in [ScoreKit](Tests/WasmPackage/Package.swift).
+Use ASCII text, LF or CRLF, optional line comments, ordinary name
+literals and arrays. Declare each product as a single-target
+`.library` or `.executable`. Use `.target`, `.executableTarget` or
+`.testTarget` with a name and optional array of local library names.
+Give each executable exactly one explicit product. Other declarations,
+directives, platforms, package dependencies, custom paths, resources,
+settings, macros and computed expressions are refused.
+
+The manifest is limited to 64 KiB. Its grammar has four levels of
+parentheses and brackets, with no recursive expressions. Lists hold up
+to eight items. Names contain 1 to 128 ASCII letters, digits, underscores
+or hyphens. Use identifier components for module and folder names.
+Put Swift files under Sources/Module or Tests/TestModule. The filename
+stem also allows a plus sign. Use up to 64 paths in the entire inventory.
+The selected files still have the 128 KiB source budget above.
+
 For an already trusted graph with dynamic membership, construct a session
 directly as below.
 

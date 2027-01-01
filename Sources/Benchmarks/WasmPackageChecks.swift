@@ -14,6 +14,9 @@ func verifyWasmPackage(_ root: URL, _ temp: URL) throws {
     let rules = try source("Sources/Arithmetic/Scale.swift")
     let score = try source("Sources/GameLogic/Score.swift")
     let product = WasmPackageSession.Product(package: "wasmpackage", name: "ScoreKit", target: "GameLogic")
+    let manifest = try WasmPackageSession.Manifest(source("Package.swift"), paths: [score.name, rules.name])
+    let selected = try manifest.selection(package: product.package, product: product.name, kind: .library)
+    guard selected.product == product else { throw Failure("wrong library product") }
     func project(_ input: SourceFile, optimize: Bool, fuel: UInt32 = 100) throws -> WasmPackageSession {
         try WasmPackageSession(product: product, targets: [
             .init("GameLogic", dependencies: ["Arithmetic"], sources: [score]),
@@ -35,10 +38,14 @@ func verifyWasmPackage(_ root: URL, _ temp: URL) throws {
     let shifted = "func extra() -> Int32 { 100 }\n" + edited
     for optimize in [false, true] {
         var workspace = try project(rules, optimize: optimize)
+        var resolved = try selected.makeSession(sources: [score, rules],
+            configuration: .init(optimize: optimize, wasmFuel: 100, wasmFuelPerCall: true))
         for text in [rules.source, edited, shifted, rules.source] {
             let input = SourceFile(name: rules.name, source: text)
             try workspace.update(input, in: "Arithmetic")
+            try resolved.update(input, in: "Arithmetic")
             let result = try workspace.compile()
+            guard try resolved.compile().bytes == result.bytes else { throw Failure("manifest graph changed linked bytes") }
             var clean = try project(input, optimize: optimize)
             guard try clean.compile().bytes == result.bytes else { throw Failure("stale linked package") }
             try Data(result.bytes).write(to: dir.appendingPathComponent("Score.wasm"))
