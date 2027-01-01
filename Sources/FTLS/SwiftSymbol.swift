@@ -96,11 +96,35 @@ public enum SwiftSymbol {
         return "$s" + parent + function + "yAA" + type + "OSgSSF"
     }
 
-    static func stringGetter(module: String, name: String) -> String? {
+    static func stringGetter(module: String, name: String, result: String) -> String? {
         var words = Words()
         guard isIdentifier(module), isIdentifier(name), name != "_",
               let parent = words.encode(module), let property = words.encode(name) else { return nil }
-        return "$sSS" + parent + "E" + property + "SSvg"
+        let code: String
+        switch result {
+        case "String": code = "SS"
+        case "Int": code = "Si"
+        case "Bool": code = "Sb"
+        default: return nil
+        }
+        return "$sSS" + parent + "E" + property + code + "vg"
+    }
+
+    static func stringMethod(module: String, name: String, label: String) -> String? {
+        var words = Words()
+        guard isIdentifier(module), isIdentifier(name), name != "_",
+              let context = words.encode(module),
+              let method = name == module ? "AA" : words.encode(name) else { return nil }
+        let prefix = "$sSS" + context + "E"
+        if label == "_" { return prefix + method + "ySSSiF" }
+        // The module and method identifiers occupy substitution slots A
+        // and B. Two adjacent references to A compress to A2A.
+        let identifiers: String
+        if label == module { identifiers = name == module ? "A2A" : method + "AA" }
+        else if label == name { identifiers = method + "AB" }
+        else if isIdentifier(label), let argument = words.encode(label) { identifiers = method + argument }
+        else { return nil }
+        return prefix + identifiers + "SSSi_tF"
     }
 
     static func integerInitializer(module: String, label: String) -> String? {

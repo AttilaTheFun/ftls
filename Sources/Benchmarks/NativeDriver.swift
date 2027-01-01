@@ -1452,6 +1452,20 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
         enum Other { case up, down }
         extension String {
             var foldedLabel: String { self.lowercased() }
+            func aligned(_ width: Int) -> String {
+                count >= width ? self : String(repeating: ".", count: width - count) + self
+            }
+            func aligned(to count: Int) -> String {
+                self.count >= count ? self : self + String(repeating: ".", count: count - self.count)
+            }
+            func annotated(_ n: Int) -> String {
+                let count = n
+                let isEmpty = count == 0
+                return isEmpty ? "-" : self
+            }
+            func caption(_ n: Int) -> String {
+                isEmpty ? "empty" : self
+            }
         }
         public enum EnumTools {
             public static func name() -> String { Status.noRoute.rawValue }
@@ -1463,6 +1477,9 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
         enum Full { case \(tags(256)) }
         public func identify() -> Int { 42 }
         public func foldLabel(_ text: String) -> String { text.foldedLabel }
+        public func align(_ text: String, _ width: Int) -> String {
+            text.aligned(width).aligned(to: width)
+        }
         """)
     let sources = [path("First.swift"), path("Second.swift")]
     let flags = ["-parse-as-library", "-module-name", "EnumLab"]
@@ -1484,11 +1501,19 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
             precondition(Mirror(reflecting: copy).displayStyle == .enum)
         }
         let expected = ["idle", "ready", "running", "arrêt de service 📱", "no-route"]
-        // The stock compiler sees this internal extension via @testable.
-        // Only the FTLS object supplies the getter.
+        // The stock compiler sees the internal members via @testable.
+        // Only the FTLS object supplies the getter and method bodies.
         for label in ["", "ABC", String(repeating: "É🪐AZ", count: 32)] {
             precondition(label.foldedLabel == label.lowercased())
             precondition(foldLabel(label) == label.lowercased())
+            for width in [Int.min, -3, 0, 1, 5, 144] {
+                let fill = width <= label.count ? "" : String(repeating: ".", count: width - label.count)
+                precondition(label.aligned(width) == fill + label)
+                precondition(label.aligned(to: width) == label + fill)
+                precondition(align(label, width) == fill + label)
+                precondition(label.annotated(width) == (width == 0 ? "-" : label))
+                precondition(label.caption(width) == (label.isEmpty ? "empty" : label))
+            }
         }
         var cases = Status.allCases
         precondition(cases.map { $0.rawValue } == expected)
@@ -1517,15 +1542,17 @@ private func verifyEnumWitnesses(_ root: URL, _ temp: URL, _ driver: String) thr
     let compile = [driver] + flags + ["--ftls-runtime", "--fast", "-c"]
     try run(compile + ["-o", path("All.o")] + sources)
     try run(compile + ["-output-file-map", path("split.json")] + sources)
-    // The whole object and First.o define the getter. Second.o calls
-    // it from the same module, so its undefined symbol must be hidden too.
+    // A reference from a different primary in the same module stays hidden.
     for object in [path("All.o")] + split {
         let symbols = try run(["LC_ALL=C", "readelf", "--wide", "--symbols", object])
-        let rows = symbols.split(separator: "\n").map { $0.split(whereSeparator: \.isWhitespace) }
-            .filter { $0.last == "$sSS7EnumLabE11foldedLabelSSvg" }
-        guard rows.count == 1, let row = rows.first, row.count == 8, row[3] == "FUNC",
-              row[4] == "GLOBAL", row[5] == "HIDDEN", (row[6] == "UND") == (object == split[1]) else {
-            throw Failure("invalid String getter visibility in \(object)")
+        let table = symbols.split(separator: "\n").map { $0.split(whereSeparator: \.isWhitespace) }
+        for suffix in ["11foldedLabelSSvg", "7alignedySSSiF", "7aligned2toSSSi_tF"] {
+            let symbol = Substring("$sSS7EnumLabE" + suffix)
+            let rows = table.filter { $0.last == symbol }
+            guard rows.count == 1, let row = rows.first, row.count == 8, row[3] == "FUNC",
+                  row[4] == "GLOBAL", row[5] == "HIDDEN", (row[6] == "UND") == (object == split[1]) else {
+                throw Failure("invalid String extension symbol \(suffix) in \(object)")
+            }
         }
     }
     for objects in [[path("All.o")], split] {

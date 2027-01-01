@@ -151,6 +151,9 @@ struct Callable: Sendable {
     var errorRequirement: Int?
     var asyncForward: AsyncForward?
     var installer: Installer?
+    // An internal Swift String method can be called by another primary.
+    // Its receiver follows the ordinary arguments in Swift's value ABI.
+    var directStringMethod = false
     var synchronousThrows: Bool { function.isThrowing && !function.isAsync && !initializer }
 
     var receiver: ValueType? {
@@ -1654,7 +1657,16 @@ struct ValueIndex: Sendable {
             }
             integerInitializers[parameter.label] = functions.count
         }
-        let info = Callable(tree: tree, function: fn, owner: owner, parameters: parameters, result: result)
+        var info = Callable(tree: tree, function: fn, owner: owner, parameters: parameters, result: result)
+        if runtime, target == .arm64(.linux), fn.owner == "String", owner == .string,
+           !fn.isPublic, scope == nil, fn.kind == .method || fn.kind == .mutatingMethod {
+            guard fn.kind == .method, !fn.isAsync, !fn.isThrowing, result == .string,
+                  parameters.count == 1, parameters[0].type == .scalar(.nativeInt),
+                  parameters[0].defaultValue == nil else {
+                throw error("expected an internal String method with one required Int argument and a String result")
+            }
+            info.directStringMethod = true
+        }
         if fn.kind == .deinitializer {
             // Only the destroying entry can invoke this body. It is never
             // a source-level method, even for a call from inside the class.
@@ -1693,8 +1705,9 @@ struct ValueIndex: Sendable {
 
     func declaration(_ slot: Int) throws -> Declaration {
         let info = functions[slot]
-        var args = info.receiver.map(lanes) ?? []
+        var args = info.directStringMethod ? [] : info.receiver.map(lanes) ?? []
         for p in info.parameters { args += lanes(p.type) }
+        if info.directStringMethod { args += lanes(.string) }
         if info.owner == .fixedInteger || info.stringExtension != nil || info.errorRequirement != nil {
             args += [.nativeUInt, .nativeUInt]
         }

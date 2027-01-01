@@ -581,6 +581,13 @@ inputs only.
 
 ### MessageCache and VisorUI
 
+For the [String.leftPadded build](../Progress.md#linked-string-leftpadded)
+use the MessageHit flags below. Inspect String+LeftPadded.swift in
+the VisorClient action. Expect one hidden definition and five call
+relocations in stock primaries, four in ConnectionLog and one in
+VisorAgentServer. Check both final executables and exclude a
+separate primary for the extension from the mixed link.
+
 For the [PlacedMessage build](../Progress.md#linked-placedmessage)
 use the MessageHit flags below. The cache action now includes
 PlacedMessage as its fifth source. Check its nominal descriptor

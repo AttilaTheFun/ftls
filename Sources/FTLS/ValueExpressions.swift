@@ -264,7 +264,16 @@ extension ValueChecker {
             return try emitCall(slot, try read(receiver, at: id), [], at: id)
         }
         if localFunctions[name] != nil { throw error(id, "escaping local functions are unsupported") }
+        if let receiver, receiver.value.type == .string, name == "count" || name == "isEmpty" {
+            return stringProperty(name, try read(receiver, at: id))
+        }
         throw error(id, "unknown local '\(name)'")
+    }
+
+    private func stringProperty(_ name: String, _ value: Value) -> Value {
+        let count = name == "count"
+        stringCall(count ? .count : .isEmpty, value)
+        return scalar(count ? .nativeInt : .bool)
     }
 
     private func memberExpr(_ id: NodeID, _ expected: ValueType?) throws -> Value {
@@ -449,9 +458,10 @@ extension ValueChecker {
             return scalar(.bool)
         }
         if value.type == .string || value.type == .substring || value.type.characters, name == "count" || name == "isEmpty" {
-            let count = name == "count"
-            stringCall(count ? .count : .isEmpty, value)
-            return scalar(count ? .nativeInt : .bool)
+            if value.type == .string, let slot = getter(name, owner: .string, static: false) {
+                return try emitCall(slot, value, [], at: id)
+            }
+            return stringProperty(name, value)
         }
         if value.type == .scalar(.unicode), name == "value" {
             push(value)

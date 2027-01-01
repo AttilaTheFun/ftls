@@ -1691,17 +1691,20 @@ extension Index {
                     }
                     continue
                 }
-                // Internal String extension getters are visible to other
+                // Internal String extension members are visible to other
                 // primaries in the same module. Keep them out of its API.
-                if platform == .linux, !fn.isPublic, fn.owner == "String", fn.kind == .getter,
-                   tree.restrictions[fn.offset] == nil, fn.result == "String",
-                   let info = values?.functions[slot], info.receiver == .string, info.result == .string {
-                    guard let symbol = SwiftSymbol.stringGetter(module: module.name, name: fn.name) else {
-                        throw tree.file.error(fn.offset, "unsupported String property name")
+                if platform == .linux, !fn.isPublic, fn.owner == "String", tree.restrictions[fn.offset] == nil,
+                   let info = values?.functions[slot], info.receiver == .string,
+                   info.directStringMethod || (fn.kind == .getter && [.string, .scalar(.nativeInt), .bool].contains(info.result)) {
+                    let symbol = info.directStringMethod
+                        ? SwiftSymbol.stringMethod(module: module.name, name: fn.name, label: info.parameters[0].label)
+                        : SwiftSymbol.stringGetter(module: module.name, name: fn.name, result: info.result.name)
+                    guard let symbol else {
+                        throw tree.file.error(fn.offset, "unsupported String extension symbol")
                     }
                     declarations[slot].linkName = symbol
                     declarations[slot].hidden = true
-                    declarations[slot].signature.swiftString = true
+                    declarations[slot].signature.swiftString = info.result == .string
                     continue
                 }
                 guard fn.isPublic else {
