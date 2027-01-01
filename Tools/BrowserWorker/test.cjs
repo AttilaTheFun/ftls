@@ -727,6 +727,30 @@ struct Scoreboard: View {
                 const {wasm:minimum} = await compiler.compileProduct(app, chosen, files);
                 check(plain.length === minimum.length && plain.every((value,i) => minimum[i] === value));
 
+                // The root and two nested targets must own disjoint files.
+                for (const base of [project, app]) {
+                    const inventory = [...paths, "Notes/Extra.swift", "Editor.swift"];
+                    const rule = '.target(name: "Rules", path: ".", exclude: ["Editor.swift", "Tests", "Sources/ScoreApp"], sources: ["Sources/Rules"])';
+                    const nested = {...base, paths:inventory,
+                        manifest:base.manifest.replace('.target(name: "Rules")',rule)};
+                    const current = await describe(nested);
+                    check(current.unassignedPaths.join() === "Editor.swift,Notes/Extra.swift");
+                    check(JSON.stringify(current.targets) === JSON.stringify(selection.targets));
+                    tap(await module(nested, current, files), 8n, 9n);
+                    const {unassignedPaths, ...missing} = current;
+                    for (const stale of [missing,{...current,unassignedPaths:[]},
+                            {...current,unassignedPaths:unassignedPaths.slice().reverse()}]) {
+                        await refuse(compiler.compileProduct(nested, stale, files));
+                    }
+                    await refuse(compiler.compileProduct(nested, current,
+                        [...files,{path:"Editor.swift",source:""}]));
+                    await refuse(compiler.compileProduct({...nested, paths:inventory.filter(p => p !== "Notes/Extra.swift")},
+                        current, files));
+                    const issue = await refuse(compiler.describeProduct({...nested,
+                        manifest:nested.manifest.replace("Editor.swift", "Missing.swift")}));
+                    check(issue.includes("Rules") && issue.includes("Missing.swift"), issue);
+                }
+
                 // The app entry chooses the launch screen. A local view used
                 // only by a preview must still have a valid body.
                 const launch = 'import SwiftUI\n@main struct Book: App {\n' +

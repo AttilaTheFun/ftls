@@ -7149,3 +7149,24 @@ SwiftPM passed 366 compiler, eleven inventory and 88 differential
 tests. Both parsers agreed on 176 Visor sources. Both Bazel suites,
 the persistent worker, both correctness drivers, both Wasm package
 checks and the Chromium suite passed.
+
+### Local target paths
+
+The literal manifest reader now assigns files using target paths,
+exclusions and explicit sources. A project can place a target at
+the root or nest others inside it. The host supplies the full list
+of Swift paths. Unknown entries and overlapping owners stop the
+selection before it can request any source text. The Worker checks
+the unassigned file list on compile as well as the selected graph.
+
+In 38 SwiftPM comparisons on Linux, FTLS found identical owners in
+22 cases and refused the same six invalid selections. It also
+refused ten selections SwiftPM allowed, including missing exclusions,
+overlapping entries in one source list and unsupported paths.
+With both changes, the Chromium inventory checked all nine Shaker products. MyApp and
+MyCLI built. The remaining seven stopped at unsupported declarations
+or manifest arguments. The fresh and reset WasmKit runs reproduced
+the browser's results and full memory for the Counter edit.
+
+All 40 focused package tests passed in isolation on the dependency
+reuse base. The next entry records the combined checks.

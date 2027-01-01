@@ -2,7 +2,7 @@ import FTLSCore
 
 extension WasmPackageSession {
     /// An in-memory description of a literal, local Package.swift. The host
-    /// supplies the complete project inventory under Sources and Tests.
+    /// supplies the complete project inventory of Swift sources, excluding Package.swift.
     /// No manifest execution, file access or package discovery.
     public struct Manifest: Sendable {
         /// Deployment metadata for native builds. These do not affect
@@ -26,6 +26,9 @@ extension WasmPackageSession {
         public let name: String
         public let products: [Item]
         public let platforms: [Platform]
+        /// All Swift files outside every declared target, including exclusions.
+        /// Sorted for display. A host never grants their contents to a product.
+        public let unassignedPaths: [String]
 
         public init(_ source: SourceFile, paths: [String]) throws {
             guard source.source.utf8.count <= 65_536 else {
@@ -35,7 +38,8 @@ extension WasmPackageSession {
                 throw source.error(0, "expected 1 to 64 source paths")
             }
             var reader = ManifestReader(file: source, bytes: Array(source.source.utf8))
-            let (name, platforms, items) = try reader.read(paths: paths)
+            let (name, platforms, items, unassigned) = try reader.read(paths: paths)
+            unassignedPaths = unassigned
             self.name = name
             self.platforms = platforms
             products = items
@@ -56,8 +60,8 @@ extension WasmPackageSession {
     }
 }
 
-// A fixed-depth grammar. Strings contain only name bytes, lists only
-// declarations or names. There is no general expression or recovery path.
+// A fixed-depth grammar for literal names, paths and declarations.
+// There is no general expression or recovery path.
 private struct ManifestReader {
     typealias Selection = WasmPackageSession.Selection
     typealias Item = WasmPackageSession.Manifest.Item
@@ -67,7 +71,10 @@ private struct ManifestReader {
         let offset: Int
         let name: String
         let role: Role
-        let dependencies: [String]
+        var dependencies = [String]()
+        var path: String
+        var exclude = [String]()
+        var sources: [String]?
         var paths = [String]()
     }
     struct Export {
@@ -81,7 +88,7 @@ private struct ManifestReader {
     let bytes: [UInt8]
     var cursor = 0
 
-    mutating func read(paths: [String]) throws -> (String, [Platform], [Item]) {
+    mutating func read(paths: [String]) throws -> (String, [Platform], [Item], [String]) {
         guard let lineEnd = bytes.firstIndex(of: 10),
               bytes[..<lineEnd].dropLast(lineEnd > 0 && bytes[lineEnd - 1] == 13 ? 1 : 0)
                 .elementsEqual("// swift-tools-version: 6.2".utf8) else {
@@ -138,7 +145,8 @@ private struct ManifestReader {
         try require(")")
         skip()
         guard cursor == bytes.count else { throw file.error(cursor, "unexpected text after Package declaration") }
-        return (package, platforms, try resolve(modules, exports, paths))
+        let (graph, unused) = try assigned(modules, paths)
+        return (package, platforms, try resolve(modules, exports, graph), unused)
     }
 
     mutating func platform() throws -> Platform {
@@ -207,11 +215,11 @@ private struct ManifestReader {
         return value
     }
 
-    mutating func list<T>(_ what: String, _ item: (inout Self) throws -> T) throws -> [T] {
+    mutating func list<T>(_ what: String, limit: Int = 8, _ item: (inout Self) throws -> T) throws -> [T] {
         try require("[")
         var values = [T]()
         while !take("]") {
-            guard values.count < 8 else { throw file.error(cursor, "expected at most 8 \(what)") }
+            guard values.count < limit else { throw file.error(cursor, "expected at most \(limit) \(what)") }
             values.append(try item(&self))
             if take("]") { break }
             try require(",")
@@ -246,53 +254,153 @@ private struct ManifestReader {
         else { throw file.error(at, "expected a local Swift target") }
         try label("name")
         let name = try literal()
-        var dependencies = [String]()
-        if take(",") {
-            try label("dependencies")
-            dependencies = try list("dependencies") { try $0.literal() }
+        let conventional = (role == .test ? "Tests/" : "Sources/") + name
+        var module = Module(offset: at, name: name, role: role, path: conventional)
+        do {
+            try arguments(&module)
+        } catch let error as CompilerDiagnostic {
+            throw file.error(error.offset, "target '\(name)' at '\(module.path)', \(error.message)")
         }
-        try require(")")
-        return Module(offset: at, name: name, role: role, dependencies: dependencies)
+        return module
     }
 
-    func resolve(_ modules: [Module], _ exports: [Export], _ paths: [String]) throws -> [Item] {
+    private mutating func arguments(_ module: inout Module) throws {
+        var position = 0
+        while take(",") {
+            skip()
+            if position == 0, take("dependencies") {
+                try require(":")
+                module.dependencies = try list("dependencies") { try $0.literal() }
+                position = 1
+            } else if position <= 1, take("path") {
+                try require(":")
+                module.path = try path(directory: true)
+                position = 2
+            } else if position <= 2, take("exclude") {
+                try require(":")
+                module.exclude = try list("exclusions", limit: 64) { try $0.path() }
+                position = 3
+            } else if position <= 3, take("sources") {
+                try require(":")
+                let values = try list("sources", limit: 64) { try $0.path() }
+                guard !values.isEmpty else {
+                    throw file.error(cursor - 1, "expected a nonempty sources list")
+                }
+                module.sources = values
+                position = 4
+            } else {
+                let token = bytes[cursor...].prefix(while: isNameByte)
+                let label = String(decoding: token.prefix(128), as: UTF8.self)
+                throw file.error(cursor, "unsupported or misplaced argument '\(label)'")
+            }
+        }
+        try require(")")
+    }
+
+    // A dot may stand for the containing directory, never a component
+    // in a longer path. No escaping, expansion or host path normalization.
+    mutating func path(directory: Bool = false) throws -> String {
+        skip()
+        let start = cursor
+        guard take("\"") else { throw file.error(start, "expected a literal path") }
+        let first = cursor
+        while cursor < bytes.count, bytes[cursor] != 34, bytes[cursor] != 10 { cursor += 1 }
+        let text = String(decoding: bytes[first..<cursor].prefix(1024), as: UTF8.self)
+        guard cursor - first <= 1024, cursor < bytes.count, bytes[cursor] == 34,
+              text == "." || validPath(text, directory: directory) else {
+            throw file.error(start, "unsupported path '\(text)'")
+        }
+        cursor += 1
+        return text
+    }
+
+    private func validPath(_ path: String, directory: Bool = false) -> Bool {
+        let pieces = path.utf8.split(separator: 47, omittingEmptySubsequences: false)
+        guard !pieces.isEmpty, pieces.count <= 32, pieces.allSatisfy({ (1...255).contains($0.count) }) else {
+            return false
+        }
+        let source = !directory && path.hasSuffix(".swift")
+        for part in pieces.dropLast(source ? 1 : 0) {
+            guard isIdentifier(String(decoding: part, as: UTF8.self)) else { return false }
+        }
+        guard source, let last = pieces.last else { return true }
+        let base = last.dropLast(6)
+        return !base.isEmpty && base.allSatisfy { isNameByte($0) || $0 == 45 || $0 == 43 }
+    }
+
+    /// Always resolve against the full, validated inventory. Each target
+    /// has its own include and exclude sets. Disjoint owners may nest.
+    private func assigned(_ modules: [Module], _ paths: [String]) throws -> ([String: Module], [String]) {
         var graph = [String: Module]()
         var keys = Set<String>()
         for module in modules {
             guard isIdentifier(module.name), keys.insert(module.name.lowercased()).inserted else {
                 throw file.error(module.offset, "invalid or duplicate target '\(module.name)'")
             }
+        }
+        func under(_ file: String, _ path: String) -> Bool {
+            path == "." || file == path || file.hasPrefix(path + "/")
+        }
+        var inventory = Selection.Paths()
+        for path in paths {
+            do {
+                _ = try inventory.register(path)
+                if validPath(path) { continue }
+            } catch is CompilerDiagnostic {}
+            let owners = modules.filter { under(path, $0.path) }
+            let names = (owners.isEmpty ? modules : owners).map(\.name).joined(separator: ", ")
+            throw file.error(owners.first?.offset ?? 0,
+                             "invalid or aliased inventory path '\(path)' for targets [\(names)]")
+        }
+        var claimed = [String: String]()
+        for var module in modules {
+            let root = module.path
+            func failure(_ path: String, _ reason: String) -> CompilerDiagnostic {
+                file.error(module.offset, "target '\(module.name)' at '\(root)', '\(path)' \(reason)")
+            }
+            let available = paths.filter { under($0, root) }
+            guard !available.isEmpty else { throw failure(root, "has no Swift files") }
+            func entries(_ list: [String]) throws -> Set<String> {
+                var set = Set<String>()
+                for entry in list {
+                    let path = entry == "." ? root : (root == "." ? entry : root + "/" + entry)
+                    let matches = available.filter { under($0, path) }
+                    guard !matches.isEmpty else { throw failure(path, "is absent from the Swift inventory") }
+                    guard set.isDisjoint(with: matches) else { throw failure(path, "overlaps an earlier entry") }
+                    set.formUnion(matches)
+                }
+                return set
+            }
+            let included = try module.sources.map(entries) ?? Set(available)
+            let excluded = try entries(module.exclude)
+            var basenames = Set<String>()
+            for path in available where included.contains(path) && !excluded.contains(path) {
+                let last = path.split(separator: "/").last!.lowercased()
+                guard module.role == .executable || last != "main.swift" else {
+                    throw failure(path, "requires an explicit executable target")
+                }
+                guard basenames.insert(last).inserted else { throw failure(path, "repeats a Swift filename") }
+                if let first = claimed.updateValue(module.name, forKey: path) {
+                    throw failure(path, "also belongs to target '\(first)'")
+                }
+                module.paths.append(path)
+            }
+            guard !module.paths.isEmpty else { throw failure(root, "has no selected Swift files") }
+            let target = Selection.Target(name: module.name, paths: module.paths)
+            do { _ = try Selection.checkedTargets([target], root: module.name) }
+            catch let error as CompilerDiagnostic { throw failure(root, error.message) }
             graph[module.name] = module
         }
-        for path in paths {
-            guard path.utf8.count <= 1024, path.hasSuffix(".swift") else {
-                throw file.error(0, "expected a Swift source path of at most 1024 bytes")
-            }
-            // Conventional ASCII folders only. In particular don't treat
-            // contents of resources, plugin directories or bundles as code.
-            let parts = path.split(separator: "/", omittingEmptySubsequences: false)
-            guard parts.count >= 3, let last = parts.last, let module = graph[String(parts[1])],
-                  parts[0] == (module.role == .test ? "Tests" : "Sources"),
-                  parts.dropLast().allSatisfy({ isIdentifier(String($0)) }),
-                  !last.dropLast(6).isEmpty,
-                  last.dropLast(6).utf8.allSatisfy({ isNameByte($0) || $0 == 45 || $0 == 43 }) else {
-                throw file.error(0, "expected a source under a declared conventional target directory")
-            }
-            guard module.role == .executable || last.lowercased() != "main.swift" else {
-                throw file.error(module.offset, "only explicit executable targets can contain main.swift")
-            }
-            graph[module.name]?.paths.append(path)
-        }
+        return (graph, paths.filter { claimed[$0] == nil }.sorted())
+    }
 
+    func resolve(_ modules: [Module], _ exports: [Export], _ graph: [String: Module]) throws -> [Item] {
         // Check each declaration where it occurs, even if an earlier root
-        // reaches it first. Each conventional target owns a separate folder.
+        // reaches it first.
         for module in modules {
             guard Set(module.dependencies).count == module.dependencies.count else {
                 throw file.error(module.offset, "duplicate dependency of '\(module.name)'")
             }
-            let target = Selection.Target(name: module.name, paths: graph[module.name]?.paths ?? [])
-            do { _ = try Selection.checkedTargets([target], root: module.name) }
-            catch let diagnostic as CompilerDiagnostic { throw file.error(module.offset, diagnostic.message) }
         }
 
         // Bound recursion by the declaration count and reject cycles even
@@ -325,7 +433,9 @@ private struct ManifestReader {
             }
             guard let role = graph[product.root]?.role, let targets = closures[product.root],
                   role == (product.kind == .library ? .library : .executable) else {
-                throw file.error(product.offset, "expected one matching target for '\(product.name)'")
+                let path = graph[product.root]?.path ?? "unknown"
+                throw file.error(product.offset,
+                    "target '\(product.root)' at '\(path)' does not match product '\(product.name)'")
             }
             products.append(Item(name: product.name, kind: product.kind, targets: targets))
         }

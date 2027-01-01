@@ -151,7 +151,7 @@ extension WasmPackageSession {
 
         // Compare each spelling, including shared parent directories. A
         // Swift dictionary alone merges canonically equivalent Unicode keys.
-        private struct Paths {
+        struct Paths {
             struct Component: Hashable {
                 let parent: Int
                 let spelling: String
