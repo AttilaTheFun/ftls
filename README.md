@@ -159,8 +159,8 @@ updated, removed or discarded.
 
 ## Link a Swift package in memory
 
-Use `WasmPackageSession` for a resolved, single-target product.
-The host supplies the package identity, product name, root module, direct
+Use `WasmPackageSession` for a resolved product.
+The host supplies the package identity, product name, roots, direct
 target dependencies and project-relative Swift sources. FTLS does not read
 the filesystem, run a manifest or fetch remote dependencies.
 
@@ -182,14 +182,25 @@ var session = try selected.makeSession(sources: [
 let bytes = try session.compile().bytes
 ```
 
-The host supplies a single root and its dependencies in depth-first
-build order, following each target's direct imports in declaration order.
+For a library with multiple roots, use the throwing initializer
+`Product(package:name:libraryTargets:)` with one to eight distinct
+names. For example, pass `["Models", "Render"]` if both modules
+should export public functions. The `roots` property lists them in
+declaration order. The original `target` returns the first root.
+
+Supply the combined dependency graph in depth-first build order.
+Visit the roots from left to right and follow direct dependencies in
+declaration order, including each module only once. A root can depend
+on another root. This creates no implicit imports. Each root must
+export a public scalar function and exported names must be unique
+across roots. A collision gives a diagnostic naming both modules.
 For a SwiftUI screen use `.snapshotView`. The identity, product, kind,
-module names, direct edges and target membership all participate in
+ordered roots, module names, direct edges and target membership participate in
 selection equality. Per-target paths sort by their original UTF-8 bytes.
 With two independent descriptions, compare them before granting files
 and pass the second as `matching:` to `makeSession`. A host that only
-needs to compare graphs can call `Selection.checkedTargets(_:root:)`.
+needs to compare graphs can call `Selection.checkedTargets(_:root:)`
+or `Selection.checkedTargets(_:roots:)`.
 That check does not imply the compiler supports a given executable.
 
 This API accepts at most eight local targets, 64 files and 128 KiB
@@ -261,8 +272,8 @@ This reader accepts the Swift tools header `// swift-tools-version: 6.2`,
 `import PackageDescription` and one literal `let package = Package(...)`.
 Use the argument order in [ScoreKit](Tests/WasmPackage/Package.swift).
 Use ASCII text, LF or CRLF, optional line comments, ordinary name
-literals and arrays. Declare each product as a single-target
-`.library` or `.executable`. Use `.target`, `.executableTarget` or
+literals and arrays. Declare a `.library` with one to eight targets
+or an `.executable` with one. Use `.target`, `.executableTarget` or
 `.testTarget` with a name and optional array of local library names.
 Give each executable exactly one explicit product. Other declarations,
 directives, package dependencies, resources, settings,
@@ -322,6 +333,7 @@ unowned files, such as a separate Editor.swift. The Worker includes
 compiling. Files belonging to an unselected target still have an owner.
 Grant text only for the selected targets.
 
+The browser Worker currently accepts one root per product.
 For the [browser Worker](Tools/BrowserWorker/README.md), give
 `FTLSCompiler` the same inputs in two calls. Use a stable copy of
 the manifest and the complete inventory at one edit.
@@ -419,7 +431,7 @@ let edited = try package.compile()
 ```
 
 Each build contains one import-free Wasm module in `bytes` and per-target
-metrics in dependency order. Only the root's public functions are exported.
+metrics in dependency order. Only the roots' public functions are exported.
 The supported cross-module API is non-overloaded, nonthrowing free functions
 with scalar arguments and scalar or Void results. Public default arguments,
 public types, Foundation imports and batch adapters are unsupported.

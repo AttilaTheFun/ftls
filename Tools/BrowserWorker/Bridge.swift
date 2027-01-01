@@ -251,6 +251,9 @@ private struct ProductFields {
         let file = try SourceFile(name: "Package.swift", source: next(empty: true))
         let description = try Session.Manifest(file, paths: list(1...64))
         let selected = try description.selection(package: identity, product: name, kind: kind)
+        guard selected.product.roots.count == 1 else {
+            throw file.error(0, "the Worker requires a single product root")
+        }
         if describe {
             guard fields.isEmpty else { throw ContractError.invalid }
             let output: String

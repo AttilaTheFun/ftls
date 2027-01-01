@@ -727,6 +727,15 @@ struct Scoreboard: View {
                 const {wasm:minimum} = await compiler.compileProduct(app, chosen, files);
                 check(plain.length === minimum.length && plain.every((value,i) => minimum[i] === value));
 
+                const pair = {version:1,identity:"local",product:"Both",output:"library",
+                    paths:["Sources/Rules/A.swift","Sources/More/B.swift"],
+                    manifest:header+'let package = Package(name: "Board", products: ['+
+                        '.library(name: "Both", targets: ["More","Rules"])], targets: ['+
+                        '.target(name: "Rules"), .target(name: "More", dependencies: ["Rules"])])'};
+                // The current host protocol carries only one product root.
+                const failure = await refuse(compiler.describeProduct(pair));
+                check(failure.includes("requires a single product root"), failure);
+
                 // The root and two nested targets must own disjoint files.
                 for (const base of [project, app]) {
                     const inventory = [...paths, "Notes/Extra.swift", "Editor.swift"];

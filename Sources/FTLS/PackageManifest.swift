@@ -19,6 +19,8 @@ extension WasmPackageSession {
 
             public let name: String
             public let kind: Kind
+            /// The target list on the product, in its original order.
+            public let roots: [String]
             /// Exactly the selected closure in dependency-first order.
             public let targets: [Selection.Target]
         }
@@ -50,11 +52,13 @@ extension WasmPackageSession {
         /// Its source and entry point are still checked by the compiler.
         public func selection(package: String, product: String, kind: Product.Kind) throws -> Selection {
             guard let item = products.first(where: { $0.name == product }),
-                  let root = item.targets.last,
+                  let first = item.roots.first,
                   (item.kind == .library) == (kind == .library) else {
                 throw SourceFile(name: "Package.swift", source: "").error(0, "no matching product for this output kind")
             }
-            let selected = Product(package: package, name: item.name, target: root.name, kind: kind)
+            let selected = kind == .library
+                ? try Product(package: package, name: item.name, libraryTargets: item.roots)
+                : Product(package: package, name: item.name, target: first, kind: kind)
             return try Selection(product: selected, targets: item.targets)
         }
     }
@@ -81,7 +85,7 @@ private struct ManifestReader {
         let offset: Int
         let name: String
         let kind: Item.Kind
-        let root: String
+        let roots: [String]
     }
 
     let file: SourceFile
@@ -237,12 +241,12 @@ private struct ManifestReader {
         let name = try literal()
         try require(",")
         try label("targets")
-        try require("[")
-        let target = try literal()
-        _ = take(",")
-        try require("]")
+        let roots = try list("product targets") { try $0.literal() }
+        guard !roots.isEmpty, Set(roots).count == roots.count, kind == .library || roots.count == 1 else {
+            throw file.error(at, "expected distinct library targets or a single executable target for '\(name)'")
+        }
         try require(")")
-        return Export(offset: at, name: name, kind: kind, root: target)
+        return Export(offset: at, name: name, kind: kind, roots: roots)
     }
 
     mutating func module() throws -> Module {
@@ -428,16 +432,22 @@ private struct ManifestReader {
         var names = Set<String>(), claimed = Set<String>()
         var products = [Item]()
         for product in exports {
-            guard names.insert(product.name.lowercased()).inserted, claimed.insert(product.root).inserted else {
-                throw file.error(product.offset, "duplicate product name or product root")
+            guard names.insert(product.name.lowercased()).inserted else {
+                throw file.error(product.offset, "duplicate product name '\(product.name)'")
             }
-            guard let role = graph[product.root]?.role, let targets = closures[product.root],
-                  role == (product.kind == .library ? .library : .executable) else {
-                let path = graph[product.root]?.path ?? "unknown"
-                throw file.error(product.offset,
-                    "target '\(product.root)' at '\(path)' does not match product '\(product.name)'")
+            var seen = Set<String>()
+            var targets = [Selection.Target]()
+            for root in product.roots {
+                guard let role = graph[root]?.role, let closure = closures[root],
+                      role == (product.kind == .library ? .library : .executable),
+                      role == .library || claimed.insert(root).inserted else {
+                    let path = graph[root]?.path ?? "unknown"
+                    throw file.error(product.offset,
+                        "target '\(root)' at '\(path)' does not match product '\(product.name)'")
+                }
+                for target in closure where seen.insert(target.name).inserted { targets.append(target) }
             }
-            products.append(Item(name: product.name, kind: product.kind, targets: targets))
+            products.append(Item(name: product.name, kind: product.kind, roots: product.roots, targets: targets))
         }
         for module in modules where module.role == .executable && !claimed.contains(module.name) {
             throw file.error(module.offset, "expected an explicit product for '\(module.name)'")
