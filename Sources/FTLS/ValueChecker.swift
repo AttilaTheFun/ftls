@@ -84,11 +84,15 @@ final class ValueChecker {
     func checkIsolation(_ entry: ValueIndex.ClassEntry, reading field: ValueIndex.ClassEntry.Field? = nil,
                         at id: NodeID) throws {
         guard entry.item.mainActor == true else { return }
-        if info.function.kind == .finalMethod, index.classes[info.function.owner]?.item.mainActor == true,
-           localName == nil, !inDefault { return }
+        if inMainActorMethod { return }
         if let field, entry.local, field.setter == nil,
            field.type == "Int" || index.classes[field.type]?.item.mainActor == true { return }
         throw error(id, "access to '\(entry.item.name)' requires a @MainActor context")
+    }
+
+    var inMainActorMethod: Bool {
+        info.function.kind == .finalMethod && index.classes[info.function.owner]?.item.mainActor == true &&
+            localName == nil && !inDefault
     }
 
     func allocate(_ type: ValueType) -> Value {
@@ -943,10 +947,35 @@ final class ValueChecker {
         return project(receiver, field)
     }
 
+    private func textSetter(_ base: NodeID, name: String) throws -> Int? {
+        if let owner = staticBase(base) {
+            return index.textForwards.first(where: {
+                $0.item.enumOwner == owner.name && $0.item.name == name
+            }).map { $0.getter + 1 }
+        }
+        guard let (qualified, module) = importedMethod(base, name: name) else { return nil }
+        let entries = index.imports.filter {
+            $0.storedGetter && $0.name == qualified && (module == nil || module == $0.module) && $0.visible(in: tree)
+        }
+        guard entries.count <= 1 else { throw error(base, "ambiguous property assignment") }
+        return entries.first?.textSetter
+    }
+
     func assign(_ lhs: NodeID, _ op: String, _ rhs: NodeID) throws {
         let implicit = receiver != nil && tree[lhs].kind == .reference
             && local(tree.text(lhs)) == nil && index.classes[info.function.owner]?.fields[tree.text(lhs)] != nil
         let base = tree.children(lhs).first
+        if let base, tree[lhs].kind == .member, let setter = try textSetter(base, name: tree.text(lhs)) {
+            guard op == "=", inMainActorMethod else {
+                throw error(lhs, "expected a direct property assignment from a @MainActor context")
+            }
+            let mark = temporaries.count
+            let value = try require(rhs, .optional(.string))
+            push(consumeTemporary(value) ? value : ownedCopy(value))
+            body.code.append(.call(index.functions.count + setter))
+            _ = endOperands(mark, preserving: .void)
+            return
+        }
         let parent = implicit ? receiver?.value : base.flatMap { id in
             tree[lhs].kind == .member && tree[id].kind == .reference ? local(tree.text(id))?.value : nil
         }

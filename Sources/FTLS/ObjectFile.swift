@@ -138,9 +138,12 @@ struct ObjectFile {
             // A file can consist entirely of enum declarations with no
             // function slots. Give each record to its defining source.
             var owners = index.byteEnums.filter { source == nil || $0.source == source }
+            let forwards = index.values?.textForwards ?? []
             for item in api.exports {
-                guard let owner = item.enumOwner, seen.insert(owner).inserted,
-                      included?.contains(item.symbol) != false else { continue }
+                guard let owner = item.enumOwner, seen.insert(owner).inserted else { continue }
+                if let defining = forwards.first(where: { $0.item.enumOwner == owner }) {
+                    guard source == nil || defining.source == source else { continue }
+                } else if included?.contains(item.symbol) == false { continue }
                 owners.append(EnumDescriptor(name: owner, cases: []))
             }
             let records = (api.wordRecords ?? []).filter { record in
@@ -219,6 +222,9 @@ struct ObjectFile {
                               initializers: initializers, identityGetters: identityGetters,
                               descriptionGetters: descriptionGetters, text: &table.text,
                               strings: &table.strings, functionCount: table.entries.count, needsRecordTable: needsRecordTable)
+            for entry in forwards where source == nil || source == entry.source {
+                metadata.textForward(entry.item.symbol, to: entry.target, text: &table.text, strings: &table.strings)
+            }
             for item in api.actorNamespaces ?? [] where owners.contains(where: { $0.name == item.name }) {
                 let setters = (api.actorInstallers ?? []).filter { $0.owner == item.name }
                     .flatMap { $0.inputs.map(\.property) }

@@ -2762,3 +2762,40 @@ func applicationSources() throws {
         #expect(expected == other)
     }
 }
+
+@Test func isolatedTextForward() throws {
+    let source = """
+        import Facade
+        public enum Relay {
+            @MainActor public static var current: String? {
+                get { Mailbox.text }
+                set { Mailbox.text = newValue }
+            }
+        }
+        """
+    let definition = """
+        @MainActor public enum Mailbox {
+            public static var text: String? {
+                get { nil }
+                set {}
+            }
+        }
+        """
+    let file = SourceFile(name: "Relay.swift", source: source)
+    let imported = SourceFile(name: "Mailbox.swift", source: definition)
+    let provider = StockModuleGraph.Action(name: "Facade", output: "Facade.swiftmodule", configuration: "arm64",
+                                           target: "aarch64-unknown-linux-gnu", swiftVersion: 6,
+                                           sources: [imported.name], moduleInputs: [])
+    let kit = StockModuleGraph.Action(name: "Kit", output: "Kit.swiftmodule", configuration: "arm64",
+                                      target: "aarch64-unknown-linux-gnu", swiftVersion: 6,
+                                      sources: [file.name], moduleInputs: ["Facade.swiftmodule"])
+    let graph = StockModuleGraph(consumer: kit, producers: [provider], files: [file, imported])
+    let native = NativeParser(), reference = SwiftSyntaxParser()
+    let a = try native.parse(file), b = try reference.parse(file)
+    #expect(a.textForwards == b.textForwards && a.textForwards.count == 1)
+    #expect(snapshot(a) == snapshot(b))
+    let module = NativeModule("Kit", runtime: true, stockGraph: graph)
+    let left = try Compiler(parser: native, module: module).compile(sources: [file], to: .arm64(.linux))
+    let right = try Compiler(parser: reference, module: module).compile(sources: [file], to: .arm64(.linux))
+    #expect(left.bytes == right.bytes)
+}

@@ -1510,6 +1510,40 @@ extension ELFMetadata {
         }
     }
 
+    /// Computed optional String properties use the ordinary two-word
+    /// Swift ABI. Both setters consume their input, so forwarding is a
+    /// direct tail call. An inout access materializes a temporary.
+    mutating func textForward(_ getter: String, to target: String, text: inout Bytes, strings: inout Bytes) {
+        let stem = String(getter.dropLast(2)), setter = stem + "sZ"
+        func call(_ name: String) {
+            classCall(name, at: text.count, strings: &strings)
+            text.words(0x94000000)
+        }
+        for suffix in ["gZ", "sZ"] {
+            let start = text.count
+            tailCall(target + suffix, text: &text, strings: &strings)
+            helpers[stem + suffix] = firstGlobal + globals.count / 24
+            recordMethod(stem + suffix, start, text.count, strings: &strings)
+        }
+        computedProperty(getter, isStatic: true, strings: &strings)
+        let modify = text.count
+        text.words(0xa9bf7be0) // save caller's coroutine buffer and LR
+        call(getter)
+        text.words(0xa8c17be2, 0xa9000440, 0xaa0203e1) // store x0:x1 and yield buffer in x1
+        text.words(0x10000040, 0xd65f03c0) // return resume address in x0
+        recordMethod(stem + "MZ", modify, text.count, strings: &strings)
+        text.words(0x37000061, 0xa9400400) // tbnz w1, #0, unwind, else load the pair
+        tailCall(setter, text: &text, strings: &strings)
+        // On unwind Swift writes a copy and destroys the temporary
+        // afterward. String? uses a null bridge object for nil.
+        text.words(0xa9400400, 0xa9be7bfd, 0x910003fd, 0xa90107e0, 0xaa0103e0)
+        call("swift_bridgeObjectRetain")
+        text.words(0xa94107e0)
+        call(setter)
+        text.words(0xf9400fe0, 0xa8c27bfd)
+        tailCall("swift_bridgeObjectRelease", text: &text, strings: &strings)
+    }
+
     mutating func classCall(_ name: String, at offset: Int, strings: inout Bytes) {
         let symbol = external(name, strings: &strings)
         textRelocations.quads(offset, (symbol << 32) | 283, 0)
@@ -2206,13 +2240,15 @@ extension ELFMetadata {
         recordMethod(name, start, text.count, strings: &strings)
     }
 
-    mutating func computedProperty(_ getter: String, hidden: Bool = false, strings: inout Bytes) {
+    mutating func computedProperty(_ getter: String, hidden: Bool = false, isStatic: Bool = false,
+                                   strings: inout Bytes) {
         // Swift's trivial property descriptor is a zero word. Emit it in
         // the owning type's file even for a getter in an extension.
         let ro = Section.descriptors.rawValue
         parts[ro].data.align(4)
         let visibility = hidden ? 0x211 : 0x311
-        globals.words(strings.string(String(getter.dropLast()) + "pMV"), (Section.descriptors.index << 16) | visibility)
+        let descriptor = isStatic ? String(getter.dropLast(2)) + "pZMV" : String(getter.dropLast()) + "pMV"
+        globals.words(strings.string(descriptor), (Section.descriptors.index << 16) | visibility)
         globals.quads(parts[ro].data.count, 4)
         parts[ro].data.words(0)
     }

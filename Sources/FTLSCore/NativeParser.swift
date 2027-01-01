@@ -326,6 +326,21 @@ struct Parser: ~Copyable {
         var cases: [NodeID] = []
         var raw: [String] = []
         while try !take("}") {
+            if token.text == "@", isPublic, owner.isEmpty, !inherits, try startsMainActorProperty() {
+                let offset = token.offset
+                var words: [String] = []
+                var braces = 0
+                repeat {
+                    guard token.kind != .end, words.count < 32 else { throw error("unsupported isolated property") }
+                    words.append(token.text)
+                    if token.text == "{" { braces += 1 }
+                    if token.text == "}" { braces -= 1 }
+                    try advance()
+                } while braces != 0 || words.last != "}"
+                try tree.recordTextForward(words, owner: full, at: offset)
+                try separator()
+                continue
+            }
             if try take("case") {
                 repeat {
                     let item = try name()
@@ -402,6 +417,14 @@ struct Parser: ~Copyable {
         if hasStrings { tree.stringRawValues[id] = raw }
         if iterable { tree.caseIterableEnums.insert(id) }
         if equatable { tree.equatableEnums.insert(id) }
+    }
+
+    private func startsMainActorProperty() throws -> Bool {
+        var probe = Lexer(file: lexer.file, bytes: lexer.bytes, position: lexer.position)
+        for spelling in ["MainActor", "public", "static", "var"] {
+            if try probe.next().text != spelling { return false }
+        }
+        return true
     }
 
     mutating func memberRestriction(visible: Bool, fileDefault: Bool = false) throws -> FileTree.Restriction? {

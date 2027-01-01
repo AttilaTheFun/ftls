@@ -19,6 +19,81 @@ public struct FunctionPrototype: Sendable {
     }
 }
 
+/// Signature lookup in an already type-checked dependency. No body here
+/// enters a FileTree or contributes code to the consuming module.
+public enum StockDeclaration {
+    /// Check every file selected by the action, including files outside
+    /// the supported declaration subset. An occurrence in another file
+    /// may be an extension or a conflicting declaration.
+    public static func mentions(_ owner: String, in file: SourceFile) throws -> Bool {
+        var source = file.source
+        return try source.withUTF8 { bytes in
+            var lexer = Lexer(file: file, bytes: bytes)
+            var declaresType = false
+            var found = false
+            while true {
+                let token = try lexer.next()
+                if token.kind == .end { return found }
+                if token.kind == .interpolated { try lexer.skipInterpolations(token) }
+                if token.text == "`" { continue }
+                if declaresType, ["String", "MainActor", "Optional", "Swift", "_Concurrency"].contains(token.text) {
+                    throw file.error(token.offset, "shadowed stock declaration type '\(token.text)'")
+                }
+                declaresType = ["typealias", "enum", "struct", "protocol", "class", "actor", "macro"].contains(token.text)
+                if token.kind == .identifier && token.text == owner { found = true }
+            }
+        }
+    }
+
+    public static func reexport(_ file: SourceFile) throws -> String? {
+        var source = file.source
+        return try source.withUTF8 { bytes in
+            var reader = InterfaceReader(lexer: Lexer(file: file, bytes: bytes))
+            try reader.advance()
+            guard try reader.take("@"), try reader.take("_exported") else { return nil }
+            try reader.require("import")
+            let name = try reader.name()
+            guard reader.token.kind == .end else { throw file.error(0, "expected a single module re-export") }
+            return name
+        }
+    }
+
+    public static func isolatedText(_ file: SourceFile, owner: String, name: String) throws {
+        var source = file.source
+        try source.withUTF8 { bytes in
+            var reader = InterfaceReader(lexer: Lexer(file: file, bytes: bytes))
+            try reader.advance()
+            while try reader.take("import") { _ = try reader.name() }
+            let isolated = try reader.take("@")
+            if isolated { try reader.require("MainActor") }
+            try reader.require("public")
+            try reader.require("enum")
+            try reader.require(owner)
+            try reader.require("{")
+            if !isolated {
+                try reader.require("@")
+                try reader.require("MainActor")
+            }
+            for word in ["public", "static", "var", name, ":", "String", "?", "{"] { try reader.require(word) }
+            for accessor in ["get", "set"] {
+                try reader.require(accessor)
+                try reader.require("{")
+                var depth = 1
+                while depth > 0 {
+                    guard reader.token.kind != .end else { throw file.error(0, "unterminated accessor") }
+                    if reader.token.kind == .interpolated { try reader.lexer.skipInterpolations(reader.token) }
+                    if reader.token.text == "{" { depth += 1 }
+                    if reader.token.text == "}" { depth -= 1 }
+                    try reader.advance()
+                }
+            }
+            try reader.require("}")
+            try reader.require("}")
+            guard reader.token.kind == .end else { throw file.error(0, "unexpected additional declaration") }
+        }
+    }
+}
+
 private struct InterfaceReader: ~Copyable {
     var lexer: Lexer
     var token = Token()

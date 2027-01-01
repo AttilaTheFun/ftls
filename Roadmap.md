@@ -147,7 +147,9 @@ in the front end against the original source files.
    covers its notification destination. [Observed callbacks](Progress.md#linked-visornotificationhandler)
    deliver pending records in the handler. [VisorHost and the service
    installer](Progress.md#all-visorservices-implementations-on-ftls)
-   complete VisorServices. Move on to MessageCache and the remaining
+   complete VisorServices. Supply Bazel action inputs for
+   [isolated static text forwarding](Progress.md#forward-isolated-static-text-properties)
+   in VisorPasteboard. Move on to MessageCache and the remaining
    VisorClient and VisorUI sources. All 28 classes in the
    audited build are final, so defer subclass dispatch.
    Test with address and thread sanitizers where supported. Then add
